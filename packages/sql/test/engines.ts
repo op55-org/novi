@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
-import { parseTime, SQLITE_ZONE_FUNCTIONS } from "@novi/core";
+import { parseTime, SQLITE_FUNCTIONS } from "@novi/core";
 import { type Dialect, duckdb, postgres, type SqlParam, sqlite } from "../src/index.ts";
 import { type EngineId, SCHEMAS, TABLES } from "./fixtures.ts";
 
@@ -34,8 +34,13 @@ const tableName = (engine: EngineId, table: string) =>
 
 async function openSqlite(): Promise<Engine> {
   const db = new DatabaseSync(":memory:");
-  for (const [name, fn] of Object.entries(SQLITE_ZONE_FUNCTIONS)) {
-    db.function(name, { deterministic: true }, (value, zone) => fn(value, zone));
+  // As the SQLite driver does: every function the dialect declares, integers as BigInts.
+  const options = { deterministic: true, directOnly: true, useBigIntArguments: true };
+  for (const [name, fn] of Object.entries(SQLITE_FUNCTIONS.scalar)) {
+    db.function(name, options, fn as never);
+  }
+  for (const [name, aggregate] of Object.entries(SQLITE_FUNCTIONS.aggregate)) {
+    db.aggregate(name, { ...options, ...aggregate } as never);
   }
   for (const table of TABLES) {
     const columns = table.columns

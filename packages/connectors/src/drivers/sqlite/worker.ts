@@ -1,4 +1,4 @@
-import { zoneClockSource } from "@novi/core";
+import { type SqliteFunctions, sqliteFunctionsSource } from "@novi/core";
 
 /**
  * The SQLite worker thread. `node:sqlite` is synchronous, so each connection
@@ -8,17 +8,13 @@ import { zoneClockSource } from "@novi/core";
  * (`sqliteWorkerSource`) so that it works the same from source, under the
  * test runner, and in the bundled server. It must therefore use nothing from
  * outside its own body except Node's built-in modules, which it loads with
- * `process.getBuiltinModule`, and what it is called with: the zone clock of
- * `@novi/core`, also sent as source text, whose `sqlite` functions it
- * registers on the database so the SQLite dialect can work in any zone.
+ * `process.getBuiltinModule`, and what it is called with: the functions the
+ * SQLite dialect needs on every connection (`SQLITE_FUNCTIONS` of
+ * `@novi/core`), also sent as source text, which it registers on the database
+ * exactly as listed.
  *
  * The thread serves one request at a time and holds at most one open cursor.
  */
-
-/** The functions the thread registers on each database, by their SQL names. */
-export interface WorkerFunctions {
-  sqlite: Record<string, (...args: never[]) => unknown>;
-}
 
 /** A value SQLite hands back. */
 export type WorkerValue = null | number | bigint | string | Uint8Array;
@@ -74,7 +70,7 @@ export type WorkerReply =
   | { ok: true; type: "described"; tables: WorkerTable[] };
 
 /** The thread's code. Self-contained: see the module comment. */
-export function sqliteWorkerMain(zone: WorkerFunctions): void {
+export function sqliteWorkerMain(functions: SqliteFunctions): void {
   const threads = process.getBuiltinModule("node:worker_threads");
   const sqlite = process.getBuiltinModule("node:sqlite");
   const port = threads.parentPort;
@@ -193,9 +189,14 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
         // file's own views and triggers.
         db.exec("PRAGMA query_only = ON");
         db.exec("PRAGMA trusted_schema = OFF");
-        // Called by statements only, never from the file's own views or triggers.
-        for (const [name, fn] of Object.entries(zone.sqlite)) {
-          db.function(name, { deterministic: true, directOnly: true }, fn as never);
+        // Called by statements only, never from the file's own views or
+        // triggers. Integers arrive as BigInts, so none loses digits.
+        const options = { deterministic: true, directOnly: true, useBigIntArguments: true };
+        for (const [name, fn] of Object.entries(functions.scalar)) {
+          db.function(name, options, fn as never);
+        }
+        for (const [name, aggregate] of Object.entries(functions.aggregate)) {
+          db.aggregate(name, { ...options, ...aggregate } as never);
         }
         // Reading the schema fails at once for a file that is not a database.
         all("SELECT count(*) FROM sqlite_schema");
@@ -256,4 +257,4 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
  * The thread's source. The first line stands in for a helper some compilers
  * wrap named functions in (`__name`), which would not exist in the thread.
  */
-export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${zoneClockSource()});\n`;
+export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${sqliteFunctionsSource()});\n`;
