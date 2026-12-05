@@ -132,6 +132,8 @@ export interface RunDatasource {
   timeZone: string | null;
   cacheTtlSeconds: number | null;
   settingsVersion: number;
+  /** Raised when its tables or fields change; part of every cache key. */
+  metadataGeneration: number;
 }
 
 /** A statement ready for the driver, and how to read its rows. */
@@ -370,6 +372,7 @@ async function load(context: RunContext): Promise<void> {
       timeZone: dataSources.timeZone,
       cacheTtlSeconds: dataSources.cacheTtlSeconds,
       settingsVersion: dataSources.settingsVersion,
+      metadataGeneration: dataSources.metadataGeneration,
     })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
@@ -614,6 +617,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
   context.cacheKey = cacheKey({
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
+    metadataGeneration: source.metadataGeneration,
     text: statement.request.text,
     params: statement.request.params,
     policies: Object.fromEntries(

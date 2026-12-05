@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
@@ -13,6 +14,7 @@ import {
 } from "@novi/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { HOOK_POINTS } from "../src/pipeline/pipeline.ts";
 import {
@@ -545,6 +547,35 @@ describe("the cache", () => {
       body: {},
     });
     expect(error.code).toBe("forbidden");
+  });
+
+  it("is not served for SQL after a sync or an edit changed the tables", async () => {
+    const products = world.native("SELECT * FROM products");
+    const run = () =>
+      runResult(world.clients.analyst, runRoutes.adHoc, { body: { query: products } });
+    const before = await run();
+    expect((await run()).cachedAt).not.toBeNull();
+    const writer = new DatabaseSync(world.samplePath);
+    try {
+      writer.exec("ALTER TABLE products ADD COLUMN shelf TEXT DEFAULT 'A'");
+    } finally {
+      writer.close();
+    }
+    await queueSync(world.server.services, world.server.services.db, world.ids.source);
+    await world.server.services.jobs.runDue();
+    const after = await run();
+    expect(after.cachedAt).toBeNull();
+    expect(after.columns.map((column) => column.name)).toEqual([
+      ...before.columns.map((column) => column.name),
+      "shelf",
+    ]);
+    expect((await run()).cachedAt).not.toBeNull();
+    // An administrator's edit of a field changes the generation too.
+    await world.clients.admin.ok(metadataRoutes.updateField, {
+      params: { id: world.ids.fields["products.category"] as string },
+      body: { displayName: "Kind" },
+    });
+    expect((await run()).cachedAt).toBeNull();
   });
 });
 

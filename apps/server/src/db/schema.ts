@@ -270,6 +270,11 @@ export const dataSources = pgTable(
     syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
     /** Raised whenever the connection changes, so pools and cached results are not reused. */
     settingsVersion: integer("settings_version").notNull().default(1),
+    /**
+     * Raised by every sync or metadata edit that changes its tables or fields,
+     * so cached results (of SQL too) are not served for an older shape.
+     */
+    metadataGeneration: integer("metadata_generation").notNull().default(1),
     /** Raised whenever its data grants are replaced. */
     grantsRevision: integer("grants_revision").notNull().default(0),
     syncStatus: text("sync_status", { enum: SYNC_STATUSES }).notNull().default("pending"),

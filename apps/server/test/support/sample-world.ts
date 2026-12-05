@@ -61,6 +61,8 @@ export interface SampleWorld {
   server: TestServer;
   /** The sample database, for computing expected answers directly. */
   sample: DatabaseSync;
+  /** Where the sample database's file is, for tests that change it. */
+  samplePath: string;
   clients: Record<Person, TestClient>;
   ids: {
     source: string;
@@ -393,6 +395,7 @@ export async function buildSampleWorld(
   return {
     server,
     sample,
+    samplePath: path,
     clients,
     ids: {
       source: source.id,

@@ -468,8 +468,11 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
-6. **Look up the cache**, under a key of the source and its settings
-   version, the statement and its parameters, the report and source time
+6. **Look up the cache**, under a key of the source, its settings
+   version, and its metadata generation (raised, in the database, by any
+   sync or metadata edit that changes its tables or fields, so a cached
+   `SELECT *` is not served after its table changed), the statement and
+   its parameters, the report and source time
    zones, the row and byte caps, and the row policies as applied (with the
    person's attribute values in them).
 7. **Execute** on the driver within the limits, and store the result if

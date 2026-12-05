@@ -9,7 +9,7 @@ import {
   type TemporalStorage,
   temporalStorageSchema,
 } from "@novi/core";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows } from "../access/checker.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
@@ -118,6 +118,17 @@ export async function sourceMetadata(
   return visible.map(({ row, access }) => describeTable(row, byTable.get(row.id) ?? [], access));
 }
 
+/** Raises a source's metadata generation: what its tables and fields are has changed. */
+export async function advanceMetadataGeneration(
+  executor: Executor,
+  datasourceId: string,
+): Promise<void> {
+  await executor
+    .update(dataSources)
+    .set({ metadataGeneration: sql`${dataSources.metadataGeneration} + 1` })
+    .where(eq(dataSources.id, datasourceId));
+}
+
 const withEdits = (current: readonly string[], changed: readonly string[]) => [
   ...new Set([...current, ...changed]),
 ];
@@ -143,6 +154,7 @@ export async function updateTable(
       })
       .where(eq(tables.id, id))
       .returning();
+    await advanceMetadataGeneration(tx, current.datasourceId);
     await audit(services, tx, actor, {
       action: "table.update",
       entityType: "table",
@@ -197,6 +209,11 @@ export async function updateField(
       })
       .where(eq(fields.id, id))
       .returning();
+    const [owner] = await tx
+      .select({ datasourceId: tables.datasourceId })
+      .from(tables)
+      .where(eq(tables.id, current.tableId));
+    if (owner) await advanceMetadataGeneration(tx, owner.datasourceId);
     await audit(services, tx, actor, {
       action: "field.update",
       entityType: "field",

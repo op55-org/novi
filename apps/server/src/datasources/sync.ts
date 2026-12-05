@@ -5,6 +5,7 @@ import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
+import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -32,13 +33,17 @@ type FieldEdit =
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 
-/** Records what introspection found, in one transaction. */
+/**
+ * Records what introspection found, in one transaction. When a table or
+ * field appeared, went, or changed shape, the source's metadata generation
+ * is raised, so results cached for the older shape are not served.
+ */
 export async function applyIntrospection(
   executor: Executor,
   now: Date,
   datasourceId: string,
   found: readonly IntrospectedTable[],
-): Promise<{ tables: number; fields: number }> {
+): Promise<{ tables: number; fields: number; changed: boolean }> {
   const existing = await executor
     .select()
     .from(tables)
@@ -47,12 +52,14 @@ export async function applyIntrospection(
   const byKey = new Map(existing.map((row) => [key(row.schema, row.name), row]));
   const seenTableIds: string[] = [];
   let fieldCount = 0;
+  let changed = false;
 
   for (const table of found) {
     const prior = byKey.get(key(table.schema, table.name));
     const tableId = prior?.id ?? newId(now.getTime());
     seenTableIds.push(tableId);
     if (prior) {
+      if (!prior.active || prior.kind !== table.kind) changed = true;
       await executor
         .update(tables)
         .set({
@@ -66,6 +73,7 @@ export async function applyIntrospection(
         })
         .where(eq(tables.id, tableId));
     } else {
+      changed = true;
       await executor.insert(tables).values({
         id: tableId,
         datasourceId,
@@ -82,10 +90,12 @@ export async function applyIntrospection(
         updatedAt: now,
       });
     }
-    fieldCount += await applyColumns(executor, now, tableId, table);
+    const columns = await applyColumns(executor, now, tableId, table);
+    fieldCount += columns.count;
+    if (columns.changed) changed = true;
   }
 
-  await executor
+  const gone = await executor
     .update(tables)
     .set({ active: false, updatedAt: now })
     .where(
@@ -94,20 +104,25 @@ export async function applyIntrospection(
         eq(tables.active, true),
         ...(seenTableIds.length > 0 ? [notInArray(tables.id, seenTableIds)] : []),
       ),
-    );
-  return { tables: found.length, fields: fieldCount };
+    )
+    .returning({ id: tables.id });
+  if (gone.length > 0) changed = true;
+  if (changed) await advanceMetadataGeneration(executor, datasourceId);
+  return { tables: found.length, fields: fieldCount, changed };
 }
 
+/** Records a table's columns; says how many, and whether any appeared, went, or changed. */
 async function applyColumns(
   executor: Executor,
   now: Date,
   tableId: string,
   table: IntrospectedTable,
-): Promise<number> {
+): Promise<{ count: number; changed: boolean }> {
   const existing = await executor.select().from(fields).where(eq(fields.tableId, tableId));
   const byName = new Map(existing.map((row) => [row.name, row]));
   const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk.references]));
   const seen: string[] = [];
+  let changed = false;
 
   for (const column of table.columns) {
     const reference = keys.get(column.name);
@@ -129,6 +144,20 @@ async function applyColumns(
     if (prior) {
       seen.push(prior.id);
       const own = prior.edited;
+      if (
+        !prior.active ||
+        prior.databaseType !== column.databaseType ||
+        prior.baseType !== column.baseType ||
+        prior.position !== column.position ||
+        prior.nullable !== column.nullable ||
+        prior.primaryKey !== column.primaryKey ||
+        (!edited<FieldEdit>(own, "temporalStorage") &&
+          prior.temporalStorage !== column.temporalStorage) ||
+        (!edited<FieldEdit>(own, "foreignKey") &&
+          JSON.stringify(prior.foreignKey) !== JSON.stringify(foreignKey))
+      ) {
+        changed = true;
+      }
       await executor
         .update(fields)
         .set({
@@ -150,6 +179,7 @@ async function applyColumns(
         })
         .where(eq(fields.id, prior.id));
     } else {
+      changed = true;
       const id = newId(now.getTime());
       seen.push(id);
       await executor.insert(fields).values({
@@ -176,7 +206,7 @@ async function applyColumns(
       });
     }
   }
-  await executor
+  const gone = await executor
     .update(fields)
     .set({ active: false, updatedAt: now })
     .where(
@@ -185,8 +215,9 @@ async function applyColumns(
         eq(fields.active, true),
         ...(seen.length > 0 ? [notInArray(fields.id, seen)] : []),
       ),
-    );
-  return table.columns.length;
+    )
+    .returning({ id: fields.id });
+  return { count: table.columns.length, changed: changed || gone.length > 0 };
 }
 
 /**
