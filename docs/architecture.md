@@ -1045,7 +1045,11 @@ Rules for every agent, whatever it runs on:
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
-  `--strict` fails on console errors and warnings.
+  `--strict` fails on console errors and warnings. It also runs
+  walkthroughs against a running server (`--steps-file`): steps that click,
+  fill in, fail or hold requests, and shoot each state on the way.
+  `apps/web/scripts/walkthroughs/` holds them, each with a script that
+  prepares the server.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 

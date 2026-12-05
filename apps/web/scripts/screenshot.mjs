@@ -12,6 +12,9 @@
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
 //   --strict          console errors and warnings fail the run, as page errors do
+//   --steps-file <f>  read routes from a file as well: one per line, lines
+//                     starting with `#` are comments, and a line starting
+//                     with spaces and `|` continues the route above it
 //
 // A route may carry steps after `|`, run in order before the shot:
 //   "/dev/ui|click=text=Open a menu|wait=300"
@@ -21,7 +24,18 @@
 //          expect-none=<selector> (waits until nothing matches it),
 //          style=<css> (adds a style sheet, e.g. to unstick sticky bars),
 //          element=<selector> (shoots that element, not the page),
-//          name=<label> (names the file instead of a hash of the steps)
+//          name=<label> (names the file instead of a hash of the steps),
+//          shot=<label> (shoots the page now, as <route>-<label>; a route
+//            with shot= steps is not shot again at its end),
+//          goto=<path> (opens another page of the app),
+//          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
+//          api-fail=<glob> (requests whose URL matches fail as if the server
+//            could not be reached), api-hold=<glob> (they never get an
+//            answer, to shoot a page loading), api-reset (both stop),
+//          sign-in=<email>::<password> (signs in as someone else from here on)
+//
+// `${NAME}` anywhere in a route is replaced by the environment variable NAME,
+// for paths and accounts that differ between machines.
 //
 // A whole page taller than about 16,000 pixels does not come out whole:
 // shoot its sections with `element=` instead. An element is shot at the top
@@ -34,7 +48,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -86,12 +100,34 @@ function parseArgs(argv) {
     else if (arg === "--themes") options.themes = next().split(",");
     else if (arg === "--viewport-only") options.fullPage = false;
     else if (arg === "--strict") options.strict = true;
+    else if (arg === "--steps-file") options.routes.push(...readSteps(next()));
     else if (arg.startsWith("--")) throw new Error(`Unknown option ${arg}.`);
     else options.routes.push(arg);
   }
   for (const size of options.sizes) if (!(size in SIZES)) throw new Error(`Unknown size ${size}.`);
   if (options.routes.length === 0) options.routes.push("/dev/ui");
   return options;
+}
+
+/** Routes from a steps file: one per line, comments dropped, `|` lines joined to the route above. */
+function readSteps(path) {
+  const routes = [];
+  for (const raw of readFileSync(path, "utf8").split("\n")) {
+    const line = raw.trimEnd();
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (/^\s+\|/.test(line) && routes.length > 0) routes[routes.length - 1] += line.trim();
+    else routes.push(line.trim());
+  }
+  return routes;
+}
+
+/** A route with each `${NAME}` replaced by that environment variable. */
+function withEnvironment(spec) {
+  return spec.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+    const value = process.env[name];
+    if (value === undefined) throw new Error(`The route needs the environment variable ${name}.`);
+    return value;
+  });
 }
 
 /** Starts `vite preview` of the built app and resolves with its URL and a way to stop it. */
@@ -137,14 +173,36 @@ function fileName(spec) {
   return [slug(route), anchor, extra].filter(Boolean).join("-");
 }
 
-/** Runs a route's steps; returns the selector of the element to shoot, if a step names one. */
-async function runSteps(page, steps) {
+/** Splits `a::b` into its two parts. */
+function pair(value, step) {
+  const at = value.indexOf("::");
+  if (at === -1) throw new Error(`${step} needs two parts separated by ::.`);
+  return [value.slice(0, at), value.slice(at + 2)];
+}
+
+/**
+ * Runs a route's steps; returns the selector of the element to shoot, if a
+ * step names one. `shoot(label)` takes a picture of the page as it is.
+ */
+async function runSteps(page, steps, { base, shoot }) {
   let element = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
     const value = at === -1 ? "" : step.slice(at + 1);
-    if (name === "click") await page.locator(value).first().click();
+    if (name === "shot") await shoot(value);
+    // Not waiting for the network to settle: a held request never does.
+    else if (name === "goto") await page.goto(`${base}${value}`, { waitUntil: "load" });
+    else if (name === "fill") {
+      const [selector, text] = pair(value, "fill");
+      await page.locator(selector).first().fill(text.replaceAll("\\n", "\n"));
+    } else if (name === "api-fail") await page.route(value, (route) => route.abort("failed"));
+    else if (name === "api-hold") await page.route(value, () => {});
+    else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
+    else if (name === "sign-in") {
+      const [email, password] = pair(value, "sign-in");
+      await signInAs(page.context(), base, email, password);
+    } else if (name === "click") await page.locator(value).first().click();
     else if (name === "hover") await page.locator(value).first().hover();
     else if (name === "focus") await page.locator(value).first().focus();
     else if (name === "scroll") await page.locator(value).first().scrollIntoViewIfNeeded();
@@ -195,6 +253,10 @@ async function signIn(context, base) {
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
   const password = process.env.NOVI_SCREENSHOT_PASSWORD;
   if (!email || !password) return;
+  await signInAs(context, base, email, password);
+}
+
+async function signInAs(context, base, email, password) {
   const response = await context.request.post(`${base}/api/v1/auth/sign-in`, {
     headers: { Origin: base, "X-Novi-Request": "1" },
     data: { email, password },
@@ -230,14 +292,25 @@ async function main() {
           failures++;
           console.log(`  page error: ${error.message}`);
         });
-        for (const spec of options.routes) {
+        for (const written of options.routes) {
+          const spec = withEnvironment(written);
           const [route, ...steps] = spec.split("|");
           await page.goto(`${base}${route}`, { waitUntil: "networkidle" });
           await page.evaluate(() => document.fonts.ready);
           // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
           await page.waitForTimeout(400);
-          const element = await runSteps(page, steps);
-          const name = `${fileName(spec)}-${size}-${theme}.png`;
+          const shoot = async (label) => {
+            await page.evaluate(() => document.fonts.ready);
+            // A whole page is shot from its top: shot scrolled, fixed elements land mid-page.
+            if (options.fullPage) await page.evaluate(() => window.scrollTo(0, 0));
+            const path = join(options.out, `${slug(route)}-${label}-${size}-${theme}.png`);
+            await page.screenshot({ path, fullPage: options.fullPage });
+            console.log(path);
+          };
+          const element = await runSteps(page, steps, { base, shoot });
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+          if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
+          const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
           if (element) await shootElement(page, element, path);
           else await page.screenshot({ path, fullPage: options.fullPage });
