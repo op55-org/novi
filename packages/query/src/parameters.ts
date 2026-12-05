@@ -98,16 +98,35 @@ export interface ParameterWiring {
 
 export interface AppliedParameters {
   query: Query;
-  /** Values for a native query's template tags, by tag name. */
+  /**
+   * Values for a native query's tags, by tag name. A tag is absent when its
+   * parameter was not given and has no default, so the tag's own default
+   * applies; null when the parameter was cleared.
+   */
   tagValues: ParameterValues;
-  /** Values that did not fit their parameter, which were left out. */
+  /**
+   * Why the query cannot run with these values: a value that does not fit,
+   * a required parameter without one, or a wiring to a target the query does
+   * not have. The caller refuses the run when there is any.
+   */
   diagnostics: Diagnostic[];
 }
 
 /**
  * The query with each parameter's filter added to its target stage, and
- * values for a native query's tags. A parameter without a value (nor a
- * default) adds nothing.
+ * values for a native query's tags.
+ *
+ * Values are read by parameter id:
+ *
+ * | In `values` | Means |
+ * | --- | --- |
+ * | absent | The parameter's default; with none, no filter (a tag falls back on its own default). |
+ * | `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+ * | a value | That value. |
+ *
+ * A required parameter left without a value, and a wiring to a step,
+ * column kind, or tag the query does not have, are diagnostics: a filter
+ * that was asked for is never dropped silently.
  */
 export function applyParameters(
   query: Query,
@@ -116,28 +135,63 @@ export function applyParameters(
 ): AppliedParameters {
   const diagnostics: Diagnostic[] = [];
   const tagValues: ParameterValues = {};
+  const required = new Set<string>();
   let next: Query = query;
   for (const { parameter, target } of wiring) {
-    const value = values[parameter.id] ?? parameter.default ?? null;
+    const path = `parameters.${parameter.id}`;
+    const given = Object.hasOwn(values, parameter.id);
+    const value = given ? (values[parameter.id] ?? null) : (parameter.default ?? null);
+    if (parameter.required && !hasValue(value) && !required.has(parameter.id)) {
+      required.add(parameter.id);
+      diagnostics.push({
+        path,
+        code: "parameter-required",
+        message: `${parameter.name} needs a value.`,
+        severity: "error",
+      });
+    }
     if (target.type === "tag") {
-      if (query.type === "native" && hasValue(value)) tagValues[target.name] = value;
+      if (query.type !== "native") {
+        diagnostics.push(
+          problem(
+            path,
+            `${parameter.name} is wired to a SQL variable, but this question is not written in SQL.`,
+          ),
+        );
+        continue;
+      }
+      if (!query.tags.some((tag) => tag.name === target.name)) {
+        diagnostics.push(
+          problem(
+            path,
+            `${parameter.name} is wired to the variable {{${target.name}}}, which the question does not have.`,
+          ),
+        );
+        continue;
+      }
+      if (given || parameter.default !== undefined) tagValues[target.name] = value;
       continue;
     }
-    if (next.type !== "structured") continue;
+    if (next.type !== "structured") {
+      diagnostics.push(
+        problem(
+          path,
+          `${parameter.name} is wired to a column, but this question is written in SQL: wire it to one of its variables.`,
+        ),
+      );
+      continue;
+    }
     const stage = next.stages[target.stage];
     if (!stage) {
       diagnostics.push(
-        problem(
-          `parameters.${parameter.id}`,
-          `${parameter.name} is wired to a step the question does not have.`,
-        ),
+        problem(path, `${parameter.name} is wired to a step the question does not have.`),
       );
       continue;
     }
     const filter = parameterFilter(parameter, target.column, value);
     if (filter === null) continue;
     if ("error" in filter) {
-      diagnostics.push(problem(`parameters.${parameter.id}`, `${parameter.name}: ${filter.error}`));
+      diagnostics.push(problem(path, `${parameter.name}: ${filter.error}`));
       continue;
     }
     const stages = next.stages.slice();

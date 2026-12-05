@@ -18,7 +18,7 @@ import type { FunctionDef } from "./functions/registry.ts";
 import { type RelativeOptions, relativeOptionsSchema } from "./functions/time.ts";
 import type { ListingOptions } from "./listing.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import { familyOf, literalProblem } from "./types.ts";
+import { familyOf, literalProblem, numberLiteral } from "./types.ts";
 
 /**
  * Filters as the builder makes them: "this column, this operator, these
@@ -201,13 +201,12 @@ const EDITOR_WORDS: Record<FilterEditor, string> = {
 function plainValue(value: FilterValue, family: TypeFamily | "any"): Expr | { error: string } {
   switch (family) {
     case "number": {
-      const number =
-        typeof value === "number"
-          ? value
-          : typeof value === "string" && value.trim() !== ""
-            ? Number(value.trim())
-            : Number.NaN;
-      return Number.isFinite(number) ? lit(number) : { error: "Expected a number." };
+      if (typeof value === "number") {
+        return Number.isFinite(value) ? lit(value) : { error: "Expected a number." };
+      }
+      // Digits a double would change (an id past 2^53) stay exact digits.
+      const number = typeof value === "string" ? numberLiteral(value) : undefined;
+      return number ? lit(number.value, number.as) : { error: "Expected a number." };
     }
     case "string":
       if (typeof value === "boolean") return { error: "Expected text." };
@@ -223,7 +222,7 @@ function plainValue(value: FilterValue, family: TypeFamily | "any"): Expr | { er
   }
 }
 
-const lit = (value: string | number | boolean | null, as?: "date" | "datetime"): Expr =>
+const lit = (value: string | number | boolean | null, as?: "date" | "datetime" | "number"): Expr =>
   as === undefined ? { type: "literal", value } : { type: "literal", value, as };
 
 const DATE_EXPECTED = "Expected a date, such as 2026-01-15.";

@@ -54,6 +54,22 @@ describe("drills", () => {
     }
   });
 
+  it("keep a clicked number a double would change exact", () => {
+    const rows = ordersQuery({ fields: [col("id"), col("total")] });
+    const [id] = drills(rows, [{ column: "id", value: "9007199254740993" }], metadata);
+    expect(id?.query?.stages[0]?.filters).toEqual([
+      call("=", [col("id"), lit("9007199254740993", "number")]),
+    ]);
+    valid(id?.query);
+    const [total] = drills(rows, [{ column: "total", value: "0.12345678901234567891" }], metadata);
+    expect(total?.query?.stages[0]?.filters).toEqual([
+      call("=", [col("total"), lit("0.12345678901234567891", "number")]),
+    ]);
+    // Digits a double holds stay a plain number.
+    const [small] = drills(rows, [{ column: "id", value: "42" }], metadata);
+    expect(small?.query?.stages[0]?.filters).toEqual([call("=", [col("id"), lit(42)])]);
+  });
+
   it("filter a summary in a stage after it", () => {
     const [equals] = drills(summary, [{ column: "sum_total", value: 120 }], metadata);
     expect(equals?.query?.stages).toHaveLength(2);

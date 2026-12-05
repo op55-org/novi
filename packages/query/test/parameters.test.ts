@@ -1,4 +1,4 @@
-import type { Parameter, StructuredQuery } from "@novi/core";
+import type { Parameter, ParameterValues, StructuredQuery } from "@novi/core";
 import { call, col, custom, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -215,6 +215,25 @@ describe("parameterFilter", () => {
   });
 });
 
+describe("exact numbers", () => {
+  it("keeps a number a double would change as exact digits, and refuses what is not a number", () => {
+    const number = parameter({ type: "number" });
+    expect(parameterFilter(number, col("id"), "9007199254740993")).toEqual(
+      call("=", [col("id"), lit("9007199254740993", "number")]),
+    );
+    expect(parameterFilter(number, col("id"), " 12 ")).toEqual(call("=", [col("id"), lit(12)]));
+    expect(parameterFilter(number, col("id"), "-0.12345678901234567891")).toEqual(
+      call("=", [col("id"), lit("-0.12345678901234567891", "number")]),
+    );
+    expect(
+      parameterFilter({ ...number, multiple: true }, col("id"), ["1", "9007199254740993"]),
+    ).toEqual(call("in", [col("id"), lit(1), lit("9007199254740993", "number")]));
+    for (const text of ["12abc", "0x10", "1e400", "Infinity", "1,5"]) {
+      expect(parameterFilter(number, col("id"), text)).toEqual({ error: "Expected a number." });
+    }
+  });
+});
+
 describe("applyParameters", () => {
   it("adds each parameter's filter to its target stage", () => {
     const query = ordersQuery({ aggregations: [{ name: "count", expr: call("count", []) }] }, {});
@@ -267,14 +286,101 @@ describe("applyParameters", () => {
     expect(result.query).toBe(native);
     expect(result.tagValues).toEqual({ a: "hello" });
   });
+
+  const native = {
+    type: "native" as const,
+    version: 1 as const,
+    datasourceId: DATASOURCE,
+    text: "select * from orders where {{status}}",
+    tags: [{ name: "status", kind: "value" as const, type: "text" as const, default: "paid" }],
+  };
+
+  it("refuses wiring to a target the query does not have", () => {
+    const status = parameter({ id: "status", name: "Status", type: "text" });
+    const cases = [
+      { query: native, target: { type: "tag" as const, name: "typo" } },
+      { query: native, target: { type: "column" as const, stage: 0, column: col("status") } },
+      { query: ordersQuery({}), target: { type: "tag" as const, name: "status" } },
+      { query: ordersQuery({}), target: { type: "column" as const, stage: 3, column: col("x") } },
+    ];
+    for (const { query, target } of cases) {
+      const result = applyParameters(query, [{ parameter: status, target }], { status: "paid" });
+      expect(result.diagnostics.map((d) => [d.code, d.path])).toEqual([
+        ["invalid-parameter", "parameters.status"],
+      ]);
+      // Without a value, a wiring to nothing is still refused.
+      expect(applyParameters(query, [{ parameter: status, target }], {}).diagnostics).toHaveLength(
+        1,
+      );
+    }
+  });
+
+  it("reads an absent value as the default and a cleared one as no filter", () => {
+    const status = parameter({ id: "status", type: "text", default: "paid" });
+    const target = { type: "column" as const, stage: 0, column: col("status") };
+    const filters = (values: Record<string, string | null>) =>
+      (
+        applyParameters(ordersQuery({}), [{ parameter: status, target }], values)
+          .query as StructuredQuery
+      ).stages[0]!.filters ?? [];
+    expect(filters({})).toEqual([call("=", [col("status"), lit("paid")])]);
+    expect(filters({ status: null })).toEqual([]);
+    expect(filters({ status: "" })).toEqual([]);
+    expect(filters({ status: "pending" })).toEqual([call("=", [col("status"), lit("pending")])]);
+
+    const tag = { type: "tag" as const, name: "status" };
+    const tags = (spec: Parameter, values: Record<string, string | null>) =>
+      applyParameters(native, [{ parameter: spec, target: tag }], values).tagValues;
+    expect(tags(status, {})).toEqual({ status: "paid" });
+    expect(tags(status, { status: null })).toEqual({ status: null });
+    // Without a default of its own, the parameter leaves the tag to its own default.
+    const plain = parameter({ id: "status", type: "text" });
+    expect(tags(plain, {})).toEqual({});
+    expect(tags(plain, { status: null })).toEqual({ status: null });
+  });
+
+  it("refuses a required parameter without a value, naming it", () => {
+    const status = parameter({ id: "status", name: "Status", type: "text", required: true });
+    const wiring = [
+      { parameter: status, target: { type: "column" as const, stage: 0, column: col("status") } },
+      { parameter: status, target: { type: "column" as const, stage: 0, column: col("status") } },
+    ];
+    const cases: ParameterValues[] = [{}, { status: null }, { status: "" }, { status: [] }];
+    for (const values of cases) {
+      const result = applyParameters(ordersQuery({}), wiring, values);
+      expect(result.diagnostics).toEqual([
+        {
+          path: "parameters.status",
+          code: "parameter-required",
+          message: "Status needs a value.",
+          severity: "error",
+        },
+      ]);
+    }
+    expect(applyParameters(ordersQuery({}), wiring, { status: "paid" }).diagnostics).toEqual([]);
+    const withDefault = { ...status, default: "paid" };
+    expect(
+      applyParameters(ordersQuery({}), [{ ...wiring[0]!, parameter: withDefault }], {}).diagnostics,
+    ).toEqual([]);
+    expect(
+      applyParameters(ordersQuery({}), [{ ...wiring[0]!, parameter: withDefault }], {
+        status: null,
+      }).diagnostics.map((d) => d.code),
+    ).toEqual(["parameter-required"]);
+  });
 });
 
 describe("resolveRelativeTimes", () => {
   const NOW = Date.parse("2026-03-10T15:00:00Z");
   const NY = "America/New_York";
   const at = col("created_at");
-  const run = (filter: Parameters<typeof call>[1][number], zone = NY, weekStart: 0 | 1 = 1) =>
-    resolveRelativeTimes(ordersQuery({ filters: [filter] }), NOW, zone, weekStart).stages[0]!
+  const run = (
+    filter: Parameters<typeof call>[1][number],
+    zone = NY,
+    weekStart: 0 | 1 = 1,
+    now = NOW,
+  ) =>
+    resolveRelativeTimes(ordersQuery({ filters: [filter] }), now, zone, weekStart).stages[0]!
       .filters![0];
   const range = (from: string | null, to: string | null) =>
     call("time-range", [
@@ -331,48 +437,47 @@ describe("resolveRelativeTimes", () => {
     ).toEqual(range("2026-03-09T00:00:00.000Z", "2026-03-16T00:00:00.000Z"));
   });
 
-  it("turns comparisons of truncated times into ranges on the time itself", () => {
+  it("leaves comparisons of truncated times and of days to the compiler", () => {
     const month = call("time-bucket", [at], { unit: "month" });
-    expect(run(call("=", [month, lit("2026-03-01", "date")]))).toEqual(
-      range("2026-03-01T05:00:00.000Z", "2026-04-01T04:00:00.000Z"),
-    );
-    expect(run(call("!=", [lit("2026-03-01", "date"), month]))).toEqual(
-      call("not", [range("2026-03-01T05:00:00.000Z", "2026-04-01T04:00:00.000Z")]),
-    );
-    expect(run(call("<", [month, lit("2026-03-15", "date")]))).toEqual(
-      range(null, "2026-04-01T04:00:00.000Z"),
-    );
-    expect(run(call(">=", [month, lit("2026-03-01", "date")]))).toEqual(
-      range("2026-03-01T05:00:00.000Z", null),
-    );
-    expect(run(call(">", [month, lit("2026-03-01", "date")]))).toEqual(
-      range("2026-04-01T04:00:00.000Z", null),
-    );
-    expect(run(call("in", [month, lit("2026-01-01", "date"), lit("2026-03-01", "date")]))).toEqual(
-      call("or", [
-        range("2026-01-01T05:00:00.000Z", "2026-02-01T05:00:00.000Z"),
-        range("2026-03-01T05:00:00.000Z", "2026-04-01T04:00:00.000Z"),
-      ]),
-    );
+    for (const filter of [
+      call("=", [month, lit("2026-03-01", "date")]),
+      call("in", [month, lit("2026-01-01", "date")]),
+      call("=", [at, lit("2026-03-01", "date")]),
+    ]) {
+      expect(run(filter)).toEqual(filter);
+    }
+  });
+
+  it("never makes an invalid constant valid", () => {
+    // February 30th is no day: the range stays as it was, for resolve to report.
+    const filter = call("time-range", [at, lit("2026-02-30", "date"), lit(null)]);
+    expect(run(filter)).toEqual(filter);
     expect(
-      run(call("between", [month, lit("2026-01-01", "date"), lit("2026-02-01", "date")])),
-    ).toEqual(range("2026-01-01T05:00:00.000Z", "2026-03-01T05:00:00.000Z"));
+      resolve(ordersQuery({ filters: [run(filter) as never] }), metadata).diagnostics.map(
+        (d) => d.code,
+      ),
+    ).toEqual(["invalid-literal"]);
   });
 
   it("does not throw on a time at the edge of the calendar", () => {
-    // Before, a day the zone's offset could not be read for threw a RangeError.
     const edge = lit("275760-09-13", "date");
     expect(() => run(call("time-range", [at, edge, lit(null)]))).not.toThrow();
-    const month = call("time-bucket", [at], { unit: "month" });
-    const bucket = run(call("=", [month, edge]), "UTC");
-    expect(() =>
-      resolve(ordersQuery({ filters: [bucket as Parameters<typeof call>[1][number]] }), metadata),
-    ).not.toThrow();
+    const relative = run(
+      call("time-relative", [at], {
+        direction: "next",
+        amount: 10_000,
+        unit: "year",
+        includeCurrent: false,
+      }),
+      "UTC",
+      1,
+      Date.UTC(275000, 0, 1),
+    );
+    // Past the calendar a Date holds, the end is text resolve reports as no time.
     expect(
-      resolve(
-        ordersQuery({ filters: [bucket as Parameters<typeof call>[1][number]] }),
-        metadata,
-      ).diagnostics.map((d) => d.code),
+      resolve(ordersQuery({ filters: [relative as never] }), metadata).diagnostics.map(
+        (d) => d.code,
+      ),
     ).toEqual(["invalid-literal"]);
   });
 
