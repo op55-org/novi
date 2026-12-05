@@ -16,7 +16,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
-import { HOOK_POINTS } from "../src/pipeline/pipeline.ts";
+import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -97,8 +97,9 @@ describe("with the server's own limits", () => {
     it("run identical statements once", async () => {
       let executions = 0;
       let counting = true;
-      world.server.services.pipeline.hooks.add("afterExecute", (context) => {
-        if (counting && !context.cacheHit) executions++;
+      world.server.services.pipeline.hooks.add("afterExecute", (view) => {
+        if (counting && !view.cacheHit) executions++;
+        return undefined;
       });
       const events = await runEvents(world.clients.viewer, runRoutes.dashboard, {
         params: { id: world.ids.dashboard },
@@ -432,31 +433,112 @@ describe("with the server's own limits", () => {
   });
 
   describe("hooks", () => {
-    it("have points only after authorization, and see each phase's work", async () => {
+    /** Adds a hook that acts only while `active` is set, so other tests are not affected. */
+    const watch = <P extends HookPoint>(point: P, hook: RunHook<P>) => {
+      const state = { active: true };
+      world.server.services.pipeline.hooks.add(point, (view) =>
+        state.active ? hook(view) : undefined,
+      );
+      return state;
+    };
+
+    it("have points only after authorization, and see what each phase made", async () => {
       expect(HOOK_POINTS[0]).toBe("afterAuthorize");
       expect(() =>
-        world.server.services.pipeline.hooks.add("beforeLoad" as never, () => {}),
+        world.server.services.pipeline.hooks.add("beforeLoad" as never, () => undefined),
       ).toThrow();
       const seen: string[] = [];
-      let watching = true;
-      for (const point of HOOK_POINTS) {
-        world.server.services.pipeline.hooks.add(point, (context) => {
-          if (!watching) return;
-          seen.push(`${point}:${context.access !== null}:${context.statement !== null}`);
-        });
-      }
+      const states = HOOK_POINTS.map((point) =>
+        watch(point, (view) => {
+          seen.push(`${point}:${"tables" in view}:${"statement" in view}:${"columns" in view}`);
+          return undefined;
+        }),
+      );
       await runResult(world.clients.builder, runRoutes.adHoc, {
         body: { query: world.table("products") },
       });
-      watching = false;
+      for (const state of states) state.active = false;
       expect(seen).toEqual([
-        "afterAuthorize:true:false",
-        "afterPrepare:true:false",
-        "afterCompile:true:true",
-        "afterExecute:true:true",
-        "afterNormalize:true:true",
-        "afterRecord:true:true",
+        "afterAuthorize:true:false:false",
+        "afterPrepare:true:false:false",
+        "afterCompile:true:true:false",
+        "afterExecute:true:true:false",
+        "afterNormalize:true:true:true",
+        "afterRecord:false:false:false",
       ]);
+    });
+
+    it("see views frozen all the way down, and so cannot change what was authorized", async () => {
+      const attempts: string[] = [];
+      const state = watch("afterAuthorize", (view) => {
+        const table = view.tables[0] as { level: string; rowsLimited: boolean };
+        try {
+          table.rowsLimited = false;
+        } catch {
+          attempts.push("refused");
+        }
+        attempts.push(String(Object.isFrozen(view) && Object.isFrozen(view.tables)));
+        return undefined;
+      });
+      try {
+        const result = await runResult(world.clients.regional, runRoutes.question, {
+          params: { id: world.ids.questions.byStatus },
+          body: {},
+        });
+        // The person's rows only, whatever the hook tried.
+        expect(resultRows(result)).toEqual(
+          sql(
+            `SELECT status, count(*) AS count FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE country = ?) GROUP BY status ORDER BY status`,
+            world.country,
+          ),
+        );
+      } finally {
+        state.active = false;
+      }
+      expect(attempts).toEqual(["refused", "true"]);
+    });
+
+    it("may lower the rows a run keeps, and nothing else", async () => {
+      const lower = watch("afterPrepare", () => ({ maxRows: 3 }));
+      try {
+        const result = await runResult(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.plainOrders },
+          body: {},
+        });
+        expect([result.rowCount, result.truncated]).toEqual([3, true]);
+      } finally {
+        lower.active = false;
+      }
+      const raise = watch("afterPrepare", () => ({ maxRows: 1_000_000 }));
+      try {
+        const error = await runError(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.plainOrders },
+          body: {},
+        });
+        expect(error.code).toBe("internal");
+      } finally {
+        raise.active = false;
+      }
+    });
+
+    it("after recording, fail nothing: what they throw is logged", async () => {
+      const state = watch("afterRecord", () => {
+        throw new Error("the extension broke");
+      });
+      try {
+        const result = await runResult(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.byStatus },
+          body: {},
+        });
+        expect(result.rowCount).toBe(5);
+      } finally {
+        state.active = false;
+      }
+      expect(
+        world.server.logs.lines.some((line) =>
+          JSON.stringify(line).includes("A hook after recording a query run failed."),
+        ),
+      ).toBe(true);
     });
   });
 
@@ -617,6 +699,7 @@ describe("with low limits", () => {
     let slow = true;
     world.server.services.pipeline.hooks.add("afterPrepare", async () => {
       if (slow) await new Promise((resolve) => setTimeout(resolve, 1_700));
+      return undefined;
     });
     try {
       const error = await runError(world.clients.viewer, runRoutes.question, {

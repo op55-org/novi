@@ -2,9 +2,9 @@ import { builtinFunctions, type FunctionRegistry } from "@novi/query";
 import { type Dialect, supportedFunctions } from "@novi/sql";
 import { ResultCache } from "./cache.ts";
 import { Executions } from "./executions.ts";
+import type { HookResults, HookViews } from "./hooks.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
 import { ResultMemory } from "./memory.ts";
-import type { RunContext } from "./run.ts";
 
 /**
  * What every run of a server shares: its limits, the places for runs at
@@ -16,8 +16,9 @@ import type { RunContext } from "./run.ts";
 /**
  * The points between phases where extensions add work, named for the phase
  * they follow. There are none before authorization, and a hook cannot
- * reorder or skip phases: it is called with the run's context and may only
- * read it, or throw to stop the run.
+ * reorder or skip phases: it is called with a view of the run made for its
+ * point (`hooks.ts`), frozen all the way down, and may return only what its
+ * point allows it to change, or throw to stop the run.
  */
 export const HOOK_POINTS = [
   "afterAuthorize",
@@ -29,13 +30,16 @@ export const HOOK_POINTS = [
 ] as const;
 export type HookPoint = (typeof HOOK_POINTS)[number];
 
-export type RunHook = (context: Readonly<RunContext>) => void | Promise<void>;
+/** A hook at point `P`: it reads that point's view and returns what it may change there. */
+export type RunHook<P extends HookPoint> = (
+  view: HookViews[P],
+) => HookResults[P] | undefined | Promise<HookResults[P] | undefined>;
 
 export interface PipelineHooks {
   /** Adds work at a point; hooks at one point run in the order added. */
-  add(point: HookPoint, hook: RunHook): void;
-  /** Runs the hooks at a point. */
-  run(point: HookPoint, context: Readonly<RunContext>): Promise<void>;
+  add<P extends HookPoint>(point: P, hook: RunHook<P>): void;
+  /** Runs the hooks at a point with its view; returns what each returned, in order. */
+  run<P extends HookPoint>(point: P, view: HookViews[P]): Promise<unknown[]>;
 }
 
 export interface Pipeline {
@@ -53,10 +57,13 @@ export interface Pipeline {
   supported(dialect: Dialect): ReadonlySet<string>;
 }
 
+/** A hook of any point, as stored: each is only ever called with its own point's view. */
+type AnyHook = (view: unknown) => unknown;
+
 export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
   const resolved = resolveRunLimits(limits);
   const functions = builtinFunctions();
-  const hooks = new Map<HookPoint, RunHook[]>();
+  const hooks = new Map<HookPoint, AnyHook[]>();
   const supports = new Map<string, ReadonlySet<string>>();
   return {
     limits: resolved,
@@ -68,10 +75,12 @@ export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
     hooks: {
       add(point, hook) {
         if (!HOOK_POINTS.includes(point)) throw new Error(`There is no hook point "${point}".`);
-        hooks.set(point, [...(hooks.get(point) ?? []), hook]);
+        hooks.set(point, [...(hooks.get(point) ?? []), hook as unknown as AnyHook]);
       },
-      async run(point, context) {
-        for (const hook of hooks.get(point) ?? []) await hook(context);
+      async run(point, view) {
+        const results: unknown[] = [];
+        for (const hook of hooks.get(point) ?? []) results.push(await hook(view));
+        return results;
       },
     },
     supported(dialect) {

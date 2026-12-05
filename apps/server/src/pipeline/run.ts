@@ -39,6 +39,17 @@ import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import { type CachedResult, cacheKey } from "./cache.ts";
 import type { Executed, ExecutionControl } from "./executions.ts";
+import {
+  type AuthorizedView,
+  applyPrepareChanges,
+  type CompiledView,
+  type ExecutedView,
+  frozen,
+  type NormalizedView,
+  type PreparedView,
+  type RecordedView,
+  type RunView,
+} from "./hooks.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, tableKey } from "./metadata.ts";
 import type { HookPoint } from "./pipeline.ts";
@@ -69,7 +80,9 @@ import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
  * authorized stops it there, so nothing reaches the statement unchecked.
  *
  * Extensions add work at hooks after each phase from authorization on
- * (`pipeline.ts`); they cannot reorder the phases or run before it.
+ * (`pipeline.ts`), each seeing a frozen view made for its point and changing
+ * only what that point allows (`hooks.ts`); they cannot reorder the phases
+ * or run before authorization.
  */
 
 /** What asked for a run, as recorded in `query_executions.context`. */
@@ -156,7 +169,7 @@ export interface PreparedRun {
   maxRows: number;
 }
 
-/** The one object a run's phases fill in, in order. Hooks receive it to read. */
+/** The one object a run's phases fill in, in order. Hooks never see it: they get views (`hooks.ts`). */
 export interface RunContext {
   readonly runId: string;
   readonly spec: RunSpec;
@@ -253,7 +266,7 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
     if (!started) continue;
     checkTime(context);
     await phase.run(context);
-    if (phase.after) await context.env.services.pipeline.hooks.run(phase.after, context);
+    if (phase.after) await runHooks(context, phase.after);
     if (phase.name === until) return;
   }
 }
@@ -847,10 +860,118 @@ async function record(context: RunContext): Promise<void> {
       errorCode: context.error?.code ?? null,
     });
     await rememberColumns(context);
-    await services.pipeline.hooks.run("afterRecord", context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }
+  // The run's answer is decided: a hook failing here is logged, and fails nothing.
+  try {
+    await runHooks(context, "afterRecord");
+  } catch (error) {
+    services.logger.warn("A hook after recording a query run failed.", {
+      runId: context.runId,
+      error,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hooks
+// ---------------------------------------------------------------------------
+
+/** Runs the hooks at `point` with their view, and applies what they may change. */
+async function runHooks(context: RunContext, point: HookPoint): Promise<void> {
+  const hooks = context.env.services.pipeline.hooks;
+  if (point === "afterPrepare") {
+    const prepared = need(context.prepared, "prepare");
+    const results = await hooks.run(point, frozen(preparedView(context)));
+    prepared.maxRows = applyPrepareChanges(prepared.maxRows, results);
+    return;
+  }
+  switch (point) {
+    case "afterAuthorize":
+      await hooks.run(point, frozen(authorizedView(context)));
+      return;
+    case "afterCompile":
+      await hooks.run(point, frozen(compiledView(context)));
+      return;
+    case "afterExecute":
+      await hooks.run(point, frozen(executedView(context)));
+      return;
+    case "afterNormalize":
+      await hooks.run(point, frozen(normalizedView(context)));
+      return;
+    case "afterRecord":
+      await hooks.run(point, frozen(recordedView(context)));
+      return;
+  }
+}
+
+function runView(context: RunContext): RunView {
+  const { spec, env } = context;
+  return {
+    runId: context.runId,
+    kind: spec.kind,
+    origin: spec.origin,
+    userId: env.subject.type === "user" ? env.subject.userId : null,
+    datasourceId: context.datasource?.id ?? null,
+    questionId: context.question?.id ?? null,
+    dashboardId: spec.dashboardId ?? null,
+  };
+}
+
+function authorizedView(context: RunContext): AuthorizedView {
+  const access = need(context.access, "authorize");
+  return {
+    ...runView(context),
+    tables: [...access.tables.values()].map((table) => ({
+      schema: table.schema,
+      table: table.name,
+      level: table.access.level,
+      rowsLimited: table.access.rows !== "all",
+    })),
+    readsNative: access.readsNative,
+  };
+}
+
+function preparedView(context: RunContext): PreparedView {
+  return { ...authorizedView(context), maxRows: need(context.prepared, "prepare").maxRows };
+}
+
+function compiledView(context: RunContext): CompiledView {
+  const statement = need(context.statement, "compile");
+  return {
+    ...preparedView(context),
+    statement: { text: statement.request.text, parameterCount: statement.request.params.length },
+  };
+}
+
+function executedView(context: RunContext): ExecutedView {
+  const executed = need(context.executed, "execute");
+  return {
+    ...compiledView(context),
+    cacheHit: context.cacheHit,
+    rowCount: executed.collected.rowCount,
+    truncated: executed.collected.truncated,
+    durationMs: executed.durationMs,
+  };
+}
+
+function normalizedView(context: RunContext): NormalizedView {
+  const result = need(context.result, "normalize");
+  return {
+    ...executedView(context),
+    columns: result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+  };
+}
+
+function recordedView(context: RunContext): RecordedView {
+  return {
+    ...runView(context),
+    errorCode: context.error?.code ?? null,
+    rowCount: context.result?.rowCount ?? null,
+    cacheHit: context.cacheHit,
+    durationMs: Math.round(performance.now() - context.began),
+  };
 }
 
 /**

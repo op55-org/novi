@@ -85,8 +85,9 @@ describe("identical statements, with one place per person", () => {
   }, async () => {
     let executions = 0;
     let counting = true;
-    world.server.services.pipeline.hooks.add("afterExecute", (context) => {
-      if (counting && !context.cacheHit) executions++;
+    world.server.services.pipeline.hooks.add("afterExecute", (view) => {
+      if (counting && !view.cacheHit) executions++;
+      return undefined;
     });
     try {
       const query = world.native(SECONDS(1));
@@ -95,7 +96,9 @@ describe("identical statements, with one place per person", () => {
           runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query } }),
         ),
       );
-      const outcomes = results.map((events) => events.at(-1)?.type);
+      const outcomes = results.map(
+        (events) => events.find((event) => event.type === "result" || event.type === "error")?.type,
+      );
       expect(outcomes).toEqual(Array.from({ length: 20 }, () => "result"));
       expect(executions).toBe(1);
     } finally {
@@ -167,7 +170,9 @@ describe("identical statements, with one place per person", () => {
       type: "heartbeat",
       state: "waiting",
     });
-    expect(waiting.at(-1)).toMatchObject({ type: "error", error: { code: "rate-limited" } });
+    expect(waiting.find((event) => event.type === "error")).toMatchObject({
+      error: { code: "rate-limited" },
+    });
     await held.reader.cancel();
   });
 });

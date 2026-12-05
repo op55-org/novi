@@ -495,7 +495,14 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 Extensions add work at named hooks between phases (`afterAuthorize`,
 `afterPrepare`, `afterCompile`, `afterExecute`, `afterNormalize`,
 `afterRecord`); they cannot reorder the phases or run before
-authorization. Field values for filters, drill-through rows, previews,
+authorization. Each point's hooks get a view made for that point, frozen
+all the way down (the tables read and the person's level on each; the rows
+kept; the statement's text, never its values; the outcome), so nothing a
+hook does reaches what was authorized or compiled. What a hook may change
+it returns, and the pipeline checks it: `afterPrepare` may lower the rows
+kept, nothing else. A hook that throws stops the run, except at
+`afterRecord`, which runs once the answer is decided: what it throws is
+logged and fails nothing. Field values for filters, drill-through rows, previews,
 profiling, and downloads are runs like any other.
 
 **Routes.**
