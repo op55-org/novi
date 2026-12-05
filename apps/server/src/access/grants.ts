@@ -16,7 +16,7 @@ import {
   walkExpr,
 } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import type { Database, Executor } from "../db/database.ts";
 import {
   contentGrants,
   dataGrants,
@@ -68,7 +68,21 @@ async function requireGroups(executor: Executor, ids: Iterable<string>): Promise
 // Content grants
 // ---------------------------------------------------------------------------
 
-export async function readContentPermissions(executor: Executor): Promise<ContentPermissions> {
+/**
+ * Reads in one snapshot: a transaction at repeatable read, so the grants
+ * and the revision returned with them are of the same moment, and a replace
+ * sent with that revision cannot silently undo grants the reader never saw.
+ */
+function snapshot<T>(db: Database, read: (executor: Executor) => Promise<T>): Promise<T> {
+  return db.transaction(read, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+/** Every content grant with the revision they are at, as of one moment. */
+export function readContentPermissions(db: Database): Promise<ContentPermissions> {
+  return snapshot(db, contentPermissionsIn);
+}
+
+async function contentPermissionsIn(executor: Executor): Promise<ContentPermissions> {
   const grants = await executor.select().from(contentGrants);
   return {
     revision: await readCounter(executor, CONTENT_GRANTS_REVISION),
@@ -127,7 +141,7 @@ export async function replaceContentGrants(
       entityId: null,
       details: { grants: input.grants.length },
     });
-    return readContentPermissions(tx);
+    return contentPermissionsIn(tx);
   });
 }
 
@@ -158,7 +172,12 @@ async function requireSource(executor: Executor, datasourceId: string) {
   return source;
 }
 
-export async function readDataPermissions(
+/** A data source's grants with the revision they are at, as of one moment. */
+export function readDataPermissions(db: Database, datasourceId: string): Promise<DataPermissions> {
+  return snapshot(db, (executor) => dataPermissionsIn(executor, datasourceId));
+}
+
+async function dataPermissionsIn(
   executor: Executor,
   datasourceId: string,
 ): Promise<DataPermissions> {
@@ -347,7 +366,7 @@ export async function replaceDataGrants(
         rowPolicies: input.grants.filter((grant) => grant.rowPolicy !== undefined).length,
       },
     });
-    return readDataPermissions(tx, datasourceId);
+    return dataPermissionsIn(tx, datasourceId);
   });
 }
 

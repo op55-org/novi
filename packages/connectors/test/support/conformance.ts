@@ -366,6 +366,15 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     it("lists tables and views with columns, keys, and foreign keys", async () => {
       const tables: IntrospectedTable[] = [];
       for await (const page of connection.introspect()) tables.push(...page);
+      // Each schema's tables arrive together, so a listing cut short has covered the schemas it passed.
+      const passed = new Set<string | null>();
+      tables.forEach((table, index) => {
+        const previous = tables[index - 1];
+        if (previous !== undefined && previous.schema !== table.schema) passed.add(previous.schema);
+        expect({ schema: table.schema, again: passed.has(table.schema) }).toMatchObject({
+          again: false,
+        });
+      });
       const byName = new Map(tables.map((table) => [table.name, table]));
       const customers = byName.get("customers");
       const orders = byName.get("orders");

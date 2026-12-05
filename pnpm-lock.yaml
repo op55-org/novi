@@ -296,6 +296,9 @@ importers:
       '@tanstack/react-router':
         specifier: 1.170.46
         version: 1.170.46(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      get-nonce:
+        specifier: 1.0.1
+        version: 1.0.1
       herceg:
         specifier: file:../../vendor/herceg-0.1.0.tgz
         version: file:vendor/herceg-0.1.0.tgz

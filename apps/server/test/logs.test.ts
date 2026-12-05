@@ -1,0 +1,111 @@
+import { randomBytes } from "node:crypto";
+import type { Driver } from "@novi/connectors";
+import { datasourceRoutes, groupRoutes } from "@novi/core";
+import { postgres } from "@novi/sql";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { memoryLogger } from "../src/platform/logger.ts";
+import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+/**
+ * What reaches the log and the response when the database or a driver
+ * fails: never a statement's parameters, the database's own text quoting a
+ * value, or a driver's text with connection details.
+ */
+
+const sentinel = () => `SENTINEL-${randomBytes(6).toString("hex")}`;
+
+/** A driver whose connection test fails the way a driver library does: a coded error with details in its text. */
+function leakyDriver(secret: string): Driver {
+  const base = createFakeDriver(fakeState(), "leaky");
+  return {
+    ...base,
+    async connect(config, context) {
+      const connection = await base.connect(config, context);
+      return {
+        ...connection,
+        async test() {
+          throw Object.assign(new Error(`connect ECONNREFUSED db.internal:5432 (user ${secret})`), {
+            code: "ECONNREFUSED",
+            syscall: "connect",
+            address: secret,
+          });
+        },
+      };
+    },
+  };
+}
+
+let server: TestServer;
+let admin: TestClient;
+const driverSecret = sentinel();
+
+beforeAll(async () => {
+  server = await createTestServer({
+    engines: [
+      { driver: createFakeDriver(fakeState()), dialect: postgres },
+      { driver: leakyDriver(driverSecret), dialect: postgres },
+    ],
+  });
+  admin = await server.setupAdmin();
+});
+afterAll(() => server.stop());
+
+describe("a failing statement", () => {
+  it("is logged by its SQLSTATE and operation, never by its parameters", async () => {
+    const value = sentinel();
+    const result = await admin.call(groupRoutes.create, { body: { name: `${value}\u0000` } });
+    expect(result.status).toBe(500);
+    expect(JSON.stringify(result.body)).not.toContain(value);
+    const log = JSON.stringify(server.logs.lines);
+    expect(log).not.toContain(value);
+    const line = server.logs.lines.find((entry) => entry.msg === "A request failed.");
+    expect(line?.error).toEqual({
+      name: "DatabaseError",
+      sqlState: "22021",
+      routine: expect.any(String),
+      operation: "insert groups",
+    });
+  });
+
+  it("keeps a database's own text out, where it quotes the value", async () => {
+    const value = sentinel();
+    const logger = memoryLogger();
+    const failure = await server.services.db.execute(sql`select ${value}::int`).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String((failure as Error).message)).toContain(value);
+    logger.error("A statement failed.", { error: failure });
+    expect(JSON.stringify(logger.lines)).not.toContain(value);
+    expect(logger.lines[0]?.error).toMatchObject({ name: "DatabaseError", sqlState: "22P02" });
+  });
+});
+
+describe("a driver's error", () => {
+  it("is logged by its code, never by its text", async () => {
+    const result = await admin.call(datasourceRoutes.test, {
+      body: { engine: "leaky", settings: { host: "h", database: "d" } },
+    });
+    expect(result.status).toBe(502);
+    expect(JSON.stringify(result.body)).not.toContain(driverSecret);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(driverSecret);
+    const line = server.logs.lines.find(
+      (entry) => entry.msg === "A connection test failed unexpectedly.",
+    );
+    expect(line?.error).toEqual({ name: "Error", code: "ECONNREFUSED", driverError: true });
+  });
+});
+
+describe("a fault in Novi", () => {
+  it("keeps its message and stack", () => {
+    const logger = memoryLogger();
+    logger.error("A request failed.", { error: new TypeError("x is not a function") });
+    expect(logger.lines[0]?.error).toMatchObject({
+      name: "TypeError",
+      message: "x is not a function",
+      stack: expect.stringContaining("TypeError"),
+    });
+  });
+});

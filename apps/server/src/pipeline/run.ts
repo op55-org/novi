@@ -45,6 +45,7 @@ import {
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
+import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -405,12 +406,18 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const signal = AbortSignal.any([env.signal, stopper.signal]);
   const lingering: Promise<void>[] = [];
   let release: (() => void) | null = null;
+  let pool: PoolLease | null = null;
   const giveBack = () => {
     const place = release;
+    const leased = pool;
     release = null;
-    if (!place) return;
-    if (lingering.length === 0) place();
-    else void Promise.allSettled(lingering).then(place);
+    pool = null;
+    const done = () => {
+      place?.();
+      leased?.release();
+    };
+    if (lingering.length === 0) done();
+    else void Promise.allSettled(lingering).then(done);
   };
   try {
     await runPhases(context, "load", "compile");
@@ -422,9 +429,9 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     });
     context.deadline += Date.now() - waitStarted;
     const handle = await reach(async () => {
-      const { connection } = await services.connections.get(source.id);
+      pool = await services.connections.lease(source.id);
       checkTime(context);
-      return connection.run(statement.request, {
+      return pool.connection.run(statement.request, {
         runId: context.runId,
         signal,
         timeoutMs: Math.max(1, context.deadline - Date.now()),
@@ -869,14 +876,16 @@ async function executeStatement(
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<void>[] = [];
   let hold: MemoryHold | undefined;
+  // The pool the statement runs on; it stays open for the run even if the source's settings change.
+  let pool: PoolLease | undefined;
   try {
     hold = await memory.reserve(limits.maxResultBytes, signal);
     const started = performance.now();
     const handle = await reach(async () => {
-      const { connection } = await services.connections.get(source.id);
+      pool = await services.connections.lease(source.id);
       checkTime(context);
       const timeoutMs = Math.max(1, context.deadline - Date.now());
-      return connection.run(statement.request, {
+      return pool.connection.run(statement.request, {
         runId: context.runId,
         signal,
         timeoutMs,
@@ -909,8 +918,13 @@ async function executeStatement(
     hold?.release();
     throw error;
   } finally {
-    if (lingering.length === 0) release();
-    else void Promise.allSettled(lingering).then(release);
+    const leased = pool;
+    const done = () => {
+      release();
+      leased?.release();
+    };
+    if (lingering.length === 0) done();
+    else void Promise.allSettled(lingering).then(done);
   }
 }
 

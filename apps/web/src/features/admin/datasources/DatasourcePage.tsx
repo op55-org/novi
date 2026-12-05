@@ -189,11 +189,7 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   const toast = useToast();
   const sync = useMutation({
     mutationFn: () => call(datasourceRoutes.sync, { params: { id: detail.id } }),
-    onSuccess: async (state) => {
-      queryClient.setQueryData(
-        apiQuery(datasourceRoutes.get, { params: { id: detail.id } }).queryKey,
-        (current) => (current ? { ...current, sync: state } : current),
-      );
+    onSuccess: async () => {
       await invalidateDatasources(queryClient);
     },
     onError: (error) =>

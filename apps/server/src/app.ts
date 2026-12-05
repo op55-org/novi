@@ -6,6 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
+import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
 import type { Database } from "./db/database.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
@@ -72,6 +73,7 @@ export function createApp(deps: AppDependencies): NoviApp {
   const signIn = deps.signIn ?? createSignInRegistry();
   const engines = createEngineRegistry(deps.engines);
   if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
+  const pipeline = createPipeline({ ...deps.config.queries, ...deps.runLimits });
   const services: Services = {
     config: deps.config,
     db: deps.db,
@@ -80,7 +82,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     secrets: deps.secrets,
     passwords: deps.passwords ?? createPasswordHasher(),
     engines,
-    pipeline: createPipeline({ ...deps.config.queries, ...deps.runLimits }),
+    pipeline,
     connections: createConnectionManager({
       db: deps.db,
       secrets: deps.secrets,
@@ -88,8 +90,15 @@ export function createApp(deps: AppDependencies): NoviApp {
       connectContext: deps.connectContext,
       logger: deps.logger,
       workRoot: join(deps.config.dataDir, "work"),
+      // The longest a use of a pool may last: a run, a download, or a sync pass, with a margin.
+      retireAfterMs:
+        Math.max(
+          pipeline.limits.timeoutMs,
+          pipeline.limits.downloadTimeoutMs,
+          SYNC_JOB_TIMEOUT_MS,
+        ) + 60_000,
     }),
-    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger }),
+    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
     ready: deps.ready,
     validateResponses: deps.validateResponses ?? false,

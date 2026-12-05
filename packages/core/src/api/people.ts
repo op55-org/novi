@@ -25,12 +25,19 @@ export const oneTimeLinkSchema = z.strictObject({
 });
 export type OneTimeLink = z.infer<typeof oneTimeLinkSchema>;
 
-export const membershipSourceSchema = z.enum([
+/**
+ * Where a membership comes from. A person can be in a group for several
+ * reasons at once (an administrator added them, and a sign-in provider's
+ * claims say so); they are in it while any one of them holds, and each is
+ * kept and removed on its own.
+ */
+export const membershipOriginSchema = z.discriminatedUnion("kind", [
   /** An administrator added them. */
-  "person",
+  z.strictObject({ kind: z.literal("manual") }),
   /** A sign-in provider's claims did; replaced at each sign-in through it. */
-  "provider",
+  z.strictObject({ kind: z.literal("provider"), providerId: idSchema, providerName: z.string() }),
 ]);
+export type MembershipOrigin = z.infer<typeof membershipOriginSchema>;
 
 /** A person as the People screen shows them. */
 export const userDetailSchema = z.strictObject({
@@ -43,9 +50,13 @@ export const userDetailSchema = z.strictObject({
   hasPassword: z.boolean(),
   isAdmin: z.boolean(),
   attributes: userAttributesSchema,
-  /** Their groups other than Everyone. */
+  /** Their groups other than Everyone, each with where their membership comes from. */
   groups: z.array(
-    z.strictObject({ id: idSchema, name: z.string(), source: membershipSourceSchema }),
+    z.strictObject({
+      id: idSchema,
+      name: z.string(),
+      origins: z.array(membershipOriginSchema).min(1),
+    }),
   ),
   personalCollectionId: idSchema,
   createdAt: instantSchema,
@@ -79,11 +90,17 @@ export const groupMemberSchema = z.strictObject({
     email: z.string(),
     active: z.boolean(),
   }),
-  source: membershipSourceSchema,
-  /** Who added them, when a person did. */
+  /** Where their membership comes from: one or more origins. */
+  origins: z.array(membershipOriginSchema).min(1),
+  /** Who added them, when an administrator did. */
   addedBy: z.strictObject({ id: idSchema, name: z.string() }).nullable(),
+  /** When their earliest membership began. */
   addedAt: instantSchema,
-  /** False when removing them would leave no active administrator. */
+  /**
+   * Whether an administrator can remove them: false when no administrator
+   * added them (a provider's claims did: change those instead), and when
+   * removing them would leave no active administrator.
+   */
   canRemove: z.boolean(),
 });
 export type GroupMember = z.infer<typeof groupMemberSchema>;
@@ -217,7 +234,8 @@ export const groupRoutes = {
     access: "admin",
     params: memberParams,
     response: okSchema,
-    summary: "Adds a person to a group. Adding someone already in it changes nothing.",
+    summary:
+      "Adds a person to a group as an administrator's choice. Adding someone an administrator already added changes nothing.",
   }),
   removeMember: defineRoute({
     method: "DELETE",
@@ -226,6 +244,6 @@ export const groupRoutes = {
     params: memberParams,
     response: okSchema,
     summary:
-      "Removes a person from a group. The last active administrator cannot leave Administrators.",
+      "Removes the membership an administrator gave; one a sign-in provider gives stays. The last active administrator cannot leave Administrators.",
   }),
 };
