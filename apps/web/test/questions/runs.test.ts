@@ -100,6 +100,37 @@ describe("running a question", () => {
     expect(runner.getSnapshot().run).toBe(done.run);
   });
 
+  it("says whether a run waits for other questions or is being worked on", async () => {
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    runner.run({ kind: "query", query: ordersQuery() });
+    await settle();
+    expect(runner.getSnapshot().phase).toBeNull();
+    runs[0]?.send({ type: "started", runId: "r1" });
+    runs[0]?.send({ type: "heartbeat", state: "waiting" });
+    await settle();
+    expect(runner.getSnapshot().phase).toBe("queued");
+    runs[0]?.send({ type: "heartbeat", state: "running" });
+    await settle();
+    expect(runner.getSnapshot().phase).toBe("running");
+    // A heartbeat that does not say leaves the phase as it was.
+    runs[0]?.send({ type: "heartbeat" });
+    await settle();
+    expect(runner.getSnapshot().phase).toBe("running");
+  });
+
+  it("asks past the cache on Refresh, and only then", async () => {
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    runner.run({ kind: "question", questionId: "0193a000-0000-7000-8000-0000000000aa" });
+    await settle();
+    runner.retry(true);
+    await settle();
+    runner.retry();
+    await settle();
+    expect(runs.map((run) => run.body)).toEqual([{}, { fresh: true }, {}]);
+  });
+
   it("runs a saved question as saved, by its id", async () => {
     const runs = stubRuns();
     const runner = new QuestionRunner();

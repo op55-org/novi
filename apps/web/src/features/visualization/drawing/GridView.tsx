@@ -67,9 +67,12 @@ export function GridView({
   const options = useMemo(() => gridModelOptions(drawing, table, view), [drawing, table, view]);
   const { timeZone, locale } = drawing;
   // Made once per view, zone, and locale; later options are applied below.
+  // The page's sort is applied before the first draw, so rows never show
+  // unsorted first.
   const model = useMemo(() => {
     const made = createGridModel(options);
     madeWith.set(made, options);
+    if (headerSort !== undefined) applyHeaderSort(made, headerSort);
     return made;
   }, [view, timeZone, locale]);
 
@@ -130,17 +133,7 @@ const toKey = (sort: ColumnSort) => ({
  */
 function useHeaderSort(model: SortableModel, headerSort: HeaderSort | undefined): void {
   useLayoutEffect(() => {
-    if (headerSort === undefined) return;
-    const fields = new Set(model.columnLayout.map((column) => column.field));
-    const keys = headerSort.sorted.filter((sort) => fields.has(sort.column)).map(toKey);
-    const same =
-      keys.length === model.sort.length &&
-      keys.every(
-        (key, index) =>
-          model.sort[index]?.field === key.field &&
-          (model.sort[index]?.order ?? "ascending") === key.order,
-      );
-    if (!same) model.setSort(keys);
+    if (headerSort !== undefined) applyHeaderSort(model, headerSort);
   }, [model, headerSort]);
 
   useLayoutEffect(() => {
@@ -166,6 +159,20 @@ function useHeaderSort(model: SortableModel, headerSort: HeaderSort | undefined)
       delete target.cycleSort;
     };
   }, [model, headerSort]);
+}
+
+/** Sorts the model as the page says, on the columns it has; nothing when it is already so. */
+function applyHeaderSort(model: SortableModel, headerSort: HeaderSort): void {
+  const fields = new Set(model.columnLayout.map((column) => column.field));
+  const keys = headerSort.sorted.filter((sort) => fields.has(sort.column)).map(toKey);
+  const same =
+    keys.length === model.sort.length &&
+    keys.every(
+      (key, index) =>
+        model.sort[index]?.field === key.field &&
+        (model.sort[index]?.order ?? "ascending") === key.order,
+    );
+  if (!same) model.setSort(keys);
 }
 
 /** The options a grid model was made with or last given. */

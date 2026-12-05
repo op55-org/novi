@@ -22,6 +22,8 @@ const STATUSES = {
     value,
   })),
   truncated: false,
+  timedOut: false,
+  someFailed: false,
 };
 
 /** The question as its sentence reads it. */
@@ -136,6 +138,8 @@ describe("filter editors, by type", () => {
       [nameField.id]: {
         values: [{ value: "Ada Lovelace" }, { value: "Adam Smith" }],
         truncated: true,
+        timedOut: false,
+        someFailed: false,
       },
     });
     const view = renderSentence({
@@ -155,6 +159,21 @@ describe("filter editors, by type", () => {
     await user.click(within(popover).getByRole("button", { name: "Add filter" }));
     await screen.findByRole("button", { name: "Filter: Name is Ada Lovelace or Grace" });
     expect(words(view.query())).toBe("Customers where Name is Ada Lovelace or Grace");
+  });
+
+  it("text with few values whose listing took too long: typed values, not a partial checklist", async () => {
+    stubFieldValues({
+      [statusField.id]: {
+        values: [{ value: "Completed" }],
+        truncated: true,
+        timedOut: true,
+        someFailed: false,
+      },
+    });
+    renderSentence();
+    const { popover } = await filterOn("Status");
+    await within(popover).findByRole("combobox", { name: "Type a value, then Enter" });
+    expect(within(popover).queryByRole("checkbox")).toBeNull();
   });
 
   it("text: contains and the other conditions are one step away", async () => {
@@ -192,7 +211,7 @@ describe("filter editors, by type", () => {
     const view = renderSentence();
     let { user, popover } = await filterOn("Created at");
     await user.click(within(popover).getByRole("button", { name: "Previous 30 days" }));
-    await screen.findByRole("button", { name: "Filter: Created at is in the last 30 days" });
+    await screen.findByRole("button", { name: "Filter: Created at is in the previous 30 days" });
 
     ({ user, popover } = await filterOn("Created at", "Add another filter"));
     fireEvent.change(within(popover).getByLabelText("First day"), {
@@ -208,7 +227,7 @@ describe("filter editors, by type", () => {
       name: "Filter: Created at is between January 1, 2026 and January 31, 2026",
     });
     expect(words(view.query())).toBe(
-      "Orders where Created at is in the last 30 days and Created at is between January 1, 2026 and January 31, 2026",
+      "Orders where Created at is in the previous 30 days and Created at is between January 1, 2026 and January 31, 2026",
     );
   });
 
@@ -220,8 +239,8 @@ describe("filter editors, by type", () => {
     await user.type(amount, "6");
     const buttons = within(popover).getAllByRole("button", { name: "Add filter" });
     await user.click(buttons[buttons.length - 1] as HTMLElement);
-    await screen.findByRole("button", { name: "Filter: Created at is in the last 6 months" });
-    expect(words(view.query())).toBe("Orders where Created at is in the last 6 months");
+    await screen.findByRole("button", { name: "Filter: Created at is in the previous 6 months" });
+    expect(words(view.query())).toBe("Orders where Created at is in the previous 6 months");
   });
 
   it("true or false: two choices", async () => {

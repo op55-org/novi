@@ -31,7 +31,7 @@ function useSeconds(since: number): number {
 function phaseWords(phase: RunPhase | null): string {
   switch (phase) {
     case "queued":
-      return t("Waiting for a free slot at the data source");
+      return t("Waiting for other questions to finish");
     case "running":
       return t("Running in the database");
     default:

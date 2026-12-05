@@ -10,7 +10,7 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { runStream } from "../../api/index.ts";
+import { type RunStreamEvent, runStream } from "../../api/index.ts";
 import type { VisualizationRun } from "../visualization/index.ts";
 
 /**
@@ -27,8 +27,9 @@ export type RunRequest =
   | { kind: "query"; query: StructuredQuery };
 
 /**
- * What a run is waiting on: a free slot at the data source (`queued`), or
- * the database (`running`); null while the stream has not said.
+ * What a run is doing: waiting for other questions on its data source to
+ * finish (`queued`), or being worked on (`running`); null while the stream
+ * has not said.
  */
 export type RunPhase = "queued" | "running";
 
@@ -51,27 +52,38 @@ export interface RunSnapshot {
 // -- What the run contract says, read in one place each ----------------------
 
 /**
- * The phase a run is in after `event`. The stream says when a run started,
- * and sends heartbeats while it waits; whether it is waiting for a slot or
- * running in the database is not in the heartbeat yet, so it stays unknown.
+ * The phase a run is in after `event`. A heartbeat says whether the run
+ * waits for a place at its data source or is being worked on; a heartbeat
+ * that does not say, and the `started` event, leave the phase as it was.
  */
-export function runPhaseAfter(event: RunEvent, current: RunPhase | null): RunPhase | null {
-  if (event.type === "heartbeat" || event.type === "started") return current;
+export function runPhaseAfter(event: RunStreamEvent, current: RunPhase | null): RunPhase | null {
+  if (event.type === "heartbeat") {
+    if (event.state === "waiting") return "queued";
+    if (event.state === "running") return "running";
+    return current;
+  }
+  if (event.type === "started") return current;
   return null;
 }
 
 /**
- * The body of a run request. `fresh` asks for data newer than the cache's;
- * the run routes have no such flag yet, so a refresh runs as any run does
- * and the cache answers when it holds the statement.
+ * The body of a run request. `fresh` skips the cache and replaces its entry
+ * (Refresh); without it, a cached result may answer.
  */
-export function runBody(request: RunRequest, _fresh: boolean): { query?: StructuredQuery } {
-  return request.kind === "query" ? { query: request.query } : {};
+export function runBody(
+  request: RunRequest,
+  fresh: boolean,
+): { query?: StructuredQuery; fresh?: true } {
+  const body: { query?: StructuredQuery; fresh?: true } =
+    request.kind === "query" ? { query: request.query } : {};
+  if (fresh) body.fresh = true;
+  return body;
 }
 
 /**
  * Whether a field's value list holds all of its values, so a checklist of
- * them leaves nothing out. An incomplete one is searched instead.
+ * them leaves nothing out. An incomplete one (more values than listed, or
+ * listing took too long) is searched instead.
  */
 export function isCompleteValueList(values: FilterValues): boolean {
   return !values.truncated;

@@ -144,7 +144,7 @@ export function stubFieldValues(lists: Record<string, FilterValues>): string[] {
       const values = list.values.filter((entry) =>
         String(entry.value).toLowerCase().includes(search),
       );
-      return new Response(JSON.stringify({ values, truncated: list.truncated }), {
+      return new Response(JSON.stringify({ ...list, values }), {
         headers: { "Content-Type": "application/json" },
       });
     }),
