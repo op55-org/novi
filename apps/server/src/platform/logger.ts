@@ -39,12 +39,75 @@ function sanitize(value: unknown, depth = 0): unknown {
   return out;
 }
 
+/** The errors an error was caused by, outermost first, at most a few deep. */
+function causes(error: unknown): object[] {
+  const chain: object[] = [];
+  for (let current = error; typeof current === "object" && current !== null; ) {
+    chain.push(current);
+    if (chain.length >= 5 || !("cause" in current)) break;
+    current = current.cause;
+  }
+  return chain;
+}
+
+const textOf = (value: object, key: string): string | undefined => {
+  const found = (value as Record<string, unknown>)[key];
+  return typeof found === "string" && found !== "" ? found : undefined;
+};
+
+/** A PostgreSQL error code (SQLSTATE): five digits or capitals. */
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
 /**
- * What a log line says about an error. A `NoviError` is expected behaviour,
- * so its code and message suffice; anything else keeps its stack.
+ * What a statement did, from its text: its verb and the first table it
+ * names (`insert groups`). Statements are written with placeholders, so the
+ * text holds no values; only these two words are kept all the same.
+ */
+function operationOf(query: string | undefined): string | undefined {
+  if (query === undefined) return undefined;
+  const verb = /^\s*(\w+)/.exec(query)?.[1]?.toLowerCase();
+  if (verb === undefined) return undefined;
+  const table = /\b(?:into|update|from)\s+"([\w$]+)"/i.exec(query)?.[1];
+  return table === undefined ? verb : `${verb} ${table}`;
+}
+
+/**
+ * What a log line says about an error.
+ *
+ * - A `NoviError` is expected behaviour, written for people: its code and
+ *   message suffice.
+ * - A database error (one with a SQLSTATE anywhere in its causes) keeps its
+ *   SQLSTATE, the constraint, table, and column it names, and the operation,
+ *   never its message, detail, or stack: Drizzle's message holds the
+ *   statement's parameters, and the database's own can quote a value.
+ * - Any other error with a code (a driver's or the system's: `ECONNREFUSED`,
+ *   `ER_ACCESS_DENIED_ERROR`) keeps its name and code only, since a driver's
+ *   text can hold hosts, users, and parts of a connection string.
+ * - Anything else is a fault in Novi, and keeps its message and stack.
  */
 function describeError(error: Error): Record<string, unknown> {
   if (isNoviError(error)) return { name: error.name, code: error.code, message: error.message };
+  const chain = causes(error);
+  const database = chain.find((cause) => SQLSTATE.test(textOf(cause, "code") ?? ""));
+  if (database !== undefined) {
+    const out: Record<string, unknown> = {
+      name: "DatabaseError",
+      sqlState: textOf(database, "code"),
+    };
+    for (const key of ["constraint", "table", "column", "routine"]) {
+      const value = textOf(database, key);
+      if (value !== undefined) out[key] = value;
+    }
+    const operation = operationOf(
+      chain.map((cause) => textOf(cause, "query")).find((query) => query !== undefined),
+    );
+    if (operation !== undefined) out.operation = operation;
+    return out;
+  }
+  const coded = chain.find((cause) => textOf(cause, "code") !== undefined);
+  if (coded !== undefined) {
+    return { name: error.name, code: textOf(coded, "code"), driverError: true };
+  }
   return {
     name: error.name,
     message: error.message,
