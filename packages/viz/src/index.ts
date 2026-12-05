@@ -66,7 +66,14 @@ export {
   type ValueWriter,
   valueWriter,
 } from "./fields.ts";
-export { type GridColumnDescription, gridModelOptions, pivotModelOptions } from "./grid.ts";
+export {
+  type GridCellAt,
+  type GridColumnDescription,
+  gridCellClick,
+  gridModelOptions,
+  pivotCellClick,
+  pivotModelOptions,
+} from "./grid.ts";
 export type {
   BandsControl,
   ColorControl,
