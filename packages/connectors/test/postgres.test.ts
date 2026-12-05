@@ -222,6 +222,41 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     });
   });
 
+  it("keeps a stopped run's place until its statement has ended", async () => {
+    const controller = new AbortController();
+    let stopped: Promise<void> | undefined;
+    const started = Date.now();
+    const work = connection.run(
+      { kind: "sql", text: "SELECT pg_sleep(2)", params: [] },
+      {
+        runId: TEST_RUN,
+        signal: controller.signal,
+        timeoutMs: 3000,
+        lingering: (promise) => {
+          stopped = promise;
+        },
+      },
+    );
+    setTimeout(() => controller.abort(), 200);
+    await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
+    // The run ends for its caller at once.
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(stopped).toBeDefined();
+    let settled = false;
+    void stopped?.then(() => {
+      settled = true;
+    });
+    // PGlite ignores cancel requests, so the connection is cut after the
+    // grace period; nothing then says the statement ended, so the run keeps
+    // its place until PostgreSQL's own limit would have ended it (the run's
+    // 3 s and a margin of 2 s).
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(settled).toBe(false);
+    await stopped;
+    expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
+    expect(await value("SELECT 1")).toBe(1);
+  });
+
   it("filters introspection by schema", async () => {
     const pages = [];
     for await (const page of connection.introspect({ schemas: ["nothing_here"] })) pages.push(page);

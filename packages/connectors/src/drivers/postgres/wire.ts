@@ -1,0 +1,581 @@
+import { NoviError } from "@novi/core";
+import pg from "pg";
+import Cursor from "pg-cursor";
+import { BATCH_BYTES, ByteMeter } from "../../batch-bytes.ts";
+import {
+  errorField,
+  messageOf,
+  multipleStatements,
+  networkMessage,
+  notReadOnly,
+  queryFailed,
+  redact,
+  tlsMessage,
+  unavailable,
+} from "../../errors.ts";
+import { checkedSocket, connectChecked } from "../../net.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  RunControl,
+  runLabel,
+  untilStopped,
+} from "../../run-control.ts";
+import type { LexerDialect } from "../../sql-lexer.ts";
+import { checkStatement } from "../../statement-gate.ts";
+import type {
+  ConnectContext,
+  DriverValue,
+  RunColumn,
+  RunHandle,
+  RunOptions,
+  RunRequest,
+  SqlParam,
+} from "../../types.ts";
+import { type ServerSettings, tlsOptions } from "../server-settings.ts";
+
+/**
+ * What engines that speak PostgreSQL's protocol share, through `pg`: a pool
+ * whose sockets reach only checked addresses, runs of one statement read
+ * through a cursor inside a read-only transaction that is rolled back,
+ * cancel requests, and the protocol's errors. Each engine says what differs
+ * (`WireEngine`); its driver adds the catalog.
+ */
+
+const BATCH_SIZE = 2000;
+/** Rows of the first read, before the rows' size is known, where the types do not bound it. */
+const FIRST_READ = 64;
+/**
+ * The most bytes of rows one read may bring, by the bound of the columns'
+ * types (`WireEngine.rowBytes`); a read always brings at least one row.
+ */
+const FETCH_BYTES = 4 * BATCH_BYTES;
+/** How long the cancel request's own connection may take. */
+const CANCEL_CONNECT_MS = 5000;
+/** How long opening a connection may take, signing in included. */
+const CONNECT_TIMEOUT_MS = 15_000;
+/**
+ * How long a test or a read of the catalog waits for a free connection.
+ * A run waits for one as long as its own time limit allows.
+ */
+const POOL_WAIT_MS = 15_000;
+
+/** What differs between engines that speak PostgreSQL's protocol. */
+export interface WireEngine {
+  /** The engine's name, in messages ("PostgreSQL"). */
+  displayName: string;
+  lexer: LexerDialect;
+  /** Leading keywords of statements that only read. */
+  reads: ReadonlySet<string>;
+  /** The parser for a value of type `oid` in text format. */
+  parser(oid: number): (value: string) => unknown;
+  /** A result column's type, by its type's OID. */
+  column(oid: number): Pick<RunColumn, "databaseType" | "baseType">;
+  /**
+   * What every run sets first, sent as one message: `BEGIN READ ONLY` and
+   * `SET LOCAL`s, so `ROLLBACK` undoes them. `timeoutMs` is the engine's own
+   * time limit for the statement; `label` names the run (see `runLabel`).
+   */
+  preamble(timeoutMs: number, label: string): string;
+  /**
+   * Statements that, after `ROLLBACK`, reset what a rollback keeps, before
+   * a client is used again (PostgreSQL's `DISCARD ALL`).
+   */
+  reset: readonly string[];
+  /**
+   * The engine's own errors, read before the protocol's common ones; a
+   * `NoviError`, or undefined to fall through to those.
+   */
+  translate?: ((error: unknown, settings: ServerSettings) => NoviError | undefined) | undefined;
+  /**
+   * After a cancel request, how long to wait for the statement to fail as
+   * cancelled before destroying its connection; null to wait for the
+   * engine, which ends the statement at its own time limit at the latest.
+   * A destroyed connection's statement may go on in the engine until then.
+   */
+  cancelGraceMs: number | null;
+  /**
+   * The most bytes one row of these columns can take as text, from their
+   * types; absent where a type has no such bound. Given, the first read
+   * brings one row and each read at most `FETCH_BYTES` by this bound, so
+   * the client never holds more than that, or one row.
+   */
+  rowBytes?: ((fields: readonly pg.FieldDef[]) => number) | undefined;
+}
+
+function readCursor(
+  cursor: Cursor,
+  rows: number,
+): Promise<{ rows: unknown[][]; fields: pg.FieldDef[] }> {
+  return new Promise((resolve, reject) => {
+    cursor.read(rows, (error, read, result) => {
+      if (error) reject(error);
+      else resolve({ rows: read as unknown[][], fields: result.fields });
+    });
+  });
+}
+
+/** A client checked out for one run, and how far the run got. */
+interface Lease {
+  client: pg.PoolClient;
+  cursor: Cursor | null;
+  /** The read in flight, if any. */
+  reading: Promise<unknown> | null;
+  /** Whether the cursor failed (the server then ended its portal). */
+  failed: boolean;
+  /** Whether the cursor was read to its end. */
+  complete: boolean;
+  /** A cancel request on its way; settles once the server has it. */
+  cancelling: Promise<void> | null;
+  /**
+   * When the engine's own time limit ends the statement at the latest
+   * (epoch milliseconds); null before the statement is sent.
+   */
+  deadline: number | null;
+  /**
+   * Whether the connection was cut while the statement ran: the engine did
+   * not say it ended, so it may run until `deadline`.
+   */
+  cut: boolean;
+  /** Settles once the client is given back and the statement has ended in the engine. */
+  ended: Promise<void>;
+  end: () => void;
+}
+
+const ignore = () => undefined;
+
+/**
+ * A client that gives up opening its connection, signing in included,
+ * after `CONNECT_TIMEOUT_MS`. The pool itself sets no such limit, because
+ * `pg-pool` would apply it to waiting for a free connection too, and a run
+ * may wait for one as long as its own time limit allows.
+ */
+class TimedClient extends pg.Client {
+  constructor(config?: pg.ClientConfig) {
+    super({ ...config, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+  }
+}
+
+/** One data source's pool of protocol connections, for the engine `engine`. */
+export class WirePool {
+  readonly #settings: ServerSettings;
+  readonly #context: ConnectContext;
+  readonly #engine: WireEngine;
+  readonly #pool: pg.Pool;
+  readonly #types: pg.CustomTypesConfig;
+  readonly #where: string;
+  /** Clients checked out, so that `close` can end their runs. */
+  readonly #leases = new Set<Lease>();
+
+  constructor(settings: ServerSettings, context: ConnectContext, engine: WireEngine) {
+    this.#settings = settings;
+    this.#context = context;
+    this.#engine = engine;
+    this.#where = `${settings.host}:${settings.port}`;
+    this.#types = {
+      getTypeParser: ((oid: number) => engine.parser(oid)) as pg.CustomTypesConfig["getTypeParser"],
+    };
+    this.#pool = new pg.Pool({
+      Client: TimedClient,
+      host: settings.host,
+      port: settings.port,
+      database: settings.database,
+      user: settings.user,
+      ...(settings.password === undefined ? {} : { password: settings.password }),
+      ssl: tlsOptions(settings),
+      max: settings.size,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 0,
+      application_name: "Novi",
+      keepAlive: true,
+      allowExitOnIdle: true,
+      types: this.#types,
+      // Every new connection resolves and checks the host again.
+      stream: () => checkedSocket(context),
+    });
+    // An idle connection the server closes is dropped by the pool; nothing else to do.
+    this.#pool.on("error", ignore);
+  }
+
+  /** Maps a failure to a `NoviError` a person can act on, with secrets removed. */
+  translate = (error: unknown): unknown => {
+    if (error instanceof NoviError) return error;
+    const own = this.#engine.translate?.(error, this.#settings);
+    if (own !== undefined) return own;
+    const secrets = [this.#settings.password];
+    const message = messageOf(error);
+    const network = networkMessage(error, this.#where);
+    if (network !== undefined) return unavailable(network);
+    const tls = tlsMessage(error);
+    if (tls !== undefined) return unavailable(tls);
+    if (/does not support SSL/i.test(message)) {
+      return unavailable(
+        "The server does not accept encrypted connections. Turn encryption off for this data source, or enable TLS on the server.",
+      );
+    }
+    if (/timeout expired|timeout exceeded|connection timeout/i.test(message)) {
+      return unavailable(
+        `Novi could not connect to ${this.#where} in time. Check the host and port, and that a firewall lets Novi's server through.`,
+      );
+    }
+    if (/Connection terminated|connection.*closed/i.test(message)) {
+      return unavailable(
+        "The connection to the database closed unexpectedly. Try again; if it keeps happening, check the server's logs.",
+      );
+    }
+    const code = errorField(error, "code");
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+      switch (code) {
+        case "28P01":
+        case "28000":
+          return unavailable(
+            "The database refused the user name or password. Check them, and that this user may connect from Novi's server.",
+          );
+        case "3D000":
+          return unavailable(
+            `There is no database named "${this.#settings.database}" on the server. Check the database name.`,
+          );
+        case "53300":
+          return unavailable(
+            "The database server has too many connections open. Try again later, or lower the connections other programs use.",
+          );
+        case "57P03":
+          return unavailable(
+            "The database server is starting up or shutting down. Try again in a moment.",
+          );
+        case "25006":
+          return notReadOnly();
+        case "57014":
+          return new NoviError(
+            "query-timeout",
+            "The query took longer than allowed and was stopped. Narrow it with filters, or ask an administrator to raise the time limit.",
+          );
+        case "42601":
+          if (/multiple commands/i.test(message)) return multipleStatements();
+          break;
+        default:
+          if (code.startsWith("08")) {
+            return unavailable(
+              "The connection to the database failed. Try again; if it keeps happening, check the server's logs.",
+            );
+          }
+      }
+      return queryFailed(redact(message, secrets), { code });
+    }
+    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+  };
+
+  /**
+   * A client from the pool. A run waits for one until it is stopped; other
+   * work waits `POOL_WAIT_MS`, then is told every connection is busy.
+   */
+  async #acquire(control?: RunControl): Promise<Lease> {
+    const connecting = this.#pool.connect();
+    let client: pg.PoolClient;
+    try {
+      client =
+        control === undefined
+          ? await waitAtMost(connecting, POOL_WAIT_MS, () =>
+              unavailable(
+                "Every connection to this data source is in use. Try again in a moment, or ask an administrator to allow more queries at once.",
+              ),
+            )
+          : await untilStopped(connecting, control);
+    } catch (error) {
+      // A client that arrives after the wait ended goes straight back.
+      connecting.then((late) => late.release(), ignore);
+      throw this.translate(error);
+    }
+    // A checked-out client reports socket errors as events; the run sees them as failures.
+    client.on("error", ignore);
+    let end: () => void = ignore;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const lease: Lease = {
+      client,
+      cursor: null,
+      reading: null,
+      failed: false,
+      complete: false,
+      cancelling: null,
+      deadline: null,
+      cut: false,
+      ended,
+      end,
+    };
+    this.#leases.add(lease);
+    return lease;
+  }
+
+  /**
+   * Gives a client back clean: the cursor closed, the transaction rolled back
+   * (which undoes every `SET LOCAL`), and the engine's reset for what a
+   * rollback keeps. A client that cannot be cleaned is destroyed.
+   */
+  async #finish(lease: Lease): Promise<void> {
+    const { client } = lease;
+    try {
+      // A read still in flight (the run was stopped) ends once the cancel
+      // request or the grace timer has acted; a failed read leaves no portal.
+      if (lease.reading !== null) {
+        await lease.reading.then(ignore, (error: unknown) => {
+          lease.failed = true;
+          // Only the engine's own error says the statement ended there.
+          if (!fromServer(error)) lease.cut = true;
+        });
+        lease.reading = null;
+      }
+      // The server signals the backend before it closes the cancel request's
+      // connection; waiting for that means the cancel cannot land on a later
+      // statement (an idle backend ignores it).
+      if (lease.cancelling !== null) await lease.cancelling;
+      if (lease.cursor !== null && !lease.complete && !lease.failed) {
+        await withTimeout(lease.cursor.close(), 5000);
+      }
+      await withTimeout(client.query("ROLLBACK"), 5000);
+      for (const statement of this.#engine.reset) {
+        await withTimeout(client.query(statement), 5000);
+      }
+      client.off("error", ignore);
+      client.release();
+    } catch {
+      client.off("error", ignore);
+      client.release(true);
+    } finally {
+      this.#leases.delete(lease);
+      const left = lease.cut && lease.deadline !== null ? lease.deadline - Date.now() : 0;
+      if (left > 0) setTimeout(lease.end, left).unref();
+      else lease.end();
+    }
+  }
+
+  /**
+   * Stops the statement on `lease`: a cancel request through the protocol,
+   * on a connection of its own (not one of the pool's), and, where the
+   * engine says so, the connection destroyed if the statement is still
+   * running after a grace period. Between reads nothing runs in the
+   * database, so nothing is sent: the run is simply released.
+   */
+  #stop(lease: Lease): void {
+    if (lease.reading === null) return;
+    const { client } = lease;
+    const ids = client as unknown as { processID?: unknown; secretKey?: unknown };
+    if (typeof ids.processID === "number" && typeof ids.secretKey === "number") {
+      lease.cancelling = sendCancel(this.#context, this.#settings, ids.processID, ids.secretKey);
+    }
+    const grace = this.#engine.cancelGraceMs;
+    if (grace === null) return;
+    const timer = setTimeout(() => {
+      if (lease.reading === null) return;
+      lease.cut = true;
+      client.connection.stream.destroy();
+    }, grace);
+    timer.unref();
+  }
+
+  /**
+   * Runs `work` on a client inside the engine's preamble (a read-only
+   * transaction, a time limit of `timeoutMs`), and gives the client back.
+   * Failures are translated.
+   */
+  async session<T>(timeoutMs: number, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    const lease = await this.#acquire();
+    try {
+      await lease.client.query(this.#engine.preamble(timeoutMs, "Novi"));
+      return await work(lease.client);
+    } catch (error) {
+      throw this.translate(error);
+    } finally {
+      await this.#finish(lease);
+    }
+  }
+
+  /** Runs one statement through a cursor, as `Connection.run` says. */
+  async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
+    const engine = this.#engine;
+    if (
+      request.kind !== "sql" ||
+      typeof request.text !== "string" ||
+      !Array.isArray(request.params)
+    ) {
+      throw new NoviError("unsupported", `${engine.displayName} runs SQL statements only.`);
+    }
+    const text = request.text;
+    const params = request.params as SqlParam[];
+    checkStatement(text, { lexer: engine.lexer, reads: engine.reads });
+    const label = runLabel(options.runId);
+    const startedAt = Date.now();
+    const control = new RunControl(options);
+    let lease: Lease;
+    try {
+      lease = await this.#acquire(control);
+    } catch (error) {
+      control.dispose();
+      throw control.settle(error);
+    }
+    // A stopped run keeps its place until its statement has ended in the engine.
+    control.onStop(() => {
+      this.#stop(lease);
+      options.lingering?.(lease.ended);
+    });
+    let first: { rows: unknown[][]; fields: pg.FieldDef[] };
+    // Reads are sized from the rows read so far, so a batch holds about
+    // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
+    const meter = new ByteMeter(options.maxBytes);
+    const sizes = { rows: 0, bytes: 0 };
+    const pending: DriverValue[][] = [];
+    const take = (rows: unknown[][]): DriverValue[][] => {
+      pending.push(...(rows as DriverValue[][]));
+      meter.begin();
+      let count = 0;
+      while (count < pending.length) {
+        const more = meter.add(pending[count] as DriverValue[]);
+        count++;
+        if (!more) break;
+      }
+      sizes.rows += count;
+      sizes.bytes += meter.batchBytes;
+      return pending.splice(0, count);
+    };
+    /** Rows a read may bring by the bound of the columns' types; set once they are known. */
+    let byTypes = BATCH_SIZE;
+    const readSize = () => {
+      const average = sizes.rows === 0 ? 0 : sizes.bytes / sizes.rows;
+      const byAverage =
+        average === 0
+          ? BATCH_SIZE
+          : Math.max(1, Math.min(BATCH_SIZE, Math.floor(BATCH_BYTES / average)));
+      return Math.min(byAverage, byTypes);
+    };
+    const firstRead = engine.rowBytes === undefined ? FIRST_READ : 1;
+    try {
+      const limit = RunControl.engineLimit(options, startedAt);
+      await untilStopped(lease.client.query(engine.preamble(limit, label)), control);
+      // No await between this check and the read, so a stop either came
+      // before (and this throws) or finds the read in flight (and cancels it).
+      control.throwIfStopped();
+      const cursor = lease.client.query(
+        new Cursor(text, [...params], { rowMode: "array", types: this.#types }),
+      );
+      lease.cursor = cursor;
+      // The engine's limit counts from the statement's start, a little after this.
+      lease.deadline = Date.now() + limit;
+      const reading = readCursor(cursor, firstRead);
+      lease.reading = reading;
+      first = await untilStopped(reading, control);
+      lease.reading = null;
+      lease.complete = first.rows.length < firstRead;
+      const bound = engine.rowBytes?.(first.fields);
+      if (bound !== undefined) {
+        byTypes = Math.max(1, Math.min(BATCH_SIZE, Math.floor(FETCH_BYTES / Math.max(1, bound))));
+      }
+    } catch (error) {
+      if (control.reason === null) lease.failed = lease.cursor !== null;
+      control.dispose();
+      const finishing = this.#finish(lease);
+      if (control.reason === null) await finishing;
+      throw control.settle(this.translate(error));
+    }
+    const columns: RunColumn[] = first.fields.map((field) => ({
+      name: field.name,
+      ...engine.column(field.dataTypeID),
+    }));
+    const source: BatchSource = {
+      read: async () => {
+        if (pending.length > 0) return take([]);
+        if (lease.complete || lease.cursor === null) return null;
+        const size = readSize();
+        const reading = readCursor(lease.cursor, size);
+        lease.reading = reading;
+        try {
+          const next = await untilStopped(reading, control);
+          lease.reading = null;
+          if (next.rows.length < size) lease.complete = true;
+          return next.rows.length === 0 ? null : take(next.rows);
+        } catch (error) {
+          if (control.reason === null) {
+            lease.reading = null;
+            lease.failed = true;
+          }
+          throw error;
+        }
+      },
+      release: () => this.#finish(lease),
+      translate: this.translate,
+    };
+    return {
+      columns,
+      batches: new BatchStream(source, control, take(first.rows)),
+      engineId: label,
+    };
+  }
+
+  /** Ends runs in flight and closes the pool. */
+  async close(): Promise<void> {
+    // Runs in flight end at once: their connections are cut, which fails
+    // their reads, and they give the clients back destroyed.
+    for (const lease of this.#leases) {
+      if (lease.reading !== null) lease.client.connection.stream.destroy();
+    }
+    await withTimeout(this.#pool.end(), 5000).catch(ignore);
+  }
+}
+
+/** Whether an error is the server's own (an `ErrorResponse` with a SQLSTATE), not the connection's. */
+function fromServer(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "severity" in error &&
+    typeof errorField(error, "code") === "string" &&
+    /^[0-9A-Z]{5}$/.test(String(errorField(error, "code")))
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return waitAtMost(promise, ms, () => new Error("Timed out cleaning up the connection."));
+}
+
+/** `promise`, or `timedOut()`'s error once `ms` have passed. */
+function waitAtMost<T>(promise: Promise<T>, ms: number, timedOut: () => Error): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(timedOut()), ms);
+    timer.unref();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Sends the protocol's cancel request for a backend: a new connection to the
+ * same (checked) address carrying the backend's process id and secret key.
+ * Settles when the server closes that connection (it has signalled the
+ * backend by then), or after `CANCEL_CONNECT_MS`. Its errors are not the
+ * run's: whether the statement ended is told by the run's own connection,
+ * where it fails as cancelled (or at the engine's time limit).
+ */
+function sendCancel(
+  context: ConnectContext,
+  settings: ServerSettings,
+  processId: number,
+  secretKey: number,
+): Promise<void> {
+  const message = Buffer.alloc(16);
+  message.writeInt32BE(16, 0);
+  message.writeInt32BE(80_877_102, 4);
+  message.writeInt32BE(processId, 8);
+  message.writeInt32BE(secretKey, 12);
+  const socket = connectChecked(context, settings.host, settings.port);
+  socket.setTimeout(CANCEL_CONNECT_MS, () => socket.destroy());
+  socket.on("error", ignore);
+  socket.on("connect", () => socket.end(message));
+  return new Promise((resolve) => socket.once("close", () => resolve()));
+}
