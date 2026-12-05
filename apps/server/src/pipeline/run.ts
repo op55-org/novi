@@ -19,6 +19,7 @@ import {
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
+  type RunState,
   type StructuredQuery,
   type WeekStart,
 } from "@novi/core";
@@ -37,6 +38,8 @@ import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess } from "./authorize.ts";
 import { type CachedResult, cacheKey } from "./cache.ts";
+import type { Executed, ExecutionControl } from "./executions.ts";
+import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, tableKey } from "./metadata.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { tablePolicy } from "./policies.ts";
@@ -105,6 +108,8 @@ export interface RunSpec {
   timeoutMs?: number | undefined;
   /** For a query about to be saved over a question: that question, which the query may not read. */
   replaces?: string | undefined;
+  /** Skip the cache: execute (or join an identical execution) and replace the cached entry. */
+  fresh?: boolean | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -116,8 +121,8 @@ export interface RunEnvironment {
   signal: AbortSignal;
   /** The request's one "now", in epoch milliseconds, for relative dates. */
   now: number;
-  /** Statements this request has started, by cache key, so identical ones run once. */
-  shared?: Map<string, Promise<CachedResult>> | undefined;
+  /** Told what the run is doing: waiting for a place at its data source, or running. */
+  progress?: ((state: RunState) => void) | undefined;
 }
 
 /** The data source a run reads, as the pipeline needs it. */
@@ -176,7 +181,9 @@ export interface RunContext {
   statement: CompiledStatement | null;
   cacheKey: string | null;
   executed: CachedResult | null;
-  /** Whether the rows came from the cache or from an identical statement of the same request. */
+  /** Gives back the run's share of its result's memory; null when it holds none. */
+  release: (() => void) | null;
+  /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
   result: ResultSet | null;
   error: NoviError | null;
@@ -229,6 +236,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     statement: null,
     cacheKey: null,
     executed: null,
+    release: null,
     cacheHit: false,
     result: null,
     error: null,
@@ -248,22 +256,39 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
   }
 }
 
+/** A run's result, and the share of the server's result memory it holds until it is written. */
+export interface HeldResult {
+  result: ResultSet;
+  /** Gives the memory back; call it once the result has been written (or dropped). */
+  release(): void;
+}
+
 /**
- * Runs a query through every phase and returns its result. Failures are
+ * Runs a query through every phase and returns its result, holding its
+ * share of the server's result memory until `release`. Failures are
  * `NoviError`s fit for the person: the database's own text is kept only for
  * those who may write SQL on the source.
  */
-export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
+export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldResult> {
   const context = newContext(env, spec);
   try {
     await runPhases(context, "load", "normalize");
-    return need(context.result, "normalize");
+    const release = context.release ?? (() => undefined);
+    return { result: need(context.result, "normalize"), release };
   } catch (error) {
+    context.release?.();
     context.error = await publicError(context, error);
     throw context.error;
   } finally {
     await record(context);
   }
+}
+
+/** Runs a query through every phase and returns its result, for work that uses it at once. */
+export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
+  const held = await runHeld(env, spec);
+  held.release();
+  return held.result;
 }
 
 /**
@@ -601,7 +626,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
     maxBytes: services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding,
   });
-  if (!cacheable(context)) return;
+  if (!cacheable(context) || context.spec.fresh) return;
   const hit = services.pipeline.cache.get(context.cacheKey, services.clock.now().getTime());
   if (hit) {
     context.executed = hit;
@@ -619,21 +644,31 @@ function cacheable(context: RunContext): number {
 async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
   const key = need(context.cacheKey, "cache");
-  const shared = context.env.shared;
-  const earlier = shared?.get(key);
-  if (earlier) {
-    context.executed = await earlier;
-    context.cacheHit = true;
-    return;
-  }
-  const running = executeStatement(context, key);
-  shared?.set(key, running);
-  context.executed = await running;
+  const { env } = context;
+  const joined = await env.services.pipeline.executions.join(
+    key,
+    { signal: env.signal, deadline: context.deadline, onState: env.progress },
+    (control) => executeStatement(context, key, control),
+  );
+  context.executed = joined.result;
+  context.release = joined.release;
+  context.cacheHit = joined.joined;
 }
 
-async function executeStatement(context: RunContext, key: string): Promise<CachedResult> {
-  const { services, signal, subject } = context.env;
-  const { limits, gate, cache } = services.pipeline;
+/**
+ * Executes the statement for every run waiting on it: a place at the data
+ * source for the run that started it, room for its worst case in the
+ * server's result memory, then the driver within the starter's time, under
+ * the execution's own signal (aborted when its last waiter leaves).
+ */
+async function executeStatement(
+  context: RunContext,
+  key: string,
+  control: ExecutionControl,
+): Promise<Executed> {
+  const { services, subject } = context.env;
+  const { limits, gate, cache, memory } = services.pipeline;
+  const { signal } = control;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
@@ -641,11 +676,15 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
   const waitStarted = Date.now();
   const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
     signal,
+    onWait: () => control.setState("waiting"),
   });
   context.deadline += Date.now() - waitStarted;
+  control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<void>[] = [];
+  let hold: MemoryHold | undefined;
   try {
+    hold = await memory.reserve(limits.maxResultBytes, signal);
     const { connection } = await services.connections.get(source.id);
     const started = performance.now();
     checkTime(context);
@@ -665,6 +704,7 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
       signal,
       deadline: context.deadline,
     });
+    hold.shrink(collected.bytes);
     const result: CachedResult = {
       collected,
       durationMs: Math.round(performance.now() - started),
@@ -672,7 +712,10 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
     };
     const ttl = cacheable(context);
     if (ttl > 0) cache.set(key, result, result.computedAt + ttl * 1000);
-    return result;
+    return { result, hold };
+  } catch (error) {
+    hold?.release();
+    throw error;
   } finally {
     if (lingering.length === 0) release();
     else void Promise.allSettled(lingering).then(release);

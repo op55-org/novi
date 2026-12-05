@@ -37,6 +37,7 @@ export function registerPipeline(router: Router, services: Services): void {
       {
         requestSignal,
         heartbeatMs: services.pipeline.limits.heartbeatMs,
+        stallMs: services.pipeline.limits.stallMs,
         validate: services.validateResponses,
         logger: services.logger,
       },
@@ -44,24 +45,29 @@ export function registerPipeline(router: Router, services: Services): void {
     );
 
   router.streamRoute(runRoutes.question, async ({ subject, params, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
-      runQuestion(environment(subject, signal), emit, params.id, body.parameters ?? {}),
+    stream(c.req.raw.signal, (writer, signal) =>
+      runQuestion(environment(subject, signal), writer, params.id, body.parameters ?? {}, {
+        fresh: body.fresh,
+      }),
     ),
   );
   router.streamRoute(runRoutes.dashboard, async ({ subject, params, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
+    stream(c.req.raw.signal, (writer, signal) =>
       runDashboard(
         environment(subject, signal),
-        emit,
+        writer,
         params.id,
         body.cardIds,
         body.parameters ?? {},
+        { fresh: body.fresh },
       ),
     ),
   );
   router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
-      runAdHoc(environment(subject, signal), emit, body.query, body.parameters ?? {}),
+    stream(c.req.raw.signal, (writer, signal) =>
+      runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
+        fresh: body.fresh,
+      }),
     ),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>

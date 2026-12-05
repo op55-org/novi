@@ -33,6 +33,16 @@ export interface RunLimits {
   heartbeatMs: number;
   /** Bytes the result cache may hold; 0 turns caching off for every data source. */
   cacheBytes: number;
+  /**
+   * Bytes of results the whole server holds at once, across sources and
+   * requests (measured as `maxResultBytes` is). A run is admitted to execute
+   * only when its worst case fits; four results at the limit by default.
+   */
+  heldResultBytes: number;
+  /** How long a stream's client may go without reading before its runs are cancelled, in milliseconds. */
+  stallMs: number;
+  /** How many runs may wait on one execution of a statement they share. */
+  maxWaiters: number;
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -47,7 +57,20 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   userQueueLength: 20,
   heartbeatMs: 10_000,
   cacheBytes: 128 * 1024 * 1024,
+  heldResultBytes: 4 * 64 * 1024 * 1024,
+  stallMs: 30_000,
+  maxWaiters: 1_000,
 };
+
+/**
+ * The limits with `overrides` applied. Unless it is given, the bytes held at
+ * once follow the result limit: four results at it.
+ */
+export function resolveRunLimits(overrides: Partial<RunLimits>): RunLimits {
+  const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...overrides };
+  if (overrides.heldResultBytes === undefined) limits.heldResultBytes = 4 * limits.maxResultBytes;
+  return limits;
+}
 
 /** What a run asks of the gate besides its keys. */
 export interface EnterOptions {

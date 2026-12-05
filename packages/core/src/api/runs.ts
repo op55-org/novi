@@ -17,7 +17,9 @@ import { idParamsSchema } from "./common.ts";
  *
  * Runs answer with a stream of `RunEvent`s, one JSON object per line
  * (`application/x-ndjson`): `started`, a `heartbeat` every few seconds while
- * the data source works, then `result` or `error`. A dashboard's stream
+ * the data source works (saying whether the run waits for a place or runs),
+ * then `result` (a large one after its values in `result-values` lines) or
+ * `error`. A run sent with `fresh` skips the cache. A dashboard's stream
  * carries each card's events under its card id (`key`), results in the
  * order they finish, and ends with `done`. Closing the connection cancels
  * what is still running. Whatever goes wrong once a run has been accepted is
@@ -60,6 +62,8 @@ export const runRoutes = {
     body: z.strictObject({
       /** Values for a native question's tags, by tag name. A structured question takes none. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entry (Refresh). Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
@@ -75,6 +79,8 @@ export const runRoutes = {
       cardIds: z.array(idSchema).min(1).max(500),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
@@ -88,6 +94,8 @@ export const runRoutes = {
       query: querySchema,
       /** Values for a native query's tags, by tag name. A structured query takes none. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entry. Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",

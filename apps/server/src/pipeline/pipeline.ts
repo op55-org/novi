@@ -1,13 +1,16 @@
 import { builtinFunctions, type FunctionRegistry } from "@novi/query";
 import { type Dialect, supportedFunctions } from "@novi/sql";
 import { ResultCache } from "./cache.ts";
-import { DEFAULT_RUN_LIMITS, RunGate, type RunLimits } from "./limits.ts";
+import { Executions } from "./executions.ts";
+import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
+import { ResultMemory } from "./memory.ts";
 import type { RunContext } from "./run.ts";
 
 /**
  * What every run of a server shares: its limits, the places for runs at
- * data sources, the result cache, and the hooks extensions add. One per
- * server, made by `createApp` and passed in `Services`.
+ * data sources, the statements executing, the bytes of results held, the
+ * result cache, and the hooks extensions add. One per server, made by
+ * `createApp` and passed in `Services`.
  */
 
 /**
@@ -38,6 +41,10 @@ export interface PipelineHooks {
 export interface Pipeline {
   limits: RunLimits;
   gate: RunGate;
+  /** Statements executing, which identical ones join. */
+  executions: Executions;
+  /** Bytes of results held at once. */
+  memory: ResultMemory;
   cache: ResultCache;
   hooks: PipelineHooks;
   /** The functions queries may call. */
@@ -47,13 +54,15 @@ export interface Pipeline {
 }
 
 export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
-  const resolved: RunLimits = { ...DEFAULT_RUN_LIMITS, ...limits };
+  const resolved = resolveRunLimits(limits);
   const functions = builtinFunctions();
   const hooks = new Map<HookPoint, RunHook[]>();
   const supports = new Map<string, ReadonlySet<string>>();
   return {
     limits: resolved,
     gate: new RunGate(resolved),
+    executions: new Executions(resolved.maxWaiters),
+    memory: new ResultMemory(resolved.heldResultBytes, resolved.queueWaitMs),
     cache: new ResultCache(resolved.cacheBytes),
     functions,
     hooks: {

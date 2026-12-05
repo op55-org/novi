@@ -1,4 +1,13 @@
-import { NoviError, type RunEvent, runEventSchema } from "@novi/core";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { valueBytes } from "@novi/connectors";
+import {
+  type ColumnData,
+  NoviError,
+  type ResultSet,
+  type RunEvent,
+  type RunState,
+  runEventSchema,
+} from "@novi/core";
 import type { Logger } from "../platform/logger.ts";
 
 /**
@@ -8,85 +17,179 @@ import type { Logger } from "../platform/logger.ts";
  * works. The client closing the connection (cancelling the body, or the
  * request's own signal) aborts the signal the work runs under, which
  * cancels its statements.
+ *
+ * Writing waits for the client: at most `QUEUE_BYTES` wait to be read, and
+ * a write waits until the client has read enough. A client that reads
+ * nothing for `stallMs` has its runs cancelled. A large result is written
+ * in pieces of about `PIECE_BYTES` (`result-values` events, then its
+ * `result` without values), each its own line, with the event loop free
+ * between them: no line, and no step of the server, holds the whole result.
  */
+
+/** Bytes written and not yet read by the client before a write waits. */
+export const QUEUE_BYTES = 256 * 1024;
+/** About how many bytes one piece of a large result holds. */
+export const PIECE_BYTES = 64 * 1024;
 
 export interface StreamOptions {
   /** The request's signal: aborted when the client goes away. */
   requestSignal: AbortSignal;
   /** Milliseconds between heartbeats. */
   heartbeatMs: number;
+  /** Milliseconds a write may wait for the client to read before the runs are cancelled. */
+  stallMs: number;
   /** Check each event against its schema before writing it (tests). */
   validate: boolean;
   /** Where errors that are not Novi's are written. */
   logger: Logger;
 }
 
-/** Writes events of the stream; a no-op once the client has gone. */
-export type Emit = (event: RunEvent) => void;
+/** What the work of a stream writes with. Every write is a no-op once the client has gone. */
+export interface RunStream {
+  /** Writes one event; resolves once it is queued within the stream's bound. */
+  emit(event: RunEvent): Promise<void>;
+  /** Writes a result under `key`: whole when small, in pieces when large. */
+  result(result: ResultSet, key?: string): Promise<void>;
+  /** Says what the run of `key` is doing, for heartbeats; null once it has finished. */
+  state(key: string, state: RunState | null): void;
+}
 
 /**
- * A streaming response whose events `work` emits. Whatever `work` throws
+ * A streaming response whose events `work` writes. Whatever `work` throws
  * becomes an `error` event; the stream then ends.
  */
 export function eventStream(
   options: StreamOptions,
-  work: (emit: Emit, signal: AbortSignal) => Promise<void>,
+  work: (stream: RunStream, signal: AbortSignal) => Promise<void>,
 ): Response {
   const abort = new AbortController();
   const encoder = new TextEncoder();
+  const states = new Map<string, RunState>();
   let open = true;
   let heartbeat: NodeJS.Timeout | undefined;
-  const onRequestAbort = () => abort.abort();
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  /** Resolves when the client has read enough for another write. */
+  let room: (() => void) | null = null;
+  /** Writes in order, one at a time. */
+  let writing: Promise<void> = Promise.resolve();
+  const onRequestAbort = () => stop();
 
   const stop = () => {
+    if (!open) return;
     open = false;
     clearInterval(heartbeat);
     options.requestSignal.removeEventListener("abort", onRequestAbort);
+    abort.abort();
+    room?.();
   };
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const emit: Emit = (event) => {
-        if (!open) return;
-        if (options.validate) runEventSchema.parse(event);
-        try {
-          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-        } catch {
-          // The stream was closed under us: the client went away.
-          open = false;
-          abort.abort();
-        }
+  const full = () => (controller?.desiredSize ?? 0) <= 0;
+
+  /** Queues one line, then waits while the client has not read what is queued. */
+  const write = async (line: string): Promise<void> => {
+    if (!open || controller === undefined) return;
+    try {
+      controller.enqueue(encoder.encode(line));
+    } catch {
+      // The stream was closed under us: the client went away.
+      stop();
+      return;
+    }
+    if (!full()) return;
+    const waited = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), options.stallMs);
+      timer.unref?.();
+      room = () => {
+        clearTimeout(timer);
+        room = null;
+        resolve(true);
       };
-      if (options.requestSignal.aborted) abort.abort();
-      else options.requestSignal.addEventListener("abort", onRequestAbort, { once: true });
-      heartbeat = setInterval(() => emit({ type: "heartbeat" }), options.heartbeatMs);
-      heartbeat.unref?.();
-      void (async () => {
-        try {
-          await work(emit, abort.signal);
-        } catch (error) {
-          if (!(error instanceof NoviError)) {
-            options.logger.error("A run's stream failed unexpectedly.", { error });
-          }
-          emit(errorEvent(error));
-        } finally {
-          const wasOpen = open;
-          stop();
-          if (wasOpen) {
-            try {
-              controller.close();
-            } catch {
-              // Already closed by the client.
+    });
+    if (!waited && open) {
+      options.logger.info("A run's client stopped reading; its runs were cancelled.", {});
+      stop();
+      try {
+        controller.error(new Error("The client stopped reading."));
+      } catch {
+        // Already closed.
+      }
+    }
+  };
+
+  const emit = (event: RunEvent): Promise<void> => {
+    if (options.validate) runEventSchema.parse(event);
+    const next = writing.then(() => write(`${JSON.stringify(event)}\n`));
+    writing = next.catch(() => undefined);
+    return next;
+  };
+
+  const stream: RunStream = {
+    emit,
+    async result(result, key) {
+      for (const piece of pieces(result, key)) {
+        if (!open) return;
+        await emit(piece);
+        // The event loop turns between pieces, whatever the client's pace.
+        await nextTurn();
+      }
+    },
+    state(key, state) {
+      if (state === null) states.delete(key);
+      else states.set(key, state);
+    },
+  };
+
+  const beat = () => {
+    // A client that has not read the last lines needs no more; nor does the queue.
+    if (!open || full()) return;
+    const waiting = [...states].filter(([, state]) => state === "waiting").map(([key]) => key);
+    const event: RunEvent = { type: "heartbeat" };
+    if (states.size > 0) event.state = waiting.length === states.size ? "waiting" : "running";
+    if (waiting.some((key) => key !== "")) event.waiting = waiting.filter((key) => key !== "");
+    void emit(event);
+  };
+
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(own) {
+        controller = own;
+        if (options.requestSignal.aborted) stop();
+        else options.requestSignal.addEventListener("abort", onRequestAbort, { once: true });
+        heartbeat = setInterval(beat, options.heartbeatMs);
+        heartbeat.unref?.();
+        void (async () => {
+          try {
+            await work(stream, abort.signal);
+          } catch (error) {
+            if (!(error instanceof NoviError)) {
+              options.logger.error("A run's stream failed unexpectedly.", { error });
+            }
+            await emit(errorEvent(error));
+          } finally {
+            await writing;
+            const wasOpen = open;
+            open = false;
+            clearInterval(heartbeat);
+            options.requestSignal.removeEventListener("abort", onRequestAbort);
+            if (wasOpen) {
+              try {
+                own.close();
+              } catch {
+                // Already closed by the client.
+              }
             }
           }
-        }
-      })();
+        })();
+      },
+      pull() {
+        room?.();
+      },
+      cancel() {
+        stop();
+      },
     },
-    cancel() {
-      stop();
-      abort.abort();
-    },
-  });
+    { highWaterMark: QUEUE_BYTES, size: (chunk) => chunk.byteLength },
+  );
 
   return new Response(body, {
     status: 200,
@@ -96,6 +199,76 @@ export function eventStream(
       "x-content-type-options": "nosniff",
     },
   });
+}
+
+/**
+ * The events a result is written as: one `result` when small; else its
+ * columns' values in slices of about `PIECE_BYTES`, then the `result` with
+ * no values. Made one at a time, as they are written.
+ */
+export function* pieces(result: ResultSet, key?: string): Generator<RunEvent> {
+  const keyed = key === undefined ? {} : { key };
+  let total = 0;
+  for (const data of result.data) {
+    total += dataBytes(data, PIECE_BYTES - total);
+    if (total >= PIECE_BYTES) break;
+  }
+  if (total < PIECE_BYTES) {
+    yield { type: "result", ...keyed, result };
+    return;
+  }
+  for (const [column, data] of result.data.entries()) {
+    if (Array.isArray(data)) {
+      for (const [start, values] of slices(data)) {
+        // A slice of one column holds values of its one encoding.
+        yield { type: "result-values", ...keyed, column, start, values: values as string[] };
+      }
+    } else {
+      for (const [start, dictionary] of slices(data.dictionary)) {
+        yield {
+          type: "result-values",
+          ...keyed,
+          column,
+          start,
+          dictionary: dictionary as string[],
+        };
+      }
+      for (const [start, codes] of slices(data.codes)) {
+        yield { type: "result-values", ...keyed, column, start, codes: codes as number[] };
+      }
+    }
+  }
+  yield { type: "result", ...keyed, result: { ...result, data: [] } };
+}
+
+/** About how many bytes a column's values take, counting no further than `limit`. */
+function dataBytes(data: ColumnData, limit: number): number {
+  const values: readonly (string | number | boolean | null)[] = Array.isArray(data)
+    ? data
+    : data.dictionary;
+  let bytes = Array.isArray(data) ? 0 : 8 * data.codes.length;
+  for (const value of values) {
+    if (bytes >= limit) return bytes;
+    bytes += valueBytes(value);
+  }
+  return bytes;
+}
+
+/** Consecutive slices of `values` of about `PIECE_BYTES` each, with where each starts. */
+function* slices(
+  values: readonly (string | number | boolean | null)[],
+): Generator<[number, (string | number | boolean | null)[]]> {
+  let start = 0;
+  while (start < values.length) {
+    let end = start;
+    let bytes = 0;
+    while (end < values.length && (end === start || bytes < PIECE_BYTES)) {
+      bytes += valueBytes(values[end] ?? null);
+      end++;
+    }
+    yield [start, values.slice(start, end)];
+    start = end;
+  }
 }
 
 /** An `error` event for anything thrown; only `NoviError`s keep their words. */

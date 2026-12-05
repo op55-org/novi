@@ -68,6 +68,8 @@ export interface Collected {
   rowCount: number;
   /** Whether `maxRows` or `maxBytes` cut the rows short. */
   truncated: boolean;
+  /** The bytes of its values, as `maxBytes` counts them. */
+  bytes: number;
 }
 
 /**
@@ -140,6 +142,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
     columns: builders.map((builder) => builder.finish(rowCount)),
     rowCount,
     truncated,
+    bytes,
   };
 }
 

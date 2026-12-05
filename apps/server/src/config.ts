@@ -63,10 +63,12 @@ export interface Config {
   queries: {
     /** How long one run may take at its data source, in milliseconds. */
     timeoutMs: number;
-    /** About how many bytes (as JSON) a result may hold before it is cut. */
+    /** Bytes a result may hold as sent (each value's JSON in UTF-8) before it is cut. */
     maxResultBytes: number;
     /** Bytes of results the cache may hold; 0 turns caching off. */
     cacheBytes: number;
+    /** Bytes of results the server holds at once; four results at the limit when not set. */
+    heldResultBytes?: number;
   };
 }
 
@@ -266,6 +268,15 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "it must be a number of megabytes, 0 (no cache) to 65536.",
   );
 
+  const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
+    ? read(
+        "NOVI_QUERY_HELD_RESULTS_MB",
+        z.coerce.number().min(1).max(1_048_576),
+        4 * maxResultMb,
+        "it must be a number of megabytes, 1 or more.",
+      )
+    : undefined;
+
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     mode,
@@ -285,6 +296,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       timeoutMs: Math.round(queryTimeoutSeconds * 1000),
       maxResultBytes: Math.round(maxResultMb * MB),
       cacheBytes: Math.round(cacheMb * MB),
+      ...(heldMb === undefined ? {} : { heldResultBytes: Math.round(heldMb * MB) }),
     },
   };
 }

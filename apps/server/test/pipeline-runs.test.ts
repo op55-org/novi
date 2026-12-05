@@ -628,9 +628,13 @@ describe("with low limits", () => {
     const gate = world.server.services.pipeline.gate;
     await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
     const open = [];
-    for (const who of ["admin", "analyst"] as const) {
+    // Two different statements: identical ones would share one execution.
+    for (const [who, text] of [
+      ["admin", ENDLESS],
+      ["analyst", `${ENDLESS} AND x > 1`],
+    ] as const) {
       const response = await rawRequest(world.server, world.clients[who], runRoutes.adHoc, {
-        body: { query: world.native(ENDLESS) },
+        body: { query: world.native(text) },
       });
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       await reader.read();

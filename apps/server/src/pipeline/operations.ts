@@ -25,9 +25,8 @@ import type { SqlParam } from "@novi/sql";
 import { and, eq, inArray } from "drizzle-orm";
 import { contentAllows, dataAllows } from "../access/checker.ts";
 import { dashboardCards, dashboards, fields, tables } from "../db/schema.ts";
-import { compileOnly, type RunEnvironment, runQuery } from "./run.ts";
-import type { Emit } from "./stream.ts";
-import { errorEvent } from "./stream.ts";
+import { compileOnly, type RunEnvironment, type RunSpec, runHeld, runQuery } from "./run.ts";
+import { errorEvent, type RunStream } from "./stream.ts";
 
 /**
  * The operations that run queries, each with its own rules, all through
@@ -46,50 +45,77 @@ import { errorEvent } from "./stream.ts";
 /** Default and largest number of values a filter widget is given. */
 const DEFAULT_VALUES = 100;
 
+/** How a run should read: `fresh` skips the cache (Refresh, auto-refresh). */
+export interface RunChoices {
+  fresh?: boolean | undefined;
+}
+
+/**
+ * Runs one query and writes it to the stream: `started`, then the result
+ * (whole or in pieces) or `error`. The result's memory is held until it has
+ * been written. The stream is told what the run is doing, for heartbeats.
+ */
+async function runOne(
+  env: RunEnvironment,
+  stream: RunStream,
+  spec: Omit<RunSpec, "runId">,
+  key?: string,
+): Promise<void> {
+  const runId = newId(env.services.clock.now().getTime());
+  const slot = key ?? "";
+  await stream.emit(
+    key === undefined ? { type: "started", runId } : { type: "started", runId, key },
+  );
+  stream.state(slot, "running");
+  try {
+    const held = await runHeld(
+      { ...env, progress: (state) => stream.state(slot, state) },
+      { ...spec, runId },
+    );
+    try {
+      stream.state(slot, null);
+      await stream.result(held.result, key);
+    } finally {
+      held.release();
+    }
+  } catch (error) {
+    stream.state(slot, null);
+    await stream.emit(errorEvent(error, key));
+  }
+}
+
 /** Runs a saved question as saved; streams `started`, then `result` or `error`. */
 export async function runQuestion(
   env: RunEnvironment,
-  emit: Emit,
+  stream: RunStream,
   questionId: string,
   values: ParameterValues,
+  choices: RunChoices = {},
 ): Promise<void> {
-  const runId = newId(env.services.clock.now().getTime());
-  emit({ type: "started", runId });
-  try {
-    const result = await runQuery(env, {
-      kind: "question",
-      origin: "saved",
-      source: { type: "question", questionId },
-      values,
-      runId,
-    });
-    emit({ type: "result", result });
-  } catch (error) {
-    emit(errorEvent(error));
-  }
+  await runOne(env, stream, {
+    kind: "question",
+    origin: "saved",
+    source: { type: "question", questionId },
+    values,
+    fresh: choices.fresh,
+  });
 }
 
 /** Runs a query the client composed; streams `started`, then `result` or `error`. */
 export async function runAdHoc(
   env: RunEnvironment,
-  emit: Emit,
+  stream: RunStream,
   query: Query,
   values: ParameterValues,
+  choices: RunChoices = {},
 ): Promise<void> {
-  const runId = newId(env.services.clock.now().getTime());
-  emit({ type: "started", runId });
-  try {
-    const result = await runQuery(env, {
-      kind: "ad-hoc",
-      origin: "composed",
-      source: { type: "query", query },
-      values,
-      runId,
-    });
-    emit({ type: "result", result });
-  } catch (error) {
-    emit(errorEvent(error));
-  }
+  await runOne(env, stream, {
+    kind: "ad-hoc",
+    origin: "composed",
+    source: { type: "query", query },
+    values,
+    fresh: choices.fresh,
+  });
 }
 
 /** A dashboard the subject may see, or the refusal. */
@@ -108,31 +134,33 @@ async function visibleDashboard(env: RunEnvironment, id: string) {
  * `key`, results come in the order they finish, and the stream ends with
  * `done`. Each card is judged as its question; one the person may not see
  * fails alone with `forbidden`, saying nothing of the question. Identical
- * statements run once. Filter values are by parameter id; one the dashboard
- * does not have refuses the whole run.
+ * statements running at once execute once. Filter values are by parameter
+ * id; one the dashboard does not have refuses the whole run.
  */
 export async function runDashboard(
   env: RunEnvironment,
-  emit: Emit,
+  stream: RunStream,
   dashboardId: string,
   cardIds: readonly string[],
   values: ParameterValues,
+  choices: RunChoices = {},
 ): Promise<void> {
   try {
-    await runCards(env, emit, dashboardId, cardIds, values);
+    await runCards(env, stream, dashboardId, cardIds, values, choices);
   } catch (error) {
     // A refusal of the whole dashboard has no card's key.
-    emit(errorEvent(error));
+    await stream.emit(errorEvent(error));
   }
-  emit({ type: "done" });
+  await stream.emit({ type: "done" });
 }
 
 async function runCards(
   env: RunEnvironment,
-  emit: Emit,
+  stream: RunStream,
   dashboardId: string,
   cardIds: readonly string[],
   values: ParameterValues,
+  choices: RunChoices,
 ): Promise<void> {
   const dashboard = await visibleDashboard(env, dashboardId);
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
@@ -146,13 +174,12 @@ async function runCards(
     .from(dashboardCards)
     .where(and(eq(dashboardCards.dashboardId, dashboardId), inArray(dashboardCards.id, wanted)));
   const byId = new Map(cards.map((card) => [card.id, card]));
-  const shared = new Map();
-  const cardEnv: RunEnvironment = { ...env, shared };
 
   const runCard = async (cardId: string) => {
+    if (env.signal.aborted) return;
     const card = byId.get(cardId);
     if (card?.kind !== "question" || card.questionId === null) {
-      emit(
+      await stream.emit(
         errorEvent(
           new NoviError("not-found", "There is no such question card on this dashboard."),
           cardId,
@@ -160,29 +187,28 @@ async function runCards(
       );
       return;
     }
-    const runId = newId(env.services.clock.now().getTime());
-    emit({ type: "started", runId, key: cardId });
-    try {
-      const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-        const parameter = parameters.get(wire.parameterId);
-        return parameter ? [{ parameter, target: wire.target }] : [];
-      });
-      const result = await runQuery(cardEnv, {
+    const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
+      const parameter = parameters.get(wire.parameterId);
+      return parameter ? [{ parameter, target: wire.target }] : [];
+    });
+    await runOne(
+      env,
+      stream,
+      {
         kind: "card",
         origin: "saved",
         source: { type: "question", questionId: card.questionId },
         dashboardId,
         wiring,
         values,
-        runId,
-      });
-      emit({ type: "result", key: cardId, result });
-    } catch (error) {
-      emit(errorEvent(error, cardId));
-    }
+        fresh: choices.fresh,
+      },
+      cardId,
+    );
   };
 
-  // A dashboard runs no more of its cards at once than its viewer may run queries.
+  // A dashboard runs no more of its cards at once than its viewer may run
+  // queries, so it holds at most that many results that are not yet written.
   await inTurns(wanted, env.services.pipeline.limits.perUser, runCard);
 }
 

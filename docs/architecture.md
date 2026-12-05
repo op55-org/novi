@@ -503,12 +503,42 @@ proxies keep the connection), then `result` or `error`. Closing the
 connection cancels the statement. A dashboard run streams `started` and
 then `result` or `error` for each card, keyed by card id, as each
 completes, and ends with `done`. A card the person may not see answers
-`forbidden` alone, without its title or query. Identical statements within
-one dashboard run execute once.
+`forbidden` alone, without its title or query.
+
+- A heartbeat says what the run is doing: `waiting` for a place at its
+  data source (the app shows "Waiting for other questions to finish") or
+  `running`. In a dashboard's stream it lists the cards that wait.
+- A large result is written in pieces of about 64 KB: its columns' values
+  in `result-values` lines, then its `result` without values. No line, and
+  no step of the server, holds the whole result; `ResultAssembler` in
+  `@novi/core` puts it together. A small result comes whole.
+- Writing waits for the client: at most 256 KB wait to be read. A client
+  that reads nothing for 30 seconds has its runs cancelled; a dashboard
+  whose client stopped reading starts no more cards.
+
+**Shared executions.** A statement whose cache key equals one already
+executing on this server joins it, whichever request started it: twenty
+identical runs make one execution. The key separates people whose rows
+differ, and every run is authorized before it joins. Joining takes no
+place at the data source (places count executions), and at most 1,000
+runs wait on one. Each waiter leaves on its own (its client goes, or its
+own time is up); the statement is cancelled when the last one leaves. It
+runs within the time of the run that started it. A finished execution is
+not kept: later runs read the cache, if there is one.
+
+**Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
+results at once, across sources and requests (four results at the result
+limit by default). A run executes only once its worst case (the result
+limit) fits; it keeps what its result uses until every run sharing it has
+written it, and gives back the rest as soon as the rows are read. A run
+that finds no room waits like a run that finds no place, then is refused
+with `rate-limited`.
 
 **Cache.** In memory, bounded by bytes (`NOVI_QUERY_CACHE_MB`), and off for
 a data source unless its cache lifetime is set. Authorization always comes
-before a lookup, so a change of access applies to the next run.
+before a lookup, so a change of access applies to the next run. A run sent
+with `fresh` (Refresh, auto-refresh) skips the lookup and replaces the
+entry; it is authorized as any run.
 
 **Limits.**
 
@@ -622,8 +652,8 @@ scheduled reports use.
 - **Editing** works on one draft of the dashboard, with undo, saved or
   discarded as a whole.
 - **Loading.** Visible cards run first; each shows its own progress or
-  error and can be refreshed alone; identical queries run once; changing a
-  filter cancels what is still running.
+  error and can be refreshed alone; identical queries running at once run
+  once; changing a filter cancels what is still running.
 
 ## Sign-in
 
@@ -789,6 +819,7 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step; a server is ready only when the schema is exactly the
