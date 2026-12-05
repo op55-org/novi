@@ -20,8 +20,10 @@ export interface RunLimits {
   perSource: number;
   /** How long a run waits for a free place before it is refused with `rate-limited`, in milliseconds. */
   queueWaitMs: number;
-  /** How many runs may wait for one person or one data source; more are refused at once. */
+  /** How many runs may wait for one data source's place; more are refused at once. */
   queueLength: number;
+  /** How many of one person's runs may wait for their own place; more are refused at once. */
+  userQueueLength: number;
   /** Milliseconds between heartbeats on a run's stream. */
   heartbeatMs: number;
   /** Bytes the result cache may hold; 0 turns caching off for every data source. */
@@ -37,35 +39,57 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   perSource: 16,
   queueWaitMs: 15_000,
   queueLength: 50,
+  userQueueLength: 20,
   heartbeatMs: 10_000,
   cacheBytes: 128 * 1024 * 1024,
 };
 
+/** What a run asks of the gate besides its keys. */
+export interface EnterOptions {
+  /** Aborted while waiting: give up with `query-cancelled`. */
+  signal: AbortSignal;
+  /** Called once if the run has to wait for a place, before it waits. */
+  onWait?: (() => void) | undefined;
+}
+
 interface Waiter {
   user: string | null;
   source: string;
-  admit(): void;
+  /** Whether it holds its person's place (it then waits, if at all, for the source's). */
+  holdsUser: boolean;
+  resolve(release: () => void): void;
+  reject(error: unknown): void;
   timer: NodeJS.Timeout;
   signal: AbortSignal;
   onAbort: () => void;
-  reject(error: unknown): void;
 }
 
 /**
  * Places for runs at data sources: at most `perUser` for one person and
- * `perSource` for one data source at a time. A run that finds no place
- * waits, in order of arrival, up to `queueWaitMs`; then it is refused with
- * `rate-limited` and a message saying which limit it met. Runs of the
- * system (profiling) count against the data source only.
+ * `perSource` for one data source at a time. A run first takes its
+ * person's place, then the source's, and waits only on the one that is
+ * full, in order of arrival:
+ *
+ * | Waiting for | Queue | Bounded by |
+ * | --- | --- | --- |
+ * | Its person's place | That person's | `userQueueLength` |
+ * | The source's place | That source's | `queueLength` |
+ *
+ * A run in a source's queue already holds its person's place, so one person
+ * has at most `perUser` runs there: someone who fills their own queue costs
+ * nobody else a place. A run waits `queueWaitMs` in all, then is refused
+ * with `rate-limited` and a message saying which limit it met. Runs of the
+ * system (profiling) take a source's place only.
  *
  * The places are this server's: replicas each keep their own.
  */
 export class RunGate {
-  readonly #limits: Pick<RunLimits, "perUser" | "perSource" | "queueWaitMs" | "queueLength">;
+  readonly #limits: GateLimits;
   readonly #running = new Map<string, number>();
-  #waiting: Waiter[] = [];
+  readonly #userQueues = new Map<string, Waiter[]>();
+  readonly #sourceQueues = new Map<string, Waiter[]>();
 
-  constructor(limits: Pick<RunLimits, "perUser" | "perSource" | "queueWaitMs" | "queueLength">) {
+  constructor(limits: GateLimits) {
     this.#limits = limits;
   }
 
@@ -74,85 +98,142 @@ export class RunGate {
     return this.#running.get(key) ?? 0;
   }
 
+  /** How many runs wait for this person's place (`user:<id>`) or this source's (`source:<id>`). */
+  waiting(key: string): number {
+    return (this.#userQueues.get(key) ?? this.#sourceQueues.get(key) ?? []).length;
+  }
+
   /**
    * Waits for a place for a run of `userId` (null for the system) on a data
-   * source, and returns the function that gives it back. Aborting `signal`
+   * source, and returns the function that gives it back. Aborting the signal
    * while waiting gives up with `query-cancelled`.
    */
   async enter(
     userId: string | null,
     datasourceId: string,
-    signal: AbortSignal,
+    options: EnterOptions,
   ): Promise<() => void> {
+    const { signal } = options;
     if (signal.aborted) throw cancelled();
     const user = userId === null ? null : `user:${userId}`;
     const source = `source:${datasourceId}`;
-    const queued = this.#waiting.some(
-      (w) => w.source === source || (user !== null && w.user === user),
-    );
-    if (!queued && this.#fits(user, source)) return this.#admit(user, source);
-
-    const waitingForUser = user === null ? 0 : this.#waiting.filter((w) => w.user === user).length;
-    const waitingForSource = this.#waiting.filter((w) => w.source === source).length;
-    if (
-      waitingForUser >= this.#limits.queueLength ||
-      waitingForSource >= this.#limits.queueLength
-    ) {
-      throw this.#refusal(user);
+    let holdsUser = false;
+    if (user !== null) {
+      if (this.#userFree(user)) {
+        this.#take(user);
+        holdsUser = true;
+      } else if (queueOf(this.#userQueues, user).length >= this.#limits.userQueueLength) {
+        throw this.#refusal("user");
+      }
     }
+    if (holdsUser || user === null) {
+      if (this.#sourceFree(source)) {
+        this.#take(source);
+        return this.#releaser(user, source);
+      }
+      if (queueOf(this.#sourceQueues, source).length >= this.#limits.queueLength) {
+        if (holdsUser && user !== null) this.#give(user);
+        throw this.#refusal("source");
+      }
+    }
+    options.onWait?.();
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
         user,
         source,
+        holdsUser,
         signal,
-        admit: () => resolve(this.#admit(user, source)),
+        resolve,
         reject,
-        timer: setTimeout(() => this.#leave(waiter, this.#refusal(user)), this.#limits.queueWaitMs),
+        // Refused for the limit it waits on when the time is up.
+        timer: setTimeout(
+          () =>
+            this.#leave(
+              waiter,
+              this.#refusal(waiter.holdsUser || user === null ? "source" : "user"),
+            ),
+          this.#limits.queueWaitMs,
+        ),
         onAbort: () => this.#leave(waiter, cancelled()),
       };
       waiter.timer.unref?.();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
-      this.#waiting.push(waiter);
+      if (holdsUser || user === null) queueOf(this.#sourceQueues, source).push(waiter);
+      else queueOf(this.#userQueues, user as string).push(waiter);
     });
   }
 
-  #fits(user: string | null, source: string): boolean {
-    if (user !== null && this.running(user) >= this.#limits.perUser) return false;
-    return this.running(source) < this.#limits.perSource;
+  /** Whether a person's place is free to a newcomer: under the limit, and nobody of theirs waiting. */
+  #userFree(user: string): boolean {
+    return (
+      this.running(user) < this.#limits.perUser && queueOf(this.#userQueues, user).length === 0
+    );
   }
 
-  #admit(user: string | null, source: string): () => void {
-    for (const key of user === null ? [source] : [user, source]) {
-      this.#running.set(key, this.running(key) + 1);
-    }
+  #sourceFree(source: string): boolean {
+    return (
+      this.running(source) < this.#limits.perSource &&
+      queueOf(this.#sourceQueues, source).length === 0
+    );
+  }
+
+  #take(key: string): void {
+    this.#running.set(key, this.running(key) + 1);
+  }
+
+  #give(key: string): void {
+    const count = this.running(key) - 1;
+    if (count > 0) this.#running.set(key, count);
+    else this.#running.delete(key);
+    if (key.startsWith("user:")) this.#pumpUser(key);
+    else this.#pumpSource(key);
+  }
+
+  #releaser(user: string | null, source: string): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      for (const key of user === null ? [source] : [user, source]) {
-        const count = this.running(key) - 1;
-        if (count > 0) this.#running.set(key, count);
-        else this.#running.delete(key);
-      }
-      this.#admitWaiting();
+      this.#give(source);
+      if (user !== null) this.#give(user);
     };
   }
 
-  /** Admits waiting runs, oldest first, while places allow; one never overtakes an older one with a key in common. */
-  #admitWaiting(): void {
-    const blocked = new Set<string>();
-    const still: Waiter[] = [];
-    for (const waiter of this.#waiting) {
-      const keys = waiter.user === null ? [waiter.source] : [waiter.user, waiter.source];
-      if (!keys.some((key) => blocked.has(key)) && this.#fits(waiter.user, waiter.source)) {
+  /** Moves a person's waiting runs, oldest first, to their source while the person has places. */
+  #pumpUser(user: string): void {
+    const queue = queueOf(this.#userQueues, user);
+    while (queue.length > 0 && this.running(user) < this.#limits.perUser) {
+      const waiter = queue.shift() as Waiter;
+      this.#take(user);
+      waiter.holdsUser = true;
+      if (this.#sourceFree(waiter.source)) {
+        this.#take(waiter.source);
+        this.#admit(waiter);
+      } else if (queueOf(this.#sourceQueues, waiter.source).length >= this.#limits.queueLength) {
         this.#settle(waiter);
-        waiter.admit();
+        this.#give(user);
+        waiter.reject(this.#refusal("source"));
       } else {
-        still.push(waiter);
-        for (const key of keys) blocked.add(key);
+        queueOf(this.#sourceQueues, waiter.source).push(waiter);
       }
     }
-    this.#waiting = still;
+    if (queue.length === 0) this.#userQueues.delete(user);
+  }
+
+  /** Admits a source's waiting runs, oldest first, while it has places. */
+  #pumpSource(source: string): void {
+    const queue = queueOf(this.#sourceQueues, source);
+    while (queue.length > 0 && this.running(source) < this.#limits.perSource) {
+      const waiter = queue.shift() as Waiter;
+      this.#take(source);
+      this.#admit(waiter);
+    }
+    if (queue.length === 0) this.#sourceQueues.delete(source);
+  }
+
+  #admit(waiter: Waiter): void {
+    this.#settle(waiter);
+    waiter.resolve(this.#releaser(waiter.user, waiter.source));
   }
 
   #settle(waiter: Waiter): void {
@@ -161,19 +242,23 @@ export class RunGate {
   }
 
   #leave(waiter: Waiter, error: NoviError): void {
-    const index = this.#waiting.indexOf(waiter);
+    const queues = waiter.holdsUser || waiter.user === null ? this.#sourceQueues : this.#userQueues;
+    const key = waiter.holdsUser || waiter.user === null ? waiter.source : (waiter.user as string);
+    const queue = queueOf(queues, key);
+    const index = queue.indexOf(waiter);
     if (index < 0) return;
-    this.#waiting.splice(index, 1);
+    queue.splice(index, 1);
+    if (queue.length === 0) queues.delete(key);
     this.#settle(waiter);
     waiter.reject(error);
-    // Runs behind it may fit now that it no longer holds its turn.
-    this.#admitWaiting();
+    // The person's place it held, if any, goes to their next run.
+    if (waiter.holdsUser && waiter.user !== null) this.#give(waiter.user);
   }
 
-  /** The refusal for a run that found no place: the person's own limit if they are at it, else the source's. */
-  #refusal(user: string | null): NoviError {
+  /** The refusal for a run that found no place: its person's limit, or its source's. */
+  #refusal(limit: "user" | "source"): NoviError {
     const details = { retryAfterSeconds: Math.max(1, Math.ceil(this.#limits.queueWaitMs / 1000)) };
-    if (user !== null && this.running(user) >= this.#limits.perUser) {
+    if (limit === "user") {
       return new NoviError(
         "rate-limited",
         `You already have ${this.#limits.perUser} queries running. Wait for one to finish, or close a dashboard or tab you no longer need, then try again.`,
@@ -186,6 +271,20 @@ export class RunGate {
       { details },
     );
   }
+}
+
+type GateLimits = Pick<
+  RunLimits,
+  "perUser" | "perSource" | "queueWaitMs" | "queueLength" | "userQueueLength"
+>;
+
+function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {
+  let queue = queues.get(key);
+  if (!queue) {
+    queue = [];
+    queues.set(key, queue);
+  }
+  return queue;
 }
 
 const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");

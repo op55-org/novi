@@ -502,7 +502,7 @@ before a lookup, so a change of access applies to the next run.
 | Bytes of a result | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person, 16 per data source |
-| Waiting for a turn | Up to 15 seconds in a queue of 50, then `rate-limited` with the reason |
+| Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
 
 A result a limit cut carries `truncated`. Downloads stream from the driver
 up to their own limit.

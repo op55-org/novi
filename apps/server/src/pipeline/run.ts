@@ -616,11 +616,9 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  const release = await gate.enter(
-    subject.type === "user" ? subject.userId : null,
-    source.id,
+  const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
     signal,
-  );
+  });
   try {
     const { connection } = await services.connections.get(source.id);
     const started = performance.now();
