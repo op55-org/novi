@@ -44,6 +44,11 @@ export const DIAGNOSTIC_CODES = [
   "invalid-clause",
   /** A parameter's value that does not fit its type or target. */
   "invalid-parameter",
+  /**
+   * A warning: a measure reads rows that a join of its stage may repeat, so
+   * it counts some of them more than once.
+   */
+  "join-repeats-rows",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

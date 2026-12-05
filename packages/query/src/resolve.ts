@@ -50,6 +50,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
+import { repeatedRows } from "./repeats.ts";
 import { commonType, compatible, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
@@ -157,7 +158,9 @@ class Resolver {
             ),
           )
         : this.relationColumns(source, { kind: "source" });
-      stages.push(this.stage(stage, index, input, columns, previous === undefined));
+      const resolved = this.stage(stage, index, input, columns, previous === undefined);
+      this.diagnostics.push(...repeatedRows(resolved, source));
+      stages.push(resolved);
     });
     return { query, source, stages, diagnostics: this.diagnostics, functions: this.functions };
   }

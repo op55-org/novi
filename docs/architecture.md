@@ -263,6 +263,17 @@ failing whole.
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative dates turned into half-open ranges of instants. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
 
+**Errors and warnings.** A diagnostic is an error (the query cannot run)
+or a warning (it runs, and the answer may surprise). One warning exists: a
+measure that a repeated row changes (sum, average, count of a column,
+median, percentile, standard deviation, variance; not minimum, maximum, or
+distinct count) reading rows that an explicit join of its stage may repeat.
+"Sum of Price from Products joined with Orders" adds each price once per
+matching order. A join matches at most one row when its condition equates
+the joined table's single-column primary key (or a saved question's one
+grouping) with something; joins through foreign keys always do. The answer
+is what SQL says; the warning sits on the measure.
+
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
 API, which returns only what the user may see.
