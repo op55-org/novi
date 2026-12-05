@@ -657,19 +657,32 @@ startup.
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
-- **Configuration** is environment variables (`NOVI_PORT`, `NOVI_SITE_URL`,
-  `NOVI_DATA_DIR`, `NOVI_DATABASE_URL`, `NOVI_SECRET_KEY`,
-  `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS`, `NOVI_TRUSTED_PROXIES`);
-  settings an admin may change at run time are in the application database.
-  `NOVI_SITE_URL` is the one source of the public origin: for cookies,
-  redirects, and the cross-site check.
+- **Configuration** is environment variables, read once at startup; a wrong
+  one stops the server with a message naming it. Settings an admin may
+  change at run time are in the application database. `NOVI_SITE_URL` is
+  the one source of the public origin: for cookies, redirects, and the
+  cross-site check.
+
+| Variable | Default | Holds |
+| --- | --- | --- |
+| `NOVI_PORT`, `NOVI_HOST` | `3000`, `localhost` | Where the server listens (`0.0.0.0` in a container). |
+| `NOVI_SITE_URL` | `http://localhost:<port>` | The origin people open, without a path. HTTPS makes cookies `Secure`. |
+| `NOVI_DATA_DIR` | `./.novi` | Embedded mode's database, lock, and key file. |
+| `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
+| `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
+| `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
+| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
+| `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
+| `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
+
 - **Migrations** run at startup under an advisory lock, or as a separate
-  `novi migrate` step for rolling upgrades; a server is ready only when the
-  schema is the one it expects.
+  `migrate` step for rolling upgrades; a server is ready only when the
+  schema is the one it expects. The server's commands are `serve` (the
+  default), `migrate`, and `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync.
-- `/api/health/live` says the process is up; `/api/health/ready` says it
-  can serve. An unreachable data source does not make Novi unready.
+- `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
+  says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
   Balancer with RDS for PostgreSQL and secrets in Secrets Manager, with
   migrations as a task of their own.

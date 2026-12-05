@@ -71,6 +71,8 @@ export interface TestServer extends NoviApp {
 export interface TestServerOptions {
   env?: Record<string, string>;
   drivers?: DriverRegistry;
+  /** A built web app to serve. */
+  webDist?: string;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -95,6 +97,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     clock,
     passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
+    webDist: options.webDist ?? null,
   });
 
   const server: TestServer = {
@@ -103,7 +106,8 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     clock,
     logs,
     fake,
-    client: (clientOptions) => new TestClient(novi, clientOptions),
+    client: (clientOptions) =>
+      new TestClient(novi, { origin: config.site.origin, ...clientOptions }),
     async setupAdmin() {
       const link = await ensureSetupLink(novi.services);
       const token = link?.split("#token=")[1];
@@ -132,6 +136,8 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
 export interface ClientOptions {
   /** The peer address the request appears to come from. */
   ip?: string;
+  /** The `Origin` it sends by default; the test site's otherwise. */
+  origin?: string;
 }
 
 export interface CallOptions {
@@ -151,10 +157,10 @@ export interface CallResult {
 /** Calls routes by their contracts, keeping the session cookie like a browser. */
 export class TestClient {
   cookie: string | null = null;
-  readonly #novi: NoviApp;
+  readonly #novi: Pick<NoviApp, "app">;
   readonly #options: ClientOptions;
 
-  constructor(novi: NoviApp, options: ClientOptions = {}) {
+  constructor(novi: Pick<NoviApp, "app">, options: ClientOptions = {}) {
     this.#novi = novi;
     this.#options = options;
   }
@@ -168,7 +174,8 @@ export class TestClient {
     const query = input.query as Record<string, unknown> | undefined;
     const headers: Record<string, string> = { ...options.headers };
     if (route.method !== "GET") {
-      const origin = options.origin === undefined ? ORIGIN : options.origin;
+      const origin =
+        options.origin === undefined ? (this.#options.origin ?? ORIGIN) : options.origin;
       if (origin !== null) headers.origin = origin;
       if (!options.withoutRequestHeader) headers["x-novi-request"] = "1";
     }
