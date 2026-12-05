@@ -71,6 +71,10 @@ export interface Config {
     heldResultBytes?: number;
     /** How long listing a filter's values may take, in milliseconds. */
     valuesTimeoutMs: number;
+    /** The most rows a download writes. */
+    downloadMaxRows: number;
+    /** How long a download may take, in milliseconds. */
+    downloadTimeoutMs: number;
   };
 }
 
@@ -276,6 +280,18 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     DEFAULT_RUN_LIMITS.valuesTimeoutMs / 1000,
     "it must be a number of seconds, 1 to 600.",
   );
+  const downloadMaxRows = read(
+    "NOVI_DOWNLOAD_MAX_ROWS",
+    z.coerce.number().int().min(1).max(100_000_000),
+    DEFAULT_RUN_LIMITS.downloadMaxRows,
+    "it must be a whole number of rows, 1 to 100000000.",
+  );
+  const downloadTimeoutSeconds = read(
+    "NOVI_DOWNLOAD_TIMEOUT_SECONDS",
+    z.coerce.number().min(1).max(86_400),
+    DEFAULT_RUN_LIMITS.downloadTimeoutMs / 1000,
+    "it must be a number of seconds, 1 to 86400.",
+  );
   const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
     ? read(
         "NOVI_QUERY_HELD_RESULTS_MB",
@@ -306,6 +322,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       cacheBytes: Math.round(cacheMb * MB),
       ...(heldMb === undefined ? {} : { heldResultBytes: Math.round(heldMb * MB) }),
       valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),
+      downloadMaxRows,
+      downloadTimeoutMs: Math.round(downloadTimeoutSeconds * 1000),
     },
   };
 }

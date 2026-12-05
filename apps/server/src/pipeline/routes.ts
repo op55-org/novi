@@ -3,6 +3,7 @@ import { accessFor } from "../access/checker.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
+import { downloadAdHoc, downloadCard, downloadQuestion } from "./download.ts";
 import { runAdHoc, runDashboard, runQuestion, statementOf } from "./operations.ts";
 import { PROFILE_JOB, profileDatasource } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
@@ -62,6 +63,31 @@ export function registerPipeline(router: Router, services: Services): void {
       runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
         fresh: body.fresh,
       }),
+    ),
+  );
+  router.streamRoute(runRoutes.downloadQuestion, async ({ subject, params, body, c }) =>
+    downloadQuestion(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      body.parameters ?? {},
+      body.format,
+    ),
+  );
+  router.streamRoute(runRoutes.downloadCard, async ({ subject, params, body, c }) =>
+    downloadCard(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      params.cardId,
+      body.parameters ?? {},
+      body.format,
+    ),
+  );
+  router.streamRoute(runRoutes.downloadAdHoc, async ({ subject, body, c }) =>
+    downloadAdHoc(
+      environment(subject, c.req.raw.signal),
+      body.query,
+      body.parameters ?? {},
+      body.format,
     ),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>

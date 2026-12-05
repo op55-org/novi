@@ -65,6 +65,14 @@ export const sqlStatementSchema = z.strictObject({
 });
 export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 
+/**
+ * A download's format: `csv` (RFC 4180, UTF-8 with a byte order mark,
+ * headed by the columns' display names) or `jsonl` (one JSON object per
+ * row, keyed by the columns' names).
+ */
+export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
+export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -112,6 +120,49 @@ export const runRoutes = {
     stream: "ndjson",
     summary:
       "Runs a query the client composed. Needs `query` on every table it reads, and `native` for SQL; streams `RunEvent`s.",
+  }),
+  downloadQuestion: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/download",
+    params: idParamsSchema,
+    body: z.strictObject({
+      format: downloadFormatSchema,
+      /** Values for a native question's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    /** The file's text. */
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a saved question as a file, up to the download limits, read from the data source as it is written. Needs what running it as saved needs.",
+  }),
+  downloadCard: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/cards/:cardId/download",
+    params: z.strictObject({ id: idSchema, cardId: idSchema }),
+    body: z.strictObject({
+      format: downloadFormatSchema,
+      /** The filters' values, by parameter id. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a dashboard card, with the dashboard's filters, as a file. Needs what running the card needs.",
+  }),
+  downloadAdHoc: defineRoute({
+    method: "POST",
+    path: "/api/v1/queries/download",
+    body: z.strictObject({
+      query: querySchema,
+      format: downloadFormatSchema,
+      /** Values for a native query's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a query the client composed, as a file. Needs what running it needs: `query` on every table it reads, and `native` for SQL.",
   }),
   sql: defineRoute({
     method: "POST",

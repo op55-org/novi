@@ -1,4 +1,4 @@
-export { BATCH_BYTES, valueBytes } from "./batch-bytes.ts";
+export { BATCH_BYTES, binaryText, valueBytes } from "./batch-bytes.ts";
 export { type Collected, type CollectedColumn, type CollectOptions, collect } from "./collect.ts";
 export {
   type ConnectContextOptions,

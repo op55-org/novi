@@ -4,9 +4,11 @@ import {
   type CollectedColumn,
   collect,
   type Driver,
+  type DriverValue,
   stoppedError,
 } from "@novi/connectors";
 import {
+  type BaseType,
   type ColumnDecoding,
   type Expr,
   isNoviError,
@@ -93,7 +95,8 @@ export type RunKind =
   | "ad-hoc"
   | "field-values"
   | "parameter-values"
-  | "profile";
+  | "profile"
+  | "download";
 
 /** What to run: a saved question by id, or a query in hand. */
 export type RunSource = { type: "question"; questionId: string } | { type: "query"; query: Query };
@@ -208,6 +211,8 @@ export interface RunContext {
   /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
   result: ResultSet | null;
+  /** For a download: the rows written. */
+  downloaded: number | null;
   error: NoviError | null;
 }
 
@@ -261,6 +266,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     release: null,
     cacheHit: false,
     result: null,
+    downloaded: null,
     error: null,
   };
 }
@@ -338,6 +344,112 @@ export async function compileOnly(
     return { text: statement.request.text, params: statement.request.params };
   } catch (error) {
     throw await publicError(context, error);
+  }
+}
+
+/** One column of a download: its names, and how its values are written. */
+export interface DownloadColumn {
+  /** As queries name it (structured), or as the engine reported it (SQL). */
+  name: string;
+  /** As people read it: a structured query's display name, else `name`. */
+  displayName: string;
+  baseType: BaseType;
+  /** For a temporal column, how its numbers are read (`ColumnDecoding.time`); `auto` without one. */
+  time: NonNullable<ColumnDecoding["time"]> | "auto" | null;
+}
+
+/** A download under way: its statement is running, and its rows are read as they are written. */
+export interface OpenDownload {
+  columns: DownloadColumn[];
+  /** The most rows the file may hold. */
+  maxRows: number;
+  /** The rows, a batch at a time, as the driver hands them over. */
+  batches: AsyncIterator<DriverValue[][]>;
+  /** Stops the statement. */
+  stop(): void;
+  /**
+   * Ends the download, once: `error` when it failed or was stopped. Gives
+   * back its place at the data source (once the engine's work has ended)
+   * and records the run with the rows written.
+   */
+  finish(rows: number, error?: unknown): Promise<void>;
+}
+
+/**
+ * Starts a download: every phase up to `compile`, as `spec` says (its
+ * authorization, row policies, and hooks to `afterCompile` included), then
+ * a place at the data source and the statement, with the download's own
+ * row limit (`prepare`), time limit, and byte budget. Nothing is cached or
+ * collected: the caller reads the rows as it writes them, and must call
+ * `finish`. A refusal before the statement starts is thrown, and recorded.
+ */
+export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
+  const context = newContext(env, { ...spec, kind: "download" });
+  const { services, subject } = env;
+  const { limits, gate } = services.pipeline;
+  context.deadline = Date.now() + limits.downloadTimeoutMs;
+  const stopper = new AbortController();
+  const signal = AbortSignal.any([env.signal, stopper.signal]);
+  const lingering: Promise<void>[] = [];
+  let release: (() => void) | null = null;
+  const giveBack = () => {
+    const place = release;
+    release = null;
+    if (!place) return;
+    if (lingering.length === 0) place();
+    else void Promise.allSettled(lingering).then(place);
+  };
+  try {
+    await runPhases(context, "load", "compile");
+    const source = need(context.datasource, "load");
+    const statement = need(context.statement, "compile");
+    const waitStarted = Date.now();
+    release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
+      signal,
+    });
+    context.deadline += Date.now() - waitStarted;
+    const handle = await reach(async () => {
+      const { connection } = await services.connections.get(source.id);
+      checkTime(context);
+      return connection.run(statement.request, {
+        signal,
+        timeoutMs: Math.max(1, context.deadline - Date.now()),
+        maxBytes: limits.downloadMaxBytes,
+        lingering: (stopped) => lingering.push(stopped),
+      });
+    });
+    const columns = handle.columns.map((column, index): DownloadColumn => {
+      const described = statement.columns?.[index];
+      const decoding = statement.decoding?.[index];
+      const baseType = decoding?.baseType ?? column.baseType;
+      const temporal = baseType === "date" ? "date" : baseType === "datetime" ? "auto" : null;
+      return {
+        name: described?.name ?? column.name,
+        displayName: described?.displayName ?? column.name,
+        baseType,
+        time: decoding?.time ?? temporal,
+      };
+    });
+    let finished = false;
+    return {
+      columns,
+      maxRows: statement.maxRows,
+      batches: handle.batches[Symbol.asyncIterator](),
+      stop: () => stopper.abort(),
+      async finish(rows, error) {
+        if (finished) return;
+        finished = true;
+        context.downloaded = rows;
+        if (error !== undefined) context.error = await publicError(context, error);
+        giveBack();
+        await record(context);
+      },
+    };
+  } catch (error) {
+    giveBack();
+    context.error = await publicError(context, error);
+    await record(context);
+    throw context.error;
   }
 }
 
@@ -526,8 +638,9 @@ async function prepare(context: RunContext): Promise<void> {
   }
 
   const limits = env.services.pipeline.limits;
-  let maxRows = limits.maxRows;
-  if (bound.query.type === "structured") {
+  // A download wants every row, up to its own limit; a result shown in the app, fewer.
+  let maxRows = spec.kind === "download" ? limits.downloadMaxRows : limits.maxRows;
+  if (bound.query.type === "structured" && spec.kind !== "download") {
     const last = graph.root.resolved?.stages.at(-1);
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
@@ -854,7 +967,7 @@ async function record(context: RunContext): Promise<void> {
         ? createHash("sha256").update(context.statement.request.text).digest("hex")
         : null,
       durationMs: Math.round(performance.now() - context.began),
-      rowCount: context.result?.rowCount ?? null,
+      rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
     });
@@ -967,7 +1080,7 @@ function recordedView(context: RunContext): RecordedView {
   return {
     ...runView(context),
     errorCode: context.error?.code ?? null,
-    rowCount: context.result?.rowCount ?? null,
+    rowCount: context.result?.rowCount ?? context.downloaded,
     cacheHit: context.cacheHit,
     durationMs: Math.round(performance.now() - context.began),
   };

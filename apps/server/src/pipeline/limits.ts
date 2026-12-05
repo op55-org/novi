@@ -49,6 +49,12 @@ export interface RunLimits {
   valuesTimeoutMs: number;
   /** The most values one list gives. */
   valuesMaxRows: number;
+  /** The most rows a download writes. */
+  downloadMaxRows: number;
+  /** How long a download may take, from when it starts, in milliseconds. */
+  downloadTimeoutMs: number;
+  /** About how many bytes a download may read (as `valueBytes` counts them). */
+  downloadMaxBytes: number;
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -69,6 +75,9 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   maxWaiters: 1_000,
   valuesTimeoutMs: 10_000,
   valuesMaxRows: 1_000,
+  downloadMaxRows: 1_000_000,
+  downloadTimeoutMs: 30 * 60_000,
+  downloadMaxBytes: 2 ** 30,
 };
 
 /**

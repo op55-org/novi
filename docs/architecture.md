@@ -521,7 +521,10 @@ it returns, and the pipeline checks it: `afterPrepare` may lower the rows
 kept, nothing else. A hook that throws stops the run, except at
 `afterRecord`, which runs once the answer is decided: what it throws is
 logged and fails nothing. Field values for filters, drill-through rows, previews,
-profiling, and downloads are runs like any other.
+profiling, and downloads are runs like any other. A download runs the phases
+to **Compile** and its hooks to `afterCompile`, then writes rows as the
+driver reads them (nothing is cached or collected), and is recorded with the
+rows it wrote.
 
 **Routes.**
 
@@ -531,6 +534,9 @@ profiling, and downloads are runs like any other.
 | `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
 | `POST /api/v1/queries/run` | An ad-hoc query | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
+| `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
+| `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
+| `POST /api/v1/queries/download` | Every row of an ad-hoc query | A file |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
 | `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
 
@@ -612,8 +618,29 @@ entry; it is authorized as any run.
 | Runs at once | 4 per person, 16 per data source |
 | Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
 
-A result a limit cut carries `truncated`. Downloads stream from the driver
-up to their own limit.
+A result a limit cut carries `truncated`.
+
+**Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
+as running the same question, card, or query is, and written from the
+driver as they are read.
+
+- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
+  display names) or `jsonl` (one object per row, keyed by column names).
+  The file is named after the question, or the card's title.
+- Values are written as the data source gave them: numbers sent as digits
+  stay those digits (never rounded through a double), text and times sent
+  as text as written; a time sent as a number is written in ISO 8601.
+- A CSV cell that would start a formula (`=`, `+`, `-`, `@`, a tab, or a
+  carriage return) gets a leading `'`, unless it is a plain number.
+- Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
+  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`), not counting
+  the wait for a place at the source. The file ends at the row
+  or byte limit. A download holds a place at its data source (and its
+  person's) until its last row is written.
+- A refusal before the file starts answers as any route does. After that a
+  failure, the time limit, or a client that reads nothing for 30 seconds
+  breaks the stream, so the file is not taken for whole. Closing the
+  connection cancels the statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
@@ -906,6 +933,8 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
+| `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
+| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 

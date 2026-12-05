@@ -19,6 +19,9 @@ import { type DataLevel, NoviError, type QueryColumn } from "@novi/core";
  * A hook that throws before `afterRecord` stops the run with its error (a
  * `NoviError`, or `internal`). A hook at `afterRecord` runs after the run's
  * answer is decided: what it throws is logged and does not fail the run.
+ * A download (kind `download`) runs the hooks to `afterCompile`, then
+ * `afterRecord`: its rows are written, not collected, so it has no
+ * `afterExecute` or `afterNormalize`.
  */
 
 /** The run, as every view shows it. */

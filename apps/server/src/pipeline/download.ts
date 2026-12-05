@@ -1,0 +1,346 @@
+import { binaryText, type DriverValue } from "@novi/connectors";
+import { type DownloadFormat, NoviError, type ParameterValues, type Query } from "@novi/core";
+import type { ParameterWiring } from "@novi/query";
+import { and, eq } from "drizzle-orm";
+import { dashboardCards } from "../db/schema.ts";
+import { visibleDashboard } from "./operations.ts";
+import {
+  type DownloadColumn,
+  type OpenDownload,
+  openDownload,
+  type RunEnvironment,
+  type RunSpec,
+} from "./run.ts";
+import { QUEUE_BYTES } from "./stream.ts";
+
+/**
+ * Downloads: every row of a saved question, a dashboard card, or a query
+ * the client composed, as a file. Each is the same run as showing it (the
+ * same authorization, row policies, and phases up to `compile`), but its
+ * rows go from the driver to the response as they are read: nothing is
+ * collected or cached.
+ *
+ * - **Limits of its own.** At most `downloadMaxRows` rows and about
+ *   `downloadMaxBytes` read, within `downloadTimeoutMs`; the file ends at
+ *   the row or byte limit. It holds a place at the data source until its
+ *   last row is written.
+ * - **Exact values.** Values are written as the data source gave them:
+ *   numbers sent as digits stay digits (never rounded through a double),
+ *   text as it is, a time sent as text as written. A time sent as a number
+ *   is written in ISO 8601 (an instant in UTC with `Z`, a local time
+ *   without a zone, a date as a day). Binary is written as its length.
+ * - **CSV** follows RFC 4180, UTF-8 with a byte order mark (so spreadsheets
+ *   read it as UTF-8), headed by display names. A cell that a spreadsheet
+ *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
+ *   carriage return) gets a leading `'`, unless it is a plain number.
+ * - **JSON lines**: one object per row, keyed by the columns' names; a
+ *   number sent as digits is written as a JSON number with those digits.
+ * - **Failures.** A refusal before the first row answers as any route does.
+ *   After that, a failure, the time limit, or a client that reads nothing
+ *   for `stallMs` breaks the stream, so the file is not taken for whole.
+ *   Closing the connection cancels the statement.
+ */
+
+/** A file's name and type, and how its rows are written. */
+interface FileFormat {
+  extension: string;
+  contentType: string;
+  head(columns: readonly DownloadColumn[]): string;
+  row(values: readonly DriverValue[], columns: readonly DownloadColumn[]): string;
+}
+
+/** The longest name a download's file is given, before its extension. */
+const MAX_NAME = 120;
+/** Epoch milliseconds a `Date` can hold. */
+const EPOCH_LIMIT = 8.64e15;
+/** A plain number as people write one: a spreadsheet reads it as a number, never a formula. */
+const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+/** A number in JSON's own grammar, which can be written as it is. */
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+/** What makes a spreadsheet read a cell as a formula. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * A value as text, exactly as the data source gave it. `bare` when JSON
+ * may hold it unquoted: a number written as digits, or a boolean. Null
+ * stays null.
+ */
+function exact(value: DriverValue, column: DownloadColumn): { text: string; bare: boolean } | null {
+  if (value === null) return null;
+  if (typeof value === "string") {
+    const numeric =
+      column.baseType === "integer" || column.baseType === "decimal" || column.baseType === "float";
+    return { text: value, bare: numeric && JSON_NUMBER.test(value) };
+  }
+  if (typeof value === "bigint") return { text: value.toString(), bare: true };
+  if (typeof value === "boolean") return { text: String(value), bare: true };
+  if (typeof value === "number") {
+    if (column.time !== null && Number.isFinite(value) && Math.abs(value) <= EPOCH_LIMIT) {
+      const iso = new Date(value).toISOString();
+      if (column.time === "date") return { text: iso.slice(0, 10), bare: false };
+      if (column.time === "instant" || column.time === "auto") return { text: iso, bare: false };
+      // A local time: the wall clock the number stands for, without a zone.
+      return { text: iso.slice(0, -1), bare: false };
+    }
+    return { text: String(value), bare: Number.isFinite(value) };
+  }
+  if ("byteLength" in value) return { text: binaryText(value.byteLength), bare: false };
+  return { text: "", bare: false };
+}
+
+/** One CSV cell: escaped against formulas, quoted when it must be. */
+function csvCell(text: string | null): string {
+  if (text === null) return "";
+  const safe = FORMULA_START.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+}
+
+const CSV: FileFormat = {
+  extension: "csv",
+  contentType: "text/csv; charset=utf-8",
+  head: (columns) => `﻿${columns.map((column) => csvCell(column.displayName)).join(",")}\r\n`,
+  row: (values, columns) =>
+    `${columns.map((column, index) => csvCell(exact(values[index] ?? null, column)?.text ?? null)).join(",")}\r\n`,
+};
+
+/** Column names made unique, so each is one key of a row's object. */
+function uniqueNames(columns: readonly DownloadColumn[]): string[] {
+  const seen = new Map<string, number>();
+  return columns.map((column) => {
+    const count = (seen.get(column.name) ?? 0) + 1;
+    seen.set(column.name, count);
+    return count === 1 ? column.name : `${column.name}_${count}`;
+  });
+}
+
+function jsonLines(): FileFormat {
+  let keys: string[] = [];
+  return {
+    extension: "jsonl",
+    contentType: "application/jsonl; charset=utf-8",
+    head: (columns) => {
+      keys = uniqueNames(columns).map((name) => JSON.stringify(name));
+      return "";
+    },
+    row: (values, columns) => {
+      const parts = columns.map((column, index) => {
+        const value = exact(values[index] ?? null, column);
+        const json = value === null ? "null" : value.bare ? value.text : JSON.stringify(value.text);
+        return `${keys[index]}:${json}`;
+      });
+      return `{${parts.join(",")}}\n`;
+    },
+  };
+}
+
+/** `Content-Disposition` for a file named after `name`, readable by every browser. */
+export function attachment(name: string, extension: string): string {
+  const cleaned =
+    name
+      .replace(/[\p{Cc}\\/:*?"<>|]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_NAME) || "Download";
+  const full = `${cleaned}.${extension}`;
+  const ascii = full.replace(/[^\x20-\x7e]/g, "_").replaceAll("%", "_");
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
+}
+
+/** What a download stops on when its client reads nothing. */
+const stalled = () =>
+  new NoviError(
+    "query-cancelled",
+    "The download was stopped because nothing read it for too long.",
+  );
+
+/**
+ * The response for a download whose statement is running: the file,
+ * written as the client reads it (at most `QUEUE_BYTES` wait to be read).
+ */
+function fileResponse(
+  env: RunEnvironment,
+  download: OpenDownload,
+  format: FileFormat,
+  name: string,
+): Response {
+  const encoder = new TextEncoder();
+  const { columns, batches, maxRows } = download;
+  const { logger, pipeline } = env.services;
+  let rows = 0;
+  let stall: NodeJS.Timeout | undefined;
+  let ended = false;
+  /**
+   * Ends the download once: its place given back and the run recorded. The
+   * statement is stopped unless its rows ran out (`complete`).
+   */
+  const end = (error?: unknown, complete = false) => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(stall);
+    if (!complete) download.stop();
+    void batches.return?.().catch(() => undefined);
+    download.finish(rows, error).catch((failure: unknown) => {
+      logger.warn("Ending a download failed.", { error: failure });
+    });
+  };
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        const head = format.head(columns);
+        if (head !== "") controller.enqueue(encoder.encode(head));
+      },
+      async pull(controller) {
+        clearTimeout(stall);
+        if (ended) return;
+        try {
+          const next = await batches.next();
+          if (ended) return;
+          if (next.done) {
+            controller.close();
+            end(undefined, true);
+            return;
+          }
+          let text = "";
+          let full = false;
+          for (const row of next.value) {
+            const oversize = row.some(
+              (value) => typeof value === "object" && value !== null && "oversize" in value,
+            );
+            if (rows >= maxRows || oversize) {
+              full = true;
+              break;
+            }
+            text += format.row(row, columns);
+            rows++;
+          }
+          if (text !== "") controller.enqueue(encoder.encode(text));
+          if (full) {
+            controller.close();
+            end();
+            return;
+          }
+          // The queue is full and the client reads nothing: stop rather than hold the place.
+          if ((controller.desiredSize ?? 1) <= 0) {
+            stall = setTimeout(() => {
+              try {
+                controller.error(stalled());
+              } catch {
+                // Already closed.
+              }
+              end(stalled());
+            }, pipeline.limits.stallMs);
+          }
+        } catch (error) {
+          try {
+            controller.error(error);
+          } catch {
+            // Already closed.
+          }
+          end(error);
+        }
+      },
+      cancel() {
+        end(new NoviError("query-cancelled", "The download was cancelled."));
+      },
+    },
+    { highWaterMark: QUEUE_BYTES, size: (chunk) => chunk.byteLength },
+  );
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": format.contentType,
+      "content-disposition": attachment(name, format.extension),
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+/** Opens a download as `spec` says and answers with its file named `name`. */
+async function download(
+  env: RunEnvironment,
+  spec: Omit<RunSpec, "kind">,
+  format: DownloadFormat,
+  name: string,
+): Promise<Response> {
+  const open = await openDownload(env, { ...spec, kind: "download" });
+  return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), name);
+}
+
+/** A saved question's name, for its file; the run itself decides whether it may be read. */
+async function questionName(env: RunEnvironment, questionId: string): Promise<string> {
+  const question = await env.scope.question(questionId);
+  return question && (await env.scope.canViewQuestion(question)) ? question.name : "Question";
+}
+
+/** Downloads a saved question as saved, with values for its own tags. */
+export async function downloadQuestion(
+  env: RunEnvironment,
+  questionId: string,
+  values: ParameterValues,
+  format: DownloadFormat,
+): Promise<Response> {
+  return download(
+    env,
+    { origin: "saved", source: { type: "question", questionId }, values },
+    format,
+    await questionName(env, questionId),
+  );
+}
+
+/** Downloads a query the client composed. */
+export async function downloadAdHoc(
+  env: RunEnvironment,
+  query: Query,
+  values: ParameterValues,
+  format: DownloadFormat,
+): Promise<Response> {
+  return download(
+    env,
+    { origin: "composed", source: { type: "query", query }, values },
+    format,
+    "Query",
+  );
+}
+
+/** Downloads a dashboard card's question with the dashboard's filters through its wiring. */
+export async function downloadCard(
+  env: RunEnvironment,
+  dashboardId: string,
+  cardId: string,
+  values: ParameterValues,
+  format: DownloadFormat,
+): Promise<Response> {
+  const dashboard = await visibleDashboard(env, dashboardId);
+  const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
+  const unknown = Object.keys(values).find((id) => !parameters.has(id));
+  if (unknown !== undefined) {
+    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
+  }
+  const [card] = await env.services.db
+    .select()
+    .from(dashboardCards)
+    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
+  if (card?.kind !== "question" || card.questionId === null) {
+    throw new NoviError("not-found", "There is no such question card on this dashboard.");
+  }
+  const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
+    const parameter = parameters.get(wire.parameterId);
+    return parameter ? [{ parameter, target: wire.target }] : [];
+  });
+  const title = card.overrides.title;
+  return download(
+    env,
+    {
+      origin: "saved",
+      source: { type: "question", questionId: card.questionId },
+      dashboardId,
+      wiring,
+      values,
+    },
+    format,
+    typeof title === "string" && title.trim() !== ""
+      ? title
+      : await questionName(env, card.questionId),
+  );
+}
