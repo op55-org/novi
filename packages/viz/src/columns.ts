@@ -1,10 +1,15 @@
-import { type QueryColumn, type TypeFamily, typeFamily } from "@novi/core";
+import { type ColumnEncoding, type QueryColumn, type TypeFamily, typeFamily } from "@novi/core";
 
 /**
  * What charts need to know of a column, read from its description: what it
  * is for (grouping or measuring), what kind of values it holds, and how it
  * was made. Every definition asks these questions the same way.
  */
+
+/** How a column's values travel, once a run has said (`ResultColumn.encoding`). */
+interface Encoded {
+  encoding?: ColumnEncoding | undefined;
+}
 
 /** A column's description, before or after a run: what definitions read. */
 export type VizColumn = Pick<
@@ -19,31 +24,44 @@ export type VizColumn = Pick<
   | "binning"
   | "display"
   | "additive"
->;
+> &
+  Encoded;
 
-export const family = (column: Pick<QueryColumn, "baseType">): TypeFamily =>
-  typeFamily(column.baseType);
+/** What a column's kind of values is read from: its base type, and how its values travel. */
+type Typed = Pick<QueryColumn, "baseType"> & Encoded;
 
-export const isNumber = (column: Pick<QueryColumn, "baseType">): boolean =>
-  family(column) === "number";
+/**
+ * The kind of values a column holds as charts read them: its base type's
+ * family, except that numbers a run sent as text (integers too large for a
+ * double, kept as their digits) are text. They are identifiers, not
+ * amounts: nothing measures, bins, or totals them.
+ */
+export function family(column: Typed): TypeFamily {
+  const own = typeFamily(column.baseType);
+  if (own === "number" && (column.encoding === "string" || column.encoding === "dict")) {
+    return "string";
+  }
+  return own;
+}
 
-export const isTemporal = (column: Pick<QueryColumn, "baseType">): boolean =>
-  family(column) === "temporal";
+export const isNumber = (column: Typed): boolean => family(column) === "number";
+
+export const isTemporal = (column: Typed): boolean => family(column) === "temporal";
 
 /** Something to group by: a grouping, or a raw column of a kind people group by. */
 export const isDimension = (column: Pick<QueryColumn, "role">): boolean =>
   column.role === "dimension";
 
 /** Something to measure: a number that is not a grouping, a key, or a coordinate. */
-export const isMeasure = (column: Pick<QueryColumn, "role" | "baseType">): boolean =>
+export const isMeasure = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
   column.role === "measure" && isNumber(column);
 
 /** A dimension made by truncating a time, or holding times. */
-export const isTimeDimension = (column: Pick<QueryColumn, "role" | "baseType">): boolean =>
+export const isTimeDimension = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
   isDimension(column) && isTemporal(column);
 
 /** A dimension holding names: text, booleans, or values people read as names. */
-export const isCategoryDimension = (column: Pick<QueryColumn, "role" | "baseType">): boolean =>
+export const isCategoryDimension = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
   isDimension(column) && (family(column) === "string" || family(column) === "boolean");
 
 /** A number grouped into bins of a width. */

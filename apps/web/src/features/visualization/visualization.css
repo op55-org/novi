@@ -1,0 +1,283 @@
+/*
+ * A result, drawn (Visualization.tsx). It fills its container, from a small
+ * dashboard card to a page; what it drops when small is the definitions'
+ * and Herceg's to decide, except the tiles and states drawn here, which
+ * follow their box through container queries.
+ */
+
+.viz {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.viz__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  transition: opacity var(--duration) var(--ease);
+}
+
+/* A newer run is under way: the last result stays, quieter, after 200 ms. */
+.viz[data-busy] .viz__body {
+  opacity: 0.55;
+  transition-delay: 200ms;
+}
+
+.viz__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 28px;
+  padding-top: var(--space-1);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.viz-chart,
+.viz-grid,
+.viz-tile,
+.viz-element,
+.viz-state,
+.viz-skeleton {
+  position: absolute;
+  inset: 0;
+}
+
+/* A visualization that draws itself: its own content, kept in its box. */
+.viz-element {
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Charts: Herceg's figure, with Novi's focus ring in place of the browser's. */
+.viz-chart [role="figure"]:focus {
+  outline: none;
+}
+
+.viz-chart [role="figure"]:focus-visible,
+.viz-chart [role="figure"][data-herceg-focus="keyboard"]:focus {
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-chip);
+}
+
+/*
+ * A pivot's rows are groups, and Herceg gives every group a checkbox to
+ * select its rows, with no option to leave it out. Novi does not select
+ * rows in a pivot (a click reports the cell), so the checkbox would be a
+ * control that does nothing a reader can use.
+ */
+.viz-grid[data-kind="pivot"] .hg-check {
+  display: none;
+}
+
+.viz-grid [role="grid"]:focus-visible,
+.viz-grid [role="treegrid"]:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* States in the drawing's place: centred, and quieter as the box shrinks. */
+.viz-state {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: var(--space-2);
+}
+
+.viz-state > .ui-state {
+  padding: 0;
+  justify-items: center;
+  text-align: center;
+}
+
+.viz-state .ui-state__details {
+  text-align: center;
+}
+
+@container (max-height: 220px) {
+  .viz-state .ui-state__icon,
+  .viz-state .ui-state__details {
+    display: none;
+  }
+
+  .viz-state .ui-state__description {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+
+@container (max-height: 140px) {
+  .viz-state .ui-state__description {
+    display: none;
+  }
+}
+
+/* Skeletons: the final shape, still. */
+.viz-skeleton {
+  display: grid;
+  overflow: hidden;
+  padding: var(--space-2);
+}
+
+.viz-skeleton__plot {
+  display: flex;
+  align-items: flex-end;
+  gap: 8%;
+  height: 100%;
+  padding: 0 4% 0 6%;
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.viz-skeleton__plot > .ui-skeleton {
+  flex: 1;
+}
+
+.viz-skeleton__rows {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.viz-skeleton__number {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-3);
+  height: 100%;
+}
+
+.viz-skeleton__round {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+
+/* Tiles: one number, as large as the box allows. */
+.viz-tile {
+  display: flex;
+  margin: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  container-type: size;
+}
+
+.viz-tile[data-clickable] {
+  cursor: pointer;
+}
+
+.viz-tile[data-clickable]:hover {
+  background: var(--stone-2);
+}
+
+.viz-tile__value {
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: clamp(20px, min(30cqh, 16cqw), 72px);
+  font-weight: 650;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.viz-tile[data-type="trend"] .viz-tile__value,
+.viz-tile[data-type="progress"] .viz-tile__value {
+  font-size: clamp(20px, min(22cqh, 14cqw), 60px);
+}
+
+.viz-tile__label {
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.viz-tile__change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.viz-tile__change svg {
+  width: 16px;
+  height: 16px;
+}
+
+.viz-tile__change[data-tone="good"] {
+  color: var(--success);
+}
+
+.viz-tile__change[data-tone="bad"] {
+  color: var(--danger);
+}
+
+.viz-tile__change[data-tone="neutral"] {
+  color: var(--ink-2);
+}
+
+.viz-tile__previous {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.viz-tile__sparkline {
+  flex: 1 1 0;
+  min-height: 24px;
+  max-height: 96px;
+  margin-top: var(--space-1);
+}
+
+.viz-tile__track {
+  position: relative;
+  display: block;
+  height: 10px;
+  margin-top: var(--space-2);
+  overflow: hidden;
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+}
+
+.viz-tile__bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--radius-chip);
+  transition: width var(--duration) var(--ease);
+}
+
+.viz-tile__goal {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.viz-tile__goal svg {
+  width: 14px;
+  height: 14px;
+  color: var(--success);
+}
+
+@container (max-height: 150px) {
+  .viz-tile__sparkline,
+  .viz-tile__previous {
+    display: none;
+  }
+}

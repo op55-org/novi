@@ -1,11 +1,18 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { autoVisualization } from "./auto.ts";
-import type { Drawing, SettingIssue, StoredSettings, VizContext } from "./contracts.ts";
+import type {
+  Drawing,
+  SettingIssue,
+  StoredSettings,
+  VisualizationImplementation,
+  VizContext,
+} from "./contracts.ts";
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { toHercegTable } from "./table.ts";
+import { drawingColors } from "./theme.ts";
 
 /** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
 export interface VisualizationChoice {
@@ -39,7 +46,24 @@ export async function drawVisualization(
   const stats = resultStats(result);
   const type = choice.type === "auto" ? autoVisualization(result.columns, stats) : choice.type;
   const implementation = await registry.load(type);
-  const resolved = implementation.resolve(result.columns, stats, choice.settings);
+  return drawWith(implementation, type, result, choice.settings, context, stats);
+}
+
+/**
+ * `drawVisualization` once the implementation is loaded: synchronous, so
+ * a page that redraws as settings or its size change draws in the same
+ * frame. `type` is the visualization's id (not "auto"); `stats` are
+ * `resultStats(result)`, computed again when left out.
+ */
+export function drawWith(
+  implementation: VisualizationImplementation,
+  type: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  context: VizContext,
+  stats: ResultStats = resultStats(result),
+): Drawn {
+  const resolved = implementation.resolve(result.columns, stats, settings);
   const columnSettings = columnSettingsOf(resolved.settings);
   const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings);
   const drawing = implementation.build({
@@ -82,4 +106,41 @@ export function chartToSVG(drawing: Drawing, size: { width: number; height: numb
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
   }
   return renderToSVG({ ...drawing.options, width: size.width, height: size.height });
+}
+
+/**
+ * Whether a drawing can be drawn as an image without a page: charts can,
+ * and self-drawn visualizations whose renderer writes SVG. Tables, pivots,
+ * and tiles are HTML.
+ */
+export function drawsAsImage(drawing: Drawing): boolean {
+  return (
+    drawing.kind === "chart" || (drawing.kind === "element" && drawing.renderer.toSVG !== undefined)
+  );
+}
+
+/**
+ * A drawing as a standalone SVG document at the context's size and in its
+ * (static) theme, for exports and scheduled reports. Refuses with
+ * `unsupported` what cannot be drawn as an image (see `drawsAsImage`).
+ */
+export function drawingToSVG(
+  drawn: Pick<Drawn, "drawing" | "settings">,
+  result: ResultSet,
+  context: VizContext,
+): string {
+  const { drawing } = drawn;
+  const size = { width: context.width, height: context.height };
+  if (drawing.kind === "chart") return chartToSVG(drawing, size);
+  if (drawing.kind !== "element" || drawing.renderer.toSVG === undefined) {
+    throw new NoviError("unsupported", `A ${drawing.kind} is drawn in a page, not as an image.`);
+  }
+  return drawing.renderer.toSVG({
+    result,
+    settings: drawn.settings,
+    ...size,
+    colors: drawingColors(context.theme),
+    timeZone: result.timeZone,
+    locale: context.locale,
+  });
 }

@@ -1,0 +1,24 @@
+/**
+ * Drawing results: one component that draws a result as its chosen (or
+ * automatic) visualization in every state, the picker of visualizations,
+ * and the settings panel rendered from each visualization's description.
+ * The question page and dashboards are built on these. Everything reads the
+ * registry the app provides at its root (`VisualizationRegistryProvider`);
+ * pages keep the stored type and sparse settings, and pass a run.
+ */
+export type {
+  ScreenRect,
+  VisualizationClickEvent,
+  VisualizationRendered,
+  VisualizationRun,
+} from "./contracts.ts";
+export { preloadDrawing } from "./loading.ts";
+export { VisualizationPicker, type VisualizationPickerProps } from "./Picker.tsx";
+export { useVisualizationRegistry, VisualizationRegistryProvider } from "./registry.tsx";
+export {
+  VisualizationSettings,
+  type VisualizationSettingsProps,
+} from "./settings/VisualizationSettings.tsx";
+export { isChanged, removeAt, type SettingPath, setAt, storedAt } from "./sparse.ts";
+export { automaticType, drawnType, type VisualizationState, visualizationState } from "./state.ts";
+export { Visualization, type VisualizationProps } from "./Visualization.tsx";

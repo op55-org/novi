@@ -7,6 +7,7 @@ import {
   createVisualizationRegistry,
   type Drawing,
   type Drawn,
+  drawingColors,
   drawVisualization,
   gridModelOptions,
   pivotModelOptions,
@@ -47,9 +48,10 @@ export function draw(
 /**
  * What a drawing shows, made the way its surface makes it, so that anything
  * Herceg refuses throws: a chart's SVG, a grid's or pivot's cell texts, a
- * tile's text.
+ * tile's text, a self-drawn visualization's SVG (drawn with `settings`, the
+ * resolved ones) where its renderer writes one.
  */
-export function render(drawing: Drawing, result: ResultSet): string {
+export function render(drawing: Drawing, result: ResultSet, settings?: unknown): string {
   switch (drawing.kind) {
     case "chart":
       // The static renderer throws where Herceg refuses the options.
@@ -72,5 +74,17 @@ export function render(drawing: Drawing, result: ResultSet): string {
     }
     case "tile":
       return `${drawing.tile.label}: ${drawing.tile.text}`;
+    case "element":
+      return (
+        drawing.renderer.toSVG?.({
+          result,
+          settings,
+          width: 640,
+          height: 360,
+          colors: drawingColors("light"),
+          timeZone: result.timeZone,
+          locale: "en-US",
+        }) ?? "a self-drawn visualization"
+      );
   }
 }

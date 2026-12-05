@@ -1,4 +1,5 @@
 import type { ThemeSpec } from "herceg";
+import type { DrawingColors } from "./contracts.ts";
 
 /**
  * Themes for Herceg charts. In the page, charts take Herceg's `auto` theme
@@ -144,4 +145,23 @@ export function paletteColor(index: number, appearance: Appearance): string {
   if (appearance === "light") return light;
   if (appearance === "dark") return dark;
   return `light-dark(${light}, ${dark})`;
+}
+
+/**
+ * The colors and font a self-drawn visualization paints with
+ * (`ElementInput.colors`): in the page, Novi's variables, which follow
+ * light and dark mode; for output without a page, one mode's colors.
+ */
+export function drawingColors(appearance: Appearance): DrawingColors {
+  const chrome = chromeColors(appearance);
+  return {
+    text: chrome.ink,
+    muted: chrome.muted,
+    faint: chrome.faint,
+    line: chrome.line,
+    background: appearance === "auto" ? "transparent" : chrome.card,
+    accent: paletteColor(0, appearance),
+    series: Array.from({ length: PALETTE_SIZE }, (_, index) => paletteColor(index, appearance)),
+    font: appearance === "auto" ? `var(--font-sans, ${FONT})` : FONT,
+  };
 }

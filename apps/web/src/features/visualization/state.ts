@@ -1,0 +1,127 @@
+import type { ResultSet } from "@novi/core";
+import {
+  autoVisualization,
+  type ResultStats,
+  TABLE_VISUALIZATION,
+  type VisualizationDefinition,
+  type VisualizationRegistry,
+} from "@novi/viz";
+import { t } from "../../i18n/index.ts";
+import type { VisualizationRun } from "./contracts.ts";
+import { statsOf } from "./loading.ts";
+
+/**
+ * Which of the states of docs/design.md ("States") a visualization shows,
+ * from the run the page gives it and the visualization chosen. Pure, so
+ * every state is reached in tests without a server.
+ */
+export type VisualizationState =
+  /** Nothing to draw yet: a skeleton in the shape of `type` (null when not known yet). */
+  | { kind: "loading"; type: string | null }
+  | { kind: "error"; error: unknown }
+  /** The run returned no rows. */
+  | { kind: "empty"; result: ResultSet; busy: boolean }
+  /** The visualization chosen cannot draw this result: why, and one that can. */
+  | {
+      kind: "misfit";
+      type: string;
+      name: string;
+      reason: string;
+      alternative: VisualizationDefinition | null;
+      result: ResultSet;
+      busy: boolean;
+    }
+  /** A result to draw as `type` (never "auto"); `busy` while a newer run is under way. */
+  | { kind: "draw"; type: string; result: ResultSet; stats: ResultStats; busy: boolean };
+
+/** What the state is chosen from. */
+export interface StateInput {
+  run: VisualizationRun;
+  /** The stored type: a visualization's id, or "auto". */
+  type: string;
+  registry: VisualizationRegistry;
+  /** Show the result as its table, whatever the chosen type. */
+  showTable?: boolean | undefined;
+}
+
+/**
+ * The visualization "auto" draws a result as: the registry's automatic
+ * choice, or where the registry lacks it, the best fit it ranks first.
+ */
+export function automaticType(
+  registry: VisualizationRegistry,
+  result: Pick<ResultSet, "columns">,
+  stats: ResultStats,
+): string {
+  const chosen = autoVisualization(result.columns, stats);
+  if (registry.get(chosen) !== undefined) return chosen;
+  const best = registry.ranked(result.columns, stats).find((entry) => entry.suitability.fits);
+  return best?.definition.id ?? chosen;
+}
+
+/** The type a stored type draws as for a result: itself, or what "auto" chooses. */
+export function drawnType(
+  registry: VisualizationRegistry,
+  type: string,
+  result: ResultSet,
+  stats: ResultStats = statsOf(result),
+): string {
+  return type === "auto" ? automaticType(registry, result, stats) : type;
+}
+
+/** The state to show. */
+export function visualizationState({
+  run,
+  type,
+  registry,
+  showTable,
+}: StateInput): VisualizationState {
+  if (run.status === "failed") return { kind: "error", error: run.error };
+  const result = run.result;
+  if (result === undefined) {
+    return {
+      kind: "loading",
+      type: showTable ? TABLE_VISUALIZATION : type === "auto" ? null : type,
+    };
+  }
+  const busy = run.status === "running";
+  if (result.rowCount === 0) return { kind: "empty", result, busy };
+  const stats = statsOf(result);
+  const drawn = showTable ? TABLE_VISUALIZATION : drawnType(registry, type, result, stats);
+  const definition = registry.get(drawn);
+  const fit = definition?.suitability(result.columns, stats);
+  if (definition === undefined || fit === undefined || !fit.fits) {
+    return misfit(
+      registry,
+      result,
+      stats,
+      drawn,
+      definition?.name ?? drawn,
+      fit !== undefined && !fit.fits
+        ? fit.reason
+        : t("There is no visualization “{type}” in this version of Novi.", { type: drawn }),
+      busy,
+    );
+  }
+  return { kind: "draw", type: drawn, result, stats, busy };
+}
+
+/**
+ * The misfit state for a type: its reason, and the best visualization that
+ * fits instead (none only for a registry where nothing fits).
+ */
+export function misfit(
+  registry: VisualizationRegistry,
+  result: ResultSet,
+  stats: ResultStats,
+  type: string,
+  name: string,
+  reason: string,
+  busy: boolean,
+): VisualizationState {
+  const alternative =
+    registry
+      .ranked(result.columns, stats)
+      .find((entry) => entry.suitability.fits && entry.definition.id !== type)?.definition ?? null;
+  return { kind: "misfit", type, name, reason, alternative, result, busy };
+}

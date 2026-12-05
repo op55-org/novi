@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
+import * as fixtures from "../src/fixtures.ts";
 import {
   autoVisualization,
   builtinVisualizations,
@@ -25,7 +26,6 @@ import {
   type StoredSettings,
   toHercegTable,
 } from "../src/index.ts";
-import * as fixtures from "../test/fixtures.ts";
 
 const WIDTH = 640;
 const HEIGHT = 360;

@@ -1,0 +1,40 @@
+import { isBinned, isTemporal, type VizColumn } from "../../columns.ts";
+import {
+  GROUPS,
+  type Suitability,
+  type VisualizationDefinition,
+  type VisualizationImplementation,
+} from "../../contracts.ts";
+import type { ResultStats } from "../../stats.ts";
+import { distinct, fit, misfit, NEEDS_GROUPING, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
+
+/** Vertical bars: best for a few categories. */
+function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
+  const shape = shapeOf(columns, stats);
+  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
+  const x = shape.dimensions[0];
+  if (!x) return misfit(NEEDS_GROUPING);
+  if (shape.dimensions.length > 2) return fit(0.15);
+  const values = distinct(stats, x);
+  if (isTemporal(x)) return fit(0.7);
+  if (isBinned(x)) return fit(0.6);
+  if (values <= 12) return fit(0.9);
+  if (values <= 40) return fit(0.55);
+  return fit(0.2);
+}
+
+/** Bar. Its icon is Lucide's "chart-column" (ISC License; see ../ICONS-LICENSE.txt). */
+export const bar: VisualizationDefinition = {
+  id: "bar",
+  name: "Bar",
+  icon: [
+    ["path", { d: "M3 3v16a2 2 0 0 0 2 2h16" }],
+    ["path", { d: "M18 17V9" }],
+    ["path", { d: "M13 17V5" }],
+    ["path", { d: "M8 17v-3" }],
+  ],
+  group: GROUPS.timeAndComparison,
+  suitability: fits,
+  load: async () =>
+    (await import("./implementation.ts")).implementation as VisualizationImplementation,
+};

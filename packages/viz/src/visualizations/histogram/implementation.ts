@@ -1,0 +1,179 @@
+import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
+import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
+import {
+  columnNamed,
+  isBinned,
+  isDimension,
+  isMeasure,
+  isNumber,
+  type VizColumn,
+} from "../../columns.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import {
+  type CommonSettings,
+  columnsSection,
+  columnTitle,
+  readCommon,
+  SettingsReader,
+  titleSection,
+} from "../../settings.ts";
+import { paletteColor } from "../../theme.ts";
+
+export interface HistogramSettings extends CommonSettings {
+  /** The number binned: a grouping already binned, or a column of rows. */
+  x: string | null;
+  /** The count (or other measure) of each bin of a binned grouping; null counts rows. */
+  value: string | null;
+  /** Bins, about this many, where the rows are binned here; null for automatic. */
+  bins: number | null;
+  xTitle: string;
+  yTitle: string;
+}
+
+const binnable = (column: VizColumn) =>
+  isNumber(column) && (isBinned(column) || !isDimension(column));
+
+export const implementation: VisualizationImplementation<HistogramSettings> = {
+  panel: {
+    sections: [
+      {
+        title: "Data",
+        controls: [
+          {
+            kind: "column",
+            key: "x",
+            label: "Values",
+            accepts: { families: ["number"] },
+            min: 1,
+            max: 1,
+          },
+          {
+            kind: "column",
+            key: "value",
+            label: "Height",
+            help: "Leave empty to count rows.",
+            accepts: { role: "measure", families: ["number"] },
+            min: 0,
+            max: 1,
+          },
+          {
+            kind: "number",
+            key: "bins",
+            label: "About this many bins",
+            min: 2,
+            max: 200,
+            integer: true,
+            advanced: true,
+          },
+        ],
+      },
+      {
+        title: "Axes",
+        controls: [
+          { kind: "text", key: "xTitle", label: "X axis title" },
+          { kind: "text", key: "yTitle", label: "Y axis title" },
+        ],
+      },
+      titleSection(),
+      columnsSection(),
+    ],
+  },
+
+  resolve(columns, _stats, stored) {
+    const reader = new SettingsReader(columns, stored);
+    const common = readCommon(reader);
+    const x = reader.column(
+      "x",
+      binnable,
+      () => (columns.find(isBinned) ?? columns.find(binnable))?.name ?? null,
+    );
+    const xColumn = columnNamed(columns, x);
+    const binned = xColumn !== undefined && isBinned(xColumn);
+    const value = binned
+      ? reader.column(
+          "value",
+          (column) => isMeasure(column) && column.name !== x,
+          () => columns.find((column) => isMeasure(column) && column.name !== x)?.name ?? null,
+          true,
+        )
+      : null;
+    const bins = reader.number("bins", null);
+    return {
+      settings: {
+        ...common,
+        x,
+        value,
+        bins: bins === null ? null : Math.min(200, Math.max(2, Math.round(bins))),
+        xTitle: reader.text("xTitle", columnTitle(columns, common.columns, x)),
+        yTitle: reader.text(
+          "yTitle",
+          value === null ? "Rows" : columnTitle(columns, common.columns, value),
+        ),
+      },
+      issues: reader.issues,
+    };
+  },
+
+  build(input): ChartDrawing {
+    const { result, settings, context, stats } = input;
+    const x = requireColumn(result.columns, settings.x, "a number to bin");
+    const value = columnNamed(result.columns, settings.value);
+    const color = paletteColor(0, context.theme);
+    let data = input.table;
+    let mark: ChartMark;
+    if (x.binning !== undefined) {
+      // Bins the query made: each row is a bin, at its lower edge. Drawn at
+      // the bins' middles so each falls inside its own bin, weighted by its value.
+      const { width, origin } = x.binning;
+      const edges = input.table.numbers(x.name);
+      const weights = value ? input.table.numbers(value.name) : undefined;
+      const centers = new Float64Array(input.table.length);
+      const heights = new Float64Array(input.table.length);
+      for (let row = 0; row < input.table.length; row++) {
+        centers[row] = (edges[row] ?? Number.NaN) + width / 2;
+        heights[row] = weights ? (weights[row] ?? 0) : 1;
+      }
+      const columns: Record<string, ColumnInput> = {
+        [x.name]: centers,
+        [value?.name ?? "__rows"]: heights,
+      };
+      data = table(columns, { origin: input.table });
+      mark = histogram(data, {
+        id: "histogram",
+        x: x.name,
+        weight: value?.name ?? "__rows",
+        bins: { step: width, start: origin },
+        fill: color,
+        fillOpacity: 0.9,
+      });
+    } else {
+      mark = histogram(data, {
+        id: "histogram",
+        x: x.name,
+        ...(settings.bins !== null ? { bins: settings.bins } : {}),
+        fill: color,
+        fillOpacity: 0.9,
+      });
+    }
+    const xFormat = valueAxisFormat([x], settings.columns, stats);
+    const options: ChartConfig = {
+      ...baseOptions(input, settings),
+      marks: [mark],
+      legend: false,
+      x: {
+        ...axisTitle(settings.xTitle, context),
+        ...(xFormat ? { format: xFormat } : {}),
+      },
+      y: axisTitle(settings.yTitle, context),
+    };
+    return {
+      kind: "chart",
+      options,
+      series: [],
+      marks: {
+        histogram: { table: data, dimensions: [x.name], measures: value ? [value.name] : [] },
+      },
+      truncated: result.truncated,
+    };
+  },
+};

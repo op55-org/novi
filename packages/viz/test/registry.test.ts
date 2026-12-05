@@ -1,14 +1,17 @@
 import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
 import {
   autoVisualization,
   builtinVisualizations,
   createVisualizationRegistry,
   type Drawing,
+  drawWith,
+  GROUPS,
   resultStats,
+  VISUALIZATION_GROUPS,
   type VisualizationDefinition,
 } from "../src/index.ts";
-import * as fixtures from "./fixtures.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
 
 const auto = (result: ResultSet) => autoVisualization(result.columns, resultStats(result));
@@ -87,8 +90,8 @@ describe("the registry", () => {
     const plugin: VisualizationDefinition = {
       id: "plugin-bullet",
       name: "Bullet",
-      icon: "chart-bar",
-      group: "numbers",
+      icon: [["rect", { x: "4", y: "10", width: "16", height: "4" }]],
+      group: GROUPS.numbers,
       suitability: () => ({ fits: true, score: 0.2 }),
       load: async () => {
         loads += 1;
@@ -104,10 +107,12 @@ describe("the registry", () => {
     await expect(own.load("missing")).rejects.toThrow(/missing/);
   });
 
-  it("are each in one of the picker's groups, with an icon", () => {
+  it("are each in one of the picker's built-in groups, with a name and an icon", () => {
+    const groups = new Set(VISUALIZATION_GROUPS);
     for (const definition of builtinVisualizations()) {
-      expect(definition.icon, definition.id).toMatch(/^[a-z0-9-]+$/);
+      expect(groups.has(definition.group), definition.id).toBe(true);
       expect(definition.name.length, definition.id).toBeGreaterThan(0);
+      expect(definition.icon.length, definition.id).toBeGreaterThan(0);
     }
   });
 });
@@ -187,6 +192,20 @@ describe("drawVisualization", () => {
     const text = render(drawing, result);
     for (const status of ["Delivered", "Shipped", "Paid", "Cancelled"])
       expect(text).toContain(status);
+  });
+
+  it("draws synchronously once the implementation is loaded, as drawVisualization does", async () => {
+    const result = fixtures.revenueByMonthAndCategory();
+    const context = interactiveContext();
+    const settings = { stack: "stacked" };
+    const loaded = await registry.load("area");
+    const now = drawWith(loaded, "area", result, settings, context);
+    const later = await draw("area", result, settings, context);
+    expect(now.type).toBe("area");
+    expect(now.settings).toEqual(later.settings);
+    expect(now.issues).toEqual(later.issues);
+    if (now.drawing.kind !== "chart" || later.drawing.kind !== "chart") throw new Error();
+    expect(now.drawing.series).toEqual(later.drawing.series);
   });
 
   it("draws the same result again from its cached table", async () => {

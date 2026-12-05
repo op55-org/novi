@@ -8,6 +8,10 @@ export const en: Catalog = {
   "{count} rows": { one: "{count} row", other: "{count} rows" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },
+  "Showing the first {count} rows": {
+    one: "Showing the first row",
+    other: "Showing the first {count} rows",
+  },
   "Try again in {count} minutes.": {
     one: "Try again in {count} minute.",
     other: "Try again in {count} minutes.",

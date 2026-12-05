@@ -1,0 +1,182 @@
+/* The visualization gallery at /dev/visualizations (development builds only). */
+
+.vgallery {
+  max-width: 1400px;
+}
+
+.vgallery__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.vgallery__toolbar > .ui-input {
+  width: min(100%, 360px);
+}
+
+.vgallery__live {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 320px;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .vgallery__live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.vgallery__picker,
+.vgallery__panel {
+  padding: var(--space-4);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.vgallery__panel {
+  max-height: 760px;
+  overflow: auto;
+}
+
+.vgallery__stage {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vgallery__stage-box {
+  height: 420px;
+  padding: var(--space-4);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.vgallery__stored {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.vgallery__every {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.vgallery__pair,
+.vgallery__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.vgallery__awkward {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.vgallery__awkward > h3 {
+  color: var(--ink-2);
+  font: var(--text-body);
+  font-weight: 650;
+}
+
+.vgallery__frame {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.vgallery__frame > figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  font: var(--text-small);
+}
+
+.vgallery__frame-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vgallery__frame-note {
+  color: var(--ink-2);
+}
+
+/*
+ * A dashboard card's room for its visualization, and a page's. A card's
+ * frame keeps the card's width however long its caption is.
+ */
+.vgallery__frame[data-size="card"] {
+  box-sizing: content-box;
+  width: 240px;
+}
+
+.vgallery__frame[data-size="card"] .vgallery__box {
+  width: 240px;
+  height: 160px;
+}
+
+.vgallery__frame[data-size="page"] {
+  flex: 1 1 520px;
+  min-width: 0;
+}
+
+.vgallery__frame[data-size="page"] .vgallery__box {
+  width: 100%;
+  height: 360px;
+}
+
+.vgallery__timings {
+  max-width: 760px;
+}
+
+.vgallery__large {
+  width: 100%;
+  height: 420px;
+  padding: var(--space-3);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.vgallery__large[data-narrow] {
+  width: 70%;
+}
+
+.vgallery__click {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: 5;
+  display: block;
+  max-width: 100%;
+  margin-top: var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .vgallery__frame[data-size="page"] .vgallery__box {
+    height: 300px;
+  }
+}

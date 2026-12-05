@@ -1,6 +1,7 @@
 import { zonedToEpoch } from "@novi/core";
 import { displayOf } from "herceg/fields";
 import { describe, expect, it } from "vitest";
+import { type ColumnSpec, makeResult, revenueByMonth } from "../src/fixtures.ts";
 import {
   DISTINCT_CAP,
   fieldKind,
@@ -11,7 +12,6 @@ import {
   type VizColumn,
   valueWriter,
 } from "../src/index.ts";
-import { type ColumnSpec, makeResult, revenueByMonth } from "./fixtures.ts";
 
 const BERLIN = "Europe/Berlin";
 
@@ -215,6 +215,9 @@ describe("fieldRules", () => {
     expect(fieldKind({ baseType: "boolean" })).toBe("category");
     expect(fieldKind({ baseType: "string" })).toBe("category");
     expect(fieldKind({ baseType: "json" })).toBe("category");
+    // Integers too large for a double travel as their digits: text, not numbers.
+    expect(fieldKind({ baseType: "integer", encoding: "string" })).toBe("category");
+    expect(fieldKind({ baseType: "integer", encoding: "f64" })).toBe("number");
   });
 });
 

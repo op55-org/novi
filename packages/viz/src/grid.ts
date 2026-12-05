@@ -1,7 +1,8 @@
-import { type GroupAggregate, rowTotals, rowView, sum } from "herceg";
+import { type GroupAggregate, type RowView, rowTotals, rowView, type Schema, sum } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
-import { pivotRows } from "herceg/pivot";
+import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
+import type { CellClick, PivotCellClick } from "./click.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import type { HercegTable } from "./table.ts";
 
@@ -24,10 +25,17 @@ export interface GridColumnDescription {
  * The options of a Herceg grid model for a table drawing over a result's
  * table: its view of the rows, its columns, field rules, and totals. The
  * caller owns the view (to sort and filter) and makes the model with
- * `createGridModel` from `herceg/grid/model`.
+ * `createGridModel` from `herceg/grid/model`. A page that keeps its model
+ * as settings change passes the model's view, so the totals are of it and
+ * the new columns and fields apply to the model (`setColumns`, `update`)
+ * without losing its sort or scroll.
  */
-export function gridModelOptions(drawing: GridDrawing, table: HercegTable): GridModelOptions {
-  const data = rowView(table);
+export function gridModelOptions(
+  drawing: GridDrawing,
+  table: HercegTable,
+  view: RowView<Schema> = rowView(table),
+): GridModelOptions {
+  const data = view;
   const columns: GridColumn[] = drawing.columns.map((description) => {
     const column: GridColumn = {
       field: description.column,
@@ -86,4 +94,55 @@ export function pivotModelOptions(
     timeZone: drawing.timeZone,
     locale: drawing.locale,
   };
+}
+
+/** A cell of a table drawing's grid, as Herceg's grid model and its click name it. */
+export interface GridCellAt {
+  /** The row's index in the grid now (`GridInputEvent.rowIndex`). */
+  rowIndex: number;
+  /** The column's id: a table drawing's columns are named by their field. */
+  column: string;
+}
+
+/**
+ * A click on a table drawing's grid as a `CellClick`: the row's position
+ * in the result (the grid's rows are the result's table, sorted or not)
+ * and the column's name. Undefined for a row no longer in the grid.
+ */
+export function gridCellClick(
+  model: { readonly rowCount: number; rowAt(rowIndex: number): number },
+  at: GridCellAt,
+): CellClick | undefined {
+  if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  const row = model.rowAt(at.rowIndex);
+  return row >= 0 ? { kind: "cell", row, column: at.column } : undefined;
+}
+
+/**
+ * A click on a pivot drawing's grid as a `PivotCellClick`: the value of
+ * the rows grouping the clicked row stands for, and for a value column the
+ * value across and the measure, for a totals column the measure alone.
+ * `pivot` is the pivot the model shows (`pivotModelOptions(...).data`).
+ * Undefined for a row no longer in the grid, and for the totals row,
+ * which stands for no one value.
+ */
+export function pivotCellClick(
+  pivot: RowPivot,
+  model: {
+    readonly rowCount: number;
+    row(rowIndex: number): { kind: "row" } | { kind: "group"; key: readonly PivotValue[] };
+  },
+  at: GridCellAt,
+): PivotCellClick | undefined {
+  if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  // A pivot's rows are the groups of its rows field: the key is that field's value.
+  const row = model.row(at.rowIndex);
+  if (row.kind !== "group" || row.key.length === 0) return undefined;
+  const rows = row.key[0] ?? null;
+  const column = pivot.read().column(at.column);
+  if (column === undefined) return { kind: "pivot-cell", rows };
+  if (column.kind === "total") {
+    return { kind: "pivot-cell", rows, measure: column.aggregate.name };
+  }
+  return { kind: "pivot-cell", rows, pivot: column.value, measure: column.aggregate.name };
 }

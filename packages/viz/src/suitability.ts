@@ -1,29 +1,22 @@
-import {
-  family,
-  isAdditive,
-  isBinned,
-  isDimension,
-  isLatitude,
-  isLongitude,
-  isMeasure,
-  isNumber,
-  isTemporal,
-  type VizColumn,
-} from "./columns.ts";
+import { family, isDimension, isMeasure, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 
 /**
- * How well each visualization fits a result, from its columns' roles and
- * kinds and the result's row and distinct counts. Light and synchronous:
- * the picker calls it for every visualization as a result arrives.
+ * What visualizations' fits are written with: a result's shape, and the
+ * tests and reasons several share. Each visualization's own fit is in its
+ * definition. Fits are light and synchronous: the picker calls every one
+ * as a result arrives.
  */
 
-const fit = (score: number): Suitability => ({
+/** A fit, its score held within (0, 1]: the picker lists higher scores first. */
+export const fit = (score: number): Suitability => ({
   fits: true,
   score: Math.max(0.01, Math.min(1, score)),
 });
-const misfit = (reason: string): Suitability => ({ fits: false, reason });
+
+/** A misfit, with the reason a person reads: what the result would need. */
+export const misfit = (reason: string): Suitability => ({ fits: false, reason });
 
 /** The columns of a result, sorted by what charts do with them. */
 export interface Shape {
@@ -39,6 +32,7 @@ export interface Shape {
   rows: number;
 }
 
+/** A result's columns sorted by what charts do with them, and its row count. */
 export function shapeOf(columns: readonly VizColumn[], stats: ResultStats): Shape {
   const dimensions = columns.filter(isDimension);
   return {
@@ -87,57 +81,22 @@ export function nestedNames(
   return undefined;
 }
 
-const NEEDS_NUMBER = "Needs a number to measure.";
-const NEEDS_GROUPING = "Needs a grouping, such as a date or a category, and a number to measure.";
+/** The reason given where a result has no number to measure. */
+export const NEEDS_NUMBER = "Needs a number to measure.";
+/** The reason given where a result has no grouping to draw a number along. */
+export const NEEDS_GROUPING =
+  "Needs a grouping, such as a date or a category, and a number to measure.";
 
-function distinct(stats: ResultStats, column: VizColumn | undefined): number {
+/** How many values a column has (0 for none), up to the statistics' cap. */
+export function distinct(stats: ResultStats, column: VizColumn | undefined): number {
   return column ? statsOf(stats, column.name).distinct : 0;
 }
 
-function nonNegative(stats: ResultStats, column: VizColumn | undefined): boolean {
+/** Whether a column's numbers are all zero or more. */
+export function zeroOrMore(stats: ResultStats, column: VizColumn | undefined): boolean {
   if (!column) return false;
   const { min } = statsOf(stats, column.name);
   return min === null || (typeof min === "number" && min >= 0);
-}
-
-export function tableFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (!shape.summary) return fit(0.9);
-  if (shape.dimensions.length >= 3 || columns.length > 6) return fit(0.6);
-  return fit(0.3);
-}
-
-export function numberFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.numbers.length === 0) return misfit("Needs a number to show.");
-  if (shape.rows === 1 && shape.dimensions.length === 0)
-    return fit(shape.measures.length === 1 ? 1 : 0.8);
-  if (shape.rows === 1) return fit(0.5);
-  return fit(0.1);
-}
-
-export function trendFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.times.length === 0 || shape.numbers.length === 0) {
-    return misfit("Needs a number grouped by a time unit, such as revenue by month.");
-  }
-  if (shape.dimensions.length > shape.times.length) {
-    return misfit("Needs one row per period: group by time alone.");
-  }
-  if (shape.rows < 2) return misfit("Needs at least two periods to compare.");
-  return fit(0.65);
-}
-
-export function progressFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.numbers.length === 0) return misfit("Needs a number to show against a goal.");
-  return fit(shape.rows === 1 ? 0.45 : 0.1);
-}
-
-export function gaugeFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.numbers.length === 0) return misfit("Needs a number to show on a dial.");
-  return fit(shape.rows === 1 ? 0.4 : 0.1);
 }
 
 /** Line and area: best over time. */
@@ -164,71 +123,7 @@ export function lineFit(
   return fit(0.35 - penalty);
 }
 
-/** Vertical bars: best for a few categories. */
-export function barFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  const x = shape.dimensions[0];
-  if (!x) return misfit(NEEDS_GROUPING);
-  if (shape.dimensions.length > 2) return fit(0.15);
-  const values = distinct(stats, x);
-  if (isTemporal(x)) return fit(0.7);
-  if (isBinned(x)) return fit(0.6);
-  if (values <= 12) return fit(0.9);
-  if (values <= 40) return fit(0.55);
-  return fit(0.2);
-}
-
-/** Horizontal bars: best for many categories with long names. */
-export function rowFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  const y = shape.names[0];
-  if (!y) return misfit("Needs a grouping of names, such as a category, and a number to measure.");
-  if (shape.dimensions.length > 2) return fit(0.15);
-  const values = distinct(stats, y);
-  if (values > 12 && values <= 60) return fit(0.85);
-  if (values <= 12) return fit(0.6);
-  return fit(0.3);
-}
-
-export function comboFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length < 2)
-    return misfit("Needs two numbers to measure, such as revenue and orders.");
-  const x = shape.times[0] ?? shape.dimensions[0];
-  if (!x) return misfit(NEEDS_GROUPING);
-  if (shape.dimensions.length > 1)
-    return misfit("Needs one grouping: each number is drawn once per value.");
-  return fit(isTemporal(x) ? 0.7 : 0.5);
-}
-
-export function pieFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  const measure = shape.measures[0];
-  if (!measure) return misfit(NEEDS_NUMBER);
-  const slices = shape.names[0];
-  if (!slices) return misfit("Needs a grouping of names, such as a category, to slice by.");
-  if (shape.dimensions.length > 1) return misfit("Needs one grouping: a slice per value.");
-  if (!nonNegative(stats, measure)) return misfit("Needs numbers that are zero or more.");
-  const values = distinct(stats, slices);
-  if (values <= 1) return misfit("Needs at least two values to compare.");
-  if (values <= 6) return fit(0.6);
-  if (values <= 12) return fit(0.4);
-  return fit(0.15);
-}
-
-export function funnelFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  const measure = shape.measures[0];
-  if (!measure) return misfit(NEEDS_NUMBER);
-  if (!shape.names[0])
-    return misfit("Needs a grouping of steps, such as the stages of a checkout.");
-  if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");
-  if (!nonNegative(stats, measure)) return misfit("Needs numbers that are zero or more.");
-  return fit(shape.rows <= 8 ? 0.35 : 0.1);
-}
-
+/** Treemaps and sunbursts: a number to size by, in up to `levels` groupings of names. */
 export function treemapFit(
   columns: readonly VizColumn[],
   stats: ResultStats,
@@ -238,108 +133,9 @@ export function treemapFit(
   const measure = shape.measures[0];
   if (!measure) return misfit(NEEDS_NUMBER);
   if (shape.names.length === 0) return misfit("Needs a grouping of names, such as a category.");
-  if (!nonNegative(stats, measure)) return misfit("Needs numbers that are zero or more.");
+  if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   if (shape.dimensions.length > levels) return fit(0.1);
   return fit(shape.names.length >= 2 ? 0.5 : 0.3);
-}
-
-export function sunburstFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  const base = treemapFit(columns, stats, 3);
-  if (!base.fits) return base;
-  if (shape.names.length < 2)
-    return misfit("Needs two or three groupings of names, one inside another.");
-  return fit(0.4);
-}
-
-export function scatterFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.numbers.length < 2) return misfit("Needs two numbers: one across, one up.");
-  if (shape.rows < 3) return misfit("Needs at least three rows to show how two numbers relate.");
-  return fit(shape.summary ? (shape.measures.length >= 2 ? 0.45 : 0.25) : 0.6);
-}
-
-export function histogramFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  const binned = columns.find(isBinned);
-  if (binned) return fit(shape.dimensions.length === 1 ? 0.85 : 0.3);
-  if (!shape.summary && shape.numbers.length > 0 && shape.rows >= 10) return fit(0.4);
-  return misfit("Needs numbers grouped into bins, or rows with a number to bin.");
-}
-
-export function heatmapFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  if (shape.dimensions.length !== 2)
-    return misfit("Needs exactly two groupings: one across, one down.");
-  return fit(0.5);
-}
-
-export function pivotFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  if (shape.dimensions.length !== 2)
-    return misfit("Needs exactly two groupings: one down, one across.");
-  return fit(shape.measures.every(isAdditive) ? 0.6 : 0.45);
-}
-
-export function boxPlotFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.summary && columns.some((column) => column.kind === "aggregation")) {
-    return misfit("Needs rows, not a summary: each box shows how one group's values spread.");
-  }
-  const groups = columns.filter(
-    (column) =>
-      (family(column) === "string" || family(column) === "boolean") &&
-      column.semanticType !== "key",
-  );
-  if (shape.numbers.length === 0 || groups.length === 0) {
-    return misfit("Needs rows with a number and a grouping of names.");
-  }
-  return fit(shape.rows >= 20 ? 0.35 : 0.1);
-}
-
-export function sankeyFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  if (shape.names.length < 2)
-    return misfit("Needs two groupings of names: where flows start, and where they go.");
-  return fit(shape.dimensions.length === 2 ? 0.3 : 0.1);
-}
-
-export function radarFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  const spokes = shape.names.find((column) => {
-    const values = distinct(stats, column);
-    return values >= 3 && values <= 24;
-  });
-  if (!spokes) return misfit("Needs a grouping with 3 to 24 values for the spokes.");
-  if (shape.dimensions.length > 2) return fit(0.1);
-  return fit(0.25);
-}
-
-export function candlestickFit(columns: readonly VizColumn[], _stats: ResultStats): Suitability {
-  if (!columns.some(isTemporal))
-    return misfit("Needs a time grouping and an open, high, low, and close.");
-  const prices = columns.filter((column) => isNumber(column) && !isDimension(column));
-  if (prices.length < 4) return misfit("Needs four numbers: an open, a high, a low, and a close.");
-  return fit(priceColumns(columns) ? 0.85 : 0.1);
-}
-
-export function mapFit(columns: readonly VizColumn[], stats: ResultStats): Suitability {
-  const latitude = columns.find(isLatitude);
-  const longitude = columns.find(isLongitude);
-  if (!latitude || !longitude) return misfit("Needs a latitude and a longitude.");
-  const lat = statsOf(stats, latitude.name);
-  const lon = statsOf(stats, longitude.name);
-  const inRange =
-    (typeof lat.min !== "number" || lat.min >= -90) &&
-    (typeof lat.max !== "number" || lat.max <= 90) &&
-    (typeof lon.min !== "number" || lon.min >= -180) &&
-    (typeof lon.max !== "number" || lon.max <= 180);
-  if (!inRange) return misfit("Needs latitudes from -90 to 90 and longitudes from -180 to 180.");
-  return fit(0.85);
 }
 
 const PRICE_NAMES = {

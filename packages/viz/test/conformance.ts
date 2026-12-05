@@ -1,0 +1,130 @@
+import type { ResultSet } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
+import {
+  type Drawn,
+  drawWith,
+  resultStats,
+  type StoredSettings,
+  type VisualizationDefinition,
+  type VizContext,
+} from "../src/index.ts";
+import { interactiveContext, render, staticContext } from "./helpers.ts";
+
+/**
+ * The tests every visualization passes, built in or not: it fits the
+ * result it is for and says why it does not fit another; it resolves
+ * complete settings from none, keeps stored ones that make sense, and
+ * drops a column the result no longer has; and it draws, as Herceg (or its
+ * own renderer) accepts, in the page's colors and in an export's. Each
+ * visualization's test file calls `describeVisualization` with its case.
+ */
+
+/** A column name no fixture has: a setting naming it is stale. */
+export const GONE = "gone_column";
+
+/** A result with no numbers at all: only names. */
+export const namesOnly = () =>
+  fixtures.makeResult(
+    [{ name: "status", displayName: "Status", baseType: "string", kind: "raw" }],
+    [["Paid"], ["Pending"], ["Shipped"]],
+  );
+
+/** What a visualization is tested with. */
+export interface VisualizationCase {
+  /** A result the visualization fits. */
+  fits: () => ResultSet;
+  /** A result it does not fit, and words of the reason it gives; none for one that shows anything. */
+  misfits?: { result: () => ResultSet; reason: RegExp };
+  /** Settings a person chose for the fitting result. */
+  stored: StoredSettings;
+  /** What the stored settings resolve to, in part. */
+  resolvesTo: Record<string, unknown>;
+  /** A setting naming a column the result no longer has (`GONE`). */
+  gone: StoredSettings;
+}
+
+/** Runs the tests every visualization passes on `definition`, with its case. */
+export function describeVisualization(
+  definition: VisualizationDefinition,
+  testCase: VisualizationCase,
+): void {
+  const id = definition.id;
+  const draw = async (
+    result: ResultSet,
+    settings: StoredSettings,
+    context: VizContext = staticContext(),
+  ): Promise<Drawn> => drawWith(await definition.load(), id, result, settings, context);
+
+  describe(id, () => {
+    it("fits the result it is for", () => {
+      const result = testCase.fits();
+      const suitability = definition.suitability(result.columns, resultStats(result));
+      expect(suitability.fits).toBe(true);
+      if (suitability.fits) {
+        expect(suitability.score).toBeGreaterThan(0);
+        expect(suitability.score).toBeLessThanOrEqual(1);
+      }
+    });
+
+    if (testCase.misfits) {
+      const { result: make, reason } = testCase.misfits;
+      it("says why it does not fit another", () => {
+        const result = make();
+        const suitability = definition.suitability(result.columns, resultStats(result));
+        expect(suitability).toEqual({ fits: false, reason: expect.stringMatching(reason) });
+      });
+    }
+
+    it("resolves complete settings from none, without issues", async () => {
+      const result = testCase.fits();
+      const implementation = await definition.load();
+      const resolved = implementation.resolve(result.columns, resultStats(result), {});
+      expect(resolved.issues).toEqual([]);
+      // Every setting has a value: nothing is left to the build to guess.
+      for (const [key, value] of Object.entries(resolved.settings as Record<string, unknown>)) {
+        expect(value, key).not.toBeUndefined();
+      }
+    });
+
+    it("keeps stored settings that still make sense", async () => {
+      const result = testCase.fits();
+      const implementation = await definition.load();
+      const resolved = implementation.resolve(result.columns, resultStats(result), testCase.stored);
+      expect(resolved.issues).toEqual([]);
+      expect(resolved.settings).toMatchObject(testCase.resolvesTo);
+    });
+
+    it("drops and reports a stored column the result no longer has", async () => {
+      const result = testCase.fits();
+      const implementation = await definition.load();
+      const resolved = implementation.resolve(result.columns, resultStats(result), testCase.gone);
+      expect(resolved.issues).toContainEqual({
+        key: expect.any(String),
+        column: GONE,
+        message: expect.stringContaining(`"${GONE}" is no longer in the results`),
+      });
+      expect(JSON.stringify(resolved.settings)).not.toContain(GONE);
+    });
+
+    it("draws with its defaults and with stored settings, as Herceg accepts them", async () => {
+      const result = testCase.fits();
+      for (const settings of [{}, testCase.stored, testCase.gone]) {
+        const drawn = await draw(result, settings);
+        expect(drawn.type).toBe(id);
+        const shown = render(drawn.drawing, result, drawn.settings);
+        if (drawn.drawing.kind === "chart") expect(shown).toMatch(/^<svg/);
+        else expect(shown.length).toBeGreaterThan(0);
+      }
+    });
+
+    it("draws for the web app with the page's colors, in light and dark", async () => {
+      const result = testCase.fits();
+      const drawn = await draw(result, {}, interactiveContext());
+      expect(() => render(drawn.drawing, result, drawn.settings)).not.toThrow();
+      if (drawn.drawing.kind === "chart") {
+        for (const entry of drawn.drawing.series) expect(entry.color).toMatch(/^light-dark\(/);
+      }
+    });
+  });
+}

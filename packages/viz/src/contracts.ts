@@ -14,16 +14,71 @@ import type { Appearance } from "./theme.ts";
  * what it returns.
  */
 
-/** The picker's groups, in the order it shows them. */
-export const VISUALIZATION_GROUPS = [
-  "tables",
-  "numbers",
-  "time-and-comparison",
-  "part-of-whole",
-  "distribution-and-relation",
-  "flow-and-other",
-] as const;
-export type VisualizationGroup = (typeof VISUALIZATION_GROUPS)[number];
+/**
+ * A group of the picker: an id definitions share, and its name in the
+ * picker (in English; the app translates it).
+ */
+export interface VisualizationGroup {
+  id: string;
+  label: string;
+}
+
+/** The built-in groups, for definitions to name. */
+export const GROUPS = {
+  tables: { id: "tables", label: "Tables" },
+  numbers: { id: "numbers", label: "Numbers" },
+  timeAndComparison: { id: "time-and-comparison", label: "Time and comparison" },
+  partOfWhole: { id: "part-of-whole", label: "Part of a whole" },
+  distributionAndRelation: { id: "distribution-and-relation", label: "Distribution and relation" },
+  flowAndOther: { id: "flow-and-other", label: "Flow and other" },
+} as const satisfies Record<string, VisualizationGroup>;
+
+/**
+ * The built-in groups in the order the picker shows them. A group a
+ * definition brings of its own comes after these (see the registry's
+ * `groups`).
+ */
+export const VISUALIZATION_GROUPS: readonly VisualizationGroup[] = Object.values(GROUPS);
+
+/** The shapes an icon is drawn with. */
+export type IconShape = "path" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "rect";
+
+/** The attributes of an icon's shapes: geometry, and `fill: "currentColor"` for a solid dot. */
+export type IconAttribute =
+  | "d"
+  | "cx"
+  | "cy"
+  | "r"
+  | "rx"
+  | "ry"
+  | "x"
+  | "y"
+  | "x1"
+  | "y1"
+  | "x2"
+  | "y2"
+  | "width"
+  | "height"
+  | "points"
+  | "fill";
+
+/** One shape of an icon and its geometry, as SVG writes it. */
+export type IconElement = readonly [IconShape, Readonly<Partial<Record<IconAttribute, string>>>];
+
+/**
+ * A visualization's icon: shapes on a 24 by 24 grid, stroked in the text's
+ * color at 2 pixels with round ends and joins, as Lucide draws its icons.
+ * Any Lucide icon is its `node` without the keys; an icon of one's own is
+ * drawn on the same grid.
+ */
+export type VisualizationIcon = readonly IconElement[];
+
+/**
+ * The shape a page shows while a visualization loads, so the skeleton has
+ * the shape of what is coming: bars along axes, rows of a table, a large
+ * number, a round chart, or one block.
+ */
+export type SkeletonShape = "bars" | "rows" | "number" | "round" | "block";
 
 /**
  * How well a visualization fits a result. A fit has a score from 0 to 1
@@ -107,6 +162,12 @@ export interface ChartDrawing {
   series: SeriesInfo[];
   /** The marks drawn, by their `id`. */
   marks: Readonly<Record<string, MarkInfo>>;
+  /**
+   * The time column along the x axis, where brushing across the plot
+   * selects a range of it (read with a `BrushClick`); absent where a brush
+   * would mean nothing.
+   */
+  brush?: string | undefined;
   truncated: boolean;
 }
 
@@ -192,11 +253,109 @@ export interface ProgressTile {
 export interface TileDrawing {
   kind: "tile";
   tile: NumberTile | TrendTile | ProgressTile;
+  /**
+   * The cell of the result the tile shows: its row and column, which a
+   * click on the tile stands for (a `TileClick`); null where it shows none.
+   */
+  source: { row: number; column: string } | null;
   truncated: boolean;
 }
 
-/** What a visualization draws: a closed union the web app and exports switch on. */
-export type Drawing = ChartDrawing | GridDrawing | PivotDrawing | TileDrawing;
+/**
+ * The element a self-drawn visualization draws into: in the web app an
+ * `HTMLElement`, empty, positioned, and as large as the drawing. This
+ * package names no DOM types (it runs in Node too), so a renderer names
+ * the parameter as the element it uses: `mount(element: HTMLElement, input)`.
+ */
+export type DrawingElement = object;
+
+/**
+ * The colors and font a self-drawn visualization paints with, as CSS
+ * values. In the page they are the app's variables, which follow light and
+ * dark mode; for output without a page, literal colors of one mode.
+ */
+export interface DrawingColors {
+  text: string;
+  /** Quieter text: labels, notes. */
+  muted: string;
+  /** The quietest: ticks, placeholders. */
+  faint: string;
+  /** Lines and borders. */
+  line: string;
+  /** The surface under the drawing: transparent in the page, where the card shows through. */
+  background: string;
+  /** One series' color: the palette's first. */
+  accent: string;
+  /** The series palette, in order. */
+  series: readonly string[];
+  /** The font of text, as CSS `font-family`. */
+  font: string;
+}
+
+/** A click on part of a self-drawn visualization: the values that part stands for, and where. */
+export interface ElementClickReport {
+  /** Values of the result's columns, as a table cell's or a bar's click gives them. */
+  values: ClickedValue[];
+  /** Where, in CSS pixels from the window's top left: the part's box, or a point (no size). */
+  at: { x: number; y: number; width: number; height: number };
+  cause: "pointer" | "keyboard";
+}
+
+/** What a self-drawn visualization draws from, each time it draws. */
+export interface ElementInput<S = unknown> {
+  result: ResultSet;
+  /** The complete settings `resolve` gave. */
+  settings: S;
+  /** The element's size, in CSS pixels. */
+  width: number;
+  height: number;
+  colors: DrawingColors;
+  /** The zone times are written in, and the locale numbers and dates are. */
+  timeZone: string;
+  locale: string;
+  /**
+   * Reports a click on a part that stands for values. Absent where the page
+   * takes no clicks: then nothing should look clickable.
+   */
+  onClick?: ((click: ElementClickReport) => void) | undefined;
+}
+
+/** A self-drawn visualization in its element. */
+export interface ElementView<S = unknown> {
+  /** Draws again: the settings, the result, the size, or the colors changed. */
+  update(input: ElementInput<S>): void;
+  /** Takes what it drew out of the element, with its listeners and timers. */
+  destroy(): void;
+}
+
+/**
+ * How a visualization draws itself, for what Herceg does not draw: no
+ * framework, plain DOM into the element the page gives it.
+ */
+export interface ElementRenderer<S = unknown> {
+  mount(element: DrawingElement, input: ElementInput<S>): ElementView<S>;
+  /**
+   * The drawing as a standalone SVG document, for exports and scheduled
+   * reports. Left out where it can only be drawn in a page: exports then
+   * say it cannot be drawn as an image.
+   */
+  toSVG?(input: ElementInput<S>): string;
+}
+
+/** A visualization that draws itself into an element (see `ElementRenderer`). */
+export interface ElementDrawing {
+  kind: "element";
+  /** The same renderer for every drawing of a visualization, so the page updates rather than mounting again. */
+  renderer: ElementRenderer;
+  truncated: boolean;
+}
+
+/**
+ * What a visualization draws: Herceg chart options, a grid, a pivot, a tile
+ * Novi draws, or an element the visualization draws itself. The web app
+ * and exports switch on `kind`.
+ */
+export type Drawing = ChartDrawing | GridDrawing | PivotDrawing | TileDrawing | ElementDrawing;
 
 /** What is loaded when a visualization is used: its panel, how it resolves settings, and how it draws. */
 export interface VisualizationImplementation<S = unknown> {
@@ -209,15 +368,19 @@ export interface VisualizationImplementation<S = unknown> {
 
 /**
  * A visualization: what the picker needs at once (light, synchronous), and
- * its implementation, loaded when it is used.
+ * its implementation, loaded when it is used (a dynamic `import()`, so its
+ * code is not loaded until then).
  */
 export interface VisualizationDefinition {
-  /** Stable: stored in questions. */
+  /** Stable: stored in questions. Not "auto", which means "choose for me". */
   id: string;
+  /** Its name in the picker, in English; the app translates it. */
   name: string;
-  /** A Lucide icon's name ("chart-line"). */
-  icon: string;
+  icon: VisualizationIcon;
+  /** A built-in group (`GROUPS`), or one of its own, which the picker shows after them. */
   group: VisualizationGroup;
+  /** The skeleton while it loads; bars when left out. */
+  skeleton?: SkeletonShape | undefined;
   suitability(columns: readonly VizColumn[], stats: ResultStats): Suitability;
   load(): Promise<VisualizationImplementation>;
 }

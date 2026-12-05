@@ -1,0 +1,97 @@
+import { displayOf } from "herceg/fields";
+import { niceCeil, requireColumn } from "../../charts/common.ts";
+import {
+  chosenText,
+  numberAt,
+  readSingle,
+  type SingleSettings,
+  singleControls,
+  writeValue,
+} from "../../charts/single.ts";
+import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { fieldKind } from "../../fields.ts";
+import { SettingsReader, titleSection } from "../../settings.ts";
+import { statsOf } from "../../stats.ts";
+import { paletteColor } from "../../theme.ts";
+
+/** A number against a goal: how far along, as a bar and a share. */
+export interface ProgressSettings extends SingleSettings {
+  goal: number;
+  /** Whether the goal was chosen from the value because none was set: the panel asks for one. */
+  goalIsDefault: boolean;
+}
+
+export const implementation: VisualizationImplementation<ProgressSettings> = {
+  panel: {
+    sections: [
+      {
+        title: "Progress",
+        controls: [
+          ...singleControls(),
+          { kind: "number", key: "goal", label: "Goal", required: true },
+        ],
+      },
+      titleSection(),
+    ],
+  },
+
+  resolve(columns, stats, stored) {
+    const reader = new SettingsReader(columns, stored);
+    const single = readSingle(reader, columns);
+    const max = single.value === null ? null : statsOf(stats, single.value).max;
+    const storedGoal = reader.number("goal", null);
+    const goal =
+      storedGoal !== null && storedGoal > 0
+        ? storedGoal
+        : niceCeil(typeof max === "number" ? max * 1.1 : 1);
+    if (storedGoal !== null && storedGoal <= 0) {
+      reader.issues.push({
+        key: "goal",
+        message: "A goal must be above zero; one was chosen from the value.",
+      });
+    }
+    return {
+      settings: { ...single, goal, goalIsDefault: storedGoal === null || storedGoal <= 0 },
+      issues: reader.issues,
+    };
+  },
+
+  build(input): TileDrawing {
+    const { result, table, fields, settings, context } = input;
+    const column = requireColumn(result.columns, settings.value, "a number to show");
+    const value = numberAt(table, column.name, 0);
+    const written = writeValue(input, fields, column, value);
+    const share = value === null ? null : value / settings.goal;
+    const goalText = displayOf(
+      fields,
+      { field: column.name, kind: fieldKind(column) },
+      {
+        locale: context.locale,
+        timeZone: result.timeZone,
+      },
+    ).format(settings.goal);
+    return {
+      kind: "tile",
+      tile: {
+        type: "progress",
+        label: settings.label,
+        value,
+        text: chosenText(written, settings.compact, context.width),
+        goal: settings.goal,
+        goalText,
+        share,
+        shareText:
+          share === null
+            ? "–"
+            : new Intl.NumberFormat(context.locale, {
+                style: "percent",
+                maximumFractionDigits: 0,
+              }).format(share),
+        // Past the goal, the palette's viridian; short of it, the accent.
+        color: paletteColor(share !== null && share >= 1 ? 2 : 0, context.theme),
+      },
+      source: table.length > 0 ? { row: 0, column: column.name } : null,
+      truncated: result.truncated,
+    };
+  },
+};
