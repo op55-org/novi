@@ -6,6 +6,7 @@ import {
   type RouteResponse,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
@@ -17,9 +18,14 @@ import type { Actor, RequestInfo, Services } from "../services.ts";
  * Mounting route contracts. A contract from `@novi/core/api` says a
  * route's path, its inputs, its answer, and who may call it; `route` and
  * `publicRoute` bind a handler to it. Before the handler runs, the helper
- * parses params, query, and body with the contract's schemas and enforces
- * its `access`; with `validateResponses` on (tests) it checks the answer too.
+ * enforces its `access` (a route for signed-in people checks the session
+ * before reading the body) and parses params, query, and body with the
+ * contract's schemas; with `validateResponses` on (tests) it checks the
+ * answer too. Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
  */
+
+/** Largest body a public route (signing in, setup, invitations) reads: anyone may send one. */
+export const PUBLIC_BODY_LIMIT_BYTES = 64 * 1024;
 
 /** What each request carries through Hono's context. */
 export interface AppEnv {
@@ -178,16 +184,17 @@ async function parseInput<R extends RouteContract>(
 }
 
 export function createRouter(app: Hono<AppEnv>, services: Services): Router {
+  /** Mounts `run`, which reads the request itself, and checks its answer against the contract. */
   const mount = <R extends RouteContract>(
     contract: R,
-    run: (c: Context<AppEnv>, input: RouteRequest<R>) => Promise<RouteResponse<R>>,
+    run: (c: Context<AppEnv>) => Promise<RouteResponse<R>>,
+    limit?: number,
   ) => {
     if (!contract.path.startsWith("/api/v1/")) {
       throw new Error(`Route ${contract.path} must start with /api/v1/.`);
     }
-    app.on(contract.method, contract.path, async (c) => {
-      const input = await parseInput(contract, c);
-      const result = await run(c, input);
+    const answer = async (c: Context<AppEnv>) => {
+      const result = await run(c);
       if (services.validateResponses) {
         const checked = contract.response.safeParse(result);
         if (!checked.success) {
@@ -197,7 +204,9 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
         }
       }
       return c.json(result as Json, 200 as ContentfulStatusCode);
-    });
+    };
+    if (limit === undefined) app.on(contract.method, contract.path, answer);
+    else app.on(contract.method, contract.path, smallBodies(limit), answer);
   };
 
   return {
@@ -208,8 +217,9 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       if (contract.stream !== undefined) {
         throw new Error(`Route ${contract.path} streams: mount it with streamRoute.`);
       }
-      mount(contract, async (c, input) => {
+      mount(contract, async (c) => {
         const auth = await requireUser(services, c, contract);
+        const input = await parseInput(contract, c);
         const request = c.get("request");
         return handler({
           ...input,
@@ -230,8 +240,8 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
         throw new Error(`Route ${contract.path} must start with /api/v1/.`);
       }
       app.on(contract.method, contract.path, async (c) => {
-        const input = await parseInput(contract, c);
         const auth = await requireUser(services, c, contract);
+        const input = await parseInput(contract, c);
         const request = c.get("request");
         return handler({
           ...input,
@@ -248,16 +258,31 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       if (contract.access !== "public") {
         throw new Error(`Route ${contract.path} is not public: mount it with route.`);
       }
-      mount(contract, async (c, input) => {
-        const auth = await authenticate(services, c);
-        return handler({
-          ...input,
-          subject: auth?.subject ?? null,
-          session: auth?.session ?? null,
-          request: c.get("request"),
-          c,
-        });
-      });
+      mount(
+        contract,
+        async (c) => {
+          const input = await parseInput(contract, c);
+          const auth = await authenticate(services, c);
+          return handler({
+            ...input,
+            subject: auth?.subject ?? null,
+            session: auth?.session ?? null,
+            request: c.get("request"),
+            c,
+          });
+        },
+        PUBLIC_BODY_LIMIT_BYTES,
+      );
     },
   };
+}
+
+/** Refuses a body larger than `maxSize` bytes before it is read. */
+function smallBodies(maxSize: number) {
+  return bodyLimit({
+    maxSize,
+    onError: () => {
+      throw new NoviError("invalid-request", "The request is too large.");
+    },
+  });
 }
