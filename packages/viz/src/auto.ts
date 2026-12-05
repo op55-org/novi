@@ -9,7 +9,7 @@ import {
 } from "./columns.ts";
 import type { BuiltinId } from "./definitions.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
-import { shapeOf } from "./suitability.ts";
+import { nestedNames, shapeOf } from "./suitability.ts";
 
 /** Series a chart splits into by default at most; past it a grouping reads better as a table. */
 const MAX_AUTO_SERIES = 12;
@@ -28,7 +28,9 @@ const MAX_AUTO_SERIES = 12;
  * | A grouping into bins | Histogram |
  * | A grouping of up to 12 names | Bar |
  * | A grouping of up to 60 names | Row |
+ * | Two groupings of names, one inside the other (products in categories) | Bar or Row of the inner one, colored by the outer |
  * | Two groupings of names, the second with up to 12 values | Bar, split |
+ * | Two groupings of names otherwise, or with several numbers | Pivot |
  * | Anything else | Table |
  */
 export function autoVisualization(columns: readonly VizColumn[], stats: ResultStats): BuiltinId {
@@ -59,13 +61,22 @@ export function autoVisualization(columns: readonly VizColumn[], stats: ResultSt
     return "table";
   }
 
-  if (dimensions.length === 2 && measures.length === 1) {
+  if (dimensions.length === 2) {
     const time = dimensions.find(isTemporal);
     const other = dimensions.find((column) => column !== time);
-    if (time && other && values(other) <= MAX_AUTO_SERIES) return "line";
+    if (measures.length === 1 && time && other && values(other) <= MAX_AUTO_SERIES) return "line";
     const [first, second] = dimensions;
     if (first && second && named(first) && named(second)) {
-      if (values(second) <= MAX_AUTO_SERIES && values(first) <= 30) return "bar";
+      // A product within its category: a list of products, not a crosstab.
+      const nested = nestedNames(columns, stats);
+      if (nested) {
+        const count = values(nested.inner);
+        if (measures.length > 1 || count > 60) return "table";
+        return count <= MAX_AUTO_SERIES ? "bar" : "row";
+      }
+      if (measures.length === 1 && values(second) <= MAX_AUTO_SERIES && values(first) <= 30) {
+        return "bar";
+      }
       return "pivot";
     }
   }

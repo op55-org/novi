@@ -57,6 +57,36 @@ export function shapeOf(columns: readonly VizColumn[], stats: ResultStats): Shap
   };
 }
 
+/**
+ * Two groupings of names where one lies inside the other, as a product lies
+ * in its category: each value of `inner` is in one row only, and `outer`
+ * has fewer values. Such a result is a list of the inner values, each with
+ * the outer one it belongs to, not a crosstab: charts draw the inner values
+ * and color them by the outer.
+ */
+export function nestedNames(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+): { inner: VizColumn; outer: VizColumn } | undefined {
+  const shape = shapeOf(columns, stats);
+  const [a, b] = shape.names;
+  if (shape.dimensions.length !== 2 || shape.names.length !== 2 || !a || !b) return undefined;
+  for (const [inner, outer] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const own = statsOf(stats, inner.name);
+    if (
+      !own.distinctCapped &&
+      own.distinct === stats.rowCount &&
+      statsOf(stats, outer.name).distinct < own.distinct
+    ) {
+      return { inner, outer };
+    }
+  }
+  return undefined;
+}
+
 const NEEDS_NUMBER = "Needs a number to measure.";
 const NEEDS_GROUPING = "Needs a grouping, such as a date or a category, and a number to measure.";
 

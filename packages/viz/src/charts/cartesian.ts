@@ -56,6 +56,7 @@ import {
   titleSection,
 } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
+import { nestedNames } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
@@ -106,8 +107,15 @@ const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(colu
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
 /** The default x: a time grouping, else the first grouping, else the first time column. */
-function defaultX(columns: readonly VizColumn[], kind: CartesianKind): string | null {
+function defaultX(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  kind: CartesianKind,
+): string | null {
   const dimensions = columns.filter(isDimension);
+  // Products within their categories: a bar per product.
+  const nested = kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
+  if (nested) return nested.inner.name;
   if (kind !== "row") {
     const timeDimension = dimensions.find(isTimeDimension);
     if (timeDimension) return timeDimension.name;
@@ -125,7 +133,7 @@ export function resolveCartesian(
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
   const common = readCommon(reader);
-  const x = reader.column("x", xCandidate, () => defaultX(columns, kind));
+  const x = reader.column("x", xCandidate, () => defaultX(columns, stats, kind));
   const measures = columns.filter((column) => yCandidate(column) && column.name !== x);
   const y = reader.columnList(
     "y",
@@ -145,9 +153,18 @@ export function resolveCartesian(
           "series",
           seriesCandidate,
           () => {
+            if (y.length !== 1 || x === null) return null;
+            // Bars of the values inside another grouping take its colors.
+            const nested =
+              kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
+            if (
+              nested?.inner.name === x &&
+              statsOf(stats, nested.outer.name).distinct <= MAX_SERIES
+            ) {
+              return nested.outer.name;
+            }
             // Split only where the x groupings repeat: one row per x needs no series.
-            if (y.length !== 1 || x === null || statsOf(stats, x).distinct >= stats.rowCount)
-              return null;
+            if (statsOf(stats, x).distinct >= stats.rowCount) return null;
             const other = columns.find(seriesCandidate);
             if (!other) return null;
             const { distinct } = statsOf(stats, other.name);
