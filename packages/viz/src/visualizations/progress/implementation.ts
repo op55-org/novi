@@ -10,6 +10,7 @@ import {
 } from "../../charts/single.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { fieldKind } from "../../fields.ts";
+import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
@@ -62,6 +63,9 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
     const value = numberAt(table, column.name, 0);
     const written = writeValue(input, fields, column, value);
     const share = value === null ? null : value / settings.goal;
+    // A tile shows the first row: the others are counted.
+    const issues = new IssueList(input);
+    beyondFirst(issues, column.name, result.rowCount);
     const goalText = displayOf(
       fields,
       { field: column.name, kind: fieldKind(column) },
@@ -92,6 +96,7 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
       },
       source: table.length > 0 ? { row: 0, column: column.name } : null,
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

@@ -9,15 +9,19 @@ import {
   type VisualizationDefinition,
   type VizContext,
 } from "../src/index.ts";
+import { account, drawnOrUnsupported, PRIVATE_KEY, readText, variants } from "./accounting.ts";
 import { interactiveContext, render, staticContext } from "./helpers.ts";
 
 /**
  * The tests every visualization passes, built in or not: it fits the
  * result it is for and says why it does not fit another; it resolves
  * complete settings from none, keeps stored ones that make sense, and
- * drops a column the result no longer has; and it draws, as Herceg (or its
- * own renderer) accepts, in the page's colors and in an export's. Each
- * visualization's test file calls `describeVisualization` with its case.
+ * drops a column the result no longer has; it draws, as Herceg (or its
+ * own renderer) accepts, in the page's colors and in an export's; and it
+ * draws every row of its result or says how many it does not and why,
+ * over the result with missing, negative, and zero values in each column
+ * in turn, and cut to one row (`accounting.ts`). Each visualization's test
+ * file calls `describeVisualization` with its case.
  */
 
 /** A column name no fixture has: a setting naming it is stale. */
@@ -116,6 +120,34 @@ export function describeVisualization(
         if (drawn.drawing.kind === "chart") expect(shown).toMatch(/^<svg/);
         else expect(shown.length).toBeGreaterThan(0);
       }
+    });
+
+    it("draws every row of its result, or says how many it does not and why", async () => {
+      const implementation = await definition.load();
+      const failures: string[] = [];
+      for (const { name, result } of variants(testCase.fits())) {
+        const stats = resultStats(result);
+        if (!definition.suitability(result.columns, stats).fits) continue;
+        // A visualization may say it cannot draw a result this way; the
+        // page shows that, with why.
+        const drawn = await drawnOrUnsupported(async () =>
+          drawWith(implementation, id, result, {}, staticContext(), stats),
+        );
+        if (drawn === undefined) continue;
+        // Herceg (or the renderer) draws what it is given, and no key of
+        // the empty group or the "Other" slice reaches the page as text.
+        const shown = readText(render(drawn.drawing, result, drawn.settings));
+        if (PRIVATE_KEY.test(shown)) failures.push(`${name}: a key is written as text`);
+        const { rows, shown: marks } = account(drawn.drawing, result);
+        for (const mark of marks) {
+          if (mark.rows + mark.left !== rows) {
+            failures.push(
+              `${name}: ${mark.mark} shows ${mark.rows} of ${rows} rows; the issues count ${mark.left}`,
+            );
+          }
+        }
+      }
+      expect(failures).toEqual([]);
     });
 
     it("draws for the web app with the page's colors, in light and dark", async () => {

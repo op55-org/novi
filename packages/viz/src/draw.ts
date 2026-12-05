@@ -1,6 +1,5 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
-import { autoVisualization } from "./auto.ts";
 import type {
   Drawing,
   SettingIssue,
@@ -11,8 +10,9 @@ import type {
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
-import { toHercegTable } from "./table.ts";
+import { chartTable } from "./table.ts";
 import { drawingColors } from "./theme.ts";
+import { wordsOf } from "./words.ts";
 
 /** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
 export interface VisualizationChoice {
@@ -33,7 +33,8 @@ export interface Drawn {
 
 /**
  * A result drawn as a question's visualization: the one-call path for the
- * web app and exports. Chooses a visualization for "auto", resolves the
+ * web app and exports. Chooses a visualization for "auto" (the registry's
+ * `automatic`), resolves the
  * stored settings against the result, makes the field rules and the Herceg
  * table, and builds.
  */
@@ -44,7 +45,10 @@ export async function drawVisualization(
   context: VizContext,
 ): Promise<Drawn> {
   const stats = resultStats(result);
-  const type = choice.type === "auto" ? autoVisualization(result.columns, stats) : choice.type;
+  const type = choice.type === "auto" ? registry.automatic(result.columns, stats) : choice.type;
+  if (type === undefined) {
+    throw new NoviError("not-found", "There is no visualization to draw these results with.");
+  }
   const implementation = await registry.load(type);
   return drawWith(implementation, type, result, choice.settings, context, stats);
 }
@@ -65,10 +69,12 @@ export function drawWith(
 ): Drawn {
   const resolved = implementation.resolve(result.columns, stats, settings);
   const columnSettings = columnSettingsOf(resolved.settings);
-  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings);
+  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings, {
+    empty: wordsOf(context)("(empty)"),
+  });
   const drawing = implementation.build({
     result,
-    table: toHercegTable(result),
+    table: chartTable(result),
     fields: rules,
     stats,
     settings: resolved.settings,

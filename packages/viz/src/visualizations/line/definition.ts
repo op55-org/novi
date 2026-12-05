@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import {
   GROUPS,
   type VisualizationDefinition,
@@ -14,7 +15,9 @@ export const line: VisualizationDefinition = {
     ["path", { d: "m19 9-5 5-4-4-3 3" }],
   ],
   group: GROUPS.timeAndComparison,
-  suitability: (columns, stats) => lineFit(columns, stats),
+  // Drawn automatically for a time grouping, or a grouping of many numbers.
+  suitability: (columns, stats) =>
+    preferring(lineFit(columns, stats), ["periods", "many-numbers"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import { isBinned, isTemporal, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -34,7 +35,9 @@ export const bar: VisualizationDefinition = {
     ["path", { d: "M8 17v-3" }],
   ],
   group: GROUPS.timeAndComparison,
-  suitability: fits,
+  // Drawn automatically for a few names or numbers, or one period.
+  suitability: (columns, stats) =>
+    preferring(fits(columns, stats), ["one-period", "few-numbers", "few-names"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

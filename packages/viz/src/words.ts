@@ -1,0 +1,93 @@
+/**
+ * The words a drawing writes itself: the empty group's name, the slice
+ * that gathers small ones, and what a drawing says of rows it leaves out.
+ * They are written in English and go through a translation an app gives
+ * (`VizContext.translate`), keyed by their English text, as the names of
+ * groups, visualizations, and settings do in the app. Without one they
+ * are written in English.
+ */
+
+/** Values a message's `{name}` placeholders take; numbers are written for the locale. */
+export type MessageValues = Readonly<Record<string, string | number>>;
+
+/**
+ * Translates a message, keyed by its English text, and fills in its
+ * values. A message that counts takes the count as `count`: its English
+ * plural forms are in `VIZ_MESSAGES`.
+ */
+export type Translate = (source: string, values?: MessageValues) => string;
+
+/**
+ * The English forms of this package's messages whose wording depends on a
+ * count, by their source: what an app's English catalog needs beside the
+ * sources themselves. Every other message is its own English text.
+ */
+export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string }>> = {
+  "{count} rows have no {column} and are not shown.": {
+    one: "{count} row has no {column} and is not shown.",
+    other: "{count} rows have no {column} and are not shown.",
+  },
+  "{count} rows have an infinite {column} and are not shown.": {
+    one: "{count} row has an infinite {column} and is not shown.",
+    other: "{count} rows have an infinite {column} and are not shown.",
+  },
+  "{count} rows have a negative {column} and are not shown.": {
+    one: "{count} row has a negative {column} and is not shown.",
+    other: "{count} rows have a negative {column} and are not shown.",
+  },
+  "{count} rows have a {column} of zero or less and are not shown.": {
+    one: "{count} row has a {column} of zero or less and is not shown.",
+    other: "{count} rows have a {column} of zero or less and are not shown.",
+  },
+  "{count} rows repeat the place of a later row and are not shown.": {
+    one: "{count} row repeats the place of a later row and is not shown.",
+    other: "{count} rows repeat the place of a later row and are not shown.",
+  },
+  "{count} rows flow back to where they came from and are not shown.": {
+    one: "{count} row flows back to where it came from and is not shown.",
+    other: "{count} rows flow back to where they came from and are not shown.",
+  },
+  "Only the first of {count} rows is shown.": {
+    one: "Only the first of {count} rows is shown.",
+    other: "Only the first of {count} rows is shown.",
+  },
+  "{count} cells have no {column} and show 0.": {
+    one: "{count} cell has no {column} and shows 0.",
+    other: "{count} cells have no {column} and show 0.",
+  },
+  "{count} smaller slices are gathered as “{other}”.": {
+    one: "{count} smaller slice is gathered as “{other}”.",
+    other: "{count} smaller slices are gathered as “{other}”.",
+  },
+  "Showing the first {count} rows.": {
+    one: "Showing the first row.",
+    other: "Showing the first {count} rows.",
+  },
+};
+
+/** The English translation: plural forms from `VIZ_MESSAGES`, numbers written for `locale`. */
+export function english(locale = "en-US"): Translate {
+  const plurals = new Intl.PluralRules("en-US");
+  const numbers = new Intl.NumberFormat(locale);
+  return (source, values) => {
+    const forms = VIZ_MESSAGES[source];
+    const count = values?.count;
+    const text =
+      forms === undefined
+        ? source
+        : typeof count === "number" && plurals.select(count) === "one"
+          ? forms.one
+          : forms.other;
+    if (values === undefined) return text;
+    return text.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name: string) => {
+      const value = values[name];
+      if (value === undefined) return match;
+      return typeof value === "number" ? numbers.format(value) : value;
+    });
+  };
+}
+
+/** The translation a context gives, else English in its locale. */
+export function wordsOf(context: { translate?: Translate | undefined; locale: string }): Translate {
+  return context.translate ?? english(context.locale);
+}

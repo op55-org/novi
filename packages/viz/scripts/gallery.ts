@@ -14,7 +14,6 @@ import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import * as fixtures from "../src/fixtures.ts";
 import {
-  autoVisualization,
   builtinVisualizations,
   chartToSVG,
   createVisualizationRegistry,
@@ -157,6 +156,22 @@ const entries: Entry[] = [
   },
   { type: "pie", title: "Revenue by category", result: fixtures.revenueByCategory() },
   {
+    type: "bar",
+    title: "Revenue by category, the largest group with no category",
+    result: fixtures.revenueByUncategorized(),
+  },
+  {
+    type: "pie",
+    title: "Revenue by category, the largest group with no category",
+    result: fixtures.revenueByUncategorized(),
+  },
+  {
+    type: "line",
+    title: "Revenue by month, two rows with no month",
+    result: fixtures.revenueByMonthUndated(),
+    settings: { y: ["sum_total"] },
+  },
+  {
     type: "pie",
     title: "Orders by status, as a pie",
     result: fixtures.ordersByStatus(),
@@ -285,7 +300,7 @@ let failures = 0;
 for (const [index, entry] of entries.entries()) {
   const name = `${String(index + 1).padStart(2, "0")}-${entry.type}`;
   const size = entry.size ?? { width: WIDTH, height: HEIGHT };
-  const auto = autoVisualization(entry.result.columns, resultStats(entry.result));
+  const auto = registry.automatic(entry.result.columns, resultStats(entry.result));
   const panes: string[] = [];
   const notes: string[] = [];
   for (const mode of ["light", "dark"] as const) {
@@ -296,7 +311,10 @@ for (const [index, entry] of entries.entries()) {
         { type: entry.type, settings: entry.settings ?? {} },
         { timeZone: entry.result.timeZone, locale: "en-US", ...size, mode: "static", theme: mode },
       );
-      if (mode === "light") notes.push(...drawn.issues.map((issue) => issue.message));
+      if (mode === "light") {
+        notes.push(...drawn.issues.map((issue) => issue.message));
+        notes.push(...(drawn.drawing.issues ?? []).map((issue) => issue.message));
+      }
       const { drawing } = drawn;
       let html: string;
       if (drawing.kind === "chart") {

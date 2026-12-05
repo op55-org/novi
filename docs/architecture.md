@@ -943,7 +943,9 @@ says how.
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking.
+  a chart adapts when its query changes instead of breaking. "Automatic"
+  is a ranking over the registry: the fitting visualization that asks most
+  strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
   tile (a number, a trend, a progress bar, drawn by Novi), or an element
   the visualization draws itself (mounted with the result, its settings,
@@ -957,8 +959,9 @@ says how.
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
-  column values an item stands for (a value, or a range for a time bucket
-  or a bin); `drills` in `@novi/query` turns them into actions.
+  column values an item stands for (a value, a range for a time bucket
+  or a bin, or null for the empty group); `drills` in `@novi/query` turns
+  them into actions.
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's
@@ -967,6 +970,53 @@ says how.
   color chosen in a chart's settings never moves.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
+- **Words a drawing writes itself** ("(empty)", "Other", what it says of
+  rows left out) go through `VizContext.translate`, keyed by their English
+  text; the web app gives its own `t`. Definitions' names, groups, panel
+  labels, and fit reasons are English too, and the app translates them
+  where it shows them.
+
+### Missing values
+
+**Every row of a result is drawn, or the drawing says how many were not
+and why.** A chart that leaves part of an answer out without saying so is
+worse than no chart.
+
+| Case | Rule |
+| --- | --- |
+| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value. A real "(empty)" stays a group of its own. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
+| A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and a chart's description says them. |
+| A missing measure | Never zero (below). |
+| A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted. |
+
+How each visualization draws a missing measure:
+
+| Visualization | A missing measure |
+| --- | --- |
+| Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
+| Bar, row, combo's bars | No bar; its band stays |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so |
+| Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
+| Sankey | No flow, counted |
+| Scatter, map | No point (a missing size too), counted |
+| Heatmap | An empty cell |
+| Radar | No vertex: the outline breaks |
+| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted |
+| Box plot | Not in its box's spread, counted |
+| Candlestick | No candle without all four prices, counted |
+| Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
+| Trend | A gap in its line; a row with no period is counted |
+| Table | The column's missing text ("–") |
+| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells |
+
+`chartTable(result)` is the result's table for charts, where a text or
+boolean column's missing value is the empty group's key (`EMPTY`); grids
+and pivots read `toHercegTable(result)`, which keeps it missing.
+`packages/viz/test/accounting.ts` reads what each mark hands Herceg by
+Herceg's own rules and checks every visualization accounts for every row,
+over results with missing, infinite, negative, and zero values in each
+column in turn ([Tests](extending.md#tests)).
 
 | Group | Visualizations |
 | --- | --- |

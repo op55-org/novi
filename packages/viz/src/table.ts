@@ -13,6 +13,12 @@ import { type ColumnInput, encodedCategory, type Schema, type Table, table, time
  * | `dict` | A category field over the codes and dictionary as they are. |
  * | `string` | A category field, labels in order of first appearance. |
  * | `bool` | A category field of `"true"` and `"false"` (`fieldRules` writes them "Yes" and "No"). |
+ *
+ * Two tables are made of a result. `toHercegTable` keeps a missing text or
+ * boolean value missing, as grids and pivots show it. `chartTable` gives it
+ * the key `EMPTY` instead: Herceg leaves a missing category out of a
+ * category scale, so a grouping's rows with no value would vanish from a
+ * chart, while as a value of its own they are a group drawn like any other.
  */
 export type HercegTable = Table<Schema>;
 
@@ -20,10 +26,29 @@ export type HercegTable = Table<Schema>;
 export const TRUE_LABEL = "true";
 export const FALSE_LABEL = "false";
 
+/**
+ * The key of the empty group in a chart's table: the value a text or
+ * boolean column takes where the result has none. Field rules write it
+ * "(empty)" (or the column's missing text), colors give it a neutral
+ * color, and a click on it reports a missing value. It begins with a
+ * character of Unicode's private use area, so no value a database returns
+ * reads the same: a real "(empty)" stays a group of its own.
+ */
+export const EMPTY = "\uE000(empty)";
+
+/**
+ * Whether a category value is the empty group's key: `EMPTY`, or a key a
+ * chart made from it to keep two empty groups apart (a Sankey diagram's
+ * empty source and empty target), which begins with it.
+ */
+export const isEmptyKey = (value: unknown): boolean =>
+  typeof value === "string" && value.startsWith(EMPTY);
+
 interface Cached {
-  /** The result the table was made from: a run id read again with other data makes another. */
+  /** The result the tables were made from: a run id read again with other data makes others. */
   result: WeakRef<ResultSet>;
-  table: WeakRef<HercegTable>;
+  table?: WeakRef<HercegTable> | undefined;
+  chart?: WeakRef<HercegTable> | undefined;
 }
 
 // Tables by run id. Held weakly: a table lives while something draws it,
@@ -32,22 +57,45 @@ const cache = new Map<string, Cached>();
 const PRUNE_AT = 64;
 
 /**
- * The result's Herceg table, made once per run id (and per result object:
- * the same run id read again is the same table only for the same result).
+ * The result's Herceg table, missing values kept missing: what grids and
+ * pivots show. Made once per run id (and per result object: the same run
+ * id read again is the same table only for the same result).
  */
 export function toHercegTable(result: ResultSet): HercegTable {
-  const cached = cache.get(result.runId);
-  const table = cached?.table.deref();
-  if (cached && table && cached.result.deref() === result) return table;
-  const made = makeTable(result);
-  if (cache.size >= PRUNE_AT) prune();
-  cache.set(result.runId, { result: new WeakRef(result), table: new WeakRef(made) });
+  return cached(result, "table", () => makeTable(result, false));
+}
+
+/**
+ * The result's Herceg table for charts (`BuildInput.table`): as
+ * `toHercegTable`, with a missing text or boolean value as the key `EMPTY`,
+ * so a grouping's rows with no value are a group of their own. Made once
+ * per run id, as `toHercegTable` is.
+ */
+export function chartTable(result: ResultSet): HercegTable {
+  return cached(result, "chart", () => makeTable(result, true));
+}
+
+function cached(result: ResultSet, kind: "table" | "chart", make: () => HercegTable): HercegTable {
+  let entry = cache.get(result.runId);
+  if (entry !== undefined && entry.result.deref() !== result) entry = undefined;
+  const held = entry?.[kind]?.deref();
+  if (held !== undefined) return held;
+  const made = make();
+  if (entry === undefined) {
+    if (cache.size >= PRUNE_AT) prune();
+    entry = { result: new WeakRef(result) };
+    cache.set(result.runId, entry);
+  }
+  entry[kind] = new WeakRef(made);
   return made;
 }
 
 function prune(): void {
   for (const [runId, entry] of cache) {
-    if (entry.table.deref() === undefined || entry.result.deref() === undefined) {
+    if (
+      entry.result.deref() === undefined ||
+      (entry.table?.deref() === undefined && entry.chart?.deref() === undefined)
+    ) {
       cache.delete(runId);
     }
   }
@@ -61,19 +109,24 @@ function prune(): void {
   }
 }
 
-function makeTable(result: ResultSet): HercegTable {
+function makeTable(result: ResultSet, empty: boolean): HercegTable {
   const columns: Record<string, ColumnInput> = {};
   result.columns.forEach((column, index) => {
-    columns[column.name] = fieldOf(column, result.data[index], result.rowCount);
+    columns[column.name] = fieldOf(column, result.data[index], result.rowCount, empty);
   });
   return table(columns);
 }
 
-/** One result column as a Herceg column input. */
+/**
+ * One result column as a Herceg column input. With `empty`, a text or
+ * boolean column's missing values take the key `EMPTY`, last in its
+ * dictionary, so the empty group comes after the named ones.
+ */
 export function fieldOf(
   column: Pick<ResultColumn, "encoding" | "name">,
   data: ColumnData | undefined,
   rowCount: number,
+  empty = false,
 ): ColumnInput {
   switch (column.encoding) {
     case "f64":
@@ -83,19 +136,31 @@ export function fieldOf(
     case "dict": {
       if (data !== undefined && !Array.isArray(data)) {
         const codes = new Int32Array(rowCount);
+        let missing = false;
         for (let row = 0; row < rowCount; row++) {
           const code = data.codes[row] ?? -1;
-          codes[row] = code >= 0 && code < data.dictionary.length ? code : -1;
+          const known = code >= 0 && code < data.dictionary.length;
+          codes[row] = known ? code : -1;
+          if (!known) missing = true;
         }
+        if (empty && missing) return withEmpty(codes, [...data.dictionary]);
         return encodedCategory(codes, data.dictionary);
       }
-      return labels(data, rowCount);
+      return labels(data, rowCount, empty);
     }
     case "string":
-      return labels(data, rowCount);
+      return labels(data, rowCount, empty);
     case "bool":
-      return labels(data, rowCount);
+      return labels(data, rowCount, empty);
   }
+}
+
+/** Codes with their missing ones (-1) given the key `EMPTY`, added last to the dictionary. */
+function withEmpty(codes: Int32Array, dictionary: string[]): ColumnInput {
+  const code = dictionary.length;
+  dictionary.push(EMPTY);
+  for (let row = 0; row < codes.length; row++) if (codes[row] === -1) codes[row] = code;
+  return encodedCategory(codes, dictionary);
 }
 
 function numbers(data: ColumnData | undefined, rowCount: number): Float64Array {
@@ -109,12 +174,14 @@ function numbers(data: ColumnData | undefined, rowCount: number): Float64Array {
 
 /**
  * Text and booleans as category labels, with an empty dictionary when there
- * are no rows (Herceg reads an empty array as a number column).
+ * are no rows (Herceg reads an empty array as a number column). With
+ * `empty`, missing values take the key `EMPTY`.
  */
-function labels(data: ColumnData | undefined, rowCount: number): ColumnInput {
+function labels(data: ColumnData | undefined, rowCount: number, empty: boolean): ColumnInput {
   const dictionary: string[] = [];
   const index = new Map<string, number>();
   const codes = new Int32Array(rowCount);
+  let missing = false;
   for (let row = 0; row < rowCount; row++) {
     const value = Array.isArray(data) ? data[row] : undefined;
     const label =
@@ -129,6 +196,7 @@ function labels(data: ColumnData | undefined, rowCount: number): ColumnInput {
             : null;
     if (label === null) {
       codes[row] = -1;
+      missing = true;
       continue;
     }
     let code = index.get(label);
@@ -139,5 +207,6 @@ function labels(data: ColumnData | undefined, rowCount: number): ColumnInput {
     }
     codes[row] = code;
   }
+  if (empty && missing) return withEmpty(codes, dictionary);
   return encodedCategory(codes, dictionary);
 }

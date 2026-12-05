@@ -36,6 +36,13 @@ export interface VisualizationRegistry {
    * first (ties in the picker's group order), then those that do not.
    */
   ranked(columns: readonly VizColumn[], stats: ResultStats): RankedVisualization[];
+  /**
+   * The visualization "automatic" draws a result as: of those that fit,
+   * the one asking most strongly to draw it (`Suitability.automatic`), ties
+   * in the order `ranked` lists them; where none asks, the best fit; where
+   * none fits, the first ranked. Undefined only for an empty registry.
+   */
+  automatic(columns: readonly VizColumn[], stats: ResultStats): string | undefined;
   /** A visualization's implementation, loaded once. Refuses an unknown id with `not-found`. */
   load(id: string): Promise<VisualizationImplementation>;
 }
@@ -99,6 +106,20 @@ export function createVisualizationRegistry(
           return groupOrder(a.definition) - groupOrder(b.definition) || a.index - b.index;
         })
         .map(({ definition, suitability }) => ({ definition, suitability }));
+    },
+    automatic(columns, stats) {
+      const ranked = registry.ranked(columns, stats);
+      let chosen: RankedVisualization | undefined;
+      let strongest = 0;
+      for (const entry of ranked) {
+        const strength = entry.suitability.fits ? (entry.suitability.automatic ?? 0) : 0;
+        if (strength > strongest) {
+          chosen = entry;
+          strongest = strength;
+        }
+      }
+      chosen ??= ranked.find((entry) => entry.suitability.fits) ?? ranked[0];
+      return chosen?.definition.id;
     },
     load(id) {
       const definition = byId.get(id);

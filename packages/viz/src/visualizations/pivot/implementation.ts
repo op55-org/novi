@@ -1,7 +1,10 @@
 import { NoviError } from "@novi/core";
+import { displayOf } from "herceg/fields";
 import { requireColumn } from "../../charts/common.ts";
 import { columnNamed, isAdditive, isDimension, isMeasure } from "../../columns.ts";
 import type { PivotDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { fieldKind, missingText } from "../../fields.ts";
+import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -11,6 +14,8 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
+import { EMPTY, type HercegTable } from "../../table.ts";
+import { wordsOf } from "../../words.ts";
 
 /**
  * The pivot table: one grouping down, another across, and measures in the
@@ -104,7 +109,8 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
     };
   },
 
-  build({ result, fields, settings, context }): PivotDrawing {
+  build(input): PivotDrawing {
+    const { result, fields, settings, context, table } = input;
     const rows = requireColumn(result.columns, settings.rows, "a grouping for the rows");
     const pivot = requireColumn(result.columns, settings.pivot, "a grouping for the columns");
     if (settings.measures.length === 0) {
@@ -112,6 +118,26 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
         "unsupported",
         "A pivot table needs a number for its cells. Choose one in its settings.",
       );
+    }
+    // A missing key is a row or column of its own, named as the empty group
+    // (or as the column's missing text, where its display gives one).
+    const named = [...fields];
+    for (const column of [rows, pivot]) {
+      if (missingText(fields, column.name) !== undefined) continue;
+      const empty =
+        fieldKind(column) === "category"
+          ? displayOf(fields, { field: column.name, kind: "category" }).text(EMPTY)
+          : wordsOf(context)("(empty)");
+      named.push({ match: column.name, missing: empty });
+    }
+    // A cell of one row shows its value, none where it has none; sums (for
+    // totals, or cells of several rows) write 0 there, which is counted.
+    const cells = settings.totals || repeats(table, rows.name, pivot.name) ? "sum" : "value";
+    const issues = new IssueList(input);
+    if (cells === "sum") {
+      for (const name of settings.measures) {
+        issues.add("shown-as-zero", name, cellsWithoutValues(table, rows.name, pivot.name, name));
+      }
     }
     return {
       kind: "pivot",
@@ -121,11 +147,48 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
         column: name,
         title: columnTitle(result.columns, settings.columns, name),
       })),
+      cells,
       totals: settings.totals,
-      fields,
+      fields: named,
       timeZone: result.timeZone,
       locale: context.locale,
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };
+
+/** The key of a row's cell: its values of the two groupings. */
+function cellKey(table: HercegTable, rows: string, pivot: string, row: number): string {
+  return JSON.stringify([table.value(rows, row), table.value(pivot, row)]);
+}
+
+/** Whether two rows fall in one cell. */
+function repeats(table: HercegTable, rows: string, pivot: string): boolean {
+  const seen = new Set<string>();
+  for (let row = 0; row < table.length; row++) {
+    const key = cellKey(table, rows, pivot, row);
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/** How many cells have rows, none of them with a finite value of `measure`. */
+function cellsWithoutValues(
+  table: HercegTable,
+  rows: string,
+  pivot: string,
+  measure: string,
+): number {
+  if (table.kind(measure) !== "number") return 0;
+  const values = table.numbers(measure);
+  const valued = new Map<string, boolean>();
+  for (let row = 0; row < table.length; row++) {
+    const key = cellKey(table, rows, pivot, row);
+    valued.set(key, (valued.get(key) ?? false) || Number.isFinite(values[row] ?? Number.NaN));
+  }
+  let count = 0;
+  for (const has of valued.values()) if (!has) count++;
+  return count;
+}

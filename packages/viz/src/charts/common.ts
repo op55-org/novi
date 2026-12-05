@@ -1,13 +1,16 @@
 import { NoviError } from "@novi/core";
 import type { ChartConfig, Format } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
+import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, VizContext } from "../contracts.ts";
 import { formatOf } from "../fields.ts";
+import type { IssueList } from "../issues.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
-import type { HercegTable } from "../table.ts";
+import { EMPTY, type HercegTable } from "../table.ts";
 import { themeFor } from "../theme.ts";
+import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
 
@@ -27,19 +30,36 @@ export function requireColumn(
   return column;
 }
 
-/** The values of a category field in the order rows first hold them, missing ones left out. */
+/**
+ * The values of a category field in the order rows first hold them, the
+ * empty group's key (`EMPTY`) last, as its band and legend entry come after
+ * the named ones.
+ */
 export function categoryValues(table: HercegTable, field: string): string[] {
   const { codes, dictionary } = table.categories(field);
   const seen = new Set<number>();
   const values: string[] = [];
+  let empty = false;
   for (let row = 0; row < table.length; row++) {
     const code = codes[row] ?? -1;
     if (code < 0 || seen.has(code)) continue;
     seen.add(code);
     const label = dictionary[code];
-    if (label !== undefined) values.push(label);
+    if (label === EMPTY) empty = true;
+    else if (label !== undefined) values.push(label);
   }
+  if (empty) values.push(EMPTY);
   return values;
+}
+
+/**
+ * How a category field's values are named where a chart lists them (its
+ * series' names): through the rules, so a person's titles, "Yes" and "No",
+ * and the empty group's "(empty)" read as in the legend.
+ */
+export function valueNames(rules: readonly FieldRule[], field: string): (value: string) => string {
+  const display = displayOf(rules, { field, kind: "category" });
+  return (value) => display.text(value);
 }
 
 /** A field's numbers as a plain array view; NaN for missing values. */
@@ -47,15 +67,19 @@ export function numbersOf(table: HercegTable, field: string): ArrayLike<number> 
   return table.numbers(field);
 }
 
-/** What a chart's options start from: theme, time zone, locale, description. */
+/**
+ * What a chart's options start from: theme, time zone, locale, and the
+ * description, which ends with `notes`, what `issues` say of rows left
+ * out, and whether the result was cut short.
+ */
 export function baseOptions(
   input: Pick<BuildInput<unknown>, "context" | "result" | "fields">,
   settings: { title: string; description: string },
-  extra: { notes?: readonly string[] } = {},
+  extra: { notes?: readonly string[]; issues?: IssueList } = {},
 ): Omit<ChartConfig, "marks"> {
   const { context, result } = input;
-  const notes = [...(extra.notes ?? [])];
-  if (result.truncated) notes.push(truncationNote(result.rowCount, context.locale));
+  const notes = [...(extra.notes ?? []), ...(extra.issues?.messages ?? [])];
+  if (result.truncated) notes.push(truncationNote(result.rowCount, context));
   const description = [settings.description.trim(), ...notes]
     .filter((text) => text !== "")
     .join(" ");
@@ -73,8 +97,11 @@ export function baseOptions(
 }
 
 /** "Showing the first 2,000 rows." */
-export function truncationNote(rowCount: number, locale: string): string {
-  return `Showing the first ${new Intl.NumberFormat(locale).format(rowCount)} rows.`;
+export function truncationNote(
+  rowCount: number,
+  context: Pick<VizContext, "locale" | "translate">,
+): string {
+  return wordsOf(context)("Showing the first {count} rows.", { count: rowCount });
 }
 
 /**

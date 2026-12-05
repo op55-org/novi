@@ -1,4 +1,12 @@
-import { type GroupAggregate, type RowView, rowTotals, rowView, type Schema, sum } from "herceg";
+import {
+  type GroupAggregate,
+  max,
+  type RowView,
+  rowTotals,
+  rowView,
+  type Schema,
+  sum,
+} from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
 import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
@@ -66,10 +74,12 @@ export function gridModelOptions(
 }
 
 /**
- * The options of a Herceg pivot grid model for a pivot drawing. Each cell
- * of the crosstab holds one row of the result (one row per pair of
- * groupings), so cells are sums of one value; totals add the cells up,
- * which is right for the measures a pivot offers totals of.
+ * The options of a Herceg pivot grid model for a pivot drawing. Cells are
+ * sums of their rows' values, and totals add the cells up, which is right
+ * for the measures a pivot offers totals of; a drawing of one row per cell
+ * without totals shows each cell's value as it is (`PivotDrawing.cells`).
+ * A missing key of either grouping is a row or column of its own, written
+ * as the rules write the empty group. `table` is `toHercegTable(result)`.
  */
 export function pivotModelOptions(
   drawing: PivotDrawing,
@@ -78,7 +88,7 @@ export function pivotModelOptions(
   const ops: Record<string, GroupAggregate> = {};
   const aggregates: Record<string, { title: string }> = {};
   for (const measure of drawing.measures) {
-    ops[measure.column] = sum(measure.column);
+    ops[measure.column] = drawing.cells === "value" ? max(measure.column) : sum(measure.column);
     aggregates[measure.column] = { title: measure.title };
   }
   const pivot = pivotRows(rowView(table), {

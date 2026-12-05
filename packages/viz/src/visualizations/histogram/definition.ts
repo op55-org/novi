@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import { isBinned, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -27,7 +28,8 @@ export const histogram: VisualizationDefinition = {
     ["rect", { x: "7", y: "8", width: "4", height: "9", rx: "1" }],
   ],
   group: GROUPS.distributionAndRelation,
-  suitability: fits,
+  // Drawn automatically for a grouping into bins.
+  suitability: (columns, stats) => preferring(fits(columns, stats), ["bins"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

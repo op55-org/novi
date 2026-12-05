@@ -9,10 +9,17 @@ import { type ResultStats, statsOf } from "./stats.ts";
  * as a result arrives.
  */
 
-/** A fit, its score held within (0, 1]: the picker lists higher scores first. */
-export const fit = (score: number): Suitability => ({
+/**
+ * A fit, its score held within (0, 1]: the picker lists higher scores
+ * first. `automatic`, within [0, 1], says how strongly to draw the result
+ * this way when no one has chosen; left out, never.
+ */
+export const fit = (score: number, automatic?: number): Suitability => ({
   fits: true,
   score: Math.max(0.01, Math.min(1, score)),
+  ...(automatic !== undefined && automatic > 0
+    ? { automatic: Math.max(0, Math.min(1, automatic)) }
+    : {}),
 });
 
 /** A misfit, with the reason a person reads: what the result would need. */

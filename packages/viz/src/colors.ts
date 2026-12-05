@@ -1,4 +1,11 @@
-import { type Appearance, PALETTE_SIZE, paletteColor, SERIES_PALETTE } from "./theme.ts";
+import { EMPTY } from "./table.ts";
+import {
+  type Appearance,
+  chromeColors,
+  PALETTE_SIZE,
+  paletteColor,
+  SERIES_PALETTE,
+} from "./theme.ts";
 
 /**
  * Series colors by value. A series' color is a function of what it stands
@@ -11,6 +18,10 @@ import { type Appearance, PALETTE_SIZE, paletteColor, SERIES_PALETTE } from "./t
  * series present always differ while there are no more than the palette's
  * eight; removing a series moves another only if that one had stepped
  * aside for it. Beyond eight, colors repeat, as Herceg's do.
+ *
+ * The empty group (`EMPTY`: rows whose grouping has no value) takes no
+ * slot: it is drawn in a neutral color of the chrome, never a palette
+ * color, so it reads as no value rather than as one more.
  */
 
 /** FNV-1a: a small, stable hash of text. */
@@ -23,9 +34,9 @@ function hash(text: string): number {
   return h >>> 0;
 }
 
-/** The palette slot each value takes among `values` (see above). */
+/** The palette slot each value takes among `values` (see above); the empty group takes none. */
 export function seriesSlots(values: readonly string[]): Map<string, number> {
-  const unique = [...new Set(values)].sort();
+  const unique = [...new Set(values)].filter((value) => value !== EMPTY).sort();
   const slots = new Map<string, number>();
   const taken = new Set<number>();
   for (const value of unique) {
@@ -53,9 +64,15 @@ export function chosenColor(color: string, appearance: Appearance): string {
   return slot >= 0 ? paletteColor(slot, appearance) : color;
 }
 
+/** The empty group's color in an appearance: a neutral of the chrome, not a palette color. */
+export function emptyColor(appearance: Appearance): string {
+  return chromeColors(appearance).muted;
+}
+
 /**
  * Colors by value for the series present: each value's palette color in
- * the appearance, unless `overrides` (a person's choice, by value) gives one.
+ * the appearance (the empty group's neutral one), unless `overrides` (a
+ * person's choice, by value) gives one.
  */
 export function seriesColors(
   values: readonly string[],
@@ -64,11 +81,12 @@ export function seriesColors(
 ): Record<string, string> {
   const slots = seriesSlots(values);
   const colors: Record<string, string> = {};
-  for (const [value, slot] of slots) {
+  const color = (value: string, own: string) => {
     const chosen = overrides?.[value];
-    colors[value] =
-      chosen === undefined ? paletteColor(slot, appearance) : chosenColor(chosen, appearance);
-  }
+    colors[value] = chosen === undefined ? own : chosenColor(chosen, appearance);
+  };
+  for (const [value, slot] of slots) color(value, paletteColor(slot, appearance));
+  if (values.includes(EMPTY)) color(EMPTY, emptyColor(appearance));
   return colors;
 }
 

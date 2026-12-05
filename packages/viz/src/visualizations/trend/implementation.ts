@@ -12,6 +12,7 @@ import {
 } from "../../charts/single.ts";
 import { isTemporal, isTimeDimension } from "../../columns.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, rowsMeeting } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { paletteColor, themeFor } from "../../theme.ts";
 
@@ -85,8 +86,19 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
     const column = requireColumn(result.columns, settings.value, "a number to show");
     // Rows in time order, those without a time left out.
     const times = table.numbers(x.name);
+    // A row with no period has no place in the line or the comparison:
+    // counted. A period with no value is a gap in the line.
+    const issues = new IssueList(input);
+    const kept = rowsMeeting(
+      table,
+      [
+        { column: x.name, need: "value" },
+        { column: column.name, need: "finite" },
+      ],
+      issues,
+    );
     const rows = Array.from({ length: table.length }, (_, row) => row)
-      .filter((row) => !Number.isNaN(times[row] ?? Number.NaN))
+      .filter((row) => kept[row] === 1)
       .sort((a, b) => (times[a] ?? 0) - (times[b] ?? 0));
     const last = rows.at(-1);
     if (last === undefined) {
@@ -171,6 +183,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
       },
       source: { row: last, column: column.name },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

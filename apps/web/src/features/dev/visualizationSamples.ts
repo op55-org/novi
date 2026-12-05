@@ -376,6 +376,12 @@ export const AWKWARD: readonly (Sample & { types: readonly string[] })[] = [
     ),
   },
   {
+    key: "missing-month",
+    title: "Missing values: rows with no month, which a time axis cannot place",
+    types: ["auto", "line"],
+    result: once("missing-month", fixtures.revenueByMonthUndated),
+  },
+  {
     key: "truncated",
     title: "Cut short: the first 2,000 rows",
     types: ["auto", "scatter"],

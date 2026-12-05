@@ -1,3 +1,4 @@
+import { FALLBACK, PREFERRED, resultKind } from "../../auto.ts";
 import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -11,9 +12,14 @@ import { fit, shapeOf } from "../../suitability.ts";
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
-  if (!shape.summary) return fit(0.9);
-  if (shape.dimensions.length >= 3 || columns.length > 6) return fit(0.6);
-  return fit(0.3);
+  // Drawn automatically for rows and what charts read badly, and wherever
+  // nothing else asks to be.
+  const kind = resultKind(columns, stats);
+  const automatic =
+    kind === "rows" || kind === "numbers" || kind === "other" ? PREFERRED : FALLBACK;
+  if (!shape.summary) return fit(0.9, automatic);
+  if (shape.dimensions.length >= 3 || columns.length > 6) return fit(0.6, automatic);
+  return fit(0.3, automatic);
 }
 
 /** Table. Its icon is Lucide's "table" (ISC License; see ../ICONS-LICENSE.txt). */

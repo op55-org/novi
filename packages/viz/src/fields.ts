@@ -1,8 +1,8 @@
 import type { FieldDisplay as StoredDisplay, TimeUnit } from "@novi/core";
-import type { DisplayedKind, FieldDisplay, FieldRule } from "herceg/fields";
+import type { DisplayedKind, FieldDisplay, FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { family, isDimension, type VizColumn } from "./columns.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+import { EMPTY, FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
  * Field rules: how each result column is named and its values written and
@@ -120,23 +120,35 @@ function check(display: StoredDisplay, name: string, kind: DisplayedKind): strin
   }
 }
 
+/** What field rules write that is not the columns' own: the empty group's name. */
+export interface RuleWords {
+  /** The empty group's name where a column's display gives no missing text: "(empty)". */
+  empty: string;
+}
+
+const ENGLISH_RULE_WORDS: RuleWords = { empty: "(empty)" };
+
 /**
  * The field rules for a result's columns and the chart's per-column
  * settings. Displays Herceg refuses for a column's kind (a format on text,
  * thresholds on times) are left out and reported, so one stale setting
- * never keeps a chart from drawing.
+ * never keeps a chart from drawing. Text and boolean columns write the
+ * empty group's key (`EMPTY`, in a chart's table) as their missing text
+ * where their display gives one, else as `words.empty`.
  */
 export function fieldRules(
   columns: readonly VizColumn[],
   columnSettings?: Readonly<Record<string, ColumnSettings | undefined>>,
+  words: RuleWords = ENGLISH_RULE_WORDS,
 ): FieldRule[] {
-  return fieldRulesWithIssues(columns, columnSettings).rules;
+  return fieldRulesWithIssues(columns, columnSettings, words).rules;
 }
 
 /** `fieldRules`, with what was left out and why. */
 export function fieldRulesWithIssues(
   columns: readonly VizColumn[],
   columnSettings?: Readonly<Record<string, ColumnSettings | undefined>>,
+  words: RuleWords = ENGLISH_RULE_WORDS,
 ): { rules: FieldRule[]; issues: DisplayIssue[] } {
   const rules: FieldRule[] = [];
   const issues: DisplayIssue[] = [];
@@ -159,8 +171,43 @@ export function fieldRulesWithIssues(
     if (own?.title !== undefined && own.title.trim() !== "") {
       rules.push({ match: column.name, label: own.title });
     }
+    if (kind === "category") rules.push(emptyRule(rules, column.name, words.empty));
   }
   return { rules, issues };
+}
+
+/**
+ * The last rule of a text or boolean column: the empty group's key written
+ * as the column's missing text, or `fallback`, before the mappings its
+ * rules end with (a later rule's mappings replace earlier ones whole).
+ */
+function emptyRule(rules: readonly FieldRule[], name: string, fallback: string): FieldRule {
+  let mappings: readonly ValueMapping[] = [];
+  for (const rule of rules) {
+    if (rule.match !== name) continue;
+    if (rule.mappings === false) mappings = [];
+    else if (rule.mappings !== undefined) mappings = rule.mappings;
+  }
+  const text = missingText(rules, name) ?? fallback;
+  return {
+    match: name,
+    mappings: [
+      { value: EMPTY, text },
+      ...mappings.filter((mapping) => !("value" in mapping && mapping.value === EMPTY)),
+    ],
+  };
+}
+
+/** The missing text the rules end with for a column, where they give one. */
+export function missingText(rules: readonly FieldRule[], name: string): string | undefined {
+  let missing: string | undefined;
+  for (const rule of rules) {
+    if (rule.match !== name) continue;
+    if (rule.missing === false) missing = undefined;
+    else if (typeof rule.missing === "string") missing = rule.missing;
+    else if (rule.missing?.text !== undefined) missing = rule.missing.text;
+  }
+  return missing !== undefined && missing.trim() !== "" ? missing : undefined;
 }
 
 /** Writing a column's values as every surface writes them, for tiles and descriptions. */

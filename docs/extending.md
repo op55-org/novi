@@ -74,12 +74,28 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 
-The automatic choice (`autoVisualization`) picks among built-in
-visualizations by rules of its own; a new visualization is offered in the
-picker by its fit, and is drawn automatically only if those rules name it.
+**The automatic choice.** A question draws as "automatic" until someone
+picks a visualization: the registry's `automatic(columns, stats)`, the
+fitting visualization that asks most strongly to draw the result (ties in
+the picker's order), else the best fit. A fit asks with `automatic`, from
+0 to 1 (`fit(score, automatic)`); left out, it never asks. `resultKind`
+says what a result is as a person would draw it by hand (`rows`,
+`one-number`, `periods`, `few-names`, `many-names`, `crosstab`, `bins`,
+`places`, ...; `auto.ts` lists them), and `preferring` asks for kinds:
+
+```ts
+suitability: (columns, stats) =>
+  preferring(fits(columns, stats), ["few-names"], columns, stats, 0.95),
+```
+
+The built-in visualizations ask at `PREFERRED` (0.9) for the kinds they
+are drawn for, one each, and the table at `FALLBACK` for everything, so
+it is drawn where nothing else asks. A visualization added from outside
+is drawn automatically for a kind by asking more strongly than the one
+drawing it now; asking less, it is offered in the picker by its fit.
 
 ### The implementation
 
@@ -138,9 +154,34 @@ title, description, and per-column settings every visualization has.
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
-locale, `mode` interactive or static, `theme`). It throws a `NoviError`
-`"unsupported"` only where this result cannot be drawn this way; the app
-shows that as the visualization not fitting.
+locale, `mode` interactive or static, `theme`, `translate`). It throws a
+`NoviError` `"unsupported"` only where this result cannot be drawn this
+way; the app shows that as the visualization not fitting.
+
+**Every row is drawn, or the drawing says how many are not and why**
+([Missing values](architecture.md#missing-values)). Most of it comes with
+the input:
+
+- `input.table` is `chartTable(result)`: a text or boolean column's
+  missing value is the empty group's key, `EMPTY`, so a grouping's rows
+  with no value are a group Herceg draws. `input.fields` write it
+  "(empty)", `colorScale` gives it a neutral color, `categoryValues` lists
+  it last, `valueNames(input.fields, column)` names series values as the
+  legend does, and `clickedValues` reports a click on it as a missing
+  value. Never compare a value with `EMPTY` to leave it out.
+- What a mark must place (a time, a number on a number axis, coordinates,
+  a size, a part's amount) a row can lack. Count what is left out with an
+  `IssueList` and `rowsMeeting(table, needs, issues)` (`needs` say what
+  each column must hold: a `value`, a `finite` number or none, `zero-or-more`,
+  or `positive`), use `keptRows` where Herceg must not see a row (it
+  refuses a negative rectangle of a treemap), and return
+  `issues: issues.issues` with the drawing. Give the list to
+  `baseOptions(input, settings, { issues })` so the description says it
+  too. The page shows the issues under the drawing.
+- Words the drawing writes itself go through `wordsOf(input.context)`,
+  keyed by their English text; one that counts takes `count` and needs
+  its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
+  package's own).
 
 | `kind` | Is | Drawn by |
 | --- | --- | --- |
@@ -242,12 +283,20 @@ describeVisualization(pie, {
 
 They check that it fits the result it is for and says why it does not fit
 another; resolves complete settings from none without issues, keeps stored
-settings that make sense, and drops a column the result no longer has; and
+settings that make sense, and drops a column the result no longer has;
 draws with its defaults, the stored settings, and stale ones, as Herceg's
 static renderer (or the renderer's `toSVG`) accepts, in the page's colors
-and an export's. `definitions.test.ts` fails if a built-in visualization
-has no test file. Fixtures (`@novi/viz/fixtures`) are the sample shop's
-results.
+and an export's; and accounts for every row. The accounting
+(`test/accounting.ts`) draws the result with missing values in each
+column in turn, every value of each column missing, infinite, negative,
+and zero values in each number column, and one row; reads what each mark
+it hands Herceg draws, by Herceg's documented rules (a missing category,
+a missing position, a negative slice, a repeated radar spoke...); and
+fails where what is drawn and what the issues count do not add up to the
+result's rows, or where a key such as `EMPTY` is written as text. A mark
+those rules do not cover fails until `accounting.ts` learns what it draws.
+`definitions.test.ts` fails if a built-in visualization has no test file.
+Fixtures (`@novi/viz/fixtures`) are the sample shop's results.
 
 The web app's tests draw every registered visualization in happy-dom
 without console errors or warnings, each on its gallery sample: the one
@@ -279,7 +328,5 @@ public API, and registered:
 
 - A built-in visualization is one line in `src/definitions.ts`. One added
   from outside registers itself and changes nothing.
-- The automatic choice names built-in visualizations; a new one is drawn
-  automatically only if `auto.ts` is taught to choose it.
 - A kind of drawing beyond the five, or a new control kind for the panel,
   changes the contracts and the web app.

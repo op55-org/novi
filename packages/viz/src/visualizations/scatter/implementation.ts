@@ -7,12 +7,14 @@ import {
   legendOption,
   requireColumn,
   valueAxisFormat,
+  valueNames,
   wholeTicks,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import { columnNamed, isDimension, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -224,9 +226,19 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
     }
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
-    const series: SeriesInfo[] = color
-      ? keys.map((key) => ({ key, label: titles[key] ?? key, color: scale.map[key] ?? "" }))
+    const name = color ? valueNames(fields, color.name) : undefined;
+    const series: SeriesInfo[] = name
+      ? keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }))
       : [];
+    // A point needs both numbers, and a size where bubbles are sized;
+    // Herceg draws no point missing one.
+    const issues = new IssueList(input);
+    const needs: Needed[] = [
+      { column: x.name, need: "value" },
+      { column: y.name, need: "value" },
+    ];
+    if (size) needs.push({ column: size.name, need: "zero-or-more" });
+    rowsMeeting(table, needs, issues);
 
     const marks: ChartMark[] = [
       point(table, {
@@ -259,7 +271,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       fields,
       marks,
       scales: { color: scale },
@@ -297,6 +309,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

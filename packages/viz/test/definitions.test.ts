@@ -3,6 +3,7 @@ import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import { BUILTIN_IDS, type ChartDrawing, type Drawing } from "../src/index.ts";
+import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
 
 describe("every built-in visualization", () => {
@@ -122,9 +123,10 @@ describe("defaults people would choose", () => {
     const { drawing } = await draw("pie", fixtures.revenueByProduct(), {
       dimension: "product__title",
     });
-    const keys = chart(drawing).series.map((entry) => entry.key);
-    expect(keys.length).toBeLessThanOrEqual(8);
-    expect(keys.at(-1)).toBe("Other");
+    const series = chart(drawing).series;
+    expect(series.length).toBeLessThanOrEqual(8);
+    // Keyed apart from a real "Other", and named "Other".
+    expect(series.at(-1)).toMatchObject({ key: OTHER, label: "Other" });
   });
 
   it("says when rows were cut short", async () => {

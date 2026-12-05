@@ -9,6 +9,7 @@ import {
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 
@@ -86,8 +87,11 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     };
     const one = table(columns);
     const fields = withLabel(input.fields, column.name, settings.label);
+    // A dial shows the first row: the others are counted.
+    const issues = new IssueList(input);
+    beyondFirst(issues, column.name, result.rowCount);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       fields,
       legend: false,
       marks: [
@@ -106,6 +110,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
       series: [],
       marks: { gauge: { table: one, dimensions: [], measures: [column.name] } },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

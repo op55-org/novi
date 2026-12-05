@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import { isLatitude, isLongitude, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -39,7 +40,8 @@ export const map: VisualizationDefinition = {
   ],
   group: GROUPS.flowAndOther,
   skeleton: "block",
-  suitability: fits,
+  // Drawn automatically for places.
+  suitability: (columns, stats) => preferring(fits(columns, stats), ["places"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

@@ -9,6 +9,7 @@ import type {
   SeriesInfo,
   StoredSettings,
 } from "../contracts.ts";
+import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
 import {
   type CommonSettings,
@@ -21,14 +22,14 @@ import {
   titleSection,
 } from "../settings.ts";
 import type { ResultStats } from "../stats.ts";
-import { baseOptions, categoryValues, requireColumn, withSeriesTitles } from "./common.ts";
 import {
-  defaultMeasure,
-  drawableRows,
-  isNameGrouping,
-  leftOutNote,
-  nameGroupings,
-} from "./parts.ts";
+  baseOptions,
+  categoryValues,
+  requireColumn,
+  valueNames,
+  withSeriesTitles,
+} from "./common.ts";
+import { defaultMeasure, isNameGrouping, nameGroupings, partRows } from "./parts.ts";
 
 /**
  * Funnels, treemaps, and sunbursts: groupings of names (one for a funnel,
@@ -152,7 +153,10 @@ export function buildHierarchy(
   if (levels.length === 0) requireColumn(result.columns, null, "a grouping of names");
   const measure = requireColumn(result.columns, settings.value, "a number to size the parts");
   const names = levels.map((column) => column.name);
-  const { table: rows, left } = drawableRows(input.table, names, measure.name);
+  // A missing grouping is the empty group, at any level; a missing or
+  // negative amount has no size, and is counted.
+  const issues = new IssueList(input);
+  const rows = partRows(input.table, names, measure.name, issues);
   const top = names[0] ?? "";
 
   // Colors follow the outermost grouping's values, as series do elsewhere.
@@ -166,10 +170,11 @@ export function buildHierarchy(
   }
   const scale = colorScale(keys, context.theme, overrides);
   const fields = withSeriesTitles(input.fields, top, titles);
+  const name = valueNames(fields, top);
   const series: SeriesInfo[] =
     kind === "funnel"
       ? []
-      : keys.map((key) => ({ key, label: titles[key] ?? key, color: scale.map[key] ?? "" }));
+      : keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }));
 
   let mark: ChartMark;
   if (kind === "funnel") {
@@ -196,7 +201,7 @@ export function buildHierarchy(
     });
   }
   const options: ChartConfig = {
-    ...baseOptions(input, settings, { notes: leftOutNote(left) }),
+    ...baseOptions(input, settings, { issues }),
     fields,
     marks: [mark],
     ...(kind === "funnel" ? {} : { scales: { color: scale } }),
@@ -209,5 +214,6 @@ export function buildHierarchy(
     series,
     marks: { [kind]: { table: rows, dimensions: names, measures: [measure.name] } },
     truncated: result.truncated,
+    issues: issues.issues,
   };
 }
