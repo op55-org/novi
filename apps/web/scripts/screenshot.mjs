@@ -30,6 +30,10 @@
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          eval=<javascript> (runs in the page, awaited),
+//          drag-start=<selector> (presses the mouse in it, halfway across and
+//            near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
+//            pixels, in steps, so a shot can show a drag under way),
+//          drag-end (lets go),
 //          api-fail=<glob> (requests whose URL matches fail as if the server
 //            could not be reached), api-hold=<glob> (they never get an
 //            answer, to shoot a page loading), delay=<glob>=<ms> (they wait
@@ -211,6 +215,8 @@ function pair(value, step) {
  */
 async function runSteps(page, steps, { base, shoot }) {
   let element = null;
+  /** Where the mouse is held, during a drag. */
+  let pointer = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
@@ -240,7 +246,22 @@ async function runSteps(page, steps, { base, shoot }) {
     else if (name === "style") await page.addStyleTag({ content: value });
     else if (name === "element") element = value;
     else if (name === "eval") await page.evaluate(value);
-    else if (name === "delay") {
+    else if (name === "drag-start") {
+      const box = await page.locator(value).first().boundingBox();
+      if (box === null) throw new Error(`${value} is not on the page.`);
+      const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20) };
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      pointer = at;
+    } else if (name === "drag-by") {
+      if (!pointer) throw new Error("drag-by needs a drag-start before it.");
+      const [dx, dy] = value.split(",").map(Number);
+      pointer = { x: pointer.x + (dx ?? 0), y: pointer.y + (dy ?? 0) };
+      await page.mouse.move(pointer.x, pointer.y, { steps: 12 });
+    } else if (name === "drag-end") {
+      await page.mouse.up();
+      pointer = null;
+    } else if (name === "delay") {
       const split = value.lastIndexOf("=");
       const ms = Number(value.slice(split + 1));
       await page.route(value.slice(0, split), async (route) => {

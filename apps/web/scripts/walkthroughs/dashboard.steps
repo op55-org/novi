@@ -1,0 +1,146 @@
+# Building a dashboard from nothing on the sample data, in a browser: nine
+# questions, a heading, a text, three filters wired to the questions, a
+# card dragged, then viewing, filtering, clicking, and a save that someone
+# else's save got ahead of. Each state is shot.
+#
+# Prepare the server with dashboard-prepare.mjs (it saves the questions),
+# then, signed in as an administrator (see the header of screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --sizes desktop \
+#     --out <dir> --script scripts/walkthroughs/dashboard.steps
+#
+# Each run makes its own dashboard, for each size and theme. The dashboard
+# it builds is looked at on desktops and phones by dashboard-view.steps and
+# dashboard-phone.steps.
+
+# The dashboard, new and empty.
+/
+  eval=(async () => { const me = await (await fetch("/api/v1/me")).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ name: "Shop overview", collectionId: me.user.personalCollectionId }) })).json(); location.assign(`/dashboard/${made.id}`); })()
+  expect=text=Nothing here yet.
+  wait=400
+  shot=01-empty
+  # Add a question: the editor, and the questions to choose from.
+  click=role=button[name="Add a question"]
+  expect=role=option[name="Orders" s]
+  wait=300
+  shot=02-add-question
+  click=role=option[name="Orders" s]
+  expect=role=region[name="Orders" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Revenue
+  click=role=option[name="Revenue" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Text"]
+  fill=role=textbox[name="Text, in Markdown"]::**Revenue** is after discounts. Refunds show as *Returned*.\n\n- [Pricing guide](https://example.com/pricing)\n- Updated every morning
+  wait=300
+  shot=03-text
+  click=role=button[name="Done"]
+  wait=400
+  click=role=button[name="Add" s]
+  wait=400
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Orders by month
+  click=role=option[name="Orders by month" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Revenue by channel
+  click=role=option[name="Revenue by channel" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Heading"]
+  type=Products and customers
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Orders by status
+  click=role=option[name="Orders by status" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Items sold
+  click=role=option[name="Items sold by category" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Customers by country
+  click=role=option[name="Customers by country" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Average rating
+  click=role=option[name="Average rating by category" s]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="Saved question"]
+  fill=role=combobox[name="Search questions"]::Latest orders
+  click=role=option[name="Latest orders" s]
+  expect=role=region[name="Latest orders" s]
+  wait=1500
+  eval=window.scrollTo(0, 0)
+  shot=04-editor
+  # Drag a card by its header: the guide shows where it lands; the others make room.
+  drag-start=role=region[name="Revenue by channel" s] >> css=.dash-card__header
+  drag-by=250,-110
+  drag-by=250,-115
+  wait=300
+  shot=05-dragging
+  drag-end
+  wait=600
+  # Add a filter: what kind, then it is wired at once; its settings show where.
+  click=role=button[name="Add a filter"]
+  expect=role=menuitem[name="Date range"]
+  shot=06-filter-kinds
+  click=role=menuitem[name="Date range"]
+  expect=css=.dash-drawer
+  wait=600
+  shot=07-filter-wiring
+  click=css=.dash-drawer >> role=button[name="Close"]
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Category or text"]
+  expect=css=.dash-drawer
+  wait=400
+  shot=08-filter-category
+  click=css=.dash-drawer >> role=button[name="Close"]
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Category or text"]
+  expect=css=.dash-drawer
+  wait=400
+  shot=09-filter-third
+  click=css=.dash-drawer >> role=button[name="Close"]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  wait=2500
+  shot=10-saved
+  # Filter it: a list of values, then a date range.
+  click=css=.dash-filters >> role=button[name=/^Status/]
+  expect=role=checkbox[name="Completed"]
+  wait=300
+  shot=11-filter-list
+  click=css=.dash-filter__popover >> text=Completed
+  click=css=.dash-filter__popover >> text=Shipped
+  click=role=button[name="Apply"]
+  wait=2000
+  shot=12-filtered
+  click=css=.dash-filters >> role=button[name=/^Created at/]
+  expect=role=button[name="This year"]
+  wait=300
+  shot=13-date-range
+  click=role=button[name="This year"]
+  wait=2000
+  # Click a bar: filter the dashboard by it, or open it as a question.
+  focus=role=region[name="Revenue by channel" s] >> css=.viz-chart [role=figure]
+  press=ArrowRight
+  press=Enter
+  expect=role=menu
+  wait=300
+  shot=14-click-menu
+  press=Escape
+  # Someone else saves while this person edits: the conflict, and nothing lost.
+  click=role=button[name="Edit"]
+  fill=role=textbox[name="Name" s]::Shop overview, weekly
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview (theirs)", description: read.description, parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); })()
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Someone else saved this dashboard"]
+  wait=300
+  shot=15-conflict
+  click=role=button[name="Keep my changes on top of theirs"]
+  expect-none=role=dialog[name="Someone else saved this dashboard"]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  wait=1500
+  shot=16-saved-again
