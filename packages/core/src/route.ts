@@ -35,11 +35,16 @@ export interface RouteContract<
   body?: Body;
   response: Response;
   /**
-   * How the answer is sent when it is not one JSON body: `ndjson` is
-   * `application/x-ndjson`, one `response` value per line, written as each
-   * is ready.
+   * How the answer is sent when it is not one JSON body:
+   *
+   * - `ndjson` is `application/x-ndjson`, one `response` value per line,
+   *   written as each is ready.
+   * - `file` is a file to save, written as it is read: its type and name are
+   *   in `Content-Type` and `Content-Disposition`. A request refused before
+   *   the file starts answers with an `ErrorBody` like any route; a failure
+   *   after that breaks the stream, so the file is never taken for whole.
    */
-  stream?: "ndjson" | undefined;
+  stream?: "ndjson" | "file" | undefined;
   /** Who may call it; the server refuses others before the handler runs. `user` when absent. */
   access?: "public" | "user" | "admin";
   /** One line saying what the route does, for the API reference. */

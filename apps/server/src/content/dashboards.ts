@@ -11,6 +11,7 @@ import {
 } from "@novi/core";
 import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
+import { authorizeWire } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
 import {
   dashboardCards,
@@ -21,6 +22,7 @@ import {
   users,
 } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -292,6 +294,45 @@ function checkDocument(document: DashboardDocument): void {
   }
 }
 
+/** Refuses a save whose new or changed wires the saver may not make; see `saveDashboard`. */
+async function checkWiring(
+  services: Services,
+  checker: AccessChecker,
+  current: DashboardRow,
+  document: DashboardDocument,
+  rows: readonly (typeof dashboardCards.$inferInsert)[],
+  visible: ReadonlyMap<string, { row: QuestionRow }>,
+  storedById: ReadonlyMap<string, CardRow>,
+): Promise<void> {
+  const parameters = new Map(document.parameters.map((parameter) => [parameter.id, parameter]));
+  const storedTypes = new Map(
+    current.parameters.map((parameter) => [parameter.id, parameter.type]),
+  );
+  for (const card of rows) {
+    if (card.kind !== "question" || card.questionId === null || card.questionId === undefined)
+      continue;
+    const stored = storedById.get(card.id);
+    const sameQuestion = stored?.kind === "question" && stored.questionId === card.questionId;
+    // A card the saver may not see keeps its stored wiring, which is not theirs to judge.
+    const question = visible.get(card.questionId);
+    if (!question) continue;
+    const kept = new Set(
+      sameQuestion
+        ? stored.wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)]))
+        : [],
+    );
+    for (const wire of card.wiring ?? []) {
+      const parameter = parameters.get(wire.parameterId);
+      if (!parameter) continue;
+      const unchanged =
+        kept.has(JSON.stringify([wire.parameterId, targetKey(wire.target)])) &&
+        storedTypes.get(parameter.id) === parameter.type;
+      if (unchanged) continue;
+      await authorizeWire(services, checker, question.row.query, parameter, wire.target);
+    }
+  }
+}
+
 /** A card as stored: what text, heading, and link cards show in `content`. */
 function contentOf(card: CardInput): CardRow["content"] {
   if (card.kind === "text" || card.kind === "heading") return { text: card.text };
@@ -307,6 +348,12 @@ function contentOf(card: CardInput): CardRow["content"] {
  * show a live question the saver may see, from a collection or owned by
  * this dashboard. Questions owned by the dashboard that no card shows any
  * more go to the trash.
+ *
+ * Wiring is part of a query: each wire that is new or changed (another
+ * question, filter, target, or filter type than stored) must fit the card's
+ * question as it is now and is authorized as a query the saver composed
+ * (`authorizeWire`). Wires kept as they were are not judged again; one
+ * that no longer fits fails its card when its filter has a value.
  */
 export async function saveDashboard(
   services: Services,
@@ -402,6 +449,8 @@ export async function saveDashboard(
       wiring: card.wiring ?? [],
     };
   });
+
+  await checkWiring(services, checker, current, document, rows, visible, storedById);
 
   const row = await services.db.transaction(async (tx) => {
     const [updated] = await tx

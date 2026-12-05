@@ -7,6 +7,7 @@ import {
   JsonDuckDBValueConverter,
 } from "@duckdb/node-api";
 import type { BaseType, TemporalStorage } from "@novi/core";
+import type { ByteMeter } from "../../batch-bytes.ts";
 import type { DriverValue } from "../../types.ts";
 
 /**
@@ -64,21 +65,36 @@ export function duckdbColumnType(name: string): {
 const INFINITE_DAYS = 2_147_483_647;
 
 /**
- * The rows of a chunk as driver values, by each column's type. Times and
- * large numbers stay as DuckDB's text or as `bigint`, for `collect`.
+ * Rows of a chunk as driver values, by each column's type, from row `from`:
+ * up to the end of the chunk, or until `meter` ends the batch. Rows are
+ * converted one at a time, so what a batch leaves stays in DuckDB's memory.
+ * Times and large numbers stay as DuckDB's text or as `bigint`, for
+ * `collect`; binary goes on as its length.
  */
-export function chunkRows(chunk: DuckDBDataChunk, types: readonly DuckDBType[]): DriverValue[][] {
-  const rows = chunk.getRows();
+export function chunkRows(
+  chunk: DuckDBDataChunk,
+  types: readonly DuckDBType[],
+  from: number,
+  meter: ByteMeter,
+): { rows: DriverValue[][]; next: number } {
   const nested = types.some((type) => isNested(type.typeId));
-  const json = nested ? chunk.convertRows(JsonDuckDBValueConverter) : null;
-  return rows.map((row, r) =>
-    row.map((value, c) => {
+  const rows: DriverValue[][] = [];
+  meter.begin();
+  let r = from;
+  while (r < chunk.rowCount) {
+    const values = chunk.getRowValues(r);
+    const json = nested ? chunk.convertRowValues(r, JsonDuckDBValueConverter) : null;
+    const row = values.map((value, c) => {
       const type = types[c];
       if (value === null || type === undefined) return null;
-      if (isNested(type.typeId)) return JSON.stringify(json?.[r]?.[c] ?? null);
+      if (isNested(type.typeId)) return JSON.stringify(json?.[c] ?? null);
       return driverValue(value, type.typeId);
-    }),
-  );
+    });
+    rows.push(row);
+    r++;
+    if (!meter.add(row)) break;
+  }
+  return { rows, next: r };
 }
 
 function isNested(typeId: DuckDBTypeId): boolean {
@@ -109,7 +125,7 @@ function driverValue(value: DuckDBValue, typeId: DuckDBTypeId): DriverValue {
     "bytes" in value
   ) {
     const bytes = (value as { bytes: unknown }).bytes;
-    if (bytes instanceof Uint8Array) return bytes;
+    if (bytes instanceof Uint8Array) return { byteLength: bytes.byteLength };
   }
   // Decimals, timestamps, times, intervals, UUIDs, bits: DuckDB's own text.
   return String(value);

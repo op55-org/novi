@@ -1,0 +1,426 @@
+import {
+  call,
+  col,
+  collectionRoutes,
+  dashboardRoutes,
+  newId,
+  type Query,
+  questionRoutes,
+  type RunEvent,
+  runRoutes,
+} from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  buildSampleWorld,
+  type Person,
+  runError,
+  runEvents,
+  type SampleWorld,
+} from "./support/sample-world.ts";
+import type { TestClient } from "./support/server.ts";
+
+/**
+ * Dashboard filters wired to cards: what a wire must fit when it is saved,
+ * who may make one, and how a card answers when its wire stops fitting or
+ * its filter needs a value.
+ */
+
+let world: SampleWorld;
+beforeAll(async () => {
+  world = await buildSampleWorld();
+}, 120_000);
+afterAll(() => world?.stop());
+
+interface CardSpec {
+  id?: string;
+  questionId: string;
+  wiring: unknown[];
+}
+
+const text = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name: id[0]?.toUpperCase() + id.slice(1),
+  slug: id,
+  type: "text",
+  values: { source: "targets" },
+  ...extra,
+});
+
+/** Creates a dashboard in `collectionId` and saves it; returns its id, or the refusal. */
+async function saveDashboard(
+  client: TestClient,
+  collectionId: string,
+  parameters: unknown[],
+  cards: CardSpec[],
+): Promise<{ id: string; status: number; error?: { code: string; details?: unknown } }> {
+  const created = await client.ok(dashboardRoutes.create, {
+    body: { name: "Wired", collectionId },
+  });
+  const saved = await resave(client, created.id, parameters, cards);
+  return { id: created.id, ...saved };
+}
+
+async function resave(client: TestClient, id: string, parameters: unknown[], cards: CardSpec[]) {
+  const current = await client.ok(dashboardRoutes.get, { params: { id } });
+  const result = await client.call(dashboardRoutes.save, {
+    params: { id },
+    body: {
+      revision: current.revision,
+      name: current.name,
+      description: null,
+      parameters: parameters as never,
+      tabs: [],
+      cards: cards.map((card, index) => ({
+        id: card.id ?? newId(),
+        tabId: null,
+        kind: "question" as const,
+        questionId: card.questionId,
+        x: index * 4,
+        y: 0,
+        w: 4,
+        h: 4,
+        wiring: card.wiring as never,
+      })),
+    },
+  });
+  const body = result.body as { error?: { code: string; details?: unknown } };
+  return { status: result.status, ...(body.error ? { error: body.error } : {}) };
+}
+
+const save = async (name: string, query: Query) =>
+  (
+    await world.clients.admin.ok(questionRoutes.create, {
+      body: { name, collectionId: world.ids.shared, query },
+    })
+  ).id;
+
+const updateQuestion = async (id: string, query: Query) => {
+  const current = await world.clients.admin.ok(questionRoutes.get, { params: { id } });
+  await world.clients.admin.ok(questionRoutes.update, {
+    params: { id },
+    body: { revision: current.revision, query },
+  });
+};
+
+/** The card's error, or `ok` when it answered. */
+function cardOutcome(events: RunEvent[], key: string) {
+  const error = events.find((event) => event.type === "error" && event.key === key);
+  if (error?.type === "error") return error.error;
+  return events.some((event) => event.type === "result" && event.key === key) ? "ok" : "none";
+}
+
+const runCards = (dashboardId: string, cardIds: string[], parameters = {}) =>
+  runEvents(world.clients.analyst, runRoutes.dashboard, {
+    params: { id: dashboardId },
+    body: { cardIds, parameters },
+  });
+
+describe("wiring a filter to a column one foreign key away", () => {
+  // A person's own dashboard, with a card of a question they may see, wired
+  // to customers' email through the order's customer. Seeing what is saved is
+  // not enough: wiring is part of a query, so it needs `query` on what it reads.
+  const emailWire = {
+    parameterId: "e",
+    target: { type: "column", stage: 0, column: col("email", { via: ["customer_id"] }) },
+  };
+  const table: [Person, string][] = [
+    ["admin", "ok"],
+    ["analyst", "ok"],
+    ["builder", "ok"],
+    ["viewer", "forbidden"],
+    ["contentOnly", "forbidden"],
+    ["dataOnly", "forbidden"],
+    ["nobody", "forbidden"],
+  ];
+  for (const [who, expected] of table) {
+    it(`${who}: ${expected}`, async () => {
+      const client = world.clients[who];
+      const { collections } = await client.ok(collectionRoutes.tree, {});
+      const own = collections.find((collection) => collection.personalOwnerId !== null);
+      if (!own) throw new Error(`${who} has no personal collection.`);
+      const saved = await saveDashboard(
+        client,
+        own.id,
+        [text("e", { name: "Email" })],
+        [{ questionId: world.ids.questions.byStatus, wiring: [emailWire] }],
+      );
+      expect(saved.error?.code ?? "ok").toBe(expected);
+      if (expected !== "ok") return;
+      const listed = await client.ok(runRoutes.parameterValues, {
+        params: { id: saved.id, parameterId: "e" },
+        body: { limit: 1 },
+      });
+      expect(listed.values).toHaveLength(1);
+    });
+  }
+
+  it("names the filter it refuses", async () => {
+    const { collections } = await world.clients.viewer.ok(collectionRoutes.tree, {});
+    const own = collections.find((collection) => collection.personalOwnerId !== null);
+    const saved = await saveDashboard(
+      world.clients.viewer,
+      own?.id ?? "",
+      [text("e", { name: "Email" })],
+      [{ questionId: world.ids.questions.byStatus, wiring: [emailWire] }],
+    );
+    expect(saved.error).toMatchObject({ code: "forbidden", details: { parameterId: "e" } });
+  });
+});
+
+describe("a wire, when it is saved", () => {
+  const refusalOf = async (questionId: string, parameter: unknown, target: unknown) =>
+    (
+      await saveDashboard(
+        world.clients.admin,
+        world.ids.shared,
+        [parameter],
+        [{ questionId, wiring: [{ parameterId: "status", target }] }],
+      )
+    ).error;
+
+  it("must name a column the card's question has", async () => {
+    expect(
+      await refusalOf(world.ids.questions.byStatus, text("status"), {
+        type: "column",
+        stage: 0,
+        column: col("no_such_column"),
+      }),
+    ).toMatchObject({ code: "invalid-query", details: { parameterId: "status" } });
+    expect(
+      await refusalOf(world.ids.questions.byStatus, text("status"), {
+        type: "column",
+        stage: 3,
+        column: col("status"),
+      }),
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+  });
+
+  it("must fit the filter's type", async () => {
+    expect(
+      await refusalOf(
+        world.ids.questions.byStatus,
+        { ...text("status"), type: "number" },
+        {
+          type: "column",
+          stage: 0,
+          column: col("status"),
+        },
+      ),
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+  });
+
+  it("must name a tag the SQL has, and a column only of a question built without SQL", async () => {
+    expect(
+      await refusalOf(world.ids.questions.native, text("status"), { type: "tag", name: "status" }),
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+    expect(
+      await refusalOf(world.ids.questions.native, text("status"), {
+        type: "column",
+        stage: 0,
+        column: col("status"),
+      }),
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+    expect(
+      await refusalOf(world.ids.questions.byStatus, text("status"), {
+        type: "tag",
+        name: "status",
+      }),
+    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+  });
+
+  it("is kept as it was when unchanged, even once it no longer fits", async () => {
+    const question = await save("Statuses", world.table("orders"));
+    const cardId = newId();
+    const wiring = [
+      { parameterId: "status", target: { type: "column", stage: 0, column: col("status") } },
+    ];
+    const saved = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [{ id: cardId, questionId: question, wiring }],
+    );
+    expect(saved.status).toBe(200);
+    await updateQuestion(question, world.table("products"));
+    // Saving again with the same wire changes nothing about it.
+    const again = await resave(
+      world.clients.admin,
+      saved.id,
+      [text("status")],
+      [{ id: cardId, questionId: question, wiring }],
+    );
+    expect(again.status).toBe(200);
+    // A changed wire is judged again.
+    const changed = await resave(
+      world.clients.admin,
+      saved.id,
+      [text("status")],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [
+            {
+              parameterId: "status",
+              target: { type: "column", stage: 0, column: col("no_such_column") },
+            },
+          ],
+        },
+      ],
+    );
+    expect(changed.error).toMatchObject({
+      code: "invalid-query",
+      details: { parameterId: "status" },
+    });
+  });
+});
+
+describe("a card whose wire no longer fits", () => {
+  it("fails, naming the filter, when the filter has a value, and runs when it has none", async () => {
+    const question = await save("Statuses, counted", {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [{ name: "status", expr: col("status") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    });
+    const cardId = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [
+            { parameterId: "status", target: { type: "column", stage: 0, column: col("status") } },
+          ],
+        },
+      ],
+    );
+    await updateQuestion(question, {
+      ...world.table("products"),
+      stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+    });
+    expect(cardOutcome(await runCards(id, [cardId], { status: "Shipped" }), cardId)).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/“Status” is wired to something this question no longer has/),
+      details: { parameterId: "status" },
+    });
+    expect(cardOutcome(await runCards(id, [cardId]), cardId)).toBe("ok");
+  });
+
+  it("fails, naming the filter, when the SQL no longer has its tag, never running unfiltered", async () => {
+    const tags = [
+      {
+        name: "status",
+        kind: "value" as const,
+        type: "text" as const,
+      },
+    ];
+    const question = await save(
+      "Orders of a status",
+      world.native("SELECT count(*) AS n FROM orders [[WHERE status = {{status}}]]", tags),
+    );
+    const cardId = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [{ parameterId: "status", target: { type: "tag", name: "status" } }],
+        },
+      ],
+    );
+    await updateQuestion(question, world.native("SELECT count(*) AS n FROM orders"));
+    expect(cardOutcome(await runCards(id, [cardId], { status: "Shipped" }), cardId)).toMatchObject({
+      code: "invalid-query",
+      details: { parameterId: "status" },
+    });
+  });
+});
+
+describe("a filter that needs a value", () => {
+  it("fails the cards wired to it, naming it, until it has one; others run", async () => {
+    const wired = newId();
+    const other = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status", { required: true })],
+      [
+        {
+          id: wired,
+          questionId: world.ids.questions.byStatus,
+          wiring: [
+            { parameterId: "status", target: { type: "column", stage: 0, column: col("status") } },
+          ],
+        },
+        { id: other, questionId: world.ids.questions.plainOrders, wiring: [] },
+      ],
+    );
+    const events = await runCards(id, [wired, other]);
+    expect(cardOutcome(events, wired)).toMatchObject({
+      code: "invalid-request",
+      message: "Status needs a value.",
+      details: { parameterId: "status" },
+    });
+    expect(cardOutcome(events, other)).toBe("ok");
+    expect(cardOutcome(await runCards(id, [wired], { status: "Shipped" }), wired)).toBe("ok");
+  });
+
+  it("of a SQL question's tag fails the question, naming the tag, unless it has a default", async () => {
+    const tag = {
+      name: "status",
+      displayName: "Status",
+      kind: "field-filter" as const,
+      type: "text" as const,
+      required: true,
+      field: { schema: null, table: "orders", column: "status" },
+    };
+    const question = await save(
+      "Orders of a required status",
+      world.native("SELECT count(*) AS n FROM orders WHERE {{status}}", [tag]),
+    );
+    expect(
+      await runError(world.clients.analyst, runRoutes.question, {
+        params: { id: question },
+        body: {},
+      }),
+    ).toMatchObject({
+      code: "invalid-request",
+      message: "Status needs a value.",
+      details: { tag: "status" },
+    });
+    // Wired to a dashboard filter, the refusal names the filter too.
+    const cardId = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [{ parameterId: "status", target: { type: "tag", name: "status" } }],
+        },
+      ],
+    );
+    expect(cardOutcome(await runCards(id, [cardId]), cardId)).toMatchObject({
+      details: { tag: "status", parameterId: "status" },
+    });
+    await updateQuestion(
+      question,
+      world.native("SELECT count(*) AS n FROM orders WHERE {{status}}", [
+        { ...tag, default: "Shipped" },
+      ]),
+    );
+    expect(cardOutcome(await runCards(id, [cardId]), cardId)).toBe("ok");
+  });
+});

@@ -40,7 +40,7 @@ export function inferredType(values: readonly DriverValue[]): BaseType {
     if (typeof value === "bigint") own = "integer";
     else if (typeof value === "number") own = Number.isInteger(value) ? "integer" : "float";
     else if (typeof value === "string") own = "string";
-    else if (value instanceof Uint8Array) own = "binary";
+    else if (typeof value === "object" && "byteLength" in value) own = "binary";
     else own = "unknown";
     if (type === null) type = own;
     else if (type !== own) {

@@ -9,7 +9,10 @@ import type { ColumnDecoding } from "@novi/core";
  * An entry is found by its statement exactly as the data source would
  * receive it, so it holds rows only for people who would get the same rows:
  *
- * - the data source and the version of its connection settings;
+ * - the data source, the version of its connection settings, and the
+ *   generation of its metadata (raised by any sync or edit that changes its
+ *   tables or fields, and kept in the database, so every server sees it:
+ *   a cached `SELECT *` is not served after its table changed);
  * - the statement's text and its bound values, which include each row
  *   policy as applied (user attributes become bound values);
  * - the policies as applied, again, so the key says what it covers even
@@ -27,6 +30,7 @@ import type { ColumnDecoding } from "@novi/core";
 export interface CacheKeyParts {
   datasourceId: string;
   settingsVersion: number;
+  metadataGeneration: number;
   text: string;
   params: readonly unknown[];
   /** Each table's row policy as applied, by table. */

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
@@ -13,8 +14,9 @@ import {
 } from "@novi/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
-import { HOOK_POINTS } from "../src/pipeline/pipeline.ts";
+import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -32,6 +34,10 @@ import {
 /** Each output row costs SQLite millions of steps, so it runs for minutes unless stopped. */
 const ENDLESS =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0";
+
+/** One step of several seconds: SQLite does not return to JavaScript until the count is done. */
+const LONG_STEP =
+  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) AS n FROM c";
 
 type Row = Record<string, string | number | null>;
 
@@ -91,8 +97,9 @@ describe("with the server's own limits", () => {
     it("run identical statements once", async () => {
       let executions = 0;
       let counting = true;
-      world.server.services.pipeline.hooks.add("afterExecute", (context) => {
-        if (counting && !context.cacheHit) executions++;
+      world.server.services.pipeline.hooks.add("afterExecute", (view) => {
+        if (counting && !view.cacheHit) executions++;
+        return undefined;
       });
       const events = await runEvents(world.clients.viewer, runRoutes.dashboard, {
         params: { id: world.ids.dashboard },
@@ -270,7 +277,10 @@ describe("with the server's own limits", () => {
         return rows.length > 0;
       });
       expect(Date.now() - stopped).toBeLessThan(5000);
-      expect(world.server.services.pipeline.gate.running(`user:${adminId}`)).toBe(0);
+      // The place is given back once the stopped thread has exited.
+      await waitFor(
+        async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
+      );
       // The stopped worker was replaced: the source runs the next statement.
       const result = await runResult(world.clients.admin, runRoutes.question, {
         params: { id: world.ids.questions.byStatus },
@@ -278,6 +288,33 @@ describe("with the server's own limits", () => {
       });
       expect(result.rowCount).toBe(5);
     });
+  });
+
+  describe("a stopped SQLite run", () => {
+    it("keeps its place until its thread has exited, though it answers at once", async () => {
+      const adminId = (await world.clients.admin.me()).user.id;
+      const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
+        body: { query: world.native(LONG_STEP) },
+      });
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+      const first = new TextDecoder().decode((await reader.read()).value);
+      const runId = (JSON.parse(first.split("\n")[0] ?? "") as { runId: string }).runId;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await reader.cancel();
+      await waitFor(async () => {
+        const [row] = await world.server.services.db
+          .select()
+          .from(queryExecutions)
+          .where(eq(queryExecutions.id, runId));
+        return row?.errorCode === "query-cancelled";
+      });
+      // Answered, but SQLite is still in the step: the person's place stays taken.
+      const gate = world.server.services.pipeline.gate;
+      expect(gate.running(`user:${adminId}`)).toBe(1);
+      expect(gate.running(`source:${world.ids.source}`)).toBe(1);
+      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 60_000);
+      expect(gate.running(`source:${world.ids.source}`)).toBe(0);
+    }, 90_000);
   });
 
   describe("time zones", () => {
@@ -396,31 +433,112 @@ describe("with the server's own limits", () => {
   });
 
   describe("hooks", () => {
-    it("have points only after authorization, and see each phase's work", async () => {
+    /** Adds a hook that acts only while `active` is set, so other tests are not affected. */
+    const watch = <P extends HookPoint>(point: P, hook: RunHook<P>) => {
+      const state = { active: true };
+      world.server.services.pipeline.hooks.add(point, (view) =>
+        state.active ? hook(view) : undefined,
+      );
+      return state;
+    };
+
+    it("have points only after authorization, and see what each phase made", async () => {
       expect(HOOK_POINTS[0]).toBe("afterAuthorize");
       expect(() =>
-        world.server.services.pipeline.hooks.add("beforeLoad" as never, () => {}),
+        world.server.services.pipeline.hooks.add("beforeLoad" as never, () => undefined),
       ).toThrow();
       const seen: string[] = [];
-      let watching = true;
-      for (const point of HOOK_POINTS) {
-        world.server.services.pipeline.hooks.add(point, (context) => {
-          if (!watching) return;
-          seen.push(`${point}:${context.access !== null}:${context.statement !== null}`);
-        });
-      }
+      const states = HOOK_POINTS.map((point) =>
+        watch(point, (view) => {
+          seen.push(`${point}:${"tables" in view}:${"statement" in view}:${"columns" in view}`);
+          return undefined;
+        }),
+      );
       await runResult(world.clients.builder, runRoutes.adHoc, {
         body: { query: world.table("products") },
       });
-      watching = false;
+      for (const state of states) state.active = false;
       expect(seen).toEqual([
-        "afterAuthorize:true:false",
-        "afterPrepare:true:false",
-        "afterCompile:true:true",
-        "afterExecute:true:true",
-        "afterNormalize:true:true",
-        "afterRecord:true:true",
+        "afterAuthorize:true:false:false",
+        "afterPrepare:true:false:false",
+        "afterCompile:true:true:false",
+        "afterExecute:true:true:false",
+        "afterNormalize:true:true:true",
+        "afterRecord:false:false:false",
       ]);
+    });
+
+    it("see views frozen all the way down, and so cannot change what was authorized", async () => {
+      const attempts: string[] = [];
+      const state = watch("afterAuthorize", (view) => {
+        const table = view.tables[0] as { level: string; rowsLimited: boolean };
+        try {
+          table.rowsLimited = false;
+        } catch {
+          attempts.push("refused");
+        }
+        attempts.push(String(Object.isFrozen(view) && Object.isFrozen(view.tables)));
+        return undefined;
+      });
+      try {
+        const result = await runResult(world.clients.regional, runRoutes.question, {
+          params: { id: world.ids.questions.byStatus },
+          body: {},
+        });
+        // The person's rows only, whatever the hook tried.
+        expect(resultRows(result)).toEqual(
+          sql(
+            `SELECT status, count(*) AS count FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE country = ?) GROUP BY status ORDER BY status`,
+            world.country,
+          ),
+        );
+      } finally {
+        state.active = false;
+      }
+      expect(attempts).toEqual(["refused", "true"]);
+    });
+
+    it("may lower the rows a run keeps, and nothing else", async () => {
+      const lower = watch("afterPrepare", () => ({ maxRows: 3 }));
+      try {
+        const result = await runResult(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.plainOrders },
+          body: {},
+        });
+        expect([result.rowCount, result.truncated]).toEqual([3, true]);
+      } finally {
+        lower.active = false;
+      }
+      const raise = watch("afterPrepare", () => ({ maxRows: 1_000_000 }));
+      try {
+        const error = await runError(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.plainOrders },
+          body: {},
+        });
+        expect(error.code).toBe("internal");
+      } finally {
+        raise.active = false;
+      }
+    });
+
+    it("after recording, fail nothing: what they throw is logged", async () => {
+      const state = watch("afterRecord", () => {
+        throw new Error("the extension broke");
+      });
+      try {
+        const result = await runResult(world.clients.viewer, runRoutes.question, {
+          params: { id: world.ids.questions.byStatus },
+          body: {},
+        });
+        expect(result.rowCount).toBe(5);
+      } finally {
+        state.active = false;
+      }
+      expect(
+        world.server.logs.lines.some((line) =>
+          JSON.stringify(line).includes("A hook after recording a query run failed."),
+        ),
+      ).toBe(true);
     });
   });
 
@@ -512,6 +630,35 @@ describe("the cache", () => {
     });
     expect(error.code).toBe("forbidden");
   });
+
+  it("is not served for SQL after a sync or an edit changed the tables", async () => {
+    const products = world.native("SELECT * FROM products");
+    const run = () =>
+      runResult(world.clients.analyst, runRoutes.adHoc, { body: { query: products } });
+    const before = await run();
+    expect((await run()).cachedAt).not.toBeNull();
+    const writer = new DatabaseSync(world.samplePath);
+    try {
+      writer.exec("ALTER TABLE products ADD COLUMN shelf TEXT DEFAULT 'A'");
+    } finally {
+      writer.close();
+    }
+    await queueSync(world.server.services, world.server.services.db, world.ids.source);
+    await world.server.services.jobs.runDue();
+    const after = await run();
+    expect(after.cachedAt).toBeNull();
+    expect(after.columns.map((column) => column.name)).toEqual([
+      ...before.columns.map((column) => column.name),
+      "shelf",
+    ]);
+    expect((await run()).cachedAt).not.toBeNull();
+    // An administrator's edit of a field changes the generation too.
+    await world.clients.admin.ok(metadataRoutes.updateField, {
+      params: { id: world.ids.fields["products.category"] as string },
+      body: { displayName: "Kind" },
+    });
+    expect((await run()).cachedAt).toBeNull();
+  });
 });
 
 describe("with low limits", () => {
@@ -548,6 +695,23 @@ describe("with low limits", () => {
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
   });
 
+  it("holds the whole run to its time limit, not only the database's part", async () => {
+    let slow = true;
+    world.server.services.pipeline.hooks.add("afterPrepare", async () => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 1_700));
+      return undefined;
+    });
+    try {
+      const error = await runError(world.clients.viewer, runRoutes.question, {
+        params: { id: world.ids.questions.byStatus },
+        body: {},
+      });
+      expect(error.code).toBe("query-timeout");
+    } finally {
+      slow = false;
+    }
+  });
+
   it("makes a person over their limit wait, then refuses with why", async () => {
     const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
       body: { query: world.native(ENDLESS) },
@@ -574,10 +738,17 @@ describe("with low limits", () => {
   });
 
   it("refuses when the data source has no place, with why", async () => {
+    // Runs stopped by earlier tests keep their places until their threads exit.
+    const gate = world.server.services.pipeline.gate;
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
     const open = [];
-    for (const who of ["admin", "analyst"] as const) {
+    // Two different statements: identical ones would share one execution.
+    for (const [who, text] of [
+      ["admin", ENDLESS],
+      ["analyst", `${ENDLESS} AND x > 1`],
+    ] as const) {
       const response = await rawRequest(world.server, world.clients[who], runRoutes.adHoc, {
-        body: { query: world.native(ENDLESS) },
+        body: { query: world.native(text) },
       });
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       await reader.read();

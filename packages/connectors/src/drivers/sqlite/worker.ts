@@ -1,4 +1,5 @@
 import { zoneClockSource } from "@novi/core";
+import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
 
 /**
  * The SQLite worker thread. `node:sqlite` is synchronous, so each connection
@@ -10,9 +11,14 @@ import { zoneClockSource } from "@novi/core";
  * outside its own body except Node's built-in modules, which it loads with
  * `process.getBuiltinModule`, and what it is called with: the zone clock of
  * `@novi/core`, also sent as source text, whose `sqlite` functions it
- * registers on the database so the SQLite dialect can work in any zone.
+ * registers on the database so the SQLite dialect can work in any zone; and
+ * `valueBytes`, which measures what it hands over.
  *
  * The thread serves one request at a time and holds at most one open cursor.
+ * Rows leave it in batches that end at a row count or at `BATCH_BYTES`; a
+ * binary value leaves as its length only, and a value larger than the bytes
+ * the run may still read leaves as `{ oversize }`, so the server's thread
+ * never holds either.
  */
 
 /** The functions the thread registers on each database, by their SQL names. */
@@ -20,8 +26,14 @@ export interface WorkerFunctions {
   sqlite: Record<string, (...args: never[]) => unknown>;
 }
 
-/** A value SQLite hands back. */
-export type WorkerValue = null | number | bigint | string | Uint8Array;
+/** A value as the thread hands it over: binary as its length, an oversized value as its size. */
+export type WorkerValue =
+  | null
+  | number
+  | bigint
+  | string
+  | { byteLength: number }
+  | { oversize: number };
 
 /** A column of a statement, as SQLite describes it. */
 export interface WorkerColumn {
@@ -52,6 +64,8 @@ export type WorkerRequest =
       sql: string;
       params: (string | number | bigint | null)[];
       batchSize: number;
+      /** Bytes the run may read in all (`valueBytes`); Infinity for no limit. */
+      maxBytes: number;
     }
   | { type: "next"; batchSize: number }
   | { type: "close" }
@@ -74,7 +88,11 @@ export type WorkerReply =
   | { ok: true; type: "described"; tables: WorkerTable[] };
 
 /** The thread's code. Self-contained: see the module comment. */
-export function sqliteWorkerMain(zone: WorkerFunctions): void {
+export function sqliteWorkerMain(
+  zone: WorkerFunctions,
+  measure: (value: WorkerValue) => number,
+  batchBytes: number,
+): void {
   const threads = process.getBuiltinModule("node:worker_threads");
   const sqlite = process.getBuiltinModule("node:sqlite");
   const port = threads.parentPort;
@@ -84,6 +102,8 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
   let db: Database | null = null;
   let cursor: Iterator<unknown> | null = null;
   let columns: WorkerColumn[] = [];
+  /** Bytes the open cursor's run may still hand over. */
+  let remaining = Number.POSITIVE_INFINITY;
 
   const database = (): Database => {
     if (db === null) throw new Error("The database is not open.");
@@ -101,13 +121,31 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
   const readBatch = (batchSize: number): { rows: WorkerValue[][]; done: boolean } => {
     const rows: WorkerValue[][] = [];
     if (cursor === null) return { rows, done: true };
-    while (rows.length < batchSize) {
+    let bytes = 0;
+    while (rows.length < batchSize && bytes < batchBytes) {
       const step = cursor.next();
       if (step.done) {
         cursor = null;
         return { rows, done: true };
       }
-      rows.push(step.value as WorkerValue[]);
+      const row = step.value as (WorkerValue | Uint8Array)[];
+      let over = false;
+      for (let c = 0; c < row.length; c++) {
+        const raw = row[c] ?? null;
+        const value: WorkerValue = raw instanceof Uint8Array ? { byteLength: raw.byteLength } : raw;
+        const size = measure(value);
+        if (size > remaining) {
+          row[c] = { oversize: size };
+          over = true;
+          continue;
+        }
+        row[c] = value;
+        remaining -= size;
+        bytes += size;
+      }
+      rows.push(row as WorkerValue[]);
+      // The reader stops at an oversized value: nothing after it is needed.
+      if (over) return { rows, done: false };
     }
     return { rows, done: false };
   };
@@ -210,6 +248,7 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
           declaredType: column.type ?? null,
         }));
         cursor = statement.iterate(...request.params) as Iterator<unknown>;
+        remaining = request.maxBytes;
         const batch = readBatch(request.batchSize);
         return { ok: true, type: "rows", columns, ...batch };
       }
@@ -256,4 +295,4 @@ export function sqliteWorkerMain(zone: WorkerFunctions): void {
  * The thread's source. The first line stands in for a helper some compilers
  * wrap named functions in (`__name`), which would not exist in the thread.
  */
-export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${zoneClockSource()});\n`;
+export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${zoneClockSource()}, ${valueBytes.toString()}, ${BATCH_BYTES});\n`;

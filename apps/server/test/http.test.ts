@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authRoutes, healthRoutes, meRoutes } from "@novi/core";
+import { authRoutes, collectionRoutes, healthRoutes, meRoutes, runRoutes } from "@novi/core";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents } from "../src/db/schema.ts";
+import { PUBLIC_BODY_LIMIT_BYTES } from "../src/http/router.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
 describe("serving the web app", () => {
@@ -105,5 +106,39 @@ describe("a plain HTTP site", () => {
     const live = await server.client().call(healthRoutes.live, {});
     expect(live.headers.get("strict-transport-security")).toBeNull();
     await server.stop();
+  });
+});
+
+describe("reading request bodies", () => {
+  let server: TestServer;
+  beforeAll(async () => {
+    server = await createTestServer();
+  });
+  afterAll(() => server.stop());
+
+  it("checks the session before reading the body of a route that needs one", async () => {
+    const anonymous = server.client();
+    // A body that is not valid for the route: the missing session is what answers.
+    await anonymous.fails(
+      collectionRoutes.create,
+      { body: { nope: "x".repeat(1000) } as never },
+      "unauthenticated",
+    );
+    await anonymous.fails(
+      runRoutes.adHoc,
+      { body: { query: "not a query" } as never },
+      "unauthenticated",
+    );
+  });
+
+  it("reads small bodies only on routes anyone may call", async () => {
+    const error = await server
+      .client()
+      .fails(
+        authRoutes.signIn,
+        { body: { email: "a@example.com", password: "x".repeat(PUBLIC_BODY_LIMIT_BYTES) } },
+        "invalid-request",
+      );
+    expect(error.message).toBe("The request is too large.");
   });
 });

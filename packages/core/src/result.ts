@@ -170,14 +170,55 @@ export function resultRows(result: ResultSet): Record<string, string | number | 
 }
 
 /**
+ * A slice of one column's values, sent ahead of a large result so that no
+ * line of the stream holds the whole result. Exactly one of `values`
+ * (an array encoding's values from row `start`), `codes` (a `dict` column's
+ * codes from row `start`), or `dictionary` (its words from entry `start`).
+ */
+export const resultValuesEventSchema = z.object({
+  type: z.literal("result-values"),
+  key: z.string().optional(),
+  column: z.number().int().min(0),
+  start: z.number().int().min(0),
+  values: z
+    .union([
+      z.array(z.number().nullable()),
+      z.array(z.string().nullable()),
+      z.array(z.boolean().nullable()),
+    ])
+    .optional(),
+  codes: z.array(z.number().int()).optional(),
+  dictionary: z.array(z.string()).optional(),
+});
+export type ResultValuesEvent = z.infer<typeof resultValuesEventSchema>;
+
+/** What a run is doing while a heartbeat is sent. */
+export const RUN_STATES = ["waiting", "running"] as const;
+export type RunState = (typeof RUN_STATES)[number];
+
+/**
  * What a query run streams back, one JSON object per line: `started`, any
  * number of `heartbeat`s while the data source works (so proxies keep the
  * connection), then `result` or `error`. Closing the connection cancels the
  * statement.
+ *
+ * - A heartbeat's `state` says whether the run waits for a place at its data
+ *   source (`waiting`: other questions are running) or is being worked on
+ *   (`running`). In a stream of several runs, `waiting` lists the keys of
+ *   those that wait, and `state` is `waiting` only when none is running.
+ * - A large result's values come first, in `result-values` events of the
+ *   same key, and its `result` then has an empty `data`: the values are
+ *   those of the slices, in their places (`ResultAssembler` puts them
+ *   together). A small result comes whole in its `result`.
  */
 export const runEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("started"), runId: z.string(), key: z.string().optional() }),
-  z.object({ type: z.literal("heartbeat") }),
+  z.object({
+    type: z.literal("heartbeat"),
+    state: z.enum(RUN_STATES).optional(),
+    waiting: z.array(z.string()).optional(),
+  }),
+  resultValuesEventSchema,
   z.object({ type: z.literal("result"), key: z.string().optional(), result: resultSetSchema }),
   z.object({
     type: z.literal("error"),
@@ -192,3 +233,61 @@ export const runEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("done") }),
 ]);
 export type RunEvent = z.infer<typeof runEventSchema>;
+
+/**
+ * Puts results together from a run's events: each `result-values` slice is
+ * kept under its key until the key's `result`, which then gets its values
+ * in place. `add` returns the whole result on a `result` event, and null
+ * for every other event.
+ */
+export class ResultAssembler {
+  readonly #slices = new Map<string, ResultValuesEvent[]>();
+
+  add(event: RunEvent): ResultSet | null {
+    const key = "key" in event ? (event.key ?? "") : "";
+    if (event.type === "result-values") {
+      const list = this.#slices.get(key) ?? [];
+      list.push(event);
+      this.#slices.set(key, list);
+      return null;
+    }
+    if (event.type !== "result") return null;
+    const slices = this.#slices.get(key) ?? [];
+    this.#slices.delete(key);
+    const result = event.result;
+    if (result.data.length > 0 || result.columns.length === 0) return result;
+    return {
+      ...result,
+      data: result.columns.map((column, index) => assemble(column, index, slices, result.rowCount)),
+    };
+  }
+}
+
+function assemble(
+  column: ResultColumn,
+  index: number,
+  slices: readonly ResultValuesEvent[],
+  rowCount: number,
+): ColumnData {
+  const own = slices.filter((slice) => slice.column === index);
+  if (column.encoding === "dict") {
+    const codes = new Array<number>(rowCount).fill(-1);
+    const dictionary: string[] = [];
+    for (const slice of own) {
+      slice.codes?.forEach((code, offset) => {
+        codes[slice.start + offset] = code;
+      });
+      slice.dictionary?.forEach((word, offset) => {
+        dictionary[slice.start + offset] = word;
+      });
+    }
+    return { codes, dictionary };
+  }
+  const values = new Array<string | number | boolean | null>(rowCount).fill(null);
+  for (const slice of own) {
+    slice.values?.forEach((value, offset) => {
+      values[slice.start + offset] = value;
+    });
+  }
+  return values as ColumnData;
+}

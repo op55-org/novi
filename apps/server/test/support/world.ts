@@ -227,7 +227,8 @@ export async function buildWorld(): Promise<World> {
   const dashboard = await admin.ok(dashboardRoutes.create, {
     body: { name: "Overview", collectionId: shared },
   });
-  const card = (questionId: string, x: number) => ({
+  /** A question card wired to one filter by a column of its first step, or to none. */
+  const card = (questionId: string, x: number, wire?: { parameterId: string; column: string }) => ({
     id: newId(),
     tabId: null,
     kind: "question" as const,
@@ -237,12 +238,14 @@ export async function buildWorld(): Promise<World> {
     w: 6,
     h: 4,
     overrides: { title: `Card for ${questionId.slice(-4)}` },
-    wiring: [
-      {
-        parameterId: "region",
-        target: { type: "column" as const, stage: 0, column: col("region") },
-      },
-    ],
+    wiring: wire
+      ? [
+          {
+            parameterId: wire.parameterId,
+            target: { type: "column" as const, stage: 0, column: col(wire.column) },
+          },
+        ]
+      : [],
   });
   await admin.ok(dashboardRoutes.save, {
     params: { id: dashboard.id },
@@ -250,11 +253,14 @@ export async function buildWorld(): Promise<World> {
       revision: dashboard.revision,
       name: "Overview",
       description: null,
-      parameters: [{ id: "region", name: "Region", slug: "region", type: "text" }],
+      parameters: [
+        { id: "region", name: "Region", slug: "region", type: "text" },
+        { id: "amount", name: "Amount", slug: "amount", type: "number" },
+      ],
       tabs: [],
       cards: [
-        card(ordersQuestion, 0),
-        card(salariesQuestion, 6),
+        card(ordersQuestion, 0, { parameterId: "region", column: "region" }),
+        card(salariesQuestion, 6, { parameterId: "amount", column: "amount" }),
         card(nativeQuestion, 12),
         { id: newId(), tabId: null, kind: "text", text: "# Notes", x: 18, y: 0, w: 6, h: 2 },
       ],

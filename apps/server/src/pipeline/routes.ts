@@ -3,18 +3,13 @@ import { accessFor } from "../access/checker.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import {
-  fieldValues,
-  parameterValues,
-  runAdHoc,
-  runDashboard,
-  runQuestion,
-  statementOf,
-} from "./operations.ts";
+import { downloadAdHoc, downloadCard, downloadQuestion } from "./download.ts";
+import { runAdHoc, runDashboard, runQuestion, statementOf } from "./operations.ts";
 import { PROFILE_JOB, profileDatasource } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
+import { fieldValues, parameterValues } from "./values.ts";
 
 /**
  * The run routes and the profiling job. Streaming runs answer with
@@ -37,6 +32,7 @@ export function registerPipeline(router: Router, services: Services): void {
       {
         requestSignal,
         heartbeatMs: services.pipeline.limits.heartbeatMs,
+        stallMs: services.pipeline.limits.stallMs,
         validate: services.validateResponses,
         logger: services.logger,
       },
@@ -44,24 +40,54 @@ export function registerPipeline(router: Router, services: Services): void {
     );
 
   router.streamRoute(runRoutes.question, async ({ subject, params, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
-      runQuestion(environment(subject, signal), emit, params.id, body.parameters ?? {}),
+    stream(c.req.raw.signal, (writer, signal) =>
+      runQuestion(environment(subject, signal), writer, params.id, body.parameters ?? {}, {
+        fresh: body.fresh,
+      }),
     ),
   );
   router.streamRoute(runRoutes.dashboard, async ({ subject, params, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
+    stream(c.req.raw.signal, (writer, signal) =>
       runDashboard(
         environment(subject, signal),
-        emit,
+        writer,
         params.id,
         body.cardIds,
         body.parameters ?? {},
+        { fresh: body.fresh },
       ),
     ),
   );
   router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>
-    stream(c.req.raw.signal, (emit, signal) =>
-      runAdHoc(environment(subject, signal), emit, body.query, body.parameters ?? {}),
+    stream(c.req.raw.signal, (writer, signal) =>
+      runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
+        fresh: body.fresh,
+      }),
+    ),
+  );
+  router.streamRoute(runRoutes.downloadQuestion, async ({ subject, params, body, c }) =>
+    downloadQuestion(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      body.parameters ?? {},
+      body.format,
+    ),
+  );
+  router.streamRoute(runRoutes.downloadCard, async ({ subject, params, body, c }) =>
+    downloadCard(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      params.cardId,
+      body.parameters ?? {},
+      body.format,
+    ),
+  );
+  router.streamRoute(runRoutes.downloadAdHoc, async ({ subject, body, c }) =>
+    downloadAdHoc(
+      environment(subject, c.req.raw.signal),
+      body.query,
+      body.parameters ?? {},
+      body.format,
     ),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>
@@ -77,6 +103,7 @@ export function registerPipeline(router: Router, services: Services): void {
       params.parameterId,
       body.search,
       body.limit,
+      body.parameters ?? {},
     ),
   );
 

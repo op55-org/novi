@@ -149,7 +149,7 @@ class SqliteConnection implements Connection {
           if (opened.type === "opened") worker.version = opened.version;
           return worker;
         } catch (error) {
-          worker.stop();
+          void worker.stop();
           const translated = translate(error);
           if (translated instanceof NoviError && translated.code === "query-failed") {
             throw unavailable(
@@ -173,7 +173,7 @@ class SqliteConnection implements Connection {
     let healthy = true;
     const onAbort = () => {
       healthy = false;
-      worker.stop();
+      void worker.stop();
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
     try {
@@ -218,10 +218,22 @@ class SqliteConnection implements Connection {
       control.dispose();
       throw control.settle(error);
     }
-    control.onStop(() => worker.stop());
+    // The caller is answered at once; the thread finishes the step it is in
+    // and still counts, in the pool and for the caller, until it exits. The
+    // thread is stopped whether or not the caller asked to be told.
+    control.onStop(() => {
+      const exited = worker.stop();
+      options.lingering?.(exited);
+    });
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
-      reply = await worker.request({ type: "run", sql: text, params, batchSize: BATCH_SIZE });
+      reply = await worker.request({
+        type: "run",
+        sql: text,
+        params,
+        batchSize: BATCH_SIZE,
+        maxBytes: options.maxBytes ?? Number.POSITIVE_INFINITY,
+      });
     } catch (error) {
       control.dispose();
       this.#pool.release(worker, !worker.stopped);

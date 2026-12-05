@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import {
   type DuckDBConnection,
+  type DuckDBDataChunk,
   DuckDBInstance,
   type DuckDBPreparedStatement,
   type DuckDBResult,
@@ -8,6 +9,7 @@ import {
   StatementType,
 } from "@duckdb/node-api";
 import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { ByteMeter } from "../../batch-bytes.ts";
 import { integerSetting, textSetting } from "../../config.ts";
 import {
   emptyStatement,
@@ -415,19 +417,33 @@ class DuckdbSource implements Connection {
       const typeName = type?.toString() ?? "";
       return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
     });
-    const firstRows = first === null || first.rowCount === 0 ? [] : chunkRows(first, types);
-    let done = first === null || first.rowCount === 0;
+    // A chunk's rows are converted a batch at a time; what a batch leaves of
+    // the chunk is converted for the next.
+    const meter = new ByteMeter(options.maxBytes);
+    let chunk = first === null || first.rowCount === 0 ? null : first;
+    let next = 0;
+    let done = chunk === null;
+    const fromChunk = (current: DuckDBDataChunk) => {
+      const taken = chunkRows(current, types, next, meter);
+      next = taken.next;
+      if (next >= current.rowCount) chunk = null;
+      return taken.rows;
+    };
+    const firstRows = chunk === null ? [] : fromChunk(chunk);
     const open = result;
     const pool = this.#pool;
     const source: BatchSource = {
       async read() {
+        if (chunk !== null) return fromChunk(chunk);
         if (done) return null;
-        const chunk = await open.fetchChunk();
-        if (chunk === null || chunk.rowCount === 0) {
+        const fetched = await open.fetchChunk();
+        if (fetched === null || fetched.rowCount === 0) {
           done = true;
           return null;
         }
-        return chunkRows(chunk, types);
+        chunk = fetched;
+        next = 0;
+        return fromChunk(fetched);
       },
       async release() {
         cleanUp();

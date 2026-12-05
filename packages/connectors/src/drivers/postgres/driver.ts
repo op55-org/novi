@@ -2,6 +2,7 @@ import type { ConnectionOptions } from "node:tls";
 import { type FormSpec, type FormValue, NoviError } from "@novi/core";
 import pg from "pg";
 import Cursor from "pg-cursor";
+import { BATCH_BYTES, ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -45,6 +46,8 @@ import {
 } from "./types.ts";
 
 const BATCH_SIZE = 2000;
+/** Rows of the first read, before the rows' size is known. */
+const FIRST_READ = 64;
 /** How long a cancel request may take to stop a statement before the connection is destroyed. */
 const CANCEL_GRACE_MS = 1500;
 /** The time limit for reading the catalog. */
@@ -498,9 +501,33 @@ class PostgresConnection implements Connection {
     }
     control.onStop(() => this.#stop(lease));
     let first: { rows: unknown[][]; fields: pg.FieldDef[] };
+    // Reads are sized from the rows read so far, so a batch holds about
+    // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
+    const meter = new ByteMeter(options.maxBytes);
+    const sizes = { rows: 0, bytes: 0 };
+    const pending: DriverValue[][] = [];
+    const take = (rows: unknown[][]): DriverValue[][] => {
+      pending.push(...(rows as DriverValue[][]));
+      meter.begin();
+      let count = 0;
+      while (count < pending.length) {
+        const more = meter.add(pending[count] as DriverValue[]);
+        count++;
+        if (!more) break;
+      }
+      sizes.rows += count;
+      sizes.bytes += meter.batchBytes;
+      return pending.splice(0, count);
+    };
+    const readSize = () => {
+      const average = sizes.rows === 0 ? 0 : sizes.bytes / sizes.rows;
+      return average === 0
+        ? BATCH_SIZE
+        : Math.max(1, Math.min(BATCH_SIZE, Math.floor(BATCH_BYTES / average)));
+    };
     try {
       await untilStopped(
-        lease.client.query(preamble(RunControl.remaining(options, startedAt))),
+        lease.client.query(preamble(RunControl.engineLimit(options, startedAt))),
         control,
       );
       // No await between this check and the read, so a stop either came
@@ -508,11 +535,11 @@ class PostgresConnection implements Connection {
       control.throwIfStopped();
       const cursor = lease.client.query(new Cursor(text, [...params], { rowMode: "array", types }));
       lease.cursor = cursor;
-      const reading = readCursor(cursor, BATCH_SIZE);
+      const reading = readCursor(cursor, FIRST_READ);
       lease.reading = reading;
       first = await untilStopped(reading, control);
       lease.reading = null;
-      lease.complete = first.rows.length < BATCH_SIZE;
+      lease.complete = first.rows.length < FIRST_READ;
     } catch (error) {
       if (control.reason === null) lease.failed = lease.cursor !== null;
       control.dispose();
@@ -527,14 +554,16 @@ class PostgresConnection implements Connection {
     }));
     const source: BatchSource = {
       read: async () => {
+        if (pending.length > 0) return take([]);
         if (lease.complete || lease.cursor === null) return null;
-        const reading = readCursor(lease.cursor, BATCH_SIZE);
+        const size = readSize();
+        const reading = readCursor(lease.cursor, size);
         lease.reading = reading;
         try {
           const next = await untilStopped(reading, control);
           lease.reading = null;
-          if (next.rows.length < BATCH_SIZE) lease.complete = true;
-          return next.rows.length === 0 ? null : (next.rows as DriverValue[][]);
+          if (next.rows.length < size) lease.complete = true;
+          return next.rows.length === 0 ? null : take(next.rows);
         } catch (error) {
           if (control.reason === null) {
             lease.reading = null;
@@ -546,7 +575,7 @@ class PostgresConnection implements Connection {
       release: () => this.#finish(lease),
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, first.rows as DriverValue[][]) };
+    return { columns, batches: new BatchStream(source, control, take(first.rows)) };
   }
 
   async close(): Promise<void> {

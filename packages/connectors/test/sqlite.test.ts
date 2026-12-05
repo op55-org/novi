@@ -61,6 +61,8 @@ describeConformance(
       "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0",
     manyRows: (count) =>
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
+    wideRows: (count, width) =>
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob(${width})), '00', 'x') AS label FROM c`,
     schema: null,
     comments: false,
     wideDecimals: false,
@@ -96,8 +98,9 @@ describeConformance(
   }),
 );
 
+const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+
 describe("SQLite specifics", () => {
-  const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
   const run = async (text: string, params: (string | number | boolean | null)[] = []) => {
     const connection = await sqliteDriver().connect({ path }, context);
     try {
@@ -183,6 +186,52 @@ describe("SQLite specifics", () => {
       for await (const page of plain.introspect()) unanalyzed.push(...page);
       await plain.close();
       expect(unanalyzed.every((table) => table.rowEstimate === null)).toBe(true);
+    } finally {
+      await connection.close();
+    }
+  });
+});
+
+describe("a stopped SQLite run", () => {
+  /** One step of many seconds: SQLite does not return to JavaScript until the count is done. */
+  const LONG_STEP =
+    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) FROM c";
+
+  it("answers at once, and keeps its thread counted until the thread has exited", async () => {
+    const connection = await sqliteDriver().connect({ path, maxConnections: 1 }, context);
+    try {
+      const controller = new AbortController();
+      const lingering: Promise<void>[] = [];
+      const running = connection.run(
+        { kind: "sql", text: LONG_STEP, params: [] },
+        {
+          signal: controller.signal,
+          timeoutMs: 60_000,
+          lingering: (stopped) => lingering.push(stopped),
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const stoppedAt = Date.now();
+      controller.abort();
+      await expect(running).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(Date.now() - stoppedAt).toBeLessThan(200);
+      expect(lingering).toHaveLength(1);
+      let exitedAt = 0;
+      void lingering[0]?.then(() => {
+        exitedAt = Date.now();
+      });
+      // The pool has one place, still held by the stopping thread: the next
+      // run starts only once it has exited, so threads never pile up.
+      const next = await connection.run(
+        { kind: "sql", text: "SELECT 1 AS one", params: [] },
+        { signal: new AbortController().signal, timeoutMs: 60_000 },
+      );
+      const startedAt = Date.now();
+      const result = await collect(next, limits);
+      expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(1);
+      expect(exitedAt).toBeGreaterThan(0);
+      expect(exitedAt).toBeLessThanOrEqual(startedAt);
+      expect(exitedAt - stoppedAt).toBeGreaterThan(200);
     } finally {
       await connection.close();
     }

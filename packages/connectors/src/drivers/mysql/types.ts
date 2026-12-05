@@ -166,6 +166,7 @@ export function mysqlValue(value: unknown, instant: boolean): DriverValue {
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     return value;
   }
-  if (value instanceof Uint8Array) return value;
+  // Binary goes on as its length only.
+  if (value instanceof Uint8Array) return { byteLength: value.byteLength };
   return JSON.stringify(value);
 }

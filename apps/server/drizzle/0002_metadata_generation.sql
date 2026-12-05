@@ -1,0 +1,1 @@
+ALTER TABLE "data_sources" ADD COLUMN "metadata_generation" integer DEFAULT 1 NOT NULL;

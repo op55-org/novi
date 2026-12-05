@@ -17,7 +17,9 @@ import { idParamsSchema } from "./common.ts";
  *
  * Runs answer with a stream of `RunEvent`s, one JSON object per line
  * (`application/x-ndjson`): `started`, a `heartbeat` every few seconds while
- * the data source works, then `result` or `error`. A dashboard's stream
+ * the data source works (saying whether the run waits for a place or runs),
+ * then `result` (a large one after its values in `result-values` lines) or
+ * `error`. A run sent with `fresh` skips the cache. A dashboard's stream
  * carries each card's events under its card id (`key`), results in the
  * order they finish, and ends with `done`. Closing the connection cancels
  * what is still running. Whatever goes wrong once a run has been accepted is
@@ -31,11 +33,22 @@ export const filterValueSchema = z.strictObject({
 });
 export type FilterValue = z.infer<typeof filterValueSchema>;
 
-/** The values a filter widget offers, in order, without missing values. */
+/**
+ * The values a filter widget offers, without missing values. A complete list
+ * is sorted; an incomplete one (`truncated`) is in no particular order, and
+ * the widget offers a search instead.
+ */
 export const filterValuesSchema = z.strictObject({
   values: z.array(filterValueSchema),
-  /** Whether there are more values than were listed: narrow them with a search. */
+  /** Whether there may be more values than were listed: narrow them with a search. */
   truncated: z.boolean(),
+  /**
+   * Whether listing took longer than allowed. The list is then incomplete
+   * (and `truncated`); the widget becomes a search box. Never an error.
+   */
+  timedOut: z.boolean(),
+  /** Whether the values of some of the columns the filter is wired to could not be listed. */
+  someFailed: z.boolean(),
 });
 export type FilterValues = z.infer<typeof filterValuesSchema>;
 
@@ -52,6 +65,14 @@ export const sqlStatementSchema = z.strictObject({
 });
 export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 
+/**
+ * A download's format: `csv` (RFC 4180, UTF-8 with a byte order mark,
+ * headed by the columns' display names) or `jsonl` (one JSON object per
+ * row, keyed by the columns' names).
+ */
+export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
+export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -60,6 +81,8 @@ export const runRoutes = {
     body: z.strictObject({
       /** Values for a native question's tags, by tag name. A structured question takes none. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entry (Refresh). Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
@@ -75,6 +98,8 @@ export const runRoutes = {
       cardIds: z.array(idSchema).min(1).max(500),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
@@ -88,11 +113,56 @@ export const runRoutes = {
       query: querySchema,
       /** Values for a native query's tags, by tag name. A structured query takes none. */
       parameters: parameterValuesSchema.optional(),
+      /** Skip the cache and replace its entry. Access is decided as always. */
+      fresh: z.boolean().optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
     summary:
       "Runs a query the client composed. Needs `query` on every table it reads, and `native` for SQL; streams `RunEvent`s.",
+  }),
+  downloadQuestion: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/download",
+    params: idParamsSchema,
+    body: z.strictObject({
+      format: downloadFormatSchema,
+      /** Values for a native question's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    /** The file's text. */
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a saved question as a file, up to the download limits, read from the data source as it is written. Needs what running it as saved needs.",
+  }),
+  downloadCard: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/cards/:cardId/download",
+    params: z.strictObject({ id: idSchema, cardId: idSchema }),
+    body: z.strictObject({
+      format: downloadFormatSchema,
+      /** The filters' values, by parameter id. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a dashboard card, with the dashboard's filters, as a file. Needs what running the card needs.",
+  }),
+  downloadAdHoc: defineRoute({
+    method: "POST",
+    path: "/api/v1/queries/download",
+    body: z.strictObject({
+      query: querySchema,
+      format: downloadFormatSchema,
+      /** Values for a native query's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: z.string(),
+    stream: "file",
+    summary:
+      "Every row of a query the client composed, as a file. Needs what running it needs: `query` on every table it reads, and `native` for SQL.",
   }),
   sql: defineRoute({
     method: "POST",
@@ -115,9 +185,13 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/parameters/:parameterId/values",
     params: z.strictObject({ id: idSchema, parameterId: z.string().min(1).max(64) }),
-    body: z.strictObject(valuesRequestShape),
+    body: z.strictObject({
+      ...valuesRequestShape,
+      /** The other filters' current values, by parameter id: each card's values are those they leave. */
+      parameters: parameterValuesSchema.optional(),
+    }),
     response: filterValuesSchema,
     summary:
-      "The values a dashboard filter offers, from the columns it is wired to on cards the person may see; their row policies apply.",
+      "The values a dashboard filter offers, from the columns it is wired to on cards the person may see, within the other filters' values; their row policies apply.",
   }),
 };

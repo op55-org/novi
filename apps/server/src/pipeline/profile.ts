@@ -3,41 +3,60 @@ import {
   baseTypeSchema,
   call,
   col,
+  type FilterValue,
   type Fingerprint,
   isNoviError,
   type NamedExpr,
+  type ResultSet,
   type StructuredQuery,
   typeFamily,
   valueAt,
 } from "@novi/core";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
 import type { Executor } from "../db/database.ts";
-import { fields, tables } from "../db/schema.ts";
+import { dataSources, fields, tables } from "../db/schema.ts";
 import { systemSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import { runQuery } from "./run.ts";
+import { type RunEnvironment, runQuery } from "./run.ts";
 import { scopeFor } from "./scope.ts";
+import { compareValues, distinctValuesQuery, valuesOf } from "./values.ts";
 
 /**
  * Profiling: after a sync, each field's fingerprint (distinct count, share
  * missing, smallest and largest) from a sample of its table, which filter
  * widgets, binning, and semantic types use for defaults.
  *
- * Every sample is a query through the pipeline as the system subject, so it
- * has the same limits, recording, and cancellation as any run. Its cost per
- * table is bounded: at most `SAMPLE_ROWS` rows (the first the data source
- * gives, unordered), at most `MAX_COLUMNS` fields, `COLUMNS_PER_QUERY` per
- * query, each query within `QUERY_TIMEOUT_MS`; and at most `MAX_TABLES`
- * tables per source. Distinct counts are of the sample, so they stop at its
- * size.
+ * - Every sample is a query through the pipeline as the system subject, so
+ *   it has the same limits, recording, and cancellation as any run, and its
+ *   own place at the data source, apart from people's (the run gate's
+ *   background class).
+ * - A sample reads at most `SAMPLE_ROWS` rows (the first the data source
+ *   gives, unordered). The fingerprint says how many it read and whether
+ *   that was the whole table (`complete`); only then do its counts and
+ *   range describe the table, and only then, for a field of few distinct
+ *   values (`LISTED_VALUES` at most), does it keep them all (`values`).
+ * - Extremes are exact or left out: a number a double cannot hold is not
+ *   rounded into one. A fingerprint is stamped with when its sample was
+ *   computed, which for a cached sample is when it was cached.
+ * - A data source may turn profiling off (`data_sources.profiling`).
+ * - Each pass profiles at most `TABLES_PER_PASS` tables within
+ *   `PASS_BUDGET_MS`, the least recently profiled first, so a source with
+ *   thousands of tables is profiled over several passes (one after each
+ *   sync), each continuing where the last stopped. A table that fails or
+ *   runs out of time is skipped; the others go on.
  */
 
 export const SAMPLE_ROWS = 10_000;
+/** The most distinct values a fingerprint keeps as a complete list. */
+export const LISTED_VALUES = 200;
 const COLUMNS_PER_QUERY = 20;
 const MAX_COLUMNS = 200;
-const MAX_TABLES = 1_000;
 const QUERY_TIMEOUT_MS = 30_000;
+/** Tables one pass profiles at most. */
+export const TABLES_PER_PASS = 200;
+/** How long one pass may take, in milliseconds. */
+export const PASS_BUDGET_MS = 10 * 60_000;
 
 /** The job kind. */
 export const PROFILE_JOB = "profile";
@@ -64,43 +83,58 @@ function profiled(type: BaseType): "range" | "count" | null {
   return null;
 }
 
+/** How much one pass may do; the defaults unless a test sets less. */
+export interface PassLimits {
+  tables: number;
+  budgetMs: number;
+}
+
 /**
- * Profiles the active tables of a source. A table that fails is skipped and
- * logged; a source that cannot run queries at all stops the job.
+ * One pass of profiling over a source's active tables, the least recently
+ * profiled first. A source that cannot run queries at all ends the pass.
  */
-export async function profileDatasource(services: Services, datasourceId: string): Promise<void> {
+export async function profileDatasource(
+  services: Services,
+  datasourceId: string,
+  limits: PassLimits = { tables: TABLES_PER_PASS, budgetMs: PASS_BUDGET_MS },
+): Promise<void> {
+  const [source] = await services.db
+    .select({ profiling: dataSources.profiling })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId));
+  if (!source) return;
+  if (!source.profiling) {
+    services.logger.info("Profiling is off for this data source; skipped.", { datasourceId });
+    return;
+  }
   const subject = systemSubject("profile");
-  const checker = accessFor(services, subject);
-  const scope = scopeFor(services, checker);
+  const scope = scopeFor(services, accessFor(services, subject));
+  const until = Date.now() + limits.budgetMs;
   const tableRows = await services.db
     .select({ id: tables.id, schema: tables.schema, name: tables.name })
     .from(tables)
     .where(and(eq(tables.datasourceId, datasourceId), eq(tables.active, true)))
-    .orderBy(asc(tables.schema), asc(tables.name))
-    .limit(MAX_TABLES);
+    .orderBy(sql`${tables.profiledAt} asc nulls first`, asc(tables.schema), asc(tables.name))
+    .limit(limits.tables);
   let profiledFields = 0;
+  let profiledTables = 0;
   for (const table of tableRows) {
-    const fieldRows = await services.db
-      .select({ id: fields.id, name: fields.name, baseType: fields.baseType })
-      .from(fields)
-      .where(and(eq(fields.tableId, table.id), eq(fields.active, true)))
-      .orderBy(asc(fields.position));
-    const chosen = fieldRows
-      .flatMap((field) => {
-        const type = baseTypeSchema.safeParse(field.baseType);
-        const kind = type.success ? profiled(type.data) : null;
-        return kind === null ? [] : [{ ...field, kind }];
-      })
-      .slice(0, MAX_COLUMNS);
+    if (Date.now() >= until) {
+      services.logger.info("Profiling used its time for this pass; the next continues.", {
+        datasourceId,
+        tables: profiledTables,
+      });
+      break;
+    }
+    const environment: RunEnvironment = {
+      services,
+      subject,
+      scope,
+      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+      now: services.clock.now().getTime(),
+    };
     try {
-      for (let start = 0; start < chosen.length; start += COLUMNS_PER_QUERY) {
-        const chunk = chosen.slice(start, start + COLUMNS_PER_QUERY);
-        const fingerprints = await sample(services, scope, datasourceId, table, chunk);
-        for (const [fieldId, fingerprint] of fingerprints) {
-          await services.db.update(fields).set({ fingerprint }).where(eq(fields.id, fieldId));
-          profiledFields++;
-        }
-      }
+      profiledFields += await profileTable(services, environment, datasourceId, table);
     } catch (error) {
       if (isNoviError(error) && ["datasource-unavailable", "unsupported"].includes(error.code)) {
         services.logger.info("Profiling stopped: the data source cannot run queries now.", {
@@ -115,14 +149,55 @@ export async function profileDatasource(services: Services, datasourceId: string
         code: isNoviError(error) ? error.code : "internal",
       });
     }
+    // Tried, whether or not it worked: the next pass starts with the others.
+    await services.db
+      .update(tables)
+      .set({ profiledAt: services.clock.now() })
+      .where(eq(tables.id, table.id));
+    profiledTables++;
   }
-  services.logger.info("Profiled a data source.", { datasourceId, fields: profiledFields });
+  services.logger.info("Profiled a data source.", {
+    datasourceId,
+    tables: profiledTables,
+    fields: profiledFields,
+  });
+}
+
+/** Profiles the fields of one table; returns how many. */
+async function profileTable(
+  services: Services,
+  env: RunEnvironment,
+  datasourceId: string,
+  table: { id: string; schema: string | null; name: string },
+): Promise<number> {
+  const fieldRows = await services.db
+    .select({ id: fields.id, name: fields.name, baseType: fields.baseType })
+    .from(fields)
+    .where(and(eq(fields.tableId, table.id), eq(fields.active, true)))
+    .orderBy(asc(fields.position));
+  const chosen = fieldRows
+    .flatMap((field) => {
+      const type = baseTypeSchema.safeParse(field.baseType);
+      const kind = type.success ? profiled(type.data) : null;
+      return kind === null ? [] : [{ ...field, kind }];
+    })
+    .slice(0, MAX_COLUMNS);
+  let count = 0;
+  for (let start = 0; start < chosen.length; start += COLUMNS_PER_QUERY) {
+    const chunk = chosen.slice(start, start + COLUMNS_PER_QUERY);
+    const fingerprints = await sample(services, env, datasourceId, table, chunk);
+    for (const [fieldId, fingerprint] of fingerprints) {
+      await services.db.update(fields).set({ fingerprint }).where(eq(fields.id, fieldId));
+      count++;
+    }
+  }
+  return count;
 }
 
 /** Fingerprints of some fields of one table, from one sample query. */
 async function sample(
   services: Services,
-  scope: ReturnType<typeof scopeFor>,
+  env: RunEnvironment,
   datasourceId: string,
   table: { schema: string | null; name: string },
   chunk: { id: string; name: string; kind: "range" | "count" }[],
@@ -151,39 +226,76 @@ async function sample(
       { aggregations },
     ],
   };
-  const now = services.clock.now();
-  const result = await runQuery(
-    {
-      services,
-      subject: systemSubject("profile"),
-      scope,
-      signal: new AbortController().signal,
-      now: now.getTime(),
-    },
-    {
-      kind: "profile",
-      origin: "composed",
-      source: { type: "query", query },
-      timeoutMs: QUERY_TIMEOUT_MS,
-    },
-  );
-  const value = (name: string): number | null => {
-    const index = result.columns.findIndex((column) => column.name === name);
-    const data = index < 0 ? undefined : result.data[index];
-    const found = data === undefined || result.rowCount === 0 ? null : valueAt(data, 0);
-    return typeof found === "number" && Number.isFinite(found) ? found : null;
-  };
-  const rows = value("rows") ?? 0;
-  const out = new Map<string, Fingerprint>();
-  chunk.forEach((field, index) => {
-    const present = value(`present_${index}`);
-    out.set(field.id, {
-      distinctCount: value(`distinct_${index}`),
-      nullShare: rows > 0 && present !== null ? Math.min(1, Math.max(0, 1 - present / rows)) : null,
-      min: field.kind === "range" ? value(`min_${index}`) : null,
-      max: field.kind === "range" ? value(`max_${index}`) : null,
-      sampledAt: now.toISOString(),
-    });
+  const result = await runQuery(env, {
+    kind: "profile",
+    origin: "composed",
+    source: { type: "query", query },
+    timeoutMs: QUERY_TIMEOUT_MS,
   });
+  const rows = exact(result, "rows") ?? 0;
+  const complete = rows < SAMPLE_ROWS;
+  const sampledAt = result.cachedAt ?? services.clock.now().toISOString();
+  const out = new Map<string, Fingerprint>();
+  for (const [index, field] of chunk.entries()) {
+    const present = exact(result, `present_${index}`);
+    const distinctCount = exact(result, `distinct_${index}`);
+    const fingerprint: Fingerprint = {
+      distinctCount,
+      nullShare: rows > 0 && present !== null ? Math.min(1, Math.max(0, 1 - present / rows)) : null,
+      min: field.kind === "range" ? exact(result, `min_${index}`) : null,
+      max: field.kind === "range" ? exact(result, `max_${index}`) : null,
+      sampledAt,
+      sampleRows: rows,
+      complete,
+    };
+    if (
+      field.kind === "count" &&
+      complete &&
+      distinctCount !== null &&
+      distinctCount <= LISTED_VALUES
+    ) {
+      const values = await listValues(env, datasourceId, table, field.name);
+      if (values !== null) fingerprint.values = values;
+    }
+    out.set(field.id, fingerprint);
+  }
   return out;
+}
+
+/**
+ * A number of the result's one row, when it is held exactly: a column a
+ * double could not hold exactly (`lossy`, or sent as digits) gives null.
+ */
+function exact(result: ResultSet, name: string): number | null {
+  const index = result.columns.findIndex((column) => column.name === name);
+  const column = result.columns[index];
+  const data = result.data[index];
+  if (column === undefined || data === undefined || result.rowCount === 0) return null;
+  if (column.lossy || column.encoding === "string") return null;
+  const found = valueAt(data, 0);
+  return typeof found === "number" && Number.isFinite(found) ? found : null;
+}
+
+/** Every distinct value of a field of a table read whole, sorted; null if there are more than kept. */
+async function listValues(
+  env: RunEnvironment,
+  datasourceId: string,
+  table: { schema: string | null; name: string },
+  name: string,
+): Promise<FilterValue["value"][] | null> {
+  const result = await runQuery(env, {
+    kind: "profile",
+    origin: "composed",
+    source: {
+      type: "query",
+      query: distinctValuesQuery(datasourceId, table, col(name), null),
+    },
+    rowLimit: LISTED_VALUES,
+    unordered: true,
+    timeoutMs: QUERY_TIMEOUT_MS,
+  });
+  if (result.truncated) return null;
+  return valuesOf(result)
+    .map((value) => value.value)
+    .sort(compareValues);
 }

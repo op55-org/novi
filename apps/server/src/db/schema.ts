@@ -270,6 +270,13 @@ export const dataSources = pgTable(
     syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
     /** Raised whenever the connection changes, so pools and cached results are not reused. */
     settingsVersion: integer("settings_version").notNull().default(1),
+    /**
+     * Raised by every sync or metadata edit that changes its tables or fields,
+     * so cached results (of SQL too) are not served for an older shape.
+     */
+    metadataGeneration: integer("metadata_generation").notNull().default(1),
+    /** Whether its tables are sampled for field profiles after a sync. */
+    profiling: boolean("profiling").notNull().default(true),
     /** Raised whenever its data grants are replaced. */
     grantsRevision: integer("grants_revision").notNull().default(0),
     syncStatus: text("sync_status", { enum: SYNC_STATUSES }).notNull().default("pending"),
@@ -306,6 +313,8 @@ export const tables = pgTable(
     /** False once a sync no longer finds it; true again if it returns. */
     active: boolean("active").notNull().default(true),
     rowEstimate: doublePrecision("row_estimate"),
+    /** When its fields were last profiled; profiling takes the longest unprofiled first. */
+    profiledAt: at("profiled_at"),
     /** Properties an administrator changed, which sync leaves alone. */
     edited: document(editedSchema, "list of edits")("edited").notNull(),
     createdAt: createdAt(),

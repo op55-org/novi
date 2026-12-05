@@ -63,10 +63,18 @@ export interface Config {
   queries: {
     /** How long one run may take at its data source, in milliseconds. */
     timeoutMs: number;
-    /** About how many bytes (as JSON) a result may hold before it is cut. */
+    /** Bytes a result may hold as sent (each value's JSON in UTF-8) before it is cut. */
     maxResultBytes: number;
     /** Bytes of results the cache may hold; 0 turns caching off. */
     cacheBytes: number;
+    /** Bytes of results the server holds at once; four results at the limit when not set. */
+    heldResultBytes?: number;
+    /** How long listing a filter's values may take, in milliseconds. */
+    valuesTimeoutMs: number;
+    /** The most rows a download writes. */
+    downloadMaxRows: number;
+    /** How long a download may take, in milliseconds. */
+    downloadTimeoutMs: number;
   };
 }
 
@@ -266,6 +274,33 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "it must be a number of megabytes, 0 (no cache) to 65536.",
   );
 
+  const valuesTimeoutSeconds = read(
+    "NOVI_VALUES_TIMEOUT_SECONDS",
+    z.coerce.number().min(1).max(600),
+    DEFAULT_RUN_LIMITS.valuesTimeoutMs / 1000,
+    "it must be a number of seconds, 1 to 600.",
+  );
+  const downloadMaxRows = read(
+    "NOVI_DOWNLOAD_MAX_ROWS",
+    z.coerce.number().int().min(1).max(100_000_000),
+    DEFAULT_RUN_LIMITS.downloadMaxRows,
+    "it must be a whole number of rows, 1 to 100000000.",
+  );
+  const downloadTimeoutSeconds = read(
+    "NOVI_DOWNLOAD_TIMEOUT_SECONDS",
+    z.coerce.number().min(1).max(86_400),
+    DEFAULT_RUN_LIMITS.downloadTimeoutMs / 1000,
+    "it must be a number of seconds, 1 to 86400.",
+  );
+  const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
+    ? read(
+        "NOVI_QUERY_HELD_RESULTS_MB",
+        z.coerce.number().min(1).max(1_048_576),
+        4 * maxResultMb,
+        "it must be a number of megabytes, 1 or more.",
+      )
+    : undefined;
+
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     mode,
@@ -285,6 +320,10 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       timeoutMs: Math.round(queryTimeoutSeconds * 1000),
       maxResultBytes: Math.round(maxResultMb * MB),
       cacheBytes: Math.round(cacheMb * MB),
+      ...(heldMb === undefined ? {} : { heldResultBytes: Math.round(heldMb * MB) }),
+      valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),
+      downloadMaxRows,
+      downloadTimeoutMs: Math.round(downloadTimeoutSeconds * 1000),
     },
   };
 }

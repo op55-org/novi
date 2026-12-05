@@ -19,6 +19,7 @@ import {
   permissionRoutes,
   type Query,
   questionRoutes,
+  ResultAssembler,
   type ResultSet,
   ROOT_COLLECTION_ID,
   type RouteContract,
@@ -60,6 +61,8 @@ export interface SampleWorld {
   server: TestServer;
   /** The sample database, for computing expected answers directly. */
   sample: DatabaseSync;
+  /** Where the sample database's file is, for tests that change it. */
+  samplePath: string;
   clients: Record<Person, TestClient>;
   ids: {
     source: string;
@@ -392,6 +395,7 @@ export async function buildSampleWorld(
   return {
     server,
     sample,
+    samplePath: path,
     clients,
     ids: {
       source: source.id,
@@ -424,8 +428,8 @@ export async function buildSampleWorld(
   };
 }
 
-/** The events of a streaming run, read to its end. */
-export async function runEvents<R extends RouteContract>(
+/** The events of a streaming run as sent, read to its end. */
+export async function rawRunEvents<R extends RouteContract>(
   client: TestClient,
   route: R,
   input: RouteInput<R>,
@@ -439,6 +443,22 @@ export async function runEvents<R extends RouteContract>(
     .split("\n")
     .filter((line) => line.trim() !== "")
     .map((line) => runEventSchema.parse(JSON.parse(line)));
+}
+
+/** The events of a streaming run, read to its end, with results sent in pieces put together. */
+export async function runEvents<R extends RouteContract>(
+  client: TestClient,
+  route: R,
+  input: RouteInput<R>,
+): Promise<RunEvent[]> {
+  const assembler = new ResultAssembler();
+  const events: RunEvent[] = [];
+  for (const event of await rawRunEvents(client, route, input)) {
+    const result = assembler.add(event);
+    if (event.type === "result-values") continue;
+    events.push(event.type === "result" && result ? { ...event, result } : event);
+  }
+  return events;
 }
 
 /** A streaming run's result, or an error naming the error event. */

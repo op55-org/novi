@@ -90,8 +90,11 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
     context: createConnectContext(),
     param: (n) => `$${n}`,
     slowQuery: "SELECT pg_sleep(2)",
+    engineLimit: "SELECT setting::integer AS ms FROM pg_settings WHERE name = 'statement_timeout'",
     manyRows: (count) =>
       `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
+    wideRows: (count, width) =>
+      `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
     schema: "public",
     comments: true,
     wideDecimals: true,

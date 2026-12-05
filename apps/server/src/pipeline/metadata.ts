@@ -123,6 +123,13 @@ export class SourceMetadata {
               )
               .orderBy(asc(fields.position));
       for (const row of rows) {
+        const access = await this.#checker.tableAccess(this.datasourceId, {
+          tableId: row.id,
+          schema: row.schema,
+        });
+        // Profiles are made from all rows: someone whose rows are limited is
+        // not given them, so automatic bins are made without them too.
+        const limited = access.rows !== "all";
         const relation = toRelationInfo({
           id: row.id,
           datasourceId: row.datasourceId,
@@ -134,11 +141,10 @@ export class SourceMetadata {
           visible: row.visible,
           active: row.active,
           rowEstimate: row.rowEstimate,
-          fields: fieldRows.filter((field) => field.tableId === row.id).map(describeField),
-        });
-        const access = await this.#checker.tableAccess(this.datasourceId, {
-          tableId: row.id,
-          schema: row.schema,
+          fields: fieldRows
+            .filter((field) => field.tableId === row.id)
+            .map(describeField)
+            .map((field) => (limited ? { ...field, fingerprint: null } : field)),
         });
         this.#tables.set(tableKey({ schema: row.schema, table: row.name }), {
           id: row.id,

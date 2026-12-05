@@ -229,6 +229,15 @@ Text in the data source's own language with template tags:
 Templates are read by a lexer that knows the dialect's strings and
 comments. Values are never written into the text.
 
+A native question's columns are known only from running it: a run of the
+saved question with no values for its tags stores them, for the revision of
+the query it ran, when they differ from those stored. Changing its query
+clears them, and a question built on one whose columns are not known for
+its current query is refused with "run it first", since a question built
+on SQL reads its columns by position. Clients never write columns. A
+structured question's stored columns are `describe()`'s, refreshed the
+same way when a sync changed its tables; runs never read them.
+
 ### Parameters
 
 Parameters belong to dashboards (and native questions through their tags):
@@ -359,10 +368,27 @@ A driver is an object registered under an id:
   every engine's numbers, booleans, and times arrive alike.
 - Cancelling stops the work in the database, or destroys the connection.
   Connections return to the pool with their session state reset.
+- Where the engine has its own limit for a statement (PostgreSQL's
+  `statement_timeout`, MySQL's `max_execution_time`, MariaDB's
+  `max_statement_time`), the driver sets it a little above the run's time
+  left (at least 2 seconds, or 5%, more), so Novi's own limit stops the run
+  first and says why, and a statement Novi lost track of does not run on.
+- Rows arrive in batches that end at a row count or at about 4 MB. A run
+  says how many bytes it may still read; a value larger than that is not
+  handed over (its size stands in for it, and reading stops there), and a
+  binary value is handed over as its length only. Bytes are counted one
+  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL, and
+  DuckDB read a value off the wire before it can be measured; SQLite
+  measures it in its worker thread, so the server's thread never holds it.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
-  outside: a stopped run ends at once for the caller and its thread is
-  replaced, but the step already running finishes first.
+  outside: a stopped run ends at once for the caller, but its thread
+  finishes the step it is in (one step can be a whole sort or aggregate)
+  before it exits. Until it has exited, the thread still counts against
+  the source's "queries at once", and the run still holds its places for
+  its person and its source: stopping and restarting a query cannot grow
+  threads without bound, and a run stopped at its time limit can keep a
+  place past that limit for as long as the step takes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
 
@@ -414,10 +440,28 @@ After a source is added, and on a schedule, Novi:
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
-   category. Profiling is a `profile` job queued after each sync. Its
-   samples are runs through the [pipeline](#running-a-query) as the
-   system: the first 10,000 rows of each table, at most 200 fields, 30
-   seconds per query.
+   category. Profiling is a `profile` job queued after each sync, unless
+   the source turns it off (`profiling`, on by default; engines that bill
+   by data read default it to off). Its samples are runs through the
+   [pipeline](#running-a-query) as the system, in places of their own at
+   the source (one at a time), apart from people's: the first 10,000 rows
+   of each table, at most 200 fields, 30 seconds per query.
+   - A profile says how many rows its sample read and whether that was the
+     whole table (`complete`). Only a complete profile describes the
+     table; otherwise its counts and range are a hint. A complete profile
+     of a field with at most 200 distinct values also keeps them all
+     (`values`), sorted.
+   - Smallest and largest are exact or left out: a number a double cannot
+     hold is not rounded. A profile is stamped with when its sample was
+     computed (for a cached sample, when it was cached).
+   - Each pass profiles at most 200 tables within 10 minutes, the least
+     recently profiled first, so the next pass continues where one
+     stopped. A table that fails or runs out of time is skipped.
+   - Someone whose rows of a table are limited by a row policy is given no
+     profile of its fields (the metadata API leaves them out, and
+     automatic bins for them are made without one: they give a bin
+     width). The metadata API also leaves out a foreign key to a table the
+     person may not see.
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
@@ -458,8 +502,11 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
-6. **Look up the cache**, under a key of the source and its settings
-   version, the statement and its parameters, the report and source time
+6. **Look up the cache**, under a key of the source, its settings
+   version, and its metadata generation (raised, in the database, by any
+   sync or metadata edit that changes its tables or fields, so a cached
+   `SELECT *` is not served after its table changed), the statement and
+   its parameters, the report and source time
    zones, the row and byte caps, and the row policies as applied (with the
    person's attribute values in them).
 7. **Execute** on the driver within the limits, and store the result if
@@ -473,8 +520,18 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 Extensions add work at named hooks between phases (`afterAuthorize`,
 `afterPrepare`, `afterCompile`, `afterExecute`, `afterNormalize`,
 `afterRecord`); they cannot reorder the phases or run before
-authorization. Field values for filters, drill-through rows, previews,
-profiling, and downloads are runs like any other.
+authorization. Each point's hooks get a view made for that point, frozen
+all the way down (the tables read and the person's level on each; the rows
+kept; the statement's text, never its values; the outcome), so nothing a
+hook does reaches what was authorized or compiled. What a hook may change
+it returns, and the pipeline checks it: `afterPrepare` may lower the rows
+kept, nothing else. A hook that throws stops the run, except at
+`afterRecord`, which runs once the answer is decided: what it throws is
+logged and fails nothing. Field values for filters, drill-through rows, previews,
+profiling, and downloads are runs like any other. A download runs the phases
+to **Compile** and its hooks to `afterCompile`, then writes rows as the
+driver reads them (nothing is cached or collected), and is recorded with the
+rows it wrote.
 
 **Routes.**
 
@@ -484,8 +541,35 @@ profiling, and downloads are runs like any other.
 | `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
 | `POST /api/v1/queries/run` | An ad-hoc query | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
+| `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
+| `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
+| `POST /api/v1/queries/download` | Every row of an ad-hoc query | A file |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
-| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see | JSON |
+| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
+
+**Value lists** (`pipeline/values.ts`) never hold up a filter.
+
+- A list is a statement the engine can stop early: the distinct values of
+  one column, missing ones left out, narrowed by a search (a substring,
+  ignoring case), with a limit (one more than asked, to know whether there
+  are more) and no order. A complete list is sorted on the server; an
+  incomplete one (`truncated`) is in no particular order.
+- At most 1,000 values, and 10 seconds for the whole request
+  (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
+  included. A list out of time is not an error: it says `timedOut`, and
+  the widget becomes a search box.
+- A field whose profile lists every value of the whole table is answered
+  from the profile, searched on the server, with no run, for someone who
+  sees every row of the table. Anyone a row policy limits gets a run.
+- A dashboard filter lists each wired column on the cards the person may
+  see, as a run of what the card reads, with the other filters' values
+  applied through that card's wiring (its own value is left out; filters
+  on a later step of the card's question than the column do not narrow
+  it). Wired to a SQL question's field filter, it lists that field's
+  values, which the other filters do not narrow. Identical lists of
+  several cards run once. When some cards' lists fail and others do not,
+  the answer says `someFailed`; cards the person may not see add nothing
+  and say nothing. When every list fails, the first failure is the answer.
 
 **Transport.** A run answers with a stream of JSON lines: `started` with
 the run's id, `heartbeat` every 10 seconds while the data source works (so
@@ -493,12 +577,42 @@ proxies keep the connection), then `result` or `error`. Closing the
 connection cancels the statement. A dashboard run streams `started` and
 then `result` or `error` for each card, keyed by card id, as each
 completes, and ends with `done`. A card the person may not see answers
-`forbidden` alone, without its title or query. Identical statements within
-one dashboard run execute once.
+`forbidden` alone, without its title or query.
+
+- A heartbeat says what the run is doing: `waiting` for a place at its
+  data source (the app shows "Waiting for other questions to finish") or
+  `running`. In a dashboard's stream it lists the cards that wait.
+- A large result is written in pieces of about 64 KB: its columns' values
+  in `result-values` lines, then its `result` without values. No line, and
+  no step of the server, holds the whole result; `ResultAssembler` in
+  `@novi/core` puts it together. A small result comes whole.
+- Writing waits for the client: at most 256 KB wait to be read. A client
+  that reads nothing for 30 seconds has its runs cancelled; a dashboard
+  whose client stopped reading starts no more cards.
+
+**Shared executions.** A statement whose cache key equals one already
+executing on this server joins it, whichever request started it: twenty
+identical runs make one execution. The key separates people whose rows
+differ, and every run is authorized before it joins. Joining takes no
+place at the data source (places count executions), and at most 1,000
+runs wait on one. Each waiter leaves on its own (its client goes, or its
+own time is up); the statement is cancelled when the last one leaves. It
+runs within the time of the run that started it. A finished execution is
+not kept: later runs read the cache, if there is one.
+
+**Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
+results at once, across sources and requests (four results at the result
+limit by default). A run executes only once its worst case (the result
+limit) fits; it keeps what its result uses until every run sharing it has
+written it, and gives back the rest as soon as the rows are read. A run
+that finds no room waits like a run that finds no place, then is refused
+with `rate-limited`.
 
 **Cache.** In memory, bounded by bytes (`NOVI_QUERY_CACHE_MB`), and off for
 a data source unless its cache lifetime is set. Authorization always comes
-before a lookup, so a change of access applies to the next run.
+before a lookup, so a change of access applies to the next run. A run sent
+with `fresh` (Refresh, auto-refresh) skips the lookup and replaces the
+entry; it is authorized as any run.
 
 **Limits.**
 
@@ -506,18 +620,42 @@ before a lookup, so a change of access applies to the next run.
 | --- | --- |
 | Rows of an unaggregated final stage without its own limit | 2,000 |
 | Rows or groups of any result, native results included | 10,000 |
-| Bytes of a result | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
-| Time of a run | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
+| Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
+| Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person, 16 per data source |
-| Waiting for a turn | Up to 15 seconds in a queue of 50, then `rate-limited` with the reason |
+| Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
 
-A result a limit cut carries `truncated`. Downloads stream from the driver
-up to their own limit.
+A result a limit cut carries `truncated`.
+
+**Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
+as running the same question, card, or query is, and written from the
+driver as they are read.
+
+- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
+  display names) or `jsonl` (one object per row, keyed by column names).
+  The file is named after the question, or the card's title.
+- Values are written as the data source gave them: numbers sent as digits
+  stay those digits (never rounded through a double), text and times sent
+  as text as written; a time sent as a number is written in ISO 8601.
+- A CSV cell that would start a formula (`=`, `+`, `-`, `@`, a tab, or a
+  carriage return) gets a leading `'`, unless it is a plain number.
+- Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
+  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`), not counting
+  the wait for a place at the source. The file ends at the row
+  or byte limit. A download holds a place at its data source (and its
+  person's) until its last row is written.
+- A refusal before the file starts answers as any route does. After that a
+  failure, the time limit, or a client that reads nothing for 30 seconds
+  breaks the stream, so the file is not taken for whole. Closing the
+  connection cancels the statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
 own error text is shown only to people who may write native queries on
-that source.
+that source. Why a source could not be reached (its host, port, database,
+or file) is shown only to administrators; everyone else reads that Novi
+could not reach the data source and to ask an administrator. Diagnostics
+are given only after every table that was found is authorized.
 
 ## Results
 
@@ -692,7 +830,29 @@ scheduled reports use.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   offers to wire it to every card with a matching column: the same field,
   or a field one foreign key away. Lists of values come from the wired
-  columns, through the query pipeline, with search.
+  columns, through the query pipeline, with search (see "Value lists").
+- **Wiring is part of a query.** When a dashboard is saved, each wire that
+  is new or changed (another question, filter, target, or filter type) must
+  be one the builder offers for the card's question as it is now (a column
+  of that step, of its joins, one foreign key away, or a custom column; or
+  a tag of its SQL) and fit the filter's type. It is authorized as the
+  card's question composed with that filter, so it needs `query` on what it
+  reads (`native` for a tag). A refusal names the filter
+  (`details.parameterId`). Wires kept as they were are not judged again,
+  and a card whose question the saver may not see keeps its wiring.
+- **Wiring that stops fitting.** When a card's question changes so that a
+  wire no longer fits (a column, step, or tag it no longer has), the card
+  fails while that filter has a value, naming the filter; it never runs
+  unfiltered. Without a value the filter filters nothing, and the card
+  runs.
+- **Required filters.** A filter marked required, with no value and no
+  default, fails the cards wired to it with `details.parameterId`; the
+  others run. A SQL question's required tag without a value or default
+  fails the run with `details.tag` (and the filter wired to it, if any).
+- **Not done now.** Paging through a stored result: a card shows up to the
+  row limit, and a download gives the rest. Filters that reach inside a
+  question a card's question is built on: a filter applies to the card's
+  own question only.
 - **Time range and refresh.** A date-range parameter has quick ranges
   ("Last 7 days", "This quarter") and a dashboard can refresh on an
   interval. Parameter values live in the URL, so a filtered view is a link.
@@ -703,8 +863,8 @@ scheduled reports use.
 - **Editing** works on one draft of the dashboard, with undo, saved or
   discarded as a whole.
 - **Loading.** Visible cards run first; each shows its own progress or
-  error and can be refreshed alone; identical queries run once; changing a
-  filter cancels what is still running.
+  error and can be refreshed alone; identical queries running at once run
+  once; changing a filter cancels what is still running.
 
 ## Sign-in
 
@@ -779,6 +939,7 @@ and by the admin screens to explain):
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
 
@@ -920,6 +1081,10 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
+| `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
+| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
+| `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step; a server is ready only when the schema is exactly the

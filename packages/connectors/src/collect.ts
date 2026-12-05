@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   type BaseType,
   type ColumnData,
@@ -7,6 +8,8 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
+import { binaryText, valueBytes } from "./batch-bytes.ts";
+import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
 /**
@@ -18,7 +21,12 @@ import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 export interface CollectOptions {
   /** Stop after this many rows and mark the result truncated. */
   maxRows: number;
-  /** Stop before the values would exceed about this many bytes (as JSON), and mark the result truncated. */
+  /**
+   * Stop before the values would pass this many bytes, and mark the result
+   * truncated. Bytes of the result as sent, each value counted in full as
+   * JSON in UTF-8 (`valueBytes`); what is held in memory meanwhile is at
+   * most about twice that.
+   */
   maxBytes: number;
   /** The report time zone: dates become its midnights, and truncated buckets are read on its clock. */
   timeZone: string;
@@ -29,6 +37,10 @@ export interface CollectOptions {
    * in the columns' order. Without them, the driver's reported types decide.
    */
   decodings?: readonly ColumnDecoding[] | undefined;
+  /** Aborted when the run is cancelled: reading stops with `query-cancelled`. */
+  signal?: AbortSignal | undefined;
+  /** When the run's time is up, as `Date.now()` milliseconds: reading stops with `query-timeout`. */
+  deadline?: number | undefined;
 }
 
 /** One column of a collected result: what it is, and its values in their encoding. */
@@ -56,12 +68,17 @@ export interface Collected {
   rowCount: number;
   /** Whether `maxRows` or `maxBytes` cut the rows short. */
   truncated: boolean;
+  /** The bytes of its values, as `maxBytes` counts them. */
+  bytes: number;
 }
 
 /**
  * Reads a run's rows into columns. It stops at `maxRows` or `maxBytes` and
  * marks the result truncated, and always releases the handle: when the rows
- * run out, when it stops early, and when reading fails.
+ * run out, when it stops early, and when reading fails. Between batches it
+ * checks the run's signal and deadline, and lets the event loop turn, so a
+ * large result read from a fast source starves neither heartbeats nor
+ * cancellation.
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -90,14 +107,26 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         finished = true;
         break;
       }
+      await nextTurn();
+      if (options.signal?.aborted) throw stoppedError("cancelled");
+      if (options.deadline !== undefined && Date.now() >= options.deadline) {
+        throw stoppedError("timeout");
+      }
       for (const row of next.value) {
         if (rowCount >= options.maxRows) {
           truncated = true;
           break reading;
         }
+        // Counted as collected: binary as its placeholder; a value the driver
+        // did not hand over because it was too large ends the rows here.
         let rowBytes = 0;
-        for (let c = 0; c < builders.length; c++) rowBytes += estimateBytes(row[c] ?? null);
-        if (bytes + rowBytes > options.maxBytes) {
+        let oversize = false;
+        for (let c = 0; c < builders.length; c++) {
+          const value = row[c] ?? null;
+          if (isOversize(value)) oversize = true;
+          rowBytes += valueBytes(value);
+        }
+        if (oversize || bytes + rowBytes > options.maxBytes) {
           truncated = true;
           break reading;
         }
@@ -113,24 +142,12 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
     columns: builders.map((builder) => builder.finish(rowCount)),
     rowCount,
     truncated,
+    bytes,
   };
 }
 
-/** About how many bytes a value takes as JSON. Strings count UTF-16 units, close enough for a limit. */
-function estimateBytes(value: DriverValue): number {
-  if (value === null) return 4;
-  switch (typeof value) {
-    case "string":
-      return value.length + 3;
-    case "boolean":
-      return 5;
-    case "number":
-    case "bigint":
-      return 12;
-    default:
-      return 12;
-  }
-}
+const isOversize = (value: DriverValue): boolean =>
+  typeof value === "object" && value !== null && "oversize" in value;
 
 interface Zones {
   report: string;
@@ -185,9 +202,24 @@ function flags(lossy: boolean, nonFinite: boolean): Pick<CollectedColumn, "lossy
 /** 2^53: integers up to this size are held exactly by a double. */
 const EXACT_LIMIT = 2 ** 53;
 const EXACT_LIMIT_BIG = 2n ** 53n;
+/**
+ * Text longer than this is not read as a number at all: no engine writes a
+ * number that long, and reading one would cost time in proportion to its
+ * length for nothing.
+ */
+const MAX_NUMBER_TEXT = 400;
+// Each pattern can match a given text in one way only, so a long string of
+// digits that does not match fails in time in proportion to its length.
 const INTEGER_TEXT = /^[+-]?\d+$/;
-const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const NUMBER_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const NON_FINITE_TEXT = /^[+-]?(nan|inf|infinity)$/i;
+
+/** The trimmed text of a number, or null when it is too long to be one. */
+function numberText(value: string): string | null {
+  if (value.length > MAX_NUMBER_TEXT + 64) return null;
+  const text = value.trim();
+  return text.length > MAX_NUMBER_TEXT ? null : text;
+}
 
 /**
  * An integer column. Values go out as doubles, unless one is past 2^53: then
@@ -229,7 +261,7 @@ class IntegerBuilder implements Builder {
     }
     if (typeof value === "boolean") return [value ? 1 : 0, null];
     if (typeof value === "string") {
-      const text = value.trim();
+      const text = numberText(value) ?? "";
       if (INTEGER_TEXT.test(text)) {
         const big = BigInt(text);
         if (big <= EXACT_LIMIT_BIG && big >= -EXACT_LIMIT_BIG) return [Number(big), null];
@@ -314,7 +346,7 @@ class NumberBuilder implements Builder {
     } else if (typeof value === "boolean") {
       number = value ? 1 : 0;
     } else if (typeof value === "string") {
-      const text = value.trim();
+      const text = numberText(value) ?? "";
       if (NUMBER_TEXT.test(text)) {
         number = Number(text);
         if (this.#decimal || INTEGER_TEXT.test(text)) {
@@ -368,10 +400,14 @@ function readDecimal(text: string): Decimal {
   const fraction = point < 0 ? "" : body.slice(point + 1);
   let digits = whole + fraction;
   exponent += whole.length;
-  const leading = digits.length - digits.replace(/^0+/, "").length;
+  let leading = 0;
+  while (digits[leading] === "0") leading++;
   digits = digits.slice(leading);
   exponent -= leading;
-  digits = digits.replace(/0+$/, "");
+  // Trailing zeros, found from the end: a pattern for them would retry from every zero.
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  digits = digits.slice(0, end);
   if (digits === "") return { negative: false, digits: "", exponent: 0 };
   return { negative, digits, exponent };
 }
@@ -456,6 +492,8 @@ const WITH_OFFSET =
 const LOCAL =
   /^(\d{4,6})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
 const INFINITE_TEXT = /^[+-]?infinity$/i;
+/** Text longer than this is not read as a time. */
+const MAX_TIME_TEXT = 100;
 
 interface WallClock {
   year: number;
@@ -537,6 +575,8 @@ class TimeBuilder implements Builder {
     if (typeof value === "bigint") return this.#readNumber(Number(value));
     if (typeof value === "number") return this.#readNumber(value);
     if (typeof value !== "string") return "bad";
+    // No engine writes a time this long; it is not read as one.
+    if (value.length > MAX_TIME_TEXT) return "bad";
     const text = value.trim();
     if (INFINITE_TEXT.test(text)) return "non-finite";
     const withOffset = WITH_OFFSET.exec(text);
@@ -600,7 +640,7 @@ class TimeBuilder implements Builder {
 /** Text, and everything else that travels as text: times of day, JSON, binary placeholders. */
 function textOf(value: Exclude<DriverValue, null>): string {
   if (typeof value === "string") return value;
-  if (value instanceof Uint8Array) return `<${value.byteLength} bytes>`;
+  if (typeof value === "object") return "byteLength" in value ? binaryText(value.byteLength) : "";
   return String(value);
 }
 

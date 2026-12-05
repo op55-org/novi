@@ -147,6 +147,22 @@ describe("floats and decimals", () => {
   });
 });
 
+describe("long text in a number column", () => {
+  it("is read in time in proportion to its length, and not as a number when too long", async () => {
+    const digits = "9".repeat(30_000);
+    const started = performance.now();
+    const floats = await one("float", [`${digits}x`, `1${"0".repeat(30_000)}1`, digits]);
+    const decimals = await one("decimal", [`0.${"0".repeat(300)}1${"0".repeat(60)}`]);
+    const integers = await one("integer", [`${digits}x`, digits]);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(floats.data).toEqual([null, null, null]);
+    expect(floats.lossy).toBe(true);
+    expect(integers.data).toEqual([null, null]);
+    expect(decimals.data).toEqual([1e-301]);
+    expect(decimals.lossy).toBeUndefined();
+  });
+});
+
 describe("booleans", () => {
   it("reads booleans, numbers, and the usual words", async () => {
     const result = await one("boolean", [true, false, 1, 0, 1n, "t", "f", "TRUE", "no", null]);
@@ -361,6 +377,7 @@ describe("text", () => {
     const result = await one("unknown", [12, 3n, true, new Uint8Array([1, 2, 3])]);
     expect(values(result.data, 4)).toEqual(["12", "3", "true", "<3 bytes>"]);
     expect((await one("binary", [new Uint8Array(12)])).data).toEqual(["<12 bytes>"]);
+    expect((await one("binary", [{ byteLength: 7 }])).data).toEqual(["<7 bytes>"]);
   });
 
   it("keeps times of day and JSON as text", async () => {
@@ -408,6 +425,35 @@ describe("limits", () => {
     expect(state.released).toBe(true);
   });
 
+  it("counts text as it is written in JSON, escapes and all", async () => {
+    // A thousand characters that are each written as \u0001: six thousand bytes.
+    const escaped = "\u0001".repeat(1000);
+    const result = await collect(fakeHandle([column("string")], [[[escaped]]]).handle, {
+      ...defaults,
+      maxBytes: 1100,
+    });
+    expect([result.rowCount, result.truncated]).toEqual([0, true]);
+    const plain = await collect(fakeHandle([column("string")], [[["a".repeat(1000)]]]).handle, {
+      ...defaults,
+      maxBytes: 1100,
+    });
+    expect([plain.rowCount, plain.truncated]).toEqual([1, false]);
+    expect(JSON.stringify(escaped).length).toBe(6002);
+  });
+
+  it("stops at a value the driver did not hand over because it was too large", async () => {
+    const { handle, state } = fakeHandle(columns, [
+      [
+        [1, "one"],
+        [2, { oversize: 9000 }],
+        [3, "three"],
+      ],
+    ]);
+    const result = await collect(handle, defaults);
+    expect([result.rowCount, result.truncated]).toEqual([1, true]);
+    expect(state.released).toBe(true);
+  });
+
   it("releases the handle when reading fails, and passes the error on", async () => {
     const { handle, state } = fakeHandle(columns, [rows(0, 2), rows(2, 2)], 1);
     await expect(collect(handle, defaults)).rejects.toThrow("the engine failed");
@@ -433,5 +479,41 @@ describe("limits", () => {
       baseType: "decimal",
       encoding: "f64",
     });
+  });
+});
+
+describe("the run's signal and time limit", () => {
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, b) => [[b, `batch ${b}`]] as DriverValue[][]);
+  const columns = [column("integer", "id"), column("string", "name")];
+
+  it("stop reading between batches, and release the handle", async () => {
+    const late = fakeHandle(columns, many(10));
+    await expect(
+      collect(late.handle, { ...defaults, deadline: Date.now() - 1 }),
+    ).rejects.toMatchObject({ code: "query-timeout" });
+    expect(late.state.released).toBe(true);
+
+    const controller = new AbortController();
+    const cancelled = fakeHandle(columns, many(10));
+    const reading = collect(cancelled.handle, { ...defaults, signal: controller.signal });
+    controller.abort();
+    await expect(reading).rejects.toMatchObject({ code: "query-cancelled" });
+    expect(cancelled.state.released).toBe(true);
+  });
+
+  it("let timers run while a fast source hands over many batches", async () => {
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+    }, 0);
+    try {
+      const { handle } = fakeHandle(columns, many(2000));
+      const result = await collect(handle, { ...defaults, maxRows: 100_000 });
+      expect(result.rowCount).toBe(2000);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(ticks).toBeGreaterThan(0);
   });
 });

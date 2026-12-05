@@ -1,9 +1,9 @@
 import type { InstanceSettings } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
-import type { QuestionRow } from "../content/items.ts";
+import { inTrash, type QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
-import { questions } from "../db/schema.ts";
+import { dashboards, questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { SourceMetadata } from "./metadata.ts";
@@ -45,7 +45,11 @@ export class QueryScope {
     return this.#settings;
   }
 
-  /** A saved question, from the database; undefined when there is none. */
+  /**
+   * A saved question, from the database; undefined when there is none or it
+   * is in the trash (itself, its dashboard, or a collection it is in), so a
+   * question in the trash runs for no one, as the source of another neither.
+   */
   question(id: string): Promise<QuestionRow | undefined> {
     let row = this.#questions.get(id);
     if (!row) {
@@ -53,10 +57,23 @@ export class QueryScope {
         .select()
         .from(questions)
         .where(eq(questions.id, id))
-        .then((rows) => rows[0]);
+        .then(async ([found]) => (found && !(await this.#trashed(found)) ? found : undefined));
       this.#questions.set(id, row);
     }
     return row;
+  }
+
+  async #trashed(row: QuestionRow): Promise<boolean> {
+    if (row.archivedAt !== null) return true;
+    if (row.dashboardId !== null) {
+      const [dashboard] = await this.db
+        .select({ archivedAt: dashboards.archivedAt })
+        .from(dashboards)
+        .where(eq(dashboards.id, row.dashboardId));
+      if (!dashboard || dashboard.archivedAt !== null) return true;
+    }
+    const collectionId = await this.checker.questionCollection(row);
+    return collectionId !== null && (await inTrash(this.checker, collectionId));
   }
 
   /** Whether the subject may see a question's collection (or its dashboard's): `view` or more. */

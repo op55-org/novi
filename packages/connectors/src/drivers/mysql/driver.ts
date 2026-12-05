@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 import { NoviError } from "@novi/core";
 import mysql from "mysql2";
+import { ByteMeter } from "../../batch-bytes.ts";
 import {
   errorField,
   messageOf,
@@ -33,6 +34,8 @@ import { readServerSettings, type ServerSettings, serverForm } from "../postgres
 import { type MysqlField, mysqlColumnType, mysqlFieldType, mysqlValue } from "./types.ts";
 
 const BATCH_SIZE = 2000;
+/** Rows the result stream reads ahead of the batch being made. */
+const READ_AHEAD = 64;
 const PAGE_SIZE = 100;
 const SYSTEM_SCHEMAS = ["mysql", "information_schema", "performance_schema", "sys"];
 
@@ -299,26 +302,29 @@ class MysqlConnection implements Connection {
     let first: DriverValue[][];
     let done: boolean;
     let instants: boolean[] = [];
+    const meter = new ByteMeter(options.maxBytes);
     try {
-      const limit = RunControl.remaining(options, startedAt);
+      const limit = RunControl.engineLimit(options, startedAt);
       const mariadb = await untilStopped(this.#isMariadb(connection), control);
-      // Set on the session (the reset on release undoes it); MariaDB counts seconds.
-      const setLimit = mariadb
-        ? `SET time_zone = '+00:00', max_statement_time = ${(limit / 1000).toFixed(3)}`
-        : `SET time_zone = '+00:00', max_execution_time = ${limit}`;
-      await untilStopped(query(connection, setLimit), control);
+      await untilStopped(query(connection, sessionSettings(limit, mariadb)), control);
       await untilStopped(query(connection, "START TRANSACTION READ ONLY"), control);
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
-      const fieldsReady = new Promise<MysqlField[]>((resolve) => {
+      const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
         command.on("fields", (received: MysqlField[]) => resolve(received ?? []));
         command.on("end", () => resolve([]));
+        command.on("error", reject);
       });
-      const stream: Readable = command.stream({ highWaterMark: BATCH_SIZE });
+      const stream: Readable = command.stream({ highWaterMark: READ_AHEAD });
       rows = stream[Symbol.asyncIterator]();
-      const batch = await untilStopped(readRows(rows, BATCH_SIZE, []), control);
-      fields = await fieldsReady;
+      // Fields arrive before the first row (or the statement's error), so
+      // rows are converted, and measured, as they are read.
+      fields = await untilStopped(fieldsReady, control);
       instants = fields.map((field) => mysqlFieldType(field).instant);
-      first = batch.rows.map((row) => convert(row, instants));
+      const batch = await untilStopped(
+        readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
+        control,
+      );
+      first = batch.rows;
       done = batch.done;
     } catch (error) {
       control.dispose();
@@ -341,10 +347,13 @@ class MysqlConnection implements Connection {
     const source: BatchSource = {
       read: async () => {
         if (done) return null;
-        const batch = await untilStopped(readRows(rows, BATCH_SIZE, []), control);
+        const batch = await untilStopped(
+          readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
+          control,
+        );
         done = batch.done;
         if (batch.rows.length === 0) return null;
-        return batch.rows.map((row) => convert(row, instants));
+        return batch.rows;
       },
       release: async (complete) => {
         if (destroyed) return;
@@ -366,23 +375,44 @@ class MysqlConnection implements Connection {
   }
 }
 
+/**
+ * What a run sets on its session before its statement (the reset on release
+ * undoes it): UTC, and the engine's own time limit for the statement in
+ * milliseconds (MariaDB takes seconds).
+ */
+export function sessionSettings(limitMs: number, mariadb: boolean): string {
+  const limit = Math.max(1, Math.floor(limitMs));
+  return mariadb
+    ? `SET time_zone = '+00:00', max_statement_time = ${(limit / 1000).toFixed(3)}`
+    : `SET time_zone = '+00:00', max_execution_time = ${limit}`;
+}
+
 function convert(row: unknown, instants: readonly boolean[]): DriverValue[] {
   const values = Array.isArray(row) ? row : [];
   return values.map((value, index) => mysqlValue(value, instants[index] === true));
 }
 
-/** Up to `size` rows from the stream, and whether it ended. */
-async function readRows(
+/**
+ * Up to `size` rows from the stream, converted, and whether it ended. The
+ * batch also ends at about `BATCH_BYTES`, or after a value too large for
+ * what the run may still read (`ByteMeter`).
+ */
+export async function readRows(
   rows: AsyncIterator<unknown>,
   size: number,
-  into: unknown[],
-): Promise<{ rows: unknown[]; done: boolean }> {
-  while (into.length < size) {
+  meter: ByteMeter,
+  convertRow: (row: unknown) => DriverValue[],
+): Promise<{ rows: DriverValue[][]; done: boolean }> {
+  const batch: DriverValue[][] = [];
+  meter.begin();
+  while (batch.length < size) {
     const next = await rows.next();
-    if (next.done) return { rows: into, done: true };
-    into.push(next.value);
+    if (next.done) return { rows: batch, done: true };
+    const row = convertRow(next.value);
+    batch.push(row);
+    if (!meter.add(row)) break;
   }
-  return { rows: into, done: false };
+  return { rows: batch, done: false };
 }
 
 /** Runs a statement of Novi's own on the text protocol and returns its rows as arrays. */

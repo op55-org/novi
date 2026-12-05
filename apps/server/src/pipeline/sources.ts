@@ -75,6 +75,8 @@ export interface GraphOptions {
   rootScope: TableScope;
   /** Functions and what the data source's dialect supports. */
   resolve: ResolveOptions;
+  /** Called before each question is loaded; throws to stop (a run cancelled or out of time). */
+  checkpoint?: (() => void) | undefined;
 }
 
 const refuse = (code: "forbidden" | "invalid-query", message: string) =>
@@ -95,6 +97,7 @@ export async function resolveSources(
 
   const visit = async (id: string, depth: number): Promise<void> => {
     if (nodes.has(id)) return;
+    options.checkpoint?.();
     if (visiting.has(id)) {
       throw refuse(
         "invalid-query",
@@ -115,12 +118,10 @@ export async function resolveSources(
       );
     }
     const row = await scope.question(id);
-    // A question that does not exist and one the subject may not see read the same.
-    if (!row || !(await scope.canViewQuestion(row))) {
-      throw refuse(
-        "forbidden",
-        "A saved question this reads no longer exists, or you do not have access to it.",
-      );
+    // One that does not exist and one in the trash read the same.
+    if (!row) throw new NoviError("not-found", "A saved question this reads no longer exists.");
+    if (!(await scope.canViewQuestion(row))) {
+      throw refuse("forbidden", "You do not have access to a saved question this reads.");
     }
     if (row.query.datasourceId !== datasourceId) {
       throw refuse(

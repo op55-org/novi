@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
-import { type Collected, type CollectedColumn, collect, type Driver } from "@novi/connectors";
 import {
+  type Collected,
+  type CollectedColumn,
+  collect,
+  type Driver,
+  type DriverValue,
+  stoppedError,
+} from "@novi/connectors";
+import {
+  type BaseType,
   type ColumnDecoding,
   type Expr,
   isNoviError,
@@ -13,12 +21,13 @@ import {
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
+  type RunState,
   type StructuredQuery,
   type WeekStart,
 } from "@novi/core";
 import {
-  applyParameters,
   type ParameterWiring,
+  type ResolvedQuery,
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
@@ -29,9 +38,23 @@ import type { QuestionRow } from "../content/items.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import { type GraphAccess, inspectAccess, requireAccess } from "./authorize.ts";
+import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import { type CachedResult, cacheKey } from "./cache.ts";
+import type { Executed, ExecutionControl } from "./executions.ts";
+import {
+  type AuthorizedView,
+  applyPrepareChanges,
+  type CompiledView,
+  type ExecutedView,
+  frozen,
+  type NormalizedView,
+  type PreparedView,
+  type RecordedView,
+  type RunView,
+} from "./hooks.ts";
+import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, tableKey } from "./metadata.ts";
+import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
@@ -60,7 +83,9 @@ import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
  * authorized stops it there, so nothing reaches the statement unchecked.
  *
  * Extensions add work at hooks after each phase from authorization on
- * (`pipeline.ts`); they cannot reorder the phases or run before it.
+ * (`pipeline.ts`), each seeing a frozen view made for its point and changing
+ * only what that point allows (`hooks.ts`); they cannot reorder the phases
+ * or run before authorization.
  */
 
 /** What asked for a run, as recorded in `query_executions.context`. */
@@ -70,7 +95,8 @@ export type RunKind =
   | "ad-hoc"
   | "field-values"
   | "parameter-values"
-  | "profile";
+  | "profile"
+  | "download";
 
 /** What to run: a saved question by id, or a query in hand. */
 export type RunSource = { type: "question"; questionId: string } | { type: "query"; query: Query };
@@ -99,6 +125,14 @@ export interface RunSpec {
   timeoutMs?: number | undefined;
   /** For a query about to be saved over a question: that question, which the query may not read. */
   replaces?: string | undefined;
+  /** Skip the cache: execute (or join an identical execution) and replace the cached entry. */
+  fresh?: boolean | undefined;
+  /**
+   * Leave the rows in whatever order the engine gives them, so a limit can
+   * stop it early (value lists): the last step's sort, its own or the one
+   * a grouping gets by default, is not written.
+   */
+  unordered?: boolean | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -110,8 +144,8 @@ export interface RunEnvironment {
   signal: AbortSignal;
   /** The request's one "now", in epoch milliseconds, for relative dates. */
   now: number;
-  /** Statements this request has started, by cache key, so identical ones run once. */
-  shared?: Map<string, Promise<CachedResult>> | undefined;
+  /** Told what the run is doing: waiting for a place at its data source, or running. */
+  progress?: ((state: RunState) => void) | undefined;
 }
 
 /** The data source a run reads, as the pipeline needs it. */
@@ -121,6 +155,8 @@ export interface RunDatasource {
   timeZone: string | null;
   cacheTtlSeconds: number | null;
   settingsVersion: number;
+  /** Raised when its tables or fields change; part of every cache key. */
+  metadataGeneration: number;
 }
 
 /** A statement ready for the driver, and how to read its rows. */
@@ -143,7 +179,7 @@ export interface PreparedRun {
   maxRows: number;
 }
 
-/** The one object a run's phases fill in, in order. Hooks receive it to read. */
+/** The one object a run's phases fill in, in order. Hooks never see it: they get views (`hooks.ts`). */
 export interface RunContext {
   readonly runId: string;
   readonly spec: RunSpec;
@@ -152,21 +188,31 @@ export interface RunContext {
   readonly startedAt: Date;
   /** `performance.now()` when the run began, for its duration. */
   readonly began: number;
+  /**
+   * When the run's time is up, as `Date.now()` milliseconds: its time limit
+   * from when it began, covering every phase, plus the time it waited for a
+   * place at the data source (that wait has its own limit).
+   */
+  deadline: number;
   question: QuestionRow | null;
   datasource: RunDatasource | null;
   driver: Driver | null;
   dialect: Dialect | null;
   zones: { report: string; source: string; weekStart: WeekStart } | null;
-  bound: { query: Query; tagValues: ParameterValues } | null;
+  bound: Bound | null;
   graph: SourceGraph | null;
   access: GraphAccess | null;
   prepared: PreparedRun | null;
   statement: CompiledStatement | null;
   cacheKey: string | null;
   executed: CachedResult | null;
-  /** Whether the rows came from the cache or from an identical statement of the same request. */
+  /** Gives back the run's share of its result's memory; null when it holds none. */
+  release: (() => void) | null;
+  /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
   result: ResultSet | null;
+  /** For a download: the rows written. */
+  downloaded: number | null;
   error: NoviError | null;
 }
 
@@ -197,12 +243,14 @@ const PHASES: readonly {
 ];
 
 function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
+  const limit = env.services.pipeline.limits.timeoutMs;
   return {
     runId: spec.runId ?? newId(env.services.clock.now().getTime()),
     spec,
     env,
     startedAt: env.services.clock.now(),
     began: performance.now(),
+    deadline: Date.now() + Math.min(limit, spec.timeoutMs ?? limit),
     question: null,
     datasource: null,
     driver: null,
@@ -215,8 +263,10 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     statement: null,
     cacheKey: null,
     executed: null,
+    release: null,
     cacheHit: false,
     result: null,
+    downloaded: null,
     error: null,
   };
 }
@@ -227,29 +277,46 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
   for (const phase of PHASES) {
     started ||= phase.name === from;
     if (!started) continue;
-    if (context.env.signal.aborted) throw cancelled();
+    checkTime(context);
     await phase.run(context);
-    if (phase.after) await context.env.services.pipeline.hooks.run(phase.after, context);
+    if (phase.after) await runHooks(context, phase.after);
     if (phase.name === until) return;
   }
 }
 
+/** A run's result, and the share of the server's result memory it holds until it is written. */
+export interface HeldResult {
+  result: ResultSet;
+  /** Gives the memory back; call it once the result has been written (or dropped). */
+  release(): void;
+}
+
 /**
- * Runs a query through every phase and returns its result. Failures are
+ * Runs a query through every phase and returns its result, holding its
+ * share of the server's result memory until `release`. Failures are
  * `NoviError`s fit for the person: the database's own text is kept only for
  * those who may write SQL on the source.
  */
-export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
+export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldResult> {
   const context = newContext(env, spec);
   try {
     await runPhases(context, "load", "normalize");
-    return need(context.result, "normalize");
+    const release = context.release ?? (() => undefined);
+    return { result: need(context.result, "normalize"), release };
   } catch (error) {
+    context.release?.();
     context.error = await publicError(context, error);
     throw context.error;
   } finally {
     await record(context);
   }
+}
+
+/** Runs a query through every phase and returns its result, for work that uses it at once. */
+export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
+  const held = await runHeld(env, spec);
+  held.release();
+  return held.result;
 }
 
 /**
@@ -280,6 +347,112 @@ export async function compileOnly(
   }
 }
 
+/** One column of a download: its names, and how its values are written. */
+export interface DownloadColumn {
+  /** As queries name it (structured), or as the engine reported it (SQL). */
+  name: string;
+  /** As people read it: a structured query's display name, else `name`. */
+  displayName: string;
+  baseType: BaseType;
+  /** For a temporal column, how its numbers are read (`ColumnDecoding.time`); `auto` without one. */
+  time: NonNullable<ColumnDecoding["time"]> | "auto" | null;
+}
+
+/** A download under way: its statement is running, and its rows are read as they are written. */
+export interface OpenDownload {
+  columns: DownloadColumn[];
+  /** The most rows the file may hold. */
+  maxRows: number;
+  /** The rows, a batch at a time, as the driver hands them over. */
+  batches: AsyncIterator<DriverValue[][]>;
+  /** Stops the statement. */
+  stop(): void;
+  /**
+   * Ends the download, once: `error` when it failed or was stopped. Gives
+   * back its place at the data source (once the engine's work has ended)
+   * and records the run with the rows written.
+   */
+  finish(rows: number, error?: unknown): Promise<void>;
+}
+
+/**
+ * Starts a download: every phase up to `compile`, as `spec` says (its
+ * authorization, row policies, and hooks to `afterCompile` included), then
+ * a place at the data source and the statement, with the download's own
+ * row limit (`prepare`), time limit, and byte budget. Nothing is cached or
+ * collected: the caller reads the rows as it writes them, and must call
+ * `finish`. A refusal before the statement starts is thrown, and recorded.
+ */
+export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
+  const context = newContext(env, { ...spec, kind: "download" });
+  const { services, subject } = env;
+  const { limits, gate } = services.pipeline;
+  context.deadline = Date.now() + limits.downloadTimeoutMs;
+  const stopper = new AbortController();
+  const signal = AbortSignal.any([env.signal, stopper.signal]);
+  const lingering: Promise<void>[] = [];
+  let release: (() => void) | null = null;
+  const giveBack = () => {
+    const place = release;
+    release = null;
+    if (!place) return;
+    if (lingering.length === 0) place();
+    else void Promise.allSettled(lingering).then(place);
+  };
+  try {
+    await runPhases(context, "load", "compile");
+    const source = need(context.datasource, "load");
+    const statement = need(context.statement, "compile");
+    const waitStarted = Date.now();
+    release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
+      signal,
+    });
+    context.deadline += Date.now() - waitStarted;
+    const handle = await reach(async () => {
+      const { connection } = await services.connections.get(source.id);
+      checkTime(context);
+      return connection.run(statement.request, {
+        signal,
+        timeoutMs: Math.max(1, context.deadline - Date.now()),
+        maxBytes: limits.downloadMaxBytes,
+        lingering: (stopped) => lingering.push(stopped),
+      });
+    });
+    const columns = handle.columns.map((column, index): DownloadColumn => {
+      const described = statement.columns?.[index];
+      const decoding = statement.decoding?.[index];
+      const baseType = decoding?.baseType ?? column.baseType;
+      const temporal = baseType === "date" ? "date" : baseType === "datetime" ? "auto" : null;
+      return {
+        name: described?.name ?? column.name,
+        displayName: described?.displayName ?? column.name,
+        baseType,
+        time: decoding?.time ?? temporal,
+      };
+    });
+    let finished = false;
+    return {
+      columns,
+      maxRows: statement.maxRows,
+      batches: handle.batches[Symbol.asyncIterator](),
+      stop: () => stopper.abort(),
+      async finish(rows, error) {
+        if (finished) return;
+        finished = true;
+        context.downloaded = rows;
+        if (error !== undefined) context.error = await publicError(context, error);
+        giveBack();
+        await record(context);
+      },
+    };
+  } catch (error) {
+    giveBack();
+    context.error = await publicError(context, error);
+    await record(context);
+    throw context.error;
+  }
+}
+
 /**
  * Decides whether a query may run as `spec` says, without running it: the
  * load, resolve, and authorize phases, and nothing after (no hooks, no
@@ -301,6 +474,12 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 // ---------------------------------------------------------------------------
 // Phases
 // ---------------------------------------------------------------------------
+
+/** Stops a run that was cancelled or whose time is up. */
+function checkTime(context: RunContext): void {
+  if (context.env.signal.aborted) throw cancelled();
+  if (Date.now() >= context.deadline) throw timedOut();
+}
 
 async function load(context: RunContext): Promise<void> {
   const { services, scope } = context.env;
@@ -325,6 +504,7 @@ async function load(context: RunContext): Promise<void> {
       timeZone: dataSources.timeZone,
       cacheTtlSeconds: dataSources.cacheTtlSeconds,
       settingsVersion: dataSources.settingsVersion,
+      metadataGeneration: dataSources.metadataGeneration,
     })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
@@ -358,41 +538,7 @@ async function load(context: RunContext): Promise<void> {
     source: source.timeZone ?? "UTC",
     weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
   };
-  context.bound = bind(query, spec);
-}
-
-/** The query with the run's parameter values bound, and a native query's tag values. */
-function bind(query: Query, spec: RunSpec): { query: Query; tagValues: ParameterValues } {
-  const values = spec.values ?? {};
-  if (spec.wiring) {
-    const applied = applyParameters(query, spec.wiring, values);
-    if (applied.diagnostics.length > 0) {
-      throw new NoviError(
-        "invalid-query",
-        applied.diagnostics[0]?.message ?? "A filter's value does not fit.",
-        {
-          details: { diagnostics: applied.diagnostics as unknown as Json },
-        },
-      );
-    }
-    return { query: applied.query, tagValues: applied.tagValues };
-  }
-  const names = Object.keys(values);
-  if (query.type === "structured") {
-    if (names.length > 0) {
-      throw new NoviError(
-        "invalid-request",
-        `This query takes no parameter values, but was sent ${names.map((name) => `"${name}"`).join(", ")}.`,
-      );
-    }
-    return { query, tagValues: {} };
-  }
-  const tags = new Set(query.tags.map((tag) => tag.name));
-  const unknown = names.find((name) => !tags.has(name));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This query has no parameter named "${unknown}".`);
-  }
-  return { query, tagValues: values };
+  context.bound = bindValues(query, spec.wiring, spec.values ?? {});
 }
 
 function resolveOptions(context: RunContext): ResolveOptions {
@@ -409,6 +555,7 @@ async function resolveGraph(context: RunContext): Promise<void> {
     rootQuestionId: context.question?.id ?? context.spec.replaces,
     rootScope: context.spec.origin === "saved" ? "all" : "visible",
     resolve: resolveOptions(context),
+    checkpoint: () => checkTime(context),
   });
 }
 
@@ -416,21 +563,41 @@ async function authorize(context: RunContext): Promise<void> {
   const graph = need(context.graph, "resolve");
   const access = await inspectAccess(context.env.scope.checker, graph);
   context.access = access;
+  // What was found is authorized first: the diagnostics of what was not can
+  // name tables and columns, so only someone who may read the rest gets them.
+  requireFound(access, context.spec.origin);
   // What cannot be bound to a table refuses the run; the diagnostics say where.
+  const bound = need(context.bound, "load");
   if (!access.bound)
     throw (
-      invalidQuery(graph) ??
+      invalidQuery(graph, bound) ??
       new NoviError("forbidden", "What this query reads could not be decided, so it was not run.")
     );
   requireAccess(access, context.spec.origin);
-  const invalid = invalidQuery(graph);
+  const invalid = invalidQuery(graph, bound);
   if (invalid) throw invalid;
 }
 
-/** The refusal for a graph with errors: the root's diagnostics with their paths, or the first invalid question. */
-function invalidQuery(graph: SourceGraph): NoviError | null {
+/**
+ * The refusal for a graph with errors: the dashboard filter wired to what
+ * is gone, the root's diagnostics with their paths, or the first invalid
+ * question.
+ */
+function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
+  // Built on SQL whose columns are not known for its current query: positions would mislabel them.
+  for (const [id, node] of graph.questions) {
+    if (node.row.query.type === "native" && node.columns.length === 0) {
+      return new NoviError(
+        "invalid-query",
+        `This is built on “${node.row.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
+        { details: { questionId: id } },
+      );
+    }
+  }
   const errors = graphErrors(graph);
   if (!errors) return null;
+  const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
+  if (filter) return staleWire(filter);
   if (errors.questionId !== null) {
     return new NoviError(
       "invalid-query",
@@ -452,6 +619,8 @@ async function prepare(context: RunContext): Promise<void> {
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
+  // A value it needs and lacks: refused once authorized, so the refusal says nothing it should not.
+  if (bound.missing) throw bound.missing;
   const zones = need(context.zones, "load");
   const options = resolveOptions(context);
 
@@ -469,8 +638,9 @@ async function prepare(context: RunContext): Promise<void> {
   }
 
   const limits = env.services.pipeline.limits;
-  let maxRows = limits.maxRows;
-  if (bound.query.type === "structured") {
+  // A download wants every row, up to its own limit; a result shown in the app, fewer.
+  let maxRows = spec.kind === "download" ? limits.downloadMaxRows : limits.maxRows;
+  if (bound.query.type === "structured" && spec.kind !== "download") {
     const last = graph.root.resolved?.stages.at(-1);
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
@@ -500,15 +670,22 @@ async function compileStatement(context: RunContext): Promise<void> {
   };
 
   if (prepared.root.type === "native") {
-    const rendered = renderNative(prepared.root, bound.tagValues, dialect, {
-      ...times,
-      now,
-      functions: options.functions,
-      field: (field) =>
-        graph.metadata
-          .get({ schema: field.schema, table: field.table })
-          ?.relation.columns.find((column) => column.name === field.column),
-    });
+    const root = prepared.root;
+    const rendered = (() => {
+      try {
+        return renderNative(root, bound.tagValues, dialect, {
+          ...times,
+          now,
+          functions: options.functions,
+          field: (field) =>
+            graph.metadata
+              .get({ schema: field.schema, table: field.table })
+              ?.relation.columns.find((column) => column.name === field.column),
+        });
+      } catch (error) {
+        throw namingTag(error, context.spec.wiring);
+      }
+    })();
     context.statement = {
       request: { kind: "sql", text: rendered.text, params: rendered.params },
       columns: null,
@@ -533,7 +710,10 @@ async function compileStatement(context: RunContext): Promise<void> {
     }
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
-  const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
+  const resolved = withoutLastSort(
+    await graph.metadata.resolve(prepared.root, columns, scope, options),
+    context.spec.unordered === true,
+  );
   const compiled = compile(resolved, dialect, {
     ...times,
     // One more than kept, so a result cut by the limit is known to be.
@@ -559,6 +739,13 @@ async function compileStatement(context: RunContext): Promise<void> {
   };
 }
 
+/** The resolved query without its last step's sort, when the run asked for no order. */
+function withoutLastSort(resolved: ResolvedQuery, unordered: boolean): ResolvedQuery {
+  const last = resolved.stages.at(-1);
+  if (!unordered || last === undefined || last.orderBy.length === 0) return resolved;
+  return { ...resolved, stages: [...resolved.stages.slice(0, -1), { ...last, orderBy: [] }] };
+}
+
 async function lookUpCache(context: RunContext): Promise<void> {
   const { services } = context.env;
   const source = need(context.datasource, "load");
@@ -568,6 +755,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
   context.cacheKey = cacheKey({
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
+    metadataGeneration: source.metadataGeneration,
     text: statement.request.text,
     params: statement.request.params,
     policies: Object.fromEntries(
@@ -580,7 +768,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
     maxBytes: services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding,
   });
-  if (!cacheable(context)) return;
+  if (!cacheable(context) || context.spec.fresh) return;
   const hit = services.pipeline.cache.get(context.cacheKey, services.clock.now().getTime());
   if (hit) {
     context.executed = hit;
@@ -598,41 +786,69 @@ function cacheable(context: RunContext): number {
 async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
   const key = need(context.cacheKey, "cache");
-  const shared = context.env.shared;
-  const earlier = shared?.get(key);
-  if (earlier) {
-    context.executed = await earlier;
-    context.cacheHit = true;
-    return;
-  }
-  const running = executeStatement(context, key);
-  shared?.set(key, running);
-  context.executed = await running;
+  const { env } = context;
+  const joined = await env.services.pipeline.executions.join(
+    key,
+    { signal: env.signal, deadline: context.deadline, onState: env.progress },
+    (control) => executeStatement(context, key, control),
+  );
+  context.executed = joined.result;
+  context.release = joined.release;
+  context.cacheHit = joined.joined;
 }
 
-async function executeStatement(context: RunContext, key: string): Promise<CachedResult> {
-  const { services, signal, subject } = context.env;
-  const { limits, gate, cache } = services.pipeline;
+/**
+ * Executes the statement for every run waiting on it: a place at the data
+ * source for the run that started it, room for its worst case in the
+ * server's result memory, then the driver within the starter's time, under
+ * the execution's own signal (aborted when its last waiter leaves).
+ */
+async function executeStatement(
+  context: RunContext,
+  key: string,
+  control: ExecutionControl,
+): Promise<Executed> {
+  const { services, subject } = context.env;
+  const { limits, gate, cache, memory } = services.pipeline;
+  const { signal } = control;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  const release = await gate.enter(
-    subject.type === "user" ? subject.userId : null,
-    source.id,
+  // Waiting for a place has its own limit, so the wait does not count against the run's.
+  const waitStarted = Date.now();
+  const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
     signal,
-  );
+    onWait: () => control.setState("waiting"),
+  });
+  context.deadline += Date.now() - waitStarted;
+  control.setState("running");
+  // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
+  const lingering: Promise<void>[] = [];
+  let hold: MemoryHold | undefined;
   try {
-    const { connection } = await services.connections.get(source.id);
+    hold = await memory.reserve(limits.maxResultBytes, signal);
     const started = performance.now();
-    const timeoutMs = Math.min(limits.timeoutMs, context.spec.timeoutMs ?? limits.timeoutMs);
-    const handle = await connection.run(statement.request, { signal, timeoutMs });
+    const handle = await reach(async () => {
+      const { connection } = await services.connections.get(source.id);
+      checkTime(context);
+      const timeoutMs = Math.max(1, context.deadline - Date.now());
+      return connection.run(statement.request, {
+        signal,
+        timeoutMs,
+        maxBytes: limits.maxResultBytes,
+        lingering: (stopped) => lingering.push(stopped),
+      });
+    });
     const collected = await collect(handle, {
       maxRows: statement.maxRows,
       maxBytes: limits.maxResultBytes,
       timeZone: zones.report,
       sourceTimeZone: zones.source,
       decodings: statement.decoding ?? undefined,
+      signal,
+      deadline: context.deadline,
     });
+    hold.shrink(collected.bytes);
     const result: CachedResult = {
       collected,
       durationMs: Math.round(performance.now() - started),
@@ -640,9 +856,29 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
     };
     const ttl = cacheable(context);
     if (ttl > 0) cache.set(key, result, result.computedAt + ttl * 1000);
-    return result;
+    return { result, hold };
+  } catch (error) {
+    hold?.release();
+    throw error;
   } finally {
-    release();
+    if (lingering.length === 0) release();
+    else void Promise.allSettled(lingering).then(release);
+  }
+}
+
+/**
+ * Opens the source and starts the statement. Authorization is done by now,
+ * so a refusal here comes from the operator's rules for hosts and files:
+ * it is the source that cannot be reached, said as such.
+ */
+async function reach<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isNoviError(error) && error.code === "forbidden") {
+      throw new NoviError("datasource-unavailable", error.message);
+    }
+    throw error;
   }
 }
 
@@ -731,22 +967,140 @@ async function record(context: RunContext): Promise<void> {
         ? createHash("sha256").update(context.statement.request.text).digest("hex")
         : null,
       durationMs: Math.round(performance.now() - context.began),
-      rowCount: context.result?.rowCount ?? null,
+      rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
     });
     await rememberColumns(context);
-    await services.pipeline.hooks.run("afterRecord", context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }
+  // The run's answer is decided: a hook failing here is logged, and fails nothing.
+  try {
+    await runHooks(context, "afterRecord");
+  } catch (error) {
+    services.logger.warn("A hook after recording a query run failed.", {
+      runId: context.runId,
+      error,
+    });
+  }
 }
 
-/** A saved native question keeps the columns of its last good run, for questions built on it. */
+// ---------------------------------------------------------------------------
+// Hooks
+// ---------------------------------------------------------------------------
+
+/** Runs the hooks at `point` with their view, and applies what they may change. */
+async function runHooks(context: RunContext, point: HookPoint): Promise<void> {
+  const hooks = context.env.services.pipeline.hooks;
+  if (point === "afterPrepare") {
+    const prepared = need(context.prepared, "prepare");
+    const results = await hooks.run(point, frozen(preparedView(context)));
+    prepared.maxRows = applyPrepareChanges(prepared.maxRows, results);
+    return;
+  }
+  switch (point) {
+    case "afterAuthorize":
+      await hooks.run(point, frozen(authorizedView(context)));
+      return;
+    case "afterCompile":
+      await hooks.run(point, frozen(compiledView(context)));
+      return;
+    case "afterExecute":
+      await hooks.run(point, frozen(executedView(context)));
+      return;
+    case "afterNormalize":
+      await hooks.run(point, frozen(normalizedView(context)));
+      return;
+    case "afterRecord":
+      await hooks.run(point, frozen(recordedView(context)));
+      return;
+  }
+}
+
+function runView(context: RunContext): RunView {
+  const { spec, env } = context;
+  return {
+    runId: context.runId,
+    kind: spec.kind,
+    origin: spec.origin,
+    userId: env.subject.type === "user" ? env.subject.userId : null,
+    datasourceId: context.datasource?.id ?? null,
+    questionId: context.question?.id ?? null,
+    dashboardId: spec.dashboardId ?? null,
+  };
+}
+
+function authorizedView(context: RunContext): AuthorizedView {
+  const access = need(context.access, "authorize");
+  return {
+    ...runView(context),
+    tables: [...access.tables.values()].map((table) => ({
+      schema: table.schema,
+      table: table.name,
+      level: table.access.level,
+      rowsLimited: table.access.rows !== "all",
+    })),
+    readsNative: access.readsNative,
+  };
+}
+
+function preparedView(context: RunContext): PreparedView {
+  return { ...authorizedView(context), maxRows: need(context.prepared, "prepare").maxRows };
+}
+
+function compiledView(context: RunContext): CompiledView {
+  const statement = need(context.statement, "compile");
+  return {
+    ...preparedView(context),
+    statement: { text: statement.request.text, parameterCount: statement.request.params.length },
+  };
+}
+
+function executedView(context: RunContext): ExecutedView {
+  const executed = need(context.executed, "execute");
+  return {
+    ...compiledView(context),
+    cacheHit: context.cacheHit,
+    rowCount: executed.collected.rowCount,
+    truncated: executed.collected.truncated,
+    durationMs: executed.durationMs,
+  };
+}
+
+function normalizedView(context: RunContext): NormalizedView {
+  const result = need(context.result, "normalize");
+  return {
+    ...executedView(context),
+    columns: result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+  };
+}
+
+function recordedView(context: RunContext): RecordedView {
+  return {
+    ...runView(context),
+    errorCode: context.error?.code ?? null,
+    rowCount: context.result?.rowCount ?? context.downloaded,
+    cacheHit: context.cacheHit,
+    durationMs: Math.round(performance.now() - context.began),
+  };
+}
+
+/**
+ * A saved question keeps the columns of a good run of its saved query, when
+ * they differ from those stored: a native question's columns as the driver
+ * reported them (questions built on it read them by position), a structured
+ * one's as `describe()` gives them now (a sync may have changed them). Only a
+ * run of the question itself counts, with no values for a native question's
+ * tags, and only for the revision it ran: a query changed meanwhile keeps
+ * its own (cleared) columns.
+ */
 async function rememberColumns(context: RunContext): Promise<void> {
   const question = context.question;
   const result = context.result;
-  if (!question || !result || context.error || question.query.type !== "native") return;
+  if (!question || !result || context.error) return;
+  if (context.spec.source.type !== "question") return;
+  if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
   const columns = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
@@ -758,7 +1112,14 @@ async function rememberColumns(context: RunContext): Promise<void> {
 }
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
-const PUBLIC_DETAILS = new Set(["diagnostics", "issues", "questionId", "retryAfterSeconds"]);
+const PUBLIC_DETAILS = new Set([
+  "diagnostics",
+  "issues",
+  "parameterId",
+  "questionId",
+  "retryAfterSeconds",
+  "tag",
+]);
 
 /**
  * An error as the person running may see it: one of Novi's codes and a
@@ -777,6 +1138,13 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
     );
   }
+  // Where a source is (its host, port, database, or file) is for administrators.
+  if (error.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
+    return new NoviError(
+      "datasource-unavailable",
+      "Novi could not reach this data source. Ask an administrator to check its connection.",
+    );
+  }
   const details = error.details;
   if (!details || Object.keys(details).every((key) => PUBLIC_DETAILS.has(key))) return error;
   const source = context.datasource;
@@ -792,7 +1160,8 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
   );
 }
 
-const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");
+const cancelled = (): NoviError => stoppedError("cancelled");
+const timedOut = (): NoviError => stoppedError("timeout");
 
 /** A phase's product, which must exist once that phase has run. */
 function need<T>(value: T | null, phase: PhaseName): T {
