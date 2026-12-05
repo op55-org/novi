@@ -375,7 +375,6 @@ A driver is an object registered under an id:
 | `clickhouse` | ClickHouse, over HTTP | First release, planned |
 | `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
-| `timestream` | Amazon Timestream for LiveAnalytics: native queries without tags, because its query API takes only text and Novi does not write values into a statement | After the engines above; AWS no longer opens it to new customers |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 **Reading only.** Novi never needs to write to a data source, and says so
