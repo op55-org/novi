@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { decodeSecretKey } from "../config.ts";
@@ -12,10 +12,35 @@ import type { Logger } from "./logger.ts";
  *
  * ```
  * <NOVI_DATA_DIR>/
- *   db/          the PGlite database
- *   novi.lock    which process holds the directory
- *   secret.key   the key secrets are encrypted with (owner-only)
+ *   db/            the PGlite database
+ *   novi.lock.<n>  which process holds the directory (the highest n)
+ *   secret.key     the key secrets are encrypted with (owner-only)
  * ```
+ *
+ * The lock:
+ *
+ * - **Taking it is one atomic step.** Each lock file is written whole under
+ *   a temporary name and then hard-linked to `novi.lock.<n>`, which fails
+ *   if that name exists: of two processes starting at once, one gets it.
+ *   Taking over an abandoned lock is taking the next number the same way,
+ *   so two processes taking over at once cannot both succeed, and nothing
+ *   is removed before it is replaced. The highest number is the lock.
+ * - **On this host, whether the holder runs decides.** A lock whose process
+ *   is running is never taken over, however long since its last heartbeat
+ *   (a stopped or busy process still holds it); one whose process is gone
+ *   is taken over at once.
+ * - **From another host** (a container recreated on a shared volume),
+ *   liveness cannot be seen, so the holder writes a heartbeat into its lock
+ *   every `heartbeatMs`, and a lock is taken over only once this process
+ *   has watched it stay unchanged for `graceMs`. A lock that changes while
+ *   watched is held. The watching uses this process's clock alone, so
+ *   clocks that differ between hosts do not matter.
+ * - **A lock that cannot be read** (damaged) is held until it has stayed
+ *   unreadable and unchanged for `graceMs`.
+ * - **Each heartbeat first checks the lock is still this process's.** If a
+ *   higher number exists or its own file is gone or changed, another
+ *   process judged it abandoned (it was stopped past the grace period on
+ *   another host): it logs why and exits at once, writing nothing more.
  */
 
 /** Thrown when the data directory cannot be used; the message says what to do. */
@@ -36,9 +61,27 @@ export interface DataDirectory {
   release(): Promise<void>;
 }
 
-/** How often the holder refreshes the lock, and when a lock not refreshed counts as abandoned. */
+/** How the lock is kept; the defaults suit a server, and tests shorten them. */
+export interface LockOptions {
+  /** How often the holder writes its heartbeat, in milliseconds. */
+  heartbeatMs?: number;
+  /** How long a lock from another host, or an unreadable one, must stay unchanged to be taken over. */
+  graceMs?: number;
+  /** How often a waiting process looks at the lock again. */
+  pollMs?: number;
+  /** The host name written into the lock; this machine's. */
+  host?: string;
+  sleep?: (ms: number) => Promise<void>;
+  /**
+   * What happens when the holder finds its lock taken: by default, log why
+   * and exit the process at once, so it writes nothing more.
+   */
+  onLost?: (reason: string) => void;
+}
+
 const HEARTBEAT_MS = 5_000;
-const STALE_MS = 20_000;
+const GRACE_MS = 20_000;
+const POLL_MS = 1_000;
 
 interface LockContent {
   pid: number;
@@ -46,6 +89,8 @@ interface LockContent {
   /** Random, so a process knows its own lock from another's. */
   holder: string;
   startedAt: string;
+  /** Counts heartbeats, so each one changes the file. */
+  beat: number;
 }
 
 /**
@@ -67,108 +112,229 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** A lock file's number: `novi.lock.<n>`, or 0 for the `novi.lock` of earlier releases. */
+function generationOf(name: string): number | null {
+  if (name === "novi.lock") return 0;
+  const match = /^novi\.lock\.(\d{1,15})$/.exec(name);
+  return match ? Number(match[1]) : null;
+}
+
+/** The lock files in the directory, highest number first. */
+async function lockFiles(dir: string): Promise<{ generation: number; path: string }[]> {
+  const found: { generation: number; path: string }[] = [];
+  for (const name of await readdir(dir)) {
+    const generation = generationOf(name);
+    if (generation !== null) found.push({ generation, path: join(dir, name) });
+  }
+  return found.sort((a, b) => b.generation - a.generation);
+}
+
+function parseLock(text: string): LockContent | null {
+  try {
+    const value = JSON.parse(text) as Record<string, unknown>;
+    if (
+      typeof value.pid !== "number" ||
+      typeof value.host !== "string" ||
+      typeof value.holder !== "string"
+    ) {
+      return null;
+    }
+    return {
+      pid: value.pid,
+      host: value.host,
+      holder: value.holder,
+      startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
+      beat: typeof value.beat === "number" ? value.beat : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A lock file as it is now: its text, what it says when it can be read, and
+ * its modification time (which holders of earlier releases touched as their
+ * heartbeat). Null when it is gone.
+ */
 async function readLock(
   path: string,
-): Promise<{ content: LockContent | null; mtimeMs: number } | null> {
+): Promise<{ text: string; content: LockContent | null; mtimeMs: number } | null> {
   try {
     const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
-    let content: LockContent | null = null;
-    try {
-      content = JSON.parse(text) as LockContent;
-    } catch {
-      content = null;
-    }
-    return { content, mtimeMs: info.mtimeMs };
+    return { text, content: parseLock(text), mtimeMs: info.mtimeMs };
   } catch (error) {
     if (isCode(error, "ENOENT")) return null;
     throw error;
   }
 }
 
-/**
- * Takes the directory's lock. A lock is abandoned when its process is gone
- * (same host) or it has not been refreshed for `STALE_MS` (any host, so a
- * container recreated on a shared volume can take over). A lock held by a
- * running process on this host is refused at once; one held from another
- * host is watched for up to `STALE_MS` and refused if it stays fresh.
- */
+/** Writes `content` to `path` whole: under a temporary name first, then moved or linked into place. */
+async function writeWhole(
+  path: string,
+  content: LockContent,
+  place: "link" | "replace",
+): Promise<boolean> {
+  const temporary = `${path}.${content.holder}.${content.beat}.tmp`;
+  await writeFile(temporary, JSON.stringify(content), { flag: "wx", mode: 0o600 });
+  try {
+    if (place === "replace") {
+      await rename(temporary, path);
+      return true;
+    }
+    await link(temporary, path);
+    return true;
+  } catch (error) {
+    if (place === "link" && isCode(error, "EEXIST")) return false;
+    throw error;
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
+}
+
+/** Takes the directory's lock, or throws `DataDirectoryError` saying who holds it. */
 async function acquireLock(
   dir: string,
   logger: Logger,
-  sleep: (ms: number) => Promise<void>,
+  options: LockOptions,
 ): Promise<() => Promise<void>> {
-  const path = join(dir, "novi.lock");
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
+  const graceMs = options.graceMs ?? GRACE_MS;
+  const pollMs = options.pollMs ?? POLL_MS;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const mine: LockContent = {
     pid: process.pid,
-    host: hostname(),
+    host: options.host ?? hostname(),
     holder: randomBytes(12).toString("hex"),
     startedAt: new Date().toISOString(),
+    beat: 0,
   };
-  const deadline = Date.now() + STALE_MS + HEARTBEAT_MS;
-  let warned = false;
+  const busy = (holder: LockContent | null) =>
+    new DataDirectoryError(
+      `Another Novi process (${holder ? `pid ${holder.pid} on ${holder.host}` : "whose lock file cannot be read"}) is using the data directory ${dir}. Only one process may use an embedded installation: stop the other one, or set NOVI_DATA_DIR to another directory.`,
+    );
+  // A lock being watched: when it was first seen as it is, by this process's clock.
+  let watched: { generation: number; text: string; mtimeMs: number; since: number } | null = null;
+  // Watching ends: a lock that keeps changing without becoming readable is held.
+  const giveUpAt = Date.now() + 3 * graceMs + pollMs;
+  let path: string | null = null;
 
-  for (;;) {
-    try {
-      await writeFile(path, JSON.stringify(mine), { flag: "wx", mode: 0o600 });
-      break;
-    } catch (error) {
-      if (!isCode(error, "EEXIST")) throw error;
-    }
-    const existing = await readLock(path);
-    if (!existing) continue;
-    const { content, mtimeMs } = existing;
-    const sameHost = content?.host === mine.host;
-    const abandoned =
-      content === null ||
-      Date.now() - mtimeMs > STALE_MS ||
-      (sameHost &&
-        (content.pid === process.pid ? !heldHere.has(path) : !processAlive(content.pid)));
-    if (abandoned) {
-      logger.warn("Taking over an abandoned lock on the data directory.", {
-        dataDir: dir,
-        previousPid: content?.pid,
-        previousHost: content?.host,
-      });
-      await unlink(path).catch((error: unknown) => {
-        if (!isCode(error, "ENOENT")) throw error;
-      });
+  while (path === null) {
+    const [newest] = await lockFiles(dir);
+    const next = join(dir, `novi.lock.${(newest?.generation ?? 0) + 1}`);
+    if (newest === undefined) {
+      if (await writeWhole(next, mine, "link")) path = next;
       continue;
     }
-    // On this host the holder is known to be running; elsewhere, wait to see whether it keeps the lock fresh.
-    if (sameHost || Date.now() > deadline) {
-      throw new DataDirectoryError(
-        `Another Novi process (pid ${content.pid} on ${content.host}) is using the data directory ${dir}. Only one process may use an embedded installation: stop the other one, or set NOVI_DATA_DIR to another directory. If no other process is running, delete ${path}.`,
-      );
+    const lock = await readLock(newest.path);
+    if (lock === null) continue;
+    const holder = lock.content;
+    if (holder !== null && holder.host === mine.host) {
+      const running =
+        holder.pid === process.pid ? heldHere.has(newest.path) : processAlive(holder.pid);
+      if (running) throw busy(holder);
+      logger.warn("Taking over the lock of a Novi process that is no longer running.", {
+        dataDir: dir,
+        previousPid: holder.pid,
+      });
+      if (await writeWhole(next, mine, "link")) path = next;
+      continue;
     }
-    if (!warned) {
-      logger.warn(
-        "The data directory is locked by another process; waiting to see if it is still running.",
-        {
-          dataDir: dir,
-          pid: content.pid,
-          host: content.host,
-        },
-      );
-      warned = true;
+    const same =
+      watched !== null &&
+      watched.generation === newest.generation &&
+      watched.text === lock.text &&
+      watched.mtimeMs === lock.mtimeMs;
+    if (!same) {
+      // A readable lock that changed while watched is being kept fresh: its holder runs.
+      if (watched !== null && watched.generation === newest.generation && holder !== null) {
+        throw busy(holder);
+      }
+      if (watched === null) {
+        logger.warn(
+          "The data directory is locked by another process; waiting to see whether it is still running.",
+          { dataDir: dir, pid: holder?.pid, host: holder?.host },
+        );
+      }
+      watched = {
+        generation: newest.generation,
+        text: lock.text,
+        mtimeMs: lock.mtimeMs,
+        since: Date.now(),
+      };
+    } else if (watched !== null && Date.now() - watched.since >= graceMs) {
+      logger.warn("Taking over a lock on the data directory that stopped changing.", {
+        dataDir: dir,
+        previousPid: holder?.pid,
+        previousHost: holder?.host,
+      });
+      if (await writeWhole(next, mine, "link")) path = next;
+      continue;
     }
-    await sleep(1_000);
+    if (Date.now() > giveUpAt) throw busy(holder);
+    await sleep(pollMs);
   }
 
-  heldHere.add(path);
-  const heartbeat = setInterval(() => {
-    const now = new Date();
-    utimes(path, now, now).catch(() => {});
-  }, HEARTBEAT_MS);
-  heartbeat.unref();
+  const held = path;
+  heldHere.add(held);
+  for (const older of await lockFiles(dir)) {
+    if (older.path !== held) await unlink(older.path).catch(() => {});
+  }
+
+  const lost =
+    options.onLost ??
+    ((reason: string) => {
+      logger.error(
+        "Another process has taken over the data directory. This process stops now, so that only one writes to it.",
+        { dataDir: dir, reason },
+      );
+      process.exit(1);
+    });
+  let stopped = false;
+  let timer: NodeJS.Timeout | null = null;
+
+  /** Why the lock is no longer this process's, or null while it is. */
+  const check = async (): Promise<string | null> => {
+    const [newest] = await lockFiles(dir);
+    if (newest?.path !== held) return "a newer lock file exists";
+    const current = await readLock(held);
+    if (current?.content?.holder !== mine.holder)
+      return "the lock file no longer names this process";
+    return null;
+  };
+  const beat = async () => {
+    if (stopped) return;
+    try {
+      const reason = await check();
+      if (stopped) return;
+      if (reason !== null) {
+        stopped = true;
+        heldHere.delete(held);
+        lost(reason);
+        return;
+      }
+      mine.beat++;
+      await writeWhole(held, mine, "replace");
+    } catch (error) {
+      logger.warn("Writing the data directory's heartbeat failed.", { dataDir: dir, error });
+    }
+    if (!stopped) {
+      timer = setTimeout(() => void beat(), heartbeatMs);
+      timer.unref();
+    }
+  };
+  timer = setTimeout(() => void beat(), heartbeatMs);
+  timer.unref();
 
   let released = false;
   return async () => {
     if (released) return;
     released = true;
-    heldHere.delete(path);
-    clearInterval(heartbeat);
-    const current = await readLock(path).catch(() => null);
-    if (current?.content?.holder === mine.holder) await unlink(path).catch(() => {});
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    heldHere.delete(held);
+    const current = await readLock(held).catch(() => null);
+    if (current?.content?.holder === mine.holder) await unlink(held).catch(() => {});
   };
 }
 
@@ -244,10 +410,10 @@ export async function openDataDirectory(
   dir: string,
   configuredKeys: Buffer[],
   logger: Logger,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  options: LockOptions = {},
 ): Promise<DataDirectory> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const release = await acquireLock(dir, logger, sleep);
+  const release = await acquireLock(dir, logger, options);
   const databasePath = join(dir, "db");
   try {
     const secretKeys = await loadKeys(dir, databasePath, configuredKeys, logger);

@@ -97,6 +97,7 @@ export async function profileDatasource(
   services: Services,
   datasourceId: string,
   limits: PassLimits = { tables: TABLES_PER_PASS, budgetMs: PASS_BUDGET_MS },
+  signal?: AbortSignal,
 ): Promise<void> {
   const [source] = await services.db
     .select({ profiling: dataSources.profiling })
@@ -119,6 +120,13 @@ export async function profileDatasource(
   let profiledFields = 0;
   let profiledTables = 0;
   for (const table of tableRows) {
+    if (signal?.aborted) {
+      services.logger.info("Profiling was stopped; the next pass continues.", {
+        datasourceId,
+        tables: profiledTables,
+      });
+      break;
+    }
     if (Date.now() >= until) {
       services.logger.info("Profiling used its time for this pass; the next continues.", {
         datasourceId,
@@ -130,7 +138,10 @@ export async function profileDatasource(
       services,
       subject,
       scope,
-      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(Math.max(1, until - Date.now())),
+        ...(signal ? [signal] : []),
+      ]),
       now: services.clock.now().getTime(),
     };
     try {

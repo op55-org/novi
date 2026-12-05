@@ -221,11 +221,12 @@ export async function updateTable(
   },
 ): Promise<TableMetadata> {
   const { reset = [], ...changes } = input;
-  const [current] = await services.db.select().from(tables).where(eq(tables.id, id));
-  if (!current) throw new NoviError("not-found", "There is no such table.");
   const changed = Object.keys(changes);
-  const edited = nextEdits(current.edited, changed, reset);
+  // Read under the row's lock, so neither a sync nor another edit committed meanwhile is undone.
   const row = await services.db.transaction(async (tx) => {
+    const [current] = await tx.select().from(tables).where(eq(tables.id, id)).for("update");
+    if (!current) throw new NoviError("not-found", "There is no such table.");
+    const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)
       .set({
@@ -330,12 +331,13 @@ export async function updateField(
   },
 ): Promise<Field> {
   const { reset = [], ...changes } = input;
-  const [current] = await services.db.select().from(fields).where(eq(fields.id, id));
-  if (!current) throw new NoviError("not-found", "There is no such field.");
   const { foreignKey, ...rest } = changes;
   const changed = Object.keys(changes);
-  const edited = nextEdits(current.edited, changed, reset);
+  // Read under the row's lock, so neither a sync nor another edit committed meanwhile is undone.
   const row = await services.db.transaction(async (tx) => {
+    const [current] = await tx.select().from(fields).where(eq(fields.id, id)).for("update");
+    if (!current) throw new NoviError("not-found", "There is no such field.");
+    const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(fields)
       .set({

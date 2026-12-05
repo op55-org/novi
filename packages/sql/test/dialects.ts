@@ -1,4 +1,12 @@
-import { clickhouse, type Dialect, duckdb, mysql, postgres, sqlite } from "../src/index.ts";
+import {
+  clickhouse,
+  type Dialect,
+  duckdb,
+  mysql,
+  postgres,
+  redshift,
+  sqlite,
+} from "../src/index.ts";
 
 /**
  * Every dialect the statement-text suites hold to the rules (stored columns
@@ -6,7 +14,7 @@ import { clickhouse, type Dialect, duckdb, mysql, postgres, sqlite } from "../sr
  * joins with one entry here, and with one in `engines.ts` to run the suites
  * that execute SQL.
  */
-export const DIALECTS: readonly Dialect[] = [postgres, sqlite, duckdb, mysql, clickhouse];
+export const DIALECTS: readonly Dialect[] = [postgres, sqlite, duckdb, mysql, clickhouse, redshift];
 
 /** A dialect of the list, by id. */
 export function dialect(id: string): Dialect {

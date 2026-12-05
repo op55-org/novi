@@ -28,9 +28,15 @@ const isNull = (value: Compiled): boolean =>
 
 /**
  * True where a condition does not hold, missing included: the negation of
- * `=`, `in`, and every other condition, never missing itself.
+ * `=`, `in`, and every other condition, never missing itself. Written as
+ * the dialect says (`Dialect.definite`) when it is given.
  */
-export const negation = (condition: Sql): Sql => sql`(${condition} IS NOT TRUE)`;
+export const negation = (condition: Sql, dialect?: Dialect): Sql =>
+  dialect?.definite?.(condition, true) ?? sql`(${condition} IS NOT TRUE)`;
+
+/** True where a condition holds, and false where it does not or is missing. */
+export const affirmation = (condition: Sql, dialect?: Dialect): Sql =>
+  dialect?.definite?.(condition, false) ?? sql`(${condition} IS TRUE)`;
 
 /**
  * Two values compared. A missing value is not anything, so a comparison with
@@ -81,7 +87,7 @@ const notEqual: FunctionWriter = (context) => {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 0)"));
     return definite(sql`(${(isNull(left) ? right : left).sql} IS NOT NULL)`);
   }
-  return definite(negation(compareValues(context, "=").sql));
+  return definite(negation(compareValues(context, "=").sql, context.dialect));
 };
 
 /**
@@ -235,7 +241,7 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   "not-null": (context) => definite(sql`(${(context.args[0] as Compiled).sql} IS NOT NULL)`),
   and: (context) => bool(sql`(${join(args(context), " AND ")})`),
   or: (context) => bool(sql`(${join(args(context), " OR ")})`),
-  not: (context) => definite(negation((context.args[0] as Compiled).sql)),
+  not: (context) => definite(negation((context.args[0] as Compiled).sql, context.dialect)),
 
   contains: textMatch("contains"),
   "starts-with": textMatch("starts"),

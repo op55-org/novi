@@ -7,6 +7,7 @@ import {
   isNoviError,
   NoviError,
   newId,
+  type SyncRequest,
   type SyncState,
 } from "@novi/core";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
@@ -18,7 +19,7 @@ import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
-import { queueSync } from "./sync.ts";
+import { queueSync, syncKey } from "./sync.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and
@@ -69,6 +70,7 @@ function syncState(row: SourceRow): SyncState {
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: row.lastSyncError,
+    progress: row.syncProgress,
   };
 }
 
@@ -108,6 +110,7 @@ async function summarize(
       canWriteNative: source.native,
     },
     sync: syncState(row),
+    capabilities: driver?.capabilities ?? null,
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }
@@ -125,13 +128,14 @@ function detail(
   return {
     ...summary,
     settings: row.settings,
+    settingsVersion: row.settingsVersion,
     secrets: Object.fromEntries(
       [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
     ),
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
     profiling: row.profiling,
-    capabilities: driver?.capabilities ?? null,
+    schemas: row.schemas,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -172,6 +176,17 @@ const nameTaken = (name: string) =>
     details: { field: "name" },
   });
 
+/** Refuses a choice of schemas for an engine whose tables live in none. */
+function checkSchemas(driver: Driver, schemas: readonly string[] | null | undefined): void {
+  if (schemas !== null && schemas !== undefined && !driver.capabilities.schemas) {
+    throw new NoviError(
+      "invalid-request",
+      `${driver.displayName} has no schemas to choose from: Novi reads all of its tables.`,
+      { details: { field: "schemas" } },
+    );
+  }
+}
+
 /** Seals each secret for this source and setting; null clears one. */
 function sealSecrets(
   services: Pick<Services, "secrets">,
@@ -199,11 +214,13 @@ export async function createDatasource(
     timeZone?: string | null;
     syncIntervalMinutes?: number;
     profiling?: boolean;
+    schemas?: string[] | null;
     access: "query" | "view" | "none";
   },
 ): Promise<DatasourceDetail> {
   const driver = requireDriver(services, input.engine);
   checkFormValue(driver.form, input.settings);
+  checkSchemas(driver, input.schemas);
   const { settings, secrets } = splitSecrets(driver.form, input.settings);
   const now = services.clock.now();
   const id = newId(now.getTime());
@@ -220,6 +237,7 @@ export async function createDatasource(
         syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
         // Profiling reads every table; where the engine bills by data read, it is asked for.
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
+        schemas: input.schemas ?? null,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
@@ -240,6 +258,13 @@ export async function createDatasource(
   return describeDatasource(services, checker, id);
 }
 
+/**
+ * Changes a data source: only the fields given, written in one transaction
+ * that holds the source's row, so a concurrent change is neither lost nor
+ * written back. Secrets are merged with those stored under that lock. A
+ * change to the connection (its settings, or a different time zone) must
+ * say which revision of it it was based on, and is refused over a newer one.
+ */
 export async function updateDatasource(
   services: Services,
   checker: AccessChecker,
@@ -250,60 +275,85 @@ export async function updateDatasource(
     description?: string | null;
     settings?: FormValue;
     timeZone?: string | null;
+    settingsVersion?: number;
     syncIntervalMinutes?: number;
     profiling?: boolean;
+    schemas?: string[] | null;
   },
 ): Promise<DatasourceDetail> {
-  const current = await loadSource(services, id);
-  let connectionChanged = changes.timeZone !== undefined && changes.timeZone !== current.timeZone;
-  let settings = current.settings;
-  let secrets = current.secrets;
-  if (changes.settings !== undefined) {
-    const driver = requireDriver(services, current.engine);
-    checkFormValue(driver.form, changes.settings, new Set(Object.keys(current.secrets)));
-    const split = splitSecrets(driver.form, changes.settings);
-    settings = split.settings;
-    secrets = sealSecrets(services, id, current.secrets, split.secrets);
-    connectionChanged = true;
-  }
-  await services.db.transaction(async (tx) => {
+  const { settingsVersion: basedOn, ...fields } = changes;
+  const connectionChanged = await services.db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(dataSources)
+      .where(eq(dataSources.id, id))
+      .for("update");
+    if (!current) throw new NoviError("not-found", NOT_FOUND);
+    const timeZoneChanged = fields.timeZone !== undefined && fields.timeZone !== current.timeZone;
+    const changesConnection = fields.settings !== undefined || timeZoneChanged;
+    const schemasChanged =
+      fields.schemas !== undefined &&
+      JSON.stringify(fields.schemas) !== JSON.stringify(current.schemas);
+    if (schemasChanged) checkSchemas(requireDriver(services, current.engine), fields.schemas);
+    if (changesConnection) {
+      if (basedOn === undefined) {
+        throw new NoviError(
+          "invalid-request",
+          "A change to the connection must say which revision of it it is based on (settingsVersion).",
+          { details: { field: "settingsVersion" } },
+        );
+      }
+      if (basedOn !== current.settingsVersion) {
+        throw new NoviError(
+          "conflict",
+          "Someone changed this data source's connection while you were editing. Reload it and make your changes again.",
+        );
+      }
+    }
+    let connection: { settings: FormValue; secrets: Record<string, string> } | null = null;
+    let secretsChanged: string[] = [];
+    if (fields.settings !== undefined) {
+      const driver = requireDriver(services, current.engine);
+      checkFormValue(driver.form, fields.settings, new Set(Object.keys(current.secrets)));
+      const split = splitSecrets(driver.form, fields.settings);
+      secretsChanged = Object.keys(split.secrets);
+      connection = {
+        settings: split.settings,
+        secrets: sealSecrets(services, id, current.secrets, split.secrets),
+      };
+    }
     try {
       await tx
         .update(dataSources)
         .set({
-          ...(changes.name !== undefined ? { name: changes.name } : {}),
-          ...(changes.description !== undefined ? { description: changes.description } : {}),
-          ...(changes.timeZone !== undefined ? { timeZone: changes.timeZone } : {}),
-          ...(changes.syncIntervalMinutes !== undefined
-            ? { syncIntervalMinutes: changes.syncIntervalMinutes }
+          ...(fields.name !== undefined ? { name: fields.name } : {}),
+          ...(fields.description !== undefined ? { description: fields.description } : {}),
+          ...(fields.timeZone !== undefined ? { timeZone: fields.timeZone } : {}),
+          ...(fields.syncIntervalMinutes !== undefined
+            ? { syncIntervalMinutes: fields.syncIntervalMinutes }
             : {}),
-          ...(changes.profiling !== undefined ? { profiling: changes.profiling } : {}),
-          settings,
-          secrets,
-          ...(connectionChanged
+          ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
+          // Other schemas mean another round: the one under way is not finished for them.
+          ...(schemasChanged ? { schemas: fields.schemas ?? null, syncProgress: null } : {}),
+          ...(connection ?? {}),
+          ...(changesConnection
             ? { settingsVersion: sql`${dataSources.settingsVersion} + 1` }
             : {}),
           updatedAt: services.clock.now(),
         })
         .where(eq(dataSources.id, id));
     } catch (error) {
-      if (isUniqueViolation(error) && changes.name !== undefined) throw nameTaken(changes.name);
+      if (isUniqueViolation(error) && fields.name !== undefined) throw nameTaken(fields.name);
       throw error;
     }
-    if (connectionChanged) await queueSync(services, tx, id);
+    if (changesConnection || schemasChanged) await queueSync(services, tx, id);
     await audit(services, tx, actor, {
       action: "datasource.update",
       entityType: "datasource",
       entityId: id,
-      details: {
-        changed: Object.keys(changes),
-        secretsChanged: changes.settings
-          ? Object.keys(
-              splitSecrets(requireDriver(services, current.engine).form, changes.settings).secrets,
-            )
-          : [],
-      },
+      details: { changed: Object.keys(fields), secretsChanged },
     });
+    return changesConnection;
   });
   if (connectionChanged) await services.connections.invalidate(id);
   return describeDatasource(services, checker, id);
@@ -327,8 +377,25 @@ export async function deleteDatasource(
   await services.connections.forget(id);
 }
 
-/** Runs a connection's test with a time limit, turning surprises into an actionable error. */
-async function runTest(services: Pick<Services, "logger">, connection: Promise<Connection>) {
+/** How long a connection test may take, and what is done with the connection afterwards. */
+export interface TestOptions {
+  /** The time limit, in milliseconds; 30 seconds when absent. */
+  timeoutMs?: number;
+}
+
+/**
+ * Runs a connection test, connecting included, within a time limit from
+ * the start: a database that never answers, at connecting or at testing,
+ * is reported as unreachable when the limit passes. Surprises become an
+ * actionable error; nothing is left to reject unobserved.
+ */
+async function runTest(
+  services: Pick<Services, "logger">,
+  work: Promise<{ version: string }>,
+  timeoutMs: number,
+): Promise<{ version: string }> {
+  // Whatever wins the race below, the other's end is observed.
+  work.catch(() => {});
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -336,14 +403,14 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
         reject(
           new NoviError(
             "datasource-unavailable",
-            "The database did not answer within 30 seconds. Check the host and port, and that a firewall lets this server reach it.",
+            `The database did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check the host and port, and that a firewall lets this server reach it.`,
           ),
         ),
-      TEST_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   try {
-    return await Promise.race([(await connection).test(), timeout]);
+    return await Promise.race([work, timeout]);
   } catch (error) {
     if (isNoviError(error)) throw error;
     services.logger.warn("A connection test failed unexpectedly.", { error });
@@ -356,6 +423,17 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
   }
 }
 
+/** Closes a connection made for a test once it has opened, without anyone waiting; failures are logged. */
+function closeLater(services: Pick<Services, "logger">, connection: Promise<Connection>): void {
+  connection.then(
+    (open) =>
+      open.close().catch((error: unknown) => {
+        services.logger.warn("Closing a tested connection failed.", { error });
+      }),
+    () => {},
+  );
+}
+
 /**
  * Tries settings that are not saved yet. With `datasourceId`, secrets left
  * out of `settings` come from that saved source, so editing a form does not
@@ -364,6 +442,7 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
 export async function testSettings(
   services: Services,
   input: { engine: string; settings: FormValue; datasourceId?: string },
+  options: TestOptions = {},
 ): Promise<{ version: string }> {
   const driver = requireDriver(services, input.engine);
   const config: FormValue = { ...input.settings };
@@ -386,35 +465,67 @@ export async function testSettings(
   checkFormValue(driver.form, input.settings, stored);
   const connection = services.connections.open(input.engine, config, timeZone);
   try {
-    return await runTest(services, connection);
+    return await runTest(
+      services,
+      connection.then((open) => open.test()),
+      options.timeoutMs ?? TEST_TIMEOUT_MS,
+    );
   } finally {
-    await connection.then((open) => open.close()).catch(() => {});
+    closeLater(services, connection);
   }
 }
 
-/** Tries a saved source's connection. */
-export async function testSaved(services: Services, id: string): Promise<{ version: string }> {
+/** Tries a saved source's connection, on its pool. */
+export async function testSaved(
+  services: Services,
+  id: string,
+  options: TestOptions = {},
+): Promise<{ version: string }> {
   await loadSource(services, id);
-  return runTest(
-    services,
-    services.connections.get(id).then((open) => open.connection),
-  );
+  const lease = services.connections.lease(id);
+  try {
+    return await runTest(
+      services,
+      lease.then((pool) => pool.connection.test()),
+      options.timeoutMs ?? TEST_TIMEOUT_MS,
+    );
+  } finally {
+    lease.then(
+      (pool) => pool.release(),
+      () => {},
+    );
+  }
 }
 
-/** Queues a sync now and says where sync stands. */
+/**
+ * Queues a sync now, and answers with that job, or with the sync already
+ * waiting or running (at most one is).
+ */
 export async function requestSync(
   services: Services,
   actor: Actor,
   id: string,
-): Promise<SyncState> {
+): Promise<SyncRequest> {
   await loadSource(services, id);
-  await services.db.transaction(async (tx) => {
-    await queueSync(services, tx, id);
-    await audit(services, tx, actor, {
-      action: "datasource.sync",
-      entityType: "datasource",
-      entityId: id,
-    });
+  return services.db.transaction(async (tx) => {
+    // The job already waiting can finish between the enqueue and the look: then enqueue again.
+    for (let tries = 0; tries < 3; tries++) {
+      const queued = await queueSync(services, tx, id);
+      const job =
+        queued !== null
+          ? { jobId: queued, status: "queued" as const }
+          : await services.jobs
+              .pending(tx, syncKey(id))
+              .then((found) => (found === null ? null : { jobId: found.id, status: found.status }));
+      if (job === null) continue;
+      await audit(services, tx, actor, {
+        action: "datasource.sync",
+        entityType: "datasource",
+        entityId: id,
+        details: { jobId: job.jobId },
+      });
+      return job;
+    }
+    throw new NoviError("unavailable", "Novi could not queue the sync. Try again in a moment.");
   });
-  return syncState(await loadSource(services, id));
 }

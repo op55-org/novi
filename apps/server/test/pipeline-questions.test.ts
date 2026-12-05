@@ -147,7 +147,7 @@ describe("a data source that cannot be reached", () => {
     const moved = join(dirname(world.samplePath), "moved-away.sqlite");
     await world.clients.admin.ok(datasourceRoutes.update, {
       params: { id: source.id },
-      body: { settings: { path: moved } },
+      body: { settings: { path: moved }, settingsVersion: source.settingsVersion },
     });
     const query = { ...world.table("orders"), datasourceId: source.id };
     const admin = await runError(world.clients.admin, runRoutes.adHoc, { body: { query } });

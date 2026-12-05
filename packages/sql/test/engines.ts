@@ -3,15 +3,27 @@ import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
 import { parseTime, SQLITE_FUNCTIONS } from "@novi/core";
+import pg from "pg";
 import { inject } from "vitest";
-import { clickhouse, type Dialect, duckdb, postgres, type SqlParam, sqlite } from "../src/index.ts";
+import {
+  clickhouse,
+  type Dialect,
+  duckdb,
+  postgres,
+  redshift,
+  type SqlParam,
+  sqlite,
+} from "../src/index.ts";
 import { type EngineId, SCHEMAS, TABLES } from "./fixtures.ts";
+import { onPostgres, POSTGRES_SETTINGS, STAND_INS } from "./redshift-stand-ins.ts";
 
 /**
  * The engines tests run compiled SQL on: SQLite (`node:sqlite`), DuckDB, and
- * PostgreSQL through PGlite, embedded, and ClickHouse, a real server started
- * for the run (`scripts/clickhouse-test-server.mjs`) when its binary is here.
- * Each holds the fixture tables. Results are decoded the way a driver and
+ * PostgreSQL through PGlite, embedded, ClickHouse, a real server started
+ * for the run (`scripts/clickhouse-test-server.mjs`) when its binary is here,
+ * and Redshift: a real cluster when `NOVI_TEST_REDSHIFT_URL` names one, or
+ * else PGlite with stand-ins for Redshift's functions
+ * (`redshift-stand-ins.ts`). Each holds the fixture tables. Results are decoded the way a driver and
  * the result normalizer would, from the decoding the compiler returns, so
  * engines can be compared value by value.
  *
@@ -24,6 +36,12 @@ export type Value = string | number | boolean | null;
 export interface Engine {
   id: EngineId;
   dialect: Dialect;
+  /**
+   * Whether another engine runs this one's statements, with stand-ins for
+   * its functions: results check the dialect's logic, not this engine's
+   * planner or limits.
+   */
+  standIn: boolean;
   /** Runs a statement and gives its rows as the engine's driver would hand them over. */
   raw(text: string, params: readonly SqlParam[]): Promise<unknown[][]>;
   /**
@@ -70,6 +88,7 @@ async function openSqlite(): Promise<Engine> {
   return {
     id: "sqlite",
     dialect: sqlite,
+    standIn: false,
     async raw(text, params) {
       const statement = db.prepare(text);
       statement.setReturnArrays(true);
@@ -110,6 +129,7 @@ async function openDuckdb(): Promise<Engine> {
   return {
     id: "duckdb",
     dialect: duckdb,
+    standIn: false,
     async create(table, columns, rows) {
       const name = tableName("duckdb", table);
       await connection.run(
@@ -156,18 +176,10 @@ async function openPostgres(): Promise<Engine> {
       await pg.query(`INSERT INTO ${tableName("postgres", table.name)} VALUES (${values})`, row);
     }
   }
-  const asText = (value: string) => value;
-  const parsers = {
-    [types.TIMESTAMPTZ]: (value: string) =>
-      Date.parse(value.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")),
-    [types.TIMESTAMP]: asText,
-    [types.DATE]: asText,
-    [types.NUMERIC]: asText,
-    [types.INT8]: asText,
-  };
   return {
     id: "postgres",
     dialect: postgres,
+    standIn: false,
     async create(table, columns, rows) {
       const name = tableName("postgres", table);
       await pg.exec(
@@ -297,6 +309,7 @@ async function openClickhouse(): Promise<Engine | null> {
   return {
     id: "clickhouse",
     dialect: clickhouse,
+    standIn: false,
     create,
     async raw(text, params) {
       const output = await post(text, params);
@@ -313,9 +326,140 @@ async function openClickhouse(): Promise<Engine | null> {
 
 let skipNoted = false;
 
-/** Opens every engine with the fixture data: the embedded ones, and ClickHouse when it is here. */
+const asText = (value: string) => value;
+/** PostgreSQL's types as the PostgreSQL and Redshift drivers read them. */
+const parsers: Record<number, (value: string) => unknown> = {
+  [types.TIMESTAMPTZ]: (value: string) =>
+    Date.parse(value.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")),
+  [types.TIMESTAMP]: asText,
+  [types.DATE]: asText,
+  [types.NUMERIC]: asText,
+  [types.INT8]: asText,
+};
+
+/** Runs `text` with `values`, and gives the rows as arrays read by `parsers`. */
+type Query = (text: string, values: readonly SqlParam[]) => Promise<unknown[][]>;
+
+interface Session {
+  query: Query;
+  close(): Promise<void>;
+}
+
+/**
+ * Redshift on PGlite: the stand-ins created, the dialect's settings that
+ * PostgreSQL has set, and each statement rewritten where PostgreSQL cannot
+ * parse Redshift's syntax.
+ */
+async function standInRedshift(): Promise<Session> {
+  const db = new PGlite();
+  await db.exec(STAND_INS);
+  for (const [name, value] of Object.entries(redshift.session?.settings ?? {})) {
+    if (POSTGRES_SETTINGS.has(name)) await db.exec(`SET ${name} TO '${String(value)}'`);
+  }
+  return {
+    async query(text, values) {
+      const result = await db.query<unknown[]>(onPostgres(text), values as unknown[], {
+        rowMode: "array",
+        parsers,
+      });
+      return result.rows;
+    },
+    close: () => db.close(),
+  };
+}
+
+/** A real Redshift cluster or workgroup, with every setting of the dialect, as the driver runs it. */
+async function clusterRedshift(url: string): Promise<Session> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  for (const [name, value] of Object.entries(redshift.session?.settings ?? {})) {
+    await client.query(`SET ${name} TO '${String(value)}'`);
+  }
+  const types: pg.CustomTypesConfig = {
+    getTypeParser: ((oid: number) =>
+      parsers[oid] ?? pg.types.getTypeParser(oid)) as pg.CustomTypesConfig["getTypeParser"],
+  };
+  return {
+    async query(text, values) {
+      const result = await client.query<unknown[]>({
+        text,
+        values: [...values],
+        rowMode: "array",
+        types,
+      });
+      return result.rows;
+    },
+    close: () => client.end(),
+  };
+}
+
+let standInNoted = false;
+
+/**
+ * Redshift, in a schema of this process's own that is dropped when it
+ * closes: a real cluster when `NOVI_TEST_REDSHIFT_URL` names one, PGlite
+ * with stand-ins otherwise (said once per test file).
+ */
+async function openRedshift(): Promise<Engine> {
+  const url = process.env.NOVI_TEST_REDSHIFT_URL;
+  if (url === undefined && !standInNoted) {
+    console.info(
+      "Redshift: running on PostgreSQL with stand-ins. Set NOVI_TEST_REDSHIFT_URL to run on a cluster.",
+    );
+    standInNoted = true;
+  }
+  const session = url === undefined ? await standInRedshift() : await clusterRedshift(url);
+  const schema = quote(SCHEMAS.redshift as string);
+  const clear = () => session.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`, []);
+  await clear();
+  await session.query(`CREATE SCHEMA ${schema}`, []);
+  const create = async (
+    table: string,
+    columns: [string, string][],
+    rows: readonly SqlParam[][],
+  ) => {
+    const name = tableName("redshift", table);
+    await session.query(
+      `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${t}`).join(", ")})`,
+      [],
+    );
+    if (rows.length === 0) return;
+    // One statement for all rows: each statement takes a while on a cluster.
+    const tuples = rows.map(
+      (_, row) =>
+        `(${columns.map(([, t], index) => `CAST($${row * columns.length + index + 1} AS ${t})`).join(", ")})`,
+    );
+    await session.query(`INSERT INTO ${name} VALUES ${tuples.join(", ")}`, rows.flat());
+  };
+  for (const table of TABLES) {
+    await create(
+      table.name,
+      table.columns.map((column) => [column.name, column.sql.redshift]),
+      table.rows as SqlParam[][],
+    );
+  }
+  return {
+    id: "redshift",
+    dialect: redshift,
+    standIn: url === undefined,
+    create,
+    raw: (text, params) => session.query(text, params),
+    async close() {
+      await clear();
+      await session.close();
+    },
+  };
+}
+
+/** Opens every engine with the fixture data: the embedded ones, ClickHouse when it is here, and Redshift. */
 export async function openEngines(): Promise<Engine[]> {
-  const engines = await Promise.all([openSqlite(), openDuckdb(), openPostgres(), openClickhouse()]);
+  const engines = await Promise.all([
+    openSqlite(),
+    openDuckdb(),
+    openPostgres(),
+    openClickhouse(),
+    openRedshift(),
+  ]);
   return engines.filter((engine): engine is Engine => engine !== null);
 }
 

@@ -68,6 +68,7 @@ const TYPES: Record<EngineId, { id: string; at: string; wall: string; ms: string
     wall: "DateTime64(3, 'UTC')",
     ms: "Int64",
   },
+  redshift: { id: "integer", at: "timestamptz", wall: "timestamp", ms: "bigint" },
 };
 
 function clockRelation(engine: EngineId): RelationInfo {

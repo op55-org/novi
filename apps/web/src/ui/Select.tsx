@@ -6,6 +6,7 @@ import { Select as Primitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
+import { styleNonce } from "./styleNonce.ts";
 
 export interface SelectOption {
   value: string;
@@ -80,7 +81,7 @@ export function Select({
           <Primitive.ScrollUpButton className="ui-select__scroll">
             <ChevronUp size={16} aria-hidden />
           </Primitive.ScrollUpButton>
-          <Primitive.Viewport className="ui-select__viewport">
+          <Primitive.Viewport className="ui-select__viewport" nonce={styleNonce()}>
             {options.map((option) => (
               <Primitive.Item
                 key={option.value}

@@ -226,6 +226,13 @@ export interface Dialect extends RenderTarget {
    * `likePattern`).
    */
   textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql;
+  /**
+   * A condition made true or false for every row: true where `condition`
+   * holds, or with `negate` true where it does not hold or is missing. Absent,
+   * the compiler writes `IS TRUE` and `IS NOT TRUE`; an engine that takes
+   * those only in a `WHERE` clause writes them another way.
+   */
+  definite?: ((condition: Sql, negate: boolean) => Sql) | undefined;
   /** Text joined, missing when any part is missing. */
   joinText(parts: readonly Sql[]): Sql;
   /** A value in the final select list: how the driver receives booleans and the like. */

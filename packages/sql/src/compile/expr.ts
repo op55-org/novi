@@ -10,7 +10,8 @@ import {
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
-import { numberParam, param, raw, sql } from "../sql.ts";
+import { numberParam, param, raw } from "../sql.ts";
+import { affirmation } from "./functions.ts";
 import { timeOps } from "./time.ts";
 
 /**
@@ -183,7 +184,7 @@ export class ExprCompiler {
       compiled.type === "boolean" &&
       !compiled.definite
     ) {
-      return { ...compiled, sql: sql`(${compiled.sql} IS TRUE)`, definite: true };
+      return { ...compiled, sql: affirmation(compiled.sql, dialect), definite: true };
     }
     return compiled;
   }

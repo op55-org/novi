@@ -4,10 +4,11 @@ import {
   duckdbDriver,
   mysqlDriver,
   postgresDriver,
+  redshiftDriver,
   sqliteDriver,
 } from "@novi/connectors";
 import type { SessionNeeds } from "@novi/core";
-import { clickhouse, type Dialect, duckdb, mysql, postgres, sqlite } from "@novi/sql";
+import { clickhouse, type Dialect, duckdb, mysql, postgres, redshift, sqlite } from "@novi/sql";
 
 /**
  * Engines: what the server can connect to. An engine is a driver (from
@@ -77,5 +78,6 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: sqliteDriver(), dialect: sqlite },
     { driver: duckdbDriver(), dialect: duckdb },
     { driver: clickhouseDriver(), dialect: clickhouse },
+    { driver: redshiftDriver(), dialect: redshift },
   ];
 }

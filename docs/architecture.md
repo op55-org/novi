@@ -106,9 +106,9 @@ The application database holds:
 | User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
-| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership records whether a person or a sign-in provider gave it. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
-| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule). |
+| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
@@ -125,7 +125,9 @@ The application database holds:
   by `core`'s schemas. Each carries a `version`; a version this release does
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
-  over a newer revision is refused with `conflict`.
+  over a newer revision is refused with `conflict`. So does a change to a
+  data source's connection (its `settingsVersion`); any other change to a
+  data source writes only the fields it names.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
 
 ## Queries
@@ -410,11 +412,12 @@ type); each registry function it supports (and a `supports` list the
 builder reads); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
-results; limit and offset syntax; `LIKE` escaping and case-insensitive
-matching by simple case folding; a `fence` that keeps a subquery from
-being merged; the functions it needs registered on each connection
-(`session`, with the settings its SQL's meaning depends on); limits on list lengths; and how its errors map to
-Novi's error codes.
+results, and how a condition is made true or false for every row where
+`IS TRUE` is not accepted (`definite`); limit and offset syntax; `LIKE`
+escaping and case-insensitive matching by simple case folding; a `fence`
+that keeps a subquery from being merged; the functions it needs registered
+on each connection (`session`, with the settings its SQL's meaning depends
+on); limits on list lengths; and how its errors map to Novi's error codes.
 
 Engine requirements the dialects rely on:
 
@@ -424,6 +427,7 @@ Engine requirements the dialects rely on:
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; integer sums and differences are widened to `Int128` and products to `Int256`, so they do not wrap; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 0 (a double is written and read with its 15 significant digits, as Redshift shows it), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, and products are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement. An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
@@ -431,7 +435,8 @@ added in Unicode 13 and later and symbols with a case such as circled
 letters, which PostgreSQL leaves alone and DuckDB maps. ClickHouse maps
 with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
 that the dialect writes into the statement, built from the Unicode tables
-of the Node that runs Novi.
+of the Node that runs Novi. Redshift maps case, and folds it, with
+such tables for both directions.
 
 ## Time
 
@@ -487,13 +492,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse |
-| --- | --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) | range on the column |
-| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column |
-| date | range on the column | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse | Redshift |
+| --- | --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -567,8 +572,9 @@ written in, registered with the server as one entry
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
   without the engine enforcing it is `declaredPrimaryKey`, shown as
-  declared only. A sort key that is not unique (ClickHouse's primary key)
-  is a sort key, not a primary key. Sync stores each table's partition and
+  declared only (Redshift's primary keys, and its foreign keys, which are
+  reported as not enforced). A sort key that is not unique (ClickHouse's
+  primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
@@ -580,7 +586,16 @@ written in, registered with the server as one entry
   way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
   DuckDB, and ClickHouse read a value off the wire before it can be
   measured; SQLite measures it in its worker thread, so the server's
-  thread never holds it.
+  thread never holds it. Redshift's types bound every value's size, so its
+  driver reads first one row, then as many rows as fit 16 MiB at the most
+  their types allow: the server holds at most that, or one row where a row
+  may be larger (a `SUPER` value can be 16 MiB).
+- A stopped run keeps its places until the engine says its statement has
+  ended. The PostgreSQL and Redshift drivers send the protocol's cancel
+  request on a connection of its own and wait for the statement to fail as
+  cancelled; PostgreSQL's connection is cut if that takes more than 1.5
+  seconds, and the run then keeps its places until the engine's own time
+  limit for the statement has passed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -596,6 +611,11 @@ written in, registered with the server as one entry
   and the folder is emptied when the source opens and closes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
+- A source's pool is replaced when its connection settings change. Runs in
+  flight finish on the pool they started on, which closes once they end,
+  and at the latest after the longest a run may take; deleting a source
+  ends its runs at once. A connection test, connecting included, has 30
+  seconds, and its answer never waits for the connection to close.
 
 The contract's rules are written in full beside its types
 (`packages/connectors/src/types.ts`), and the conformance suite holds every
@@ -608,8 +628,8 @@ says how to add one.
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
-| `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release, experimental until a result cut short by the engine's own limits is always reported as cut short |
+| `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
@@ -651,6 +671,22 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
+   - There is no limit on how many tables a source has. A sync reads in
+     passes of at most 10 minutes, page by page, each page in a
+     transaction of its own; when a pass runs out of time, the next one
+     starts within a minute and goes on where it stopped. Each table
+     records the sync that last read it.
+   - Drivers list each schema's tables together, so once a listing moves
+     past a schema, that schema was read in full. Only tables missing from
+     a schema read in full are marked inactive; when the listing ends, so
+     are tables of schemas no longer there or no longer chosen.
+   - A pass that stops early (its time ran out, it was stopped, or the
+     database failed after some tables were read) leaves the source
+     `incomplete`, saying what it has read and why it stopped; what it has
+     not read stays as it was. One that could not read anything is
+     `failed`.
+   - An administrator may limit a source to chosen schemas (`schemas`, for
+     engines whose tables live in schemas). Changing them starts a sync.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
@@ -679,7 +715,9 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit. Sync also records what it read
+declare. A sync never overwrites an edit: sync and edits each lock the rows
+they change and read them inside their transaction, so an edit committed
+at any moment is kept. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are
@@ -1164,12 +1202,19 @@ scheduled reports use.
 ## Sign-in
 
 - **Setup.** A new installation prints a one-time setup link. Creating the
-  first administrator needs its token and closes setup in the same
-  transaction.
+  first administrator needs its token, which is checked before any
+  password is hashed (attempts are limited per address), and closes setup
+  in the same transaction.
 - **Passwords.** scrypt hashes with their parameters stored beside them,
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - A sign-in starts its session, and writes a rehash, only if the password
+    it checked is still the person's and they are still active, read under
+    a lock on their row; a password change is written only over the one it
+    checked. A reset in the middle of either wins.
+  - Setting a password (accepting an invitation, a reset, a change) ends
+    every other invitation and reset link the person has.
 - **OpenID Connect** (authorization code with PKCE): any conforming
   provider. Each attempt is a short-lived, single-use transaction holding
   its state, nonce, verifier, and return path, bound to the browser. An
@@ -1294,16 +1339,45 @@ Rules for every agent, whatever it runs on:
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
-| Claiming a new installation | A one-time setup token; setup closes atomically. |
+| Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
-| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
-| Password guessing | Limits by account and by address, kept in the database so replicas share them; forwarded addresses trusted only from configured proxies. |
+| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
+| Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
-| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs; database error text only for people with native access. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+
+### Content security policy
+
+Every response carries one (`apps/server/src/http/security.ts`).
+
+| Directive | Allows | Why |
+| --- | --- | --- |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
+| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
+| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
+| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+
+- **The nonce.** The server makes 128 random bits for each response of
+  the page and writes them where the build left a placeholder (Vite's
+  `html.cspNonce`, on the page's tags and in
+  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
+  no-store`. Other responses name no nonce; scripts never take one.
+- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to the scroll lock (`get-nonce`) and to each Radix part that
+  takes a `nonce`. A part that adds a `<style>` element takes it from there.
+- **Styles a script makes.** Herceg's grid adds `<style>` elements and
+  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
+  a table is one column of values. So from the start of the app, every
+  `<style>` element made with the page's `createElement` carries the
+  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
+  only the site's scripts run; a `<style>` that arrives as markup, which
+  is what the policy guards against, is still refused. When Herceg takes
+  a nonce or adopts its stylesheets without `<style>` elements, this goes.
 
 ## Web app
 
@@ -1413,10 +1487,19 @@ startup.
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step; a server is ready only when the schema is exactly the
   one it expects, so servers of an older release stop serving once the
-  database moves ahead of them. The server's commands are `serve` (the
-  default), `migrate`, and `recovery-link <email>`.
+  database moves ahead of them, and their background work pauses. Each
+  migration records the release that made it, and a server of an older
+  release refuses to start on (or migrate) a newer database, naming the
+  release it needs, before it runs a job or accepts a request. The
+  server's commands are `serve` (the default), `migrate`, and
+  `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync.
+  time, so replicas do not repeat a sync. A claim counts an attempt and
+  holds a lease its server renews while the job runs; a job whose lease
+  runs out (its server died or stalled) is queued again, or failed once
+  its attempts are used up, and only the claim that holds it may record
+  how it ended. Jobs therefore run at least once, and each kind has a
+  deadline past which it is stopped.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
@@ -1452,8 +1535,10 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL) and on a ClickHouse server the
-  tests start from its single-file binary. Instants around clock changes
+  (SQLite, DuckDB, PGlite for PostgreSQL), on a ClickHouse server the
+  tests start from its single-file binary, and for Redshift on PGlite with
+  stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
+  (`NOVI_TEST_REDSHIFT_URL`). Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
   compared, moved, and put in relative periods on every engine and in
   `time.ts`, against the same values. The limits of R7 are tested to refuse
@@ -1478,4 +1563,5 @@ packages named in configuration is on the [roadmap](roadmap.md).
   behaviour: TLS, pooling, cancellation) need a database server, which
   continuous integration provides. ClickHouse needs only its binary
   (`NOVI_TEST_CLICKHOUSE`, [Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
-  without it, its tests are skipped with a message saying so.
+  without it, its tests are skipped with a message saying so. Redshift's
+  conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)).
