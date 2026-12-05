@@ -52,6 +52,7 @@ import {
   Kbd,
   Link,
   LinkButton,
+  LoadMore,
   Logo,
   Menu,
   NoAccess,
@@ -1046,6 +1047,10 @@ function TableSection() {
           },
         ]}
       />
+      <Row label="The end of a long list, which asks for more as it scrolls into view">
+        <LoadMore hasMore onMore={() => undefined} status="Showing 50 of 1,200" />
+        <LoadMore hasMore loading onMore={() => undefined} />
+      </Row>
     </Section>
   );
 }

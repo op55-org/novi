@@ -1,0 +1,11 @@
+/* The end of a long list: where scrolling asks for more, and the button that does. */
+.ui-load-more {
+  display: flex;
+  justify-content: center;
+  min-height: 1px;
+  padding: var(--space-2) 0;
+}
+
+.ui-load-more:empty {
+  padding: 0;
+}
