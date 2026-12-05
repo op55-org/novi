@@ -2,6 +2,7 @@ import {
   errorBodySchema,
   type Json,
   NoviError,
+  ResultAssembler,
   type RouteContract,
   type RouteInput,
   type RouteResponse,
@@ -26,10 +27,16 @@ export interface CallOptions {
   signal?: AbortSignal | undefined;
 }
 
+/**
+ * A run's events as callers receive them. The pieces a large result is sent
+ * in (`result-values`) never arrive: its `result` comes whole.
+ */
+export type RunStreamEvent = Exclude<RunEvent, { type: "result-values" }>;
+
 export interface RunStreamOptions {
   signal?: AbortSignal | undefined;
   /** Receives each event in order: `started`, `heartbeat`s, then `result`, `error`, or `done`. */
-  onEvent: (event: RunEvent) => void;
+  onEvent: (event: RunStreamEvent) => void;
 }
 
 export interface ApiClientOptions {
@@ -196,6 +203,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       let buffer = "";
       let finished = false;
       let ended = false;
+      // A large result arrives as slices of its columns and then a result without data.
+      const results = new ResultAssembler();
       const handle = (line: string) => {
         // Blank lines are tolerated as keep-alives, like heartbeats.
         if (line.trim() === "") return;
@@ -209,11 +218,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         if (!event.success) throw unexpected("A line of the run's answer is not a run event.");
         // One run ends with its result or error; several (keyed by card) end with `done`.
         const data = event.data;
+        const whole = results.add(data);
+        if (data.type === "result-values") return;
         if (data.type === "done") finished = true;
         else if ((data.type === "result" || data.type === "error") && data.key === undefined) {
           finished = true;
         }
-        onEvent(data);
+        onEvent(data.type === "result" && whole !== null ? { ...data, result: whole } : data);
       };
 
       try {

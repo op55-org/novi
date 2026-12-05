@@ -7,7 +7,7 @@ import {
   searchRoutes,
 } from "@novi/core";
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient, isUnreachable } from "../src/api/client.ts";
+import { createApiClient, isUnreachable, type RunStreamEvent } from "../src/api/client.ts";
 
 const ID = "01a2463a-3f0b-7604-9d0d-922a74fd252d";
 
@@ -330,6 +330,40 @@ describe("runStream", () => {
     expect(event?.type === "error" ? event.error.message : null).toBe(
       "Tablica “Narudžbe” ne postoji.",
     );
+  });
+
+  it("gives a result sent in pieces whole, each card's with its own values", async () => {
+    const columns = [
+      { ...result.columns[0], name: "label", baseType: "string", encoding: "dict" },
+      { ...result.columns[0], name: "n" },
+    ];
+    const lines = [
+      { type: "result-values", key: "a", column: 0, start: 0, dictionary: ["x", "y"] },
+      { type: "result-values", key: "a", column: 0, start: 0, codes: [0, 1] },
+      { type: "result-values", key: "b", column: 1, start: 0, values: [7] },
+      { type: "result-values", key: "a", column: 0, start: 2, codes: [-1] },
+      { type: "result-values", key: "a", column: 1, start: 0, values: [1, 2] },
+      { type: "result-values", key: "a", column: 1, start: 2, values: [null] },
+      { type: "result", key: "a", result: { ...result, columns, rowCount: 3, data: [] } },
+      { type: "result-values", key: "b", column: 0, start: 0, dictionary: ["z"] },
+      { type: "result-values", key: "b", column: 0, start: 0, codes: [0] },
+      { type: "result", key: "b", result: { ...result, columns, rowCount: 1, data: [] } },
+      { type: "done" },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+    const { response } = streamOf([lines]);
+    const { fetch } = fakeFetch(() => response);
+    const events: RunStreamEvent[] = [];
+    await createApiClient({ fetch }).runStream(
+      "/run",
+      {},
+      { onEvent: (event) => events.push(event) },
+    );
+    expect(events.map((event) => event.type)).toEqual(["result", "result", "done"]);
+    const data = events.map((event) => (event.type === "result" ? event.result.data : null));
+    expect(data[0]).toEqual([{ codes: [0, 1, -1], dictionary: ["x", "y"] }, [1, 2, null]]);
+    expect(data[1]).toEqual([{ codes: [0], dictionary: ["z"] }, [7]]);
   });
 
   it("waits for done when the runs are keyed", async () => {
