@@ -62,12 +62,7 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
             min: 1,
             max: 6,
           },
-          {
-            kind: "toggle",
-            key: "totals",
-            label: "Totals",
-            help: "Only for values that add up, such as sums and counts.",
-          },
+          { kind: "toggle", key: "totals", label: "Totals" },
         ],
       },
       titleSection(),

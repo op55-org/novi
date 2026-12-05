@@ -52,7 +52,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             kind: "column",
             key: "value",
             label: "Height",
-            help: "Leave empty to count rows.",
+            help: "Empty counts rows.",
             accepts: { role: "measure", families: ["number"] },
             min: 0,
             max: 1,

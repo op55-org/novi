@@ -285,7 +285,6 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       kind: "column",
       key: "series",
       label: "Split by",
-      help: "A series for each value of another grouping.",
       accepts: { role: "dimension", families: ["string", "boolean", "number"] },
       min: 0,
       max: 1,
@@ -309,7 +308,6 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       kind: "choice",
       key: "missing",
       label: "Missing periods",
-      help: "Periods with no rows, along a time axis.",
       options: [
         { value: "gap", label: "Leave a gap" },
         { value: "zero", label: "Show as zero" },

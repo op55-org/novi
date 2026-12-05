@@ -141,7 +141,10 @@ app renders it, so a visualization writes no UI for its settings.
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
 Any control can say `visibleWhen` (shown while another setting has one of
-some values), `advanced` (under "More options"), and `help`. Shared
+some values), `advanced` (under "More options"), and `help`: a few words,
+only where the format cannot be guessed or a wrong value does harm ("A
+share of the whole: 0.02 is 2%."). Name the control well instead of
+explaining it ([How much to say](design.md#how-much-to-say)). Shared
 sections: `titleSection()`, `axesSection()`, `columnsSection()`,
 `legendControl()`.
 

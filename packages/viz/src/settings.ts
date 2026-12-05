@@ -304,9 +304,9 @@ export const titleSection = (): PanelSection => ({
 export const axesSection = (options: { yScale?: boolean; yRange?: boolean } = {}): PanelSection => {
   const controls: PanelControl[] = [
     { kind: "toggle", key: "showXAxis", label: "Show the x axis" },
-    { kind: "text", key: "xTitle", label: "X axis title", help: "Leave empty for none." },
+    { kind: "text", key: "xTitle", label: "X axis title" },
     { kind: "toggle", key: "showYAxis", label: "Show the y axis" },
-    { kind: "text", key: "yTitle", label: "Y axis title", help: "Leave empty for none." },
+    { kind: "text", key: "yTitle", label: "Y axis title" },
   ];
   if (options.yScale !== false) {
     controls.push({
@@ -315,7 +315,7 @@ export const axesSection = (options: { yScale?: boolean; yRange?: boolean } = {}
       label: "Y axis scale",
       options: [
         { value: "linear", label: "Linear" },
-        { value: "log", label: "Logarithmic", help: "For values that span many powers of ten." },
+        { value: "log", label: "Logarithmic" },
       ],
       advanced: true,
     });
@@ -342,12 +342,7 @@ export const legendControl = (): PanelControl => ({
 });
 
 export const goalControls = (): PanelControl[] => [
-  {
-    kind: "number",
-    key: "goal",
-    label: "Goal line",
-    help: "Draws a line across the chart at this value.",
-  },
+  { kind: "number", key: "goal", label: "Goal line" },
   { kind: "text", key: "goalLabel", label: "Goal label", default: "Goal" },
 ];
 
