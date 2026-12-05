@@ -1,7 +1,7 @@
 import "./gallery.css";
 import "./visualizationGallery.css";
 import { NoviError, type ResultSet } from "@novi/core";
-import type { StoredSettings } from "@novi/viz";
+import { builtinVisualizations, createVisualizationRegistry, type StoredSettings } from "@novi/viz";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
@@ -14,11 +14,13 @@ import {
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  VisualizationRegistryProvider,
   type VisualizationRendered,
   type VisualizationRun,
   VisualizationSettings,
 } from "../visualization/index.ts";
-import { AWKWARD, EVERY_VISUALIZATION, LARGE, SHOP, sample } from "./visualizationSamples.ts";
+import { rankedList } from "./rankedList.ts";
+import { AWKWARD, LARGE, SHOP, sample, showcaseOf } from "./visualizationSamples.ts";
 
 const SECTIONS = [
   ["live", "Picker and settings"],
@@ -26,6 +28,7 @@ const SECTIONS = [
   ["awkward", "Awkward results"],
   ["states", "States"],
   ["large", "Large results"],
+  ["added", "An added visualization"],
 ] as const;
 
 /** Runs that are done, one per result, so cards are given the same run each render. */
@@ -93,6 +96,7 @@ export function VisualizationGalleryPage() {
       <AwkwardSection onClick={onClick} />
       <StatesSection />
       <LargeSection />
+      <AddedSection onClick={onClick} />
       <output className="vgallery__click" aria-live="polite">
         {click === null
           ? "Click a bar, a cell, or a tile, or brush a time axis."
@@ -257,6 +261,8 @@ function LiveSection({ onClick }: { onClick: (event: VisualizationClickEvent) =>
 }
 
 function EverySection({ onClick }: { onClick: (event: VisualizationClickEvent) => void }) {
+  const registry = useVisualizationRegistry();
+  const showcases = registry.list().flatMap((definition) => showcaseOf(definition) ?? []);
   return (
     <Section
       id="every"
@@ -264,7 +270,7 @@ function EverySection({ onClick }: { onClick: (event: VisualizationClickEvent) =
       intro="Each registered visualization on the sample shop's results, at a dashboard card's size (240 by 160) and a page's."
     >
       <div className="vgallery__every" data-check="every">
-        {EVERY_VISUALIZATION.map((entry) => {
+        {showcases.map((entry) => {
           const source = sample(entry.sample);
           if (!source) return null;
           const result = source.result();
@@ -578,5 +584,81 @@ function Timed({
         onRender={onRender}
       />
     </div>
+  );
+}
+
+/** The app's visualizations and the example added from outside (`rankedList.ts`). */
+const withExample = createVisualizationRegistry([...builtinVisualizations(), rankedList]);
+
+/**
+ * A visualization defined outside `@novi/viz` and registered, which draws
+ * itself: the picker, the panel, the drawing, its states, and its clicks
+ * know it from the registry alone.
+ */
+function AddedSection({ onClick }: { onClick: (event: VisualizationClickEvent) => void }) {
+  const [type, setType] = useState(rankedList.id);
+  const [settings, setSettings] = useState<StoredSettings>(EMPTY);
+  const result = sample("revenue-by-product")?.result();
+  return (
+    <Section
+      id="added"
+      title="An added visualization"
+      intro="A ranked list defined in the web app's developer code (rankedList.ts), not in @novi/viz, and registered into a registry of its own. It draws itself into an element; nothing else in the app knows it."
+    >
+      <VisualizationRegistryProvider registry={withExample}>
+        <div className="vgallery__live">
+          <div className="vgallery__picker">
+            <VisualizationPicker result={result} value={type} onValueChange={setType} />
+          </div>
+          <div className="vgallery__stage">
+            <div className="vgallery__stage-box">
+              {result ? (
+                <Visualization
+                  run={done(result)}
+                  type={type}
+                  settings={settings}
+                  label="An added visualization"
+                  onClick={onClick}
+                  onTypeChange={setType}
+                />
+              ) : null}
+            </div>
+            <pre className="gallery__value vgallery__stored">
+              {JSON.stringify({ type, settings }, null, 2)}
+            </pre>
+          </div>
+          <div className="vgallery__panel">
+            <VisualizationSettings
+              result={result}
+              type={type}
+              settings={settings}
+              onChange={setSettings}
+            />
+          </div>
+        </div>
+        {result ? (
+          <div className="vgallery__row">
+            <Drawn
+              size="card"
+              title="Ranked list"
+              note="at a card's size"
+              result={result}
+              type={rankedList.id}
+              onClick={onClick}
+            />
+            <Frame size="card" title="Ranked list, loading">
+              <Visualization run={running} type={rankedList.id} settings={EMPTY} />
+            </Frame>
+            <Drawn
+              size="card"
+              title="Ranked list"
+              note="does not fit months"
+              result={sample("revenue-by-month")?.result() ?? result}
+              type={rankedList.id}
+            />
+          </div>
+        ) : null}
+      </VisualizationRegistryProvider>
+    </Section>
   );
 }
