@@ -80,6 +80,12 @@ Keep this list in step with `package.json`.
   that come from outside the function.
 - **Registries are instances** passed to what needs them, not module-level
   singletons, so tests and plugins can make their own.
+- **Adding one is its own files and one registration.** A data source
+  engine, a chart type, a function, a sign-in provider: each is added
+  without editing shared code. No engine's or chart's id appears outside
+  its own files; what it needs, it declares, and shared code reads that
+  generically. If adding one makes you edit a shared file beyond its
+  registration, fix the shared code so the next one does not.
 - **Comments say what a reader cannot see**: why, units, invariants, what a
   caller must do. Exported functions and types have a doc comment. No
   history ("was", "no longer", "new"), no references to tasks or reviews.
