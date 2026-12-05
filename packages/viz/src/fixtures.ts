@@ -13,7 +13,9 @@ import {
 /**
  * Results of the kind Novi's sample database gives (three years of a small
  * online shop), written by hand in the result format, with numbers from a
- * seeded generator so every run draws the same charts.
+ * seeded generator so every run draws the same charts. For tests, the
+ * static gallery, and the web app's developer gallery (`@novi/viz/fixtures`);
+ * never part of what an app draws.
  */
 
 type Value = string | number | boolean | null;
@@ -110,6 +112,7 @@ export function periods(
   return Array.from({ length: count }, (_, index) => addUnits(first, index, unit, timeZone));
 }
 
+/** The shop's product categories, in the order fixtures list them. */
 export const CATEGORIES = ["Kitchen", "Outdoor", "Books", "Toys", "Garden"] as const;
 const SEASON = [0.82, 0.78, 0.9, 0.95, 1.02, 1.0, 0.97, 0.99, 1.04, 1.08, 1.32, 1.55];
 

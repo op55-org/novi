@@ -2,6 +2,7 @@ import { valueAt } from "@novi/core";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
 import {
   clickedValues,
   type Drawing,
@@ -13,7 +14,6 @@ import {
   pivotModelOptions,
   toHercegTable,
 } from "../src/index.ts";
-import * as fixtures from "./fixtures.ts";
 import { draw } from "./helpers.ts";
 
 function grid(drawing: Drawing): GridDrawing {

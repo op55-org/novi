@@ -1,5 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
 import {
   BUILTIN_IDS,
   builtinVisualizations,
@@ -9,7 +10,6 @@ import {
   type StoredSettings,
   type VisualizationDefinition,
 } from "../src/index.ts";
-import * as fixtures from "./fixtures.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
 
 /** A result with no numbers at all: only names. */

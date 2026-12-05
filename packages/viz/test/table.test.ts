@@ -1,6 +1,7 @@
 import { zonedToEpoch } from "@novi/core";
 import { displayOf } from "herceg/fields";
 import { describe, expect, it } from "vitest";
+import { type ColumnSpec, makeResult, revenueByMonth } from "../src/fixtures.ts";
 import {
   DISTINCT_CAP,
   fieldKind,
@@ -11,7 +12,6 @@ import {
   type VizColumn,
   valueWriter,
 } from "../src/index.ts";
-import { type ColumnSpec, makeResult, revenueByMonth } from "./fixtures.ts";
 
 const BERLIN = "Europe/Berlin";
 

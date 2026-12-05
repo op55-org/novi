@@ -1,5 +1,6 @@
 import { bar, renderToSVG, table } from "herceg";
 import { describe, expect, it } from "vitest";
+import { random, revenueByCategory } from "../src/fixtures.ts";
 import {
   chosenColor,
   colorScale,
@@ -9,7 +10,6 @@ import {
   seriesColors,
   seriesSlots,
 } from "../src/index.ts";
-import { random, revenueByCategory } from "./fixtures.ts";
 import { draw, interactiveContext } from "./helpers.ts";
 
 const NAMES = [

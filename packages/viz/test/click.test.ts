@@ -1,5 +1,6 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
 import {
   type ChartClick,
   type ChartDrawing,
@@ -7,7 +8,6 @@ import {
   type Drawing,
   type HercegTable,
 } from "../src/index.ts";
-import * as fixtures from "./fixtures.ts";
 import { draw } from "./helpers.ts";
 
 const BERLIN = "Europe/Berlin";
