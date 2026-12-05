@@ -716,13 +716,17 @@ class ClickHouseConnection implements Connection {
       read.rows = Number(message.progress.read_rows);
       read.bytes = Number(message.progress.read_bytes);
     };
+    // The result limits are always Novi's: a profile's own, cut short with
+    // `break`, would end a result early without saying so. A limit on what is
+    // read fails the statement (`read_overflow_mode` is `throw`), so the
+    // profile's own stays when the run sets none.
     const settings = this.#statementSettings({
       max_execution_time: RunControl.engineLimit(options, startedAt) / 1000,
       max_result_rows: options.maxRows ?? 0,
       max_result_bytes:
         options.maxBytes === undefined ? 0 : Math.ceil(options.maxBytes * RESULT_BYTES_FACTOR),
       result_overflow_mode: "break",
-      max_bytes_to_read: options.maxReadBytes ?? 0,
+      ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
     let lines: LineReader;
     let columns: RunColumn[];

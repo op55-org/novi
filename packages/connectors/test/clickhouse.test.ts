@@ -352,6 +352,40 @@ if (server.url === null) {
       expect(logged.trim()).toBe("100000");
     });
 
+    it("keeps the user's own limit on what a statement reads when the run sets none", async () => {
+      const capped = `novi_capped_${process.pid}`;
+      await admin(`DROP USER IF EXISTS \`${capped}\``);
+      await admin(
+        `CREATE USER \`${capped}\` IDENTIFIED WITH plaintext_password BY '${PASSWORD}' SETTINGS readonly = 2, max_bytes_to_read = 80000`,
+      );
+      const on = await clickhouseDriver().connect(
+        settings(database, capped),
+        createConnectContext(),
+      );
+      try {
+        expect(await value("SELECT count() FROM numbers(1000)", on)).toBe(1000);
+        await expect(value("SELECT count() FROM numbers(1000000)", on)).rejects.toMatchObject({
+          code: "query-failed",
+          message: /reads more data than this data source allows/,
+        });
+        // A run's own limit replaces the user's.
+        const handle = await on.run(
+          { kind: "sql", text: "SELECT count() FROM numbers(1000000)", params: [], kinds: [] },
+          {
+            runId: runId(),
+            signal: new AbortController().signal,
+            timeoutMs: 20_000,
+            maxReadBytes: 10_000_000,
+          },
+        );
+        const result = await collect(handle, limits);
+        expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(1_000_000);
+      } finally {
+        await on.close();
+        await admin(`DROP USER IF EXISTS \`${capped}\``);
+      }
+    });
+
     it("reads keys, comments, estimates, and types from the system tables", async () => {
       const tables = [];
       for await (const page of connection.introspect()) tables.push(...page);
