@@ -250,7 +250,8 @@ failing whole.
 | `scope(query, stage, clause, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. |
 | `displayName(part)`, `sentence(query)` | The words for a part and for the whole question. |
-| Edits (`addFilter`, `addBreakout`, `removePart`, ...) | A new query with names assigned and later references repaired or dropped. |
+| Edits (`addFilter`, `addJoin`, `replacePart`, `removePart`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range is refused, never thrown. |
+| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from. |
 | `applyParameters(query, wiring, values)` | The query with parameter filters added. |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative dates turned into half-open ranges of instants. |
