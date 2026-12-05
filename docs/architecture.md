@@ -1428,9 +1428,13 @@ Every response carries one (`apps/server/src/http/security.ts`).
   change (`9007199254740993`) is kept as the text it was written as, from
   the address (which reads such a number as its digits), the controls,
   and clicks, to the server.
-- A question runs one run at a time: a change cancels the run before, and
-  after 200 ms the page says whether the run waits for other questions or
-  is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
+- A question runs one run at a time: every change of what should run, to
+  nothing included (a draft that cannot run), stops the run under way at
+  once, and after 200 ms the page says whether the run waits for other
+  questions or is being worked on, with Cancel. Refresh asks past the
+  cache (`fresh`). An answer carries the request it answers: one to what
+  the sentence said before is dimmed and takes no clicks, and drills are
+  worked out from the answer's own question.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a

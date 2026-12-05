@@ -212,17 +212,18 @@ export function QuestionEditor({
   const broken = hasErrors(problems);
   const asSaved = question !== null && base !== null && sameExpr(query, base.draft.query);
   const request = useMemo<RunRequest | null>(() => {
-    if (question !== null && asSaved) return { kind: "question", questionId: question.id };
+    if (question !== null && base !== null && asSaved) {
+      return {
+        kind: "question",
+        questionId: question.id,
+        revision: base.revision,
+        query: base.draft.query,
+      };
+    }
     if (!metadata || broken || !canQuery) return null;
     return { kind: "query", query };
-  }, [question, asSaved, metadata, broken, canQuery, query]);
-  const runKey =
-    request === null
-      ? null
-      : request.kind === "question"
-        ? `question:${request.questionId}:${question?.revision ?? 0}`
-        : `query:${JSON.stringify(request.query)}`;
-  const { runner, snapshot } = useQuestionRun(request, runKey);
+  }, [question, base, asSaved, metadata, broken, canQuery, query]);
+  const { runner, snapshot } = useQuestionRun(request);
 
   // -- Names and saving --
   const parts = useMemo(
@@ -449,6 +450,7 @@ export function QuestionEditor({
           <ResultArea
             snapshot={snapshot}
             runner={runner}
+            request={request}
             query={query}
             metadata={metadata}
             visualization={present.visualization}

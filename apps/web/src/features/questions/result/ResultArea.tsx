@@ -31,14 +31,17 @@ import {
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  type VisualizationRun,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
-import type { QuestionRunner, RunSnapshot } from "../runs.ts";
+import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
   runner: QuestionRunner;
+  /** What the page asks now; an answer to anything else is out of date. */
+  request: RunRequest | null;
   query: StructuredQuery;
   metadata: QuestionMetadata;
   /** The stored visualization. */
@@ -76,6 +79,7 @@ interface MenuState {
 export function ResultArea({
   snapshot,
   runner,
+  request,
   query,
   metadata,
   visualization,
@@ -95,10 +99,16 @@ export function ResultArea({
   const latest = useRef({ query, metadata, onEdit, onDrill, onVisualizationChange, visualization });
   latest.current = { query, metadata, onEdit, onDrill, onVisualizationChange, visualization };
 
+  // An answer takes clicks only while it answers the question as it stands; its drills are its own.
+  const current = answersRequest(snapshot, request);
+  const answered = snapshot.answers?.query;
+  const latestAnswer = useRef(answered);
+  latestAnswer.current = answered;
   const onClick = useCallback((event: VisualizationClickEvent) => {
-    const { query: current, metadata: known, onDrill: drill } = latest.current;
-    if (!drill) return;
-    const found = drills(current, event.values, known.provider);
+    const { metadata: known, onDrill: drill } = latest.current;
+    const asked = latestAnswer.current;
+    if (!drill || !asked) return;
+    const found = drills(asked, event.values, known.provider);
     const returnTo =
       event.cause === "keyboard" && document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -172,14 +182,16 @@ export function ResultArea({
       </div>
     ) : null;
   } else {
+    // An answer to what the page asked before is shown as out of date, as one being run again is.
+    const shown = current || run.status === "running" || result === null ? run : outOfDate(result);
     stage = (
       <Visualization
-        run={run}
+        run={shown}
         type={visualization.type}
         settings={visualization.settings}
         showTable={view === "table"}
         label={label}
-        onClick={onDrill ? onClick : undefined}
+        onClick={onDrill && current ? onClick : undefined}
         onRetry={onRetry}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         headerSort={headerSort}
@@ -291,6 +303,17 @@ export function ResultArea({
       />
     </section>
   );
+}
+
+/** The run an out-of-date answer is drawn as: dimmed, as an answer being run again is. */
+const outOfDateRuns = new WeakMap<ResultSet, VisualizationRun>();
+function outOfDate(result: ResultSet): VisualizationRun {
+  let run = outOfDateRuns.get(result);
+  if (!run) {
+    run = { status: "running", result };
+    outOfDateRuns.set(result, run);
+  }
+  return run;
 }
 
 function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {
