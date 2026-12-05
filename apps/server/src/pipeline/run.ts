@@ -97,6 +97,8 @@ export interface RunSpec {
   runId?: string | undefined;
   /** A shorter time limit than the server's, in milliseconds. */
   timeoutMs?: number | undefined;
+  /** For a query about to be saved over a question: that question, which the query may not read. */
+  replaces?: string | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -404,7 +406,7 @@ function resolveOptions(context: RunContext): ResolveOptions {
 async function resolveGraph(context: RunContext): Promise<void> {
   const bound = need(context.bound, "load");
   context.graph = await resolveSources(context.env.scope, bound.query, {
-    rootQuestionId: context.question?.id,
+    rootQuestionId: context.question?.id ?? context.spec.replaces,
     rootScope: context.spec.origin === "saved" ? "all" : "visible",
     resolve: resolveOptions(context),
   });

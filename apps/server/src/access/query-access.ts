@@ -77,6 +77,8 @@ export async function authorizeQuery(
   services: Services,
   checker: AccessChecker,
   query: Query,
+  /** The question being saved over, which the query may not read, directly or not. */
+  questionId?: string,
 ): Promise<{ resultColumns: QueryColumn[] | null }> {
   const graph = await authorizeOnly(
     {
@@ -86,7 +88,7 @@ export async function authorizeQuery(
       signal: new AbortController().signal,
       now: services.clock.now().getTime(),
     },
-    { kind: "ad-hoc", origin: "composed", source: { type: "query", query } },
+    { kind: "ad-hoc", origin: "composed", source: { type: "query", query }, replaces: questionId },
   );
   const resolved = graph.root.resolved;
   return { resultColumns: resolved ? outputColumns(resolved) : null };

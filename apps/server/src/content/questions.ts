@@ -106,13 +106,14 @@ export async function authorizeQueryChange(
   services: Services,
   checker: AccessChecker,
   query: Query,
+  questionId?: string,
 ): Promise<{ resultColumns: QueryColumn[] | null }> {
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
   if (!source) throw new NoviError("invalid-request", "The question's data source does not exist.");
-  return authorizeQuery(services, checker, query);
+  return authorizeQuery(services, checker, query, questionId);
 }
 
 async function writeRevision(
@@ -259,7 +260,7 @@ export async function updateQuestion(
   const queryChanged = changes.query !== undefined && !sameJson(changes.query, current.query);
   const described =
     queryChanged && changes.query
-      ? (await authorizeQueryChange(services, checker, changes.query)).resultColumns
+      ? (await authorizeQueryChange(services, checker, changes.query, id)).resultColumns
       : null;
   const { revision: expected, ...fields } = changes;
   // A structured question's columns are the server's to describe, never the client's.

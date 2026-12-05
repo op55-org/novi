@@ -118,6 +118,22 @@ export async function runDashboard(
   cardIds: readonly string[],
   values: ParameterValues,
 ): Promise<void> {
+  try {
+    await runCards(env, emit, dashboardId, cardIds, values);
+  } catch (error) {
+    // A refusal of the whole dashboard has no card's key.
+    emit(errorEvent(error));
+  }
+  emit({ type: "done" });
+}
+
+async function runCards(
+  env: RunEnvironment,
+  emit: Emit,
+  dashboardId: string,
+  cardIds: readonly string[],
+  values: ParameterValues,
+): Promise<void> {
   const dashboard = await visibleDashboard(env, dashboardId);
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
   const unknown = Object.keys(values).find((id) => !parameters.has(id));
@@ -168,7 +184,6 @@ export async function runDashboard(
 
   // A dashboard runs no more of its cards at once than its viewer may run queries.
   await inTurns(wanted, env.services.pipeline.limits.perUser, runCard);
-  emit({ type: "done" });
 }
 
 /** Calls `work` for each item, at most `width` at a time. */
