@@ -1,0 +1,64 @@
+import { leadingKeyword, SQLITE_LEXER, type Statement } from "../../sql-lexer.ts";
+import { checkStatement } from "../../statement-gate.ts";
+
+/**
+ * Pragmas that only read, in the forms that only read. A pragma that takes a
+ * value (`PRAGMA user_version = 5`, or `PRAGMA user_version(5)`, which means
+ * the same) is not here; these take a table or index name, or nothing.
+ */
+const READING_PRAGMAS = new Set([
+  "TABLE_INFO",
+  "TABLE_XINFO",
+  "TABLE_LIST",
+  "INDEX_LIST",
+  "INDEX_INFO",
+  "INDEX_XINFO",
+  "FOREIGN_KEY_LIST",
+  "COLLATION_LIST",
+  "FUNCTION_LIST",
+  "MODULE_LIST",
+  "PRAGMA_LIST",
+  "COMPILE_OPTIONS",
+]);
+
+const READS = new Set(["SELECT", "VALUES"]);
+
+/**
+ * Refuses SQLite text that is not exactly one statement that reads: a
+ * `SELECT`, `VALUES`, or `WITH ... SELECT`; `EXPLAIN` of one of those; or a
+ * pragma that only reads. The connection is also opened read-only with
+ * `query_only` on, so this is the first of two locks: it keeps out what a
+ * read-only connection still allows, such as `ATTACH`, `VACUUM INTO`,
+ * temporary tables, and settings.
+ */
+export function checkSqliteStatement(text: string): void {
+  checkStatement(text, { lexer: SQLITE_LEXER, reads: READS, other: readsOtherwise });
+}
+
+function readsOtherwise(statement: Statement): boolean {
+  const first = statement.tokens[0];
+  if (first?.kind !== "word") return false;
+  if (first.text === "EXPLAIN") {
+    const plan = statement.tokens[1]?.text === "QUERY" && statement.tokens[2]?.text === "PLAN";
+    const inner = { tokens: statement.tokens.slice(plan ? 3 : 1) };
+    const keyword = leadingKeyword(inner);
+    return (keyword !== null && READS.has(keyword)) || readsOtherwise(inner);
+  }
+  if (first.text === "PRAGMA") return pragmaReads(statement.tokens.slice(1));
+  return false;
+}
+
+/** Whether `PRAGMA [schema.]name [(argument)]` is one that only reads. */
+function pragmaReads(tokens: Statement["tokens"]): boolean {
+  const nameIndex = tokens[1]?.text === "." ? 2 : 0;
+  const name = tokens[nameIndex];
+  if (name?.kind !== "word" || !READING_PRAGMAS.has(name.text)) return false;
+  const after = tokens.slice(nameIndex + 1);
+  return (
+    after.length === 0 ||
+    (after.length === 3 &&
+      after[0]?.text === "(" &&
+      after[1]?.kind !== "punctuation" &&
+      after[2]?.text === ")")
+  );
+}

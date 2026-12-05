@@ -1,1 +1,14 @@
+export { type Collected, type CollectedColumn, type CollectOptions, collect } from "./collect.ts";
+export {
+  type ConnectContextOptions,
+  createConnectContext,
+  type HostLookup,
+  splitList,
+} from "./context.ts";
+export { duckdbDriver } from "./drivers/duckdb/driver.ts";
+export { mysqlDriver } from "./drivers/mysql/driver.ts";
+export { postgresDriver } from "./drivers/postgres/driver.ts";
+export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { builtinDrivers, createDriverRegistry } from "./registry.ts";
+export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
 export type * from "./types.ts";

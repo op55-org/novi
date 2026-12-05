@@ -1,0 +1,230 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DuckDBInstance } from "@duckdb/node-api";
+import { valueAt } from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type Connection,
+  collect,
+  createConnectContext,
+  duckdbDriver,
+  type IntrospectedTable,
+} from "../src/index.ts";
+import { describeConformance, type Engine } from "./support/conformance.ts";
+
+const FIXTURE = `
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL);
+COMMENT ON TABLE customers IS 'People who buy';
+COMMENT ON COLUMN customers.name IS 'Full name';
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER REFERENCES customers (id),
+  total DECIMAL(12, 2),
+  created_at TIMESTAMP
+);
+CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
+CREATE TABLE types_demo (
+  id INTEGER PRIMARY KEY, small_int INTEGER, big_int BIGINT, ratio DOUBLE, amount DECIMAL(12, 2),
+  wide DECIMAL(38, 6), flag BOOLEAN, day DATE, local_ts TIMESTAMP, instant TIMESTAMPTZ, clock TIME,
+  doc VARCHAR, bytes BLOB, label VARCHAR
+);
+INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
+INSERT INTO orders VALUES
+  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
+INSERT INTO types_demo VALUES
+  (1, 42, 9007199254740993, 1.25, 12345.67, 12345678901234567890.123, true, '2024-03-10',
+   '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', '{"a":1}', '\\x01\\x02'::BLOB, 'héllo'),
+  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+`;
+
+const base = mkdtempSync(join(tmpdir(), "novi-duckdb-"));
+const root = join(base, "data");
+const outside = join(base, "outside");
+mkdirSync(root);
+mkdirSync(outside);
+const path = join(root, "fixture.duckdb");
+const csv = join(root, "sales.csv");
+const parquet = join(root, "events.parquet");
+const json = join(root, "people.json");
+const other = join(root, "other.csv");
+writeFileSync(csv, "region,amount\nNorth,10.5\nSouth,20\n");
+writeFileSync(other, "secret\nhidden\n");
+writeFileSync(join(outside, "elsewhere.csv"), "a\n1\n");
+writeFileSync(join(root, "report.xlsx"), "not really a spreadsheet");
+writeFileSync(
+  join(root, "notes.txt"),
+  "These are notes, not a database, and long enough to have a header.",
+);
+writeFileSync(json, '[{"name": "Ann", "age": 31}, {"name": "Bo", "age": 27}]');
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+beforeAll(async () => {
+  const instance = await DuckDBInstance.create(path);
+  const connection = await instance.connect();
+  await connection.run(FIXTURE);
+  await connection.run(
+    `COPY (SELECT range AS id, 'event ' || range AS name FROM range(3)) TO '${parquet}' (FORMAT parquet)`,
+  );
+  connection.closeSync();
+  instance.closeSync();
+});
+
+const context = createConnectContext({ fileRoots: [root] });
+
+describeConformance(
+  "DuckDB",
+  async (): Promise<Engine> => ({
+    driver: duckdbDriver(),
+    config: { path, maxConnections: 1 },
+    context,
+    param: (n) => `$${n}`,
+    slowQuery: "SELECT sum(hash(i)) FROM range(1000000000000) t(i)",
+    manyRows: (count) => `SELECT i + 1 AS x, 'row ' || (i + 1) AS label FROM range(${count}) t(i)`,
+    schema: "main",
+    comments: true,
+    wideDecimals: true,
+    stopWithinMs: 1500,
+    failures: [
+      {
+        name: "a missing file",
+        config: { path: join(root, "missing.duckdb") },
+        code: "datasource-unavailable",
+        message: /no file/,
+      },
+      {
+        name: "a file that is not a database",
+        config: { path: join(root, "notes.txt") },
+        code: "datasource-unavailable",
+        message: /DuckDB/,
+      },
+      {
+        name: "a data file outside the roots",
+        config: { dataFiles: join(outside, "elsewhere.csv") },
+        code: "forbidden",
+        message: /NOVI_FILE_ROOTS/,
+      },
+      {
+        name: "a data file of an unknown kind",
+        config: { dataFiles: join(root, "report.xlsx") },
+        code: "invalid-request",
+        message: /CSV, Parquet, and JSON/,
+      },
+      {
+        name: "nothing to open",
+        config: {},
+        code: "invalid-request",
+        message: /database file, data files, or both/,
+      },
+    ],
+    stop: async () => undefined,
+  }),
+);
+
+describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
+  let connection: Connection;
+  const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+  const run = async (text: string) =>
+    collect(
+      await connection.run(
+        { kind: "sql", text, params: [] },
+        { signal: new AbortController().signal, timeoutMs: 10_000 },
+      ),
+      limits,
+    );
+
+  beforeAll(async () => {
+    connection = await duckdbDriver().connect(
+      { path, dataFiles: `${csv}\n${parquet}\n\n${json}` },
+      context,
+    );
+  });
+  afterAll(() => connection?.close());
+
+  it("offers each data file as a table named after it", async () => {
+    const tables: IntrospectedTable[] = [];
+    for await (const page of connection.introspect()) tables.push(...page);
+    const names = tables.map((table) => table.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["sales", "events", "people", "customers", "orders"]),
+    );
+    const sales = tables.find((table) => table.name === "sales");
+    expect(sales?.columns.map((column) => [column.name, column.baseType])).toEqual([
+      ["region", "string"],
+      ["amount", "float"],
+    ]);
+    const result = await run("SELECT sum(amount) AS total FROM sales");
+    expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(30.5);
+    expect((await run("SELECT count(*) AS n FROM events")).columns[0]?.data).toEqual([3]);
+    expect((await run("SELECT max(age) AS oldest FROM main.people")).columns[0]?.data).toEqual([
+      31,
+    ]);
+  });
+
+  it("joins data files with the database's tables", async () => {
+    const result = await run("SELECT count(*) AS n FROM customers, sales");
+    expect(result.columns[0]?.data).toEqual([6]);
+  });
+
+  it.each([
+    ["reading a file outside the roots", "SELECT * FROM read_csv('/etc/passwd')"],
+    [
+      "reading a file inside the roots that is not one of the source's",
+      `SELECT * FROM read_csv('${other}')`,
+    ],
+    ["listing files", `SELECT * FROM glob('${root}/*')`],
+    ["attaching a database", `ATTACH '${join(root, "new.duckdb")}' AS other`],
+    ["copying out", `COPY (SELECT 1) TO '${join(root, "out.csv")}'`],
+    ["installing an extension", "INSTALL httpfs"],
+    ["loading an extension", "LOAD httpfs"],
+    ["changing a setting", "SET enable_external_access = true"],
+    ["creating a table", "CREATE TABLE t (a INTEGER)"],
+    ["exporting", `EXPORT DATABASE '${join(root, "dump")}'`],
+  ])("refuses %s", async (_, text) => {
+    await expect(run(text)).rejects.toMatchObject({ code: "invalid-query" });
+    expect(existsSync(join(root, "out.csv"))).toBe(false);
+    expect(existsSync(join(root, "new.duckdb"))).toBe(false);
+    expect(existsSync(join(root, "dump"))).toBe(false);
+  });
+
+  it("keeps its settings locked", async () => {
+    const result = await run(
+      "SELECT current_setting('enable_external_access') AS external, current_setting('lock_configuration') AS locked, current_setting('autoload_known_extensions') AS autoload",
+    );
+    expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([false, true, false]);
+  });
+
+  it("refuses a data file named like a table in the database", async () => {
+    const clash = join(root, "customers.csv");
+    writeFileSync(clash, "a\n1\n");
+    const source = await duckdbDriver().connect({ path, dataFiles: clash }, context);
+    await expect(source.test()).rejects.toMatchObject({
+      code: "invalid-request",
+      message: expect.stringMatching(/Rename the file/),
+    });
+    await source.close();
+  });
+
+  it("reads data files alone, without a database file", async () => {
+    const source = await duckdbDriver().connect({ dataFiles: csv }, context);
+    try {
+      const handle = await source.run(
+        { kind: "sql", text: "SELECT region FROM sales ORDER BY region", params: [] },
+        { signal: new AbortController().signal, timeoutMs: 5000 },
+      );
+      const result = await collect(handle, limits);
+      expect([0, 1].map((row) => valueAt(result.columns[0]?.data ?? [], row))).toEqual([
+        "North",
+        "South",
+      ]);
+      await expect(
+        source.run(
+          { kind: "sql", text: "CREATE TABLE t AS SELECT 1", params: [] },
+          { signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+      ).rejects.toMatchObject({ code: "invalid-query" });
+    } finally {
+      await source.close();
+    }
+  });
+});

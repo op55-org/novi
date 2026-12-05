@@ -1,0 +1,246 @@
+/**
+ * The SQLite worker thread. `node:sqlite` is synchronous, so each connection
+ * reads in a thread of its own and a long query never blocks the server.
+ *
+ * The thread's code is `sqliteWorkerMain`, sent as source text
+ * (`sqliteWorkerSource`) so that it works the same from source, under the
+ * test runner, and in the bundled server. It must therefore use nothing from
+ * outside its own body except Node's built-in modules, which it loads with
+ * `process.getBuiltinModule`.
+ *
+ * The thread serves one request at a time and holds at most one open cursor.
+ */
+
+/** A value SQLite hands back. */
+export type WorkerValue = null | number | bigint | string | Uint8Array;
+
+/** A column of a statement, as SQLite describes it. */
+export interface WorkerColumn {
+  name: string;
+  /** The declared type of the table column it comes from; null for an expression. */
+  declaredType: string | null;
+}
+
+/** What the thread describes of one table or view. */
+export interface WorkerTable {
+  name: string;
+  kind: "table" | "view" | "virtual";
+  rowEstimate: number | null;
+  columns: {
+    name: string;
+    declaredType: string;
+    notNull: boolean;
+    /** Its place in the primary key from 1, or 0. */
+    primaryKey: number;
+  }[];
+  foreignKeys: { column: string; table: string; references: string | null }[];
+}
+
+export type WorkerRequest =
+  | { type: "open"; path: string; busyTimeoutMs: number }
+  | {
+      type: "run";
+      sql: string;
+      params: (string | number | bigint | null)[];
+      batchSize: number;
+    }
+  | { type: "next"; batchSize: number }
+  | { type: "close" }
+  | { type: "tables" }
+  | { type: "describe"; names: string[] };
+
+export interface WorkerFailure {
+  ok: false;
+  message: string;
+  /** SQLite's result code, when the error came from SQLite. */
+  errcode: number | null;
+}
+
+export type WorkerReply =
+  | WorkerFailure
+  | { ok: true; type: "opened"; version: string }
+  | { ok: true; type: "rows"; columns: WorkerColumn[]; rows: WorkerValue[][]; done: boolean }
+  | { ok: true; type: "closed" }
+  | { ok: true; type: "tables"; names: string[] }
+  | { ok: true; type: "described"; tables: WorkerTable[] };
+
+/** The thread's code. Self-contained: see the module comment. */
+export function sqliteWorkerMain(): void {
+  const threads = process.getBuiltinModule("node:worker_threads");
+  const sqlite = process.getBuiltinModule("node:sqlite");
+  const port = threads.parentPort;
+  if (port === null) return;
+
+  type Database = InstanceType<typeof sqlite.DatabaseSync>;
+  let db: Database | null = null;
+  let cursor: Iterator<unknown> | null = null;
+  let columns: WorkerColumn[] = [];
+
+  const database = (): Database => {
+    if (db === null) throw new Error("The database is not open.");
+    return db;
+  };
+
+  const closeCursor = (): void => {
+    if (cursor !== null) {
+      const open = cursor;
+      cursor = null;
+      open.return?.();
+    }
+  };
+
+  const readBatch = (batchSize: number): { rows: WorkerValue[][]; done: boolean } => {
+    const rows: WorkerValue[][] = [];
+    if (cursor === null) return { rows, done: true };
+    while (rows.length < batchSize) {
+      const step = cursor.next();
+      if (step.done) {
+        cursor = null;
+        return { rows, done: true };
+      }
+      rows.push(step.value as WorkerValue[]);
+    }
+    return { rows, done: false };
+  };
+
+  const all = (sql: string, ...params: (string | number)[]): unknown[][] =>
+    database()
+      .prepare(sql)
+      .all(...params) as unknown as unknown[][];
+
+  const describeTable = (name: string, estimates: Map<string, number>): WorkerTable | null => {
+    const listed = all(
+      "SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ?",
+      name,
+    );
+    const type = String(listed[0]?.[0] ?? "");
+    if (type !== "table" && type !== "view" && type !== "virtual") return null;
+    const columnsOf = all(
+      'SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid',
+      name,
+    );
+    const keys = all(
+      'SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
+      name,
+    );
+    const counts = new Map<string, number>();
+    for (const key of keys) counts.set(String(key[0]), (counts.get(String(key[0])) ?? 0) + 1);
+    const foreignKeys: WorkerTable["foreignKeys"] = [];
+    for (const key of keys) {
+      // A key over several columns does not fit the one-column shape; leave it out.
+      if (counts.get(String(key[0])) !== 1) continue;
+      const target = String(key[2]);
+      let references = key[4] === null ? null : String(key[4]);
+      if (references === null) {
+        const primary = all("SELECT name FROM pragma_table_info(?) WHERE pk > 0", target);
+        references = primary.length === 1 ? String(primary[0]?.[0]) : null;
+      }
+      foreignKeys.push({ column: String(key[3]), table: target, references });
+    }
+    return {
+      name,
+      kind: type,
+      rowEstimate: estimates.get(name) ?? null,
+      columns: columnsOf
+        // Hidden columns of virtual tables are not part of what people read.
+        .filter((column) => Number(column[4]) !== 1)
+        .map((column) => ({
+          name: String(column[0]),
+          declaredType: String(column[1] ?? ""),
+          notNull: Number(column[2]) === 1,
+          primaryKey: Number(column[3]),
+        })),
+      foreignKeys,
+    };
+  };
+
+  /** Row counts from `sqlite_stat1`, which ANALYZE writes; none without it. Never a scan. */
+  const rowEstimates = (): Map<string, number> => {
+    const estimates = new Map<string, number>();
+    const hasStats = all("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'").length > 0;
+    if (!hasStats) return estimates;
+    for (const [table, stat] of all("SELECT tbl, stat FROM sqlite_stat1")) {
+      const count = Number.parseInt(String(stat ?? ""), 10);
+      if (Number.isFinite(count)) {
+        estimates.set(String(table), Math.max(count, estimates.get(String(table)) ?? 0));
+      }
+    }
+    return estimates;
+  };
+
+  const handle = (request: WorkerRequest): WorkerReply => {
+    switch (request.type) {
+      case "open": {
+        db = new sqlite.DatabaseSync(request.path, {
+          readOnly: true,
+          allowExtension: false,
+          enableForeignKeyConstraints: false,
+          timeout: request.busyTimeoutMs,
+          readBigInts: true,
+          returnArrays: true,
+        });
+        // Belt and braces with the read-only open: no writes even to the
+        // temporary schema, and no functions with side effects from the
+        // file's own views and triggers.
+        db.exec("PRAGMA query_only = ON");
+        db.exec("PRAGMA trusted_schema = OFF");
+        // Reading the schema fails at once for a file that is not a database.
+        all("SELECT count(*) FROM sqlite_schema");
+        const version = String(all("SELECT sqlite_version()")[0]?.[0] ?? "");
+        return { ok: true, type: "opened", version };
+      }
+      case "run": {
+        closeCursor();
+        const statement = database().prepare(request.sql);
+        columns = statement.columns().map((column) => ({
+          name: column.name,
+          declaredType: column.type ?? null,
+        }));
+        cursor = statement.iterate(...request.params) as Iterator<unknown>;
+        const batch = readBatch(request.batchSize);
+        return { ok: true, type: "rows", columns, ...batch };
+      }
+      case "next":
+        return { ok: true, type: "rows", columns: [], ...readBatch(request.batchSize) };
+      case "close":
+        closeCursor();
+        return { ok: true, type: "closed" };
+      case "tables": {
+        const names = all(
+          "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
+        ).map((row) => String(row[0]));
+        return { ok: true, type: "tables", names };
+      }
+      case "describe": {
+        const estimates = rowEstimates();
+        const tables: WorkerTable[] = [];
+        for (const name of request.names) {
+          const table = describeTable(name, estimates);
+          if (table !== null) tables.push(table);
+        }
+        return { ok: true, type: "described", tables };
+      }
+    }
+  };
+
+  port.on("message", (request: WorkerRequest) => {
+    let reply: WorkerReply;
+    try {
+      reply = handle(request);
+    } catch (error) {
+      const errcode = (error as { errcode?: unknown } | null)?.errcode;
+      reply = {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+        errcode: typeof errcode === "number" ? errcode : null,
+      };
+    }
+    port.postMessage(reply);
+  });
+}
+
+/**
+ * The thread's source. The first line stands in for a helper some compilers
+ * wrap named functions in (`__name`), which would not exist in the thread.
+ */
+export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})();\n`;

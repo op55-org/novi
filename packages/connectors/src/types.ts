@@ -76,7 +76,9 @@ export interface Connection {
    * Runs one statement. Resolves once the engine has accepted it and its
    * columns are known; rows then arrive through `batches`.
    *
-   * - More than one statement is refused (`invalid-query`).
+   * - More than one statement is refused (`invalid-query`), and so is a
+   *   statement that would write or change the session, where the driver
+   *   can tell (`capabilities.readOnly` says how firmly it can).
    * - Aborting `options.signal` stops the work in the database, or destroys
    *   the connection, and ends `batches` with a `NoviError` of code
    *   `query-cancelled`. `timeoutMs` does the same with `query-timeout`.
@@ -158,7 +160,7 @@ export interface RunOptions {
  * | `decimal` | a string in decimal notation, or number |
  * | `boolean` | boolean |
  * | `date` | `YYYY-MM-DD` |
- * | `datetime` | epoch milliseconds for an instant; `YYYY-MM-DDTHH:MM:SS[.sss]` for a local date and time |
+ * | `datetime` | an instant as epoch milliseconds or as ISO 8601 text with `Z` or an offset; a local date and time as `YYYY-MM-DD[T ]HH:MM:SS[.sss]` |
  * | `time` | `HH:MM:SS[.sss]` |
  * | `json` | the JSON text |
  * | `binary` | a `Uint8Array` |

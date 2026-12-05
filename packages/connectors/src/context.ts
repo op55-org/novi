@@ -1,0 +1,227 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, resolve, sep } from "node:path";
+import { NoviError } from "@novi/core";
+import {
+  type AddressBlock,
+  formatAddress,
+  inBlock,
+  parseAddress,
+  parseBlock,
+  refusedReason,
+  unwrapAddress,
+} from "./addresses.ts";
+import type { ConnectContext } from "./types.ts";
+
+/** Resolves a host name to its addresses, as `dns.promises.lookup` with `all: true` does. */
+export type HostLookup = (host: string) => Promise<{ address: string; family: number }[]>;
+
+/** The operator's limits on what data sources may reach, and the source's own zone. */
+export interface ConnectContextOptions {
+  /**
+   * Hosts and networks sources may connect to (`NOVI_ALLOWED_HOSTS`): host
+   * names (`db.internal`), domains (`.example.com` for the domain and its
+   * subdomains, `*.example.com` for subdomains only), addresses, and CIDR
+   * blocks (`10.0.0.0/8`, `fd00::/8`). Absent or empty, any host is allowed
+   * except the addresses that are always refused.
+   */
+  allowedHosts?: readonly string[] | undefined;
+  /** Directories file sources may open files under (`NOVI_FILE_ROOTS`). None means no files. */
+  fileRoots?: readonly string[] | undefined;
+  /** Directories never opened even under a root: Novi's own data directory. */
+  deniedDirectories?: readonly string[] | undefined;
+  /** The data source's zone for dates and times stored without one. `UTC` when absent. */
+  sourceTimeZone?: string | undefined;
+  /** Name resolution, for tests. The system resolver when absent. */
+  lookup?: HostLookup | undefined;
+}
+
+/**
+ * Splits a list setting such as `NOVI_ALLOWED_HOSTS` or `NOVI_FILE_ROOTS`
+ * into its entries: separated by commas, blanks trimmed, empty ones dropped.
+ */
+export function splitList(value: string | undefined): string[] {
+  if (value === undefined) return [];
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+type HostRule =
+  | { kind: "name"; name: string }
+  | { kind: "domain"; suffix: string; includeSelf: boolean }
+  | { kind: "block"; block: AddressBlock };
+
+function parseRule(entry: string): HostRule {
+  const text = entry.trim().toLowerCase();
+  const block = parseBlock(text);
+  if (block !== null)
+    return { kind: "block", block: { ...block, bytes: unwrapAddress(block.bytes) } };
+  if (text.startsWith("*.")) return { kind: "domain", suffix: text.slice(1), includeSelf: false };
+  if (text.startsWith(".")) return { kind: "domain", suffix: text, includeSelf: true };
+  if (!/^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/.test(text)) {
+    throw new NoviError(
+      "invalid-request",
+      `NOVI_ALLOWED_HOSTS has an entry Novi cannot read: "${entry}". Use host names, .domains, addresses, or CIDR blocks such as 10.0.0.0/8.`,
+    );
+  }
+  return { kind: "name", name: text.replace(/\.$/, "") };
+}
+
+function nameAllowed(name: string, rules: readonly HostRule[]): boolean {
+  return rules.some((rule) => {
+    if (rule.kind === "name") return rule.name === name;
+    if (rule.kind === "domain") {
+      return name.endsWith(rule.suffix) || (rule.includeSelf && name === rule.suffix.slice(1));
+    }
+    return false;
+  });
+}
+
+function addressAllowed(address: Uint8Array, rules: readonly HostRule[]): boolean {
+  return rules.some((rule) => rule.kind === "block" && inBlock(address, rule.block));
+}
+
+const isInside = (path: string, directory: string): boolean =>
+  path === directory || path.startsWith(directory.endsWith(sep) ? directory : directory + sep);
+
+/** The real path of `path`, or its absolute path if it does not exist. */
+async function realOrResolved(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * The `ConnectContext` every driver uses: the operator's host and file rules,
+ * implemented once. The server makes one per data source, with that source's
+ * time zone.
+ */
+export function createConnectContext(options: ConnectContextOptions = {}): ConnectContext {
+  const rules = (options.allowedHosts ?? []).filter((entry) => entry.trim() !== "").map(parseRule);
+  const lookup: HostLookup =
+    options.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
+  const fileRoots = (options.fileRoots ?? []).filter((root) => root.trim() !== "");
+  const denied = options.deniedDirectories ?? [];
+
+  async function resolveHost(
+    host: string,
+    port: number,
+  ): Promise<{ address: string; family: 4 | 6 }> {
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new NoviError(
+        "datasource-unavailable",
+        "The port must be a whole number from 1 to 65535. Check the port setting.",
+      );
+    }
+    let name = host.trim().toLowerCase();
+    if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1);
+    name = name.replace(/\.$/, "");
+    if (name === "") {
+      throw new NoviError("datasource-unavailable", "Enter the host of the database server.");
+    }
+    const literal = parseAddress(name);
+    let candidates: { address: string; bytes: Uint8Array }[];
+    if (literal !== null) {
+      candidates = [{ address: name, bytes: literal }];
+    } else {
+      let found: { address: string; family: number }[];
+      try {
+        found = await lookup(name);
+      } catch {
+        throw new NoviError(
+          "datasource-unavailable",
+          `Novi could not find the host "${host}". Check its spelling, and that Novi's server can look it up.`,
+        );
+      }
+      candidates = found.flatMap((entry) => {
+        const bytes = parseAddress(entry.address);
+        return bytes === null ? [] : [{ address: entry.address, bytes }];
+      });
+      if (candidates.length === 0) {
+        throw new NoviError(
+          "datasource-unavailable",
+          `The host "${host}" has no address Novi can connect to.`,
+        );
+      }
+    }
+    const allowedByName = rules.length === 0 || (literal === null && nameAllowed(name, rules));
+    let firstRefusal: string | null = null;
+    for (const candidate of candidates) {
+      const plain = unwrapAddress(candidate.bytes);
+      const reason = refusedReason(plain);
+      if (reason !== null) {
+        firstRefusal ??= `Novi does not connect to ${formatAddress(plain)}: it is ${reason}.`;
+        continue;
+      }
+      if (!allowedByName && !addressAllowed(plain, rules)) {
+        firstRefusal ??= `The host "${host}" is not one this server's operator allows data sources to reach. They can add it to NOVI_ALLOWED_HOSTS.`;
+        continue;
+      }
+      return { address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 };
+    }
+    throw new NoviError("forbidden", firstRefusal ?? `Novi does not connect to "${host}".`);
+  }
+
+  async function resolveFile(path: string): Promise<string> {
+    const given = path.trim();
+    if (given === "") throw new NoviError("datasource-unavailable", "Enter the path of the file.");
+    if (!isAbsolute(given)) {
+      throw new NoviError(
+        "datasource-unavailable",
+        `Give the full path of the file, from the top folder (such as /data/sales.db), not "${given}".`,
+      );
+    }
+    if (fileRoots.length === 0) {
+      throw new NoviError(
+        "forbidden",
+        "This server opens no files: its operator has not listed any folders in NOVI_FILE_ROOTS.",
+      );
+    }
+    let real: string;
+    try {
+      real = await realpath(given);
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      throw new NoviError(
+        "datasource-unavailable",
+        code === "EACCES"
+          ? `Novi's server is not allowed to read "${given}". Check the file's permissions.`
+          : `There is no file at "${given}". Check the path.`,
+      );
+    }
+    const roots = await Promise.all(fileRoots.map(realOrResolved));
+    if (!roots.some((root) => isInside(real, root))) {
+      throw new NoviError(
+        "forbidden",
+        `"${given}" is outside the folders this server may open files from. Its operator lists them in NOVI_FILE_ROOTS.`,
+      );
+    }
+    const deniedReal = await Promise.all(denied.map(realOrResolved));
+    if (deniedReal.some((directory) => isInside(real, directory))) {
+      throw new NoviError(
+        "forbidden",
+        `"${given}" is in Novi's own data folder, which data sources may not read.`,
+      );
+    }
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(real);
+    } catch {
+      throw new NoviError("datasource-unavailable", `Novi could not read "${given}".`);
+    }
+    if (!info.isFile()) {
+      throw new NoviError("datasource-unavailable", `"${given}" is a folder, not a file.`);
+    }
+    return real;
+  }
+
+  return {
+    resolveHost,
+    resolveFile,
+    sourceTimeZone: options.sourceTimeZone ?? "UTC",
+  };
+}
