@@ -16,6 +16,9 @@ import { humanize, inferSemanticType } from "./naming.ts";
  * grants. What an administrator edited is never overwritten.
  */
 
+/** How long one sync job may run before it is stopped. */
+export const SYNC_JOB_TIMEOUT_MS = 15 * 60_000;
+
 /** At most this many tables are read from one source; the rest wait for a narrower schema filter. */
 const MAX_TABLES = 10_000;
 
@@ -244,23 +247,27 @@ export async function syncDatasource(
     .returning({ id: dataSources.id });
   if (updated.length === 0) return; // Deleted since the job was queued.
   try {
-    const { connection } = await services.connections.get(datasourceId);
+    const pool = await services.connections.lease(datasourceId);
     const found: IntrospectedTable[] = [];
-    for await (const batch of connection.introspect(
-      options.signal ? { signal: options.signal } : {},
-    )) {
-      found.push(...batch);
-      if (found.length > MAX_TABLES) {
-        found.length = MAX_TABLES;
-        services.logger.warn(
-          "A data source has more tables than sync reads; the rest were skipped.",
-          {
-            datasourceId,
-            limit: MAX_TABLES,
-          },
-        );
-        break;
+    try {
+      for await (const batch of pool.connection.introspect(
+        options.signal ? { signal: options.signal } : {},
+      )) {
+        found.push(...batch);
+        if (found.length > MAX_TABLES) {
+          found.length = MAX_TABLES;
+          services.logger.warn(
+            "A data source has more tables than sync reads; the rest were skipped.",
+            {
+              datasourceId,
+              limit: MAX_TABLES,
+            },
+          );
+          break;
+        }
       }
+    } finally {
+      pool.release();
     }
     const counts = await services.db.transaction((tx) =>
       applyIntrospection(tx, services.clock.now(), datasourceId, found),

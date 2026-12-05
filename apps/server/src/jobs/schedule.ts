@@ -1,5 +1,5 @@
 import { lt } from "drizzle-orm";
-import { queueDueSyncs, syncDatasource } from "../datasources/sync.ts";
+import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
 import { recentViews, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
@@ -26,7 +26,7 @@ export function registerJobs(services: Services): void {
       if (typeof id !== "string") throw new Error("A sync job needs a datasourceId.");
       await syncDatasource(services, id, { signal: run.signal });
     },
-    { timeoutMs: 15 * 60_000 },
+    { timeoutMs: SYNC_JOB_TIMEOUT_MS },
   );
 
   services.jobs.register(

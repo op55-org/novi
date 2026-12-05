@@ -596,6 +596,11 @@ written in, registered with the server as one entry
   and the folder is emptied when the source opens and closes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
+- A source's pool is replaced when its connection settings change. Runs in
+  flight finish on the pool they started on, which closes once they end,
+  and at the latest after the longest a run may take; deleting a source
+  ends its runs at once. A connection test, connecting included, has 30
+  seconds, and its answer never waits for the connection to close.
 
 The contract's rules are written in full beside its types
 (`packages/connectors/src/types.ts`), and the conformance suite holds every

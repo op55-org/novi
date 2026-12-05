@@ -327,8 +327,25 @@ export async function deleteDatasource(
   await services.connections.forget(id);
 }
 
-/** Runs a connection's test with a time limit, turning surprises into an actionable error. */
-async function runTest(services: Pick<Services, "logger">, connection: Promise<Connection>) {
+/** How long a connection test may take, and what is done with the connection afterwards. */
+export interface TestOptions {
+  /** The time limit, in milliseconds; 30 seconds when absent. */
+  timeoutMs?: number;
+}
+
+/**
+ * Runs a connection test, connecting included, within a time limit from
+ * the start: a database that never answers, at connecting or at testing,
+ * is reported as unreachable when the limit passes. Surprises become an
+ * actionable error; nothing is left to reject unobserved.
+ */
+async function runTest(
+  services: Pick<Services, "logger">,
+  work: Promise<{ version: string }>,
+  timeoutMs: number,
+): Promise<{ version: string }> {
+  // Whatever wins the race below, the other's end is observed.
+  work.catch(() => {});
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -336,14 +353,14 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
         reject(
           new NoviError(
             "datasource-unavailable",
-            "The database did not answer within 30 seconds. Check the host and port, and that a firewall lets this server reach it.",
+            `The database did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check the host and port, and that a firewall lets this server reach it.`,
           ),
         ),
-      TEST_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   try {
-    return await Promise.race([(await connection).test(), timeout]);
+    return await Promise.race([work, timeout]);
   } catch (error) {
     if (isNoviError(error)) throw error;
     services.logger.warn("A connection test failed unexpectedly.", { error });
@@ -356,6 +373,17 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
   }
 }
 
+/** Closes a connection made for a test once it has opened, without anyone waiting; failures are logged. */
+function closeLater(services: Pick<Services, "logger">, connection: Promise<Connection>): void {
+  connection.then(
+    (open) =>
+      open.close().catch((error: unknown) => {
+        services.logger.warn("Closing a tested connection failed.", { error });
+      }),
+    () => {},
+  );
+}
+
 /**
  * Tries settings that are not saved yet. With `datasourceId`, secrets left
  * out of `settings` come from that saved source, so editing a form does not
@@ -364,6 +392,7 @@ async function runTest(services: Pick<Services, "logger">, connection: Promise<C
 export async function testSettings(
   services: Services,
   input: { engine: string; settings: FormValue; datasourceId?: string },
+  options: TestOptions = {},
 ): Promise<{ version: string }> {
   const driver = requireDriver(services, input.engine);
   const config: FormValue = { ...input.settings };
@@ -386,19 +415,36 @@ export async function testSettings(
   checkFormValue(driver.form, input.settings, stored);
   const connection = services.connections.open(input.engine, config, timeZone);
   try {
-    return await runTest(services, connection);
+    return await runTest(
+      services,
+      connection.then((open) => open.test()),
+      options.timeoutMs ?? TEST_TIMEOUT_MS,
+    );
   } finally {
-    await connection.then((open) => open.close()).catch(() => {});
+    closeLater(services, connection);
   }
 }
 
-/** Tries a saved source's connection. */
-export async function testSaved(services: Services, id: string): Promise<{ version: string }> {
+/** Tries a saved source's connection, on its pool. */
+export async function testSaved(
+  services: Services,
+  id: string,
+  options: TestOptions = {},
+): Promise<{ version: string }> {
   await loadSource(services, id);
-  return runTest(
-    services,
-    services.connections.get(id).then((open) => open.connection),
-  );
+  const lease = services.connections.lease(id);
+  try {
+    return await runTest(
+      services,
+      lease.then((pool) => pool.connection.test()),
+      options.timeoutMs ?? TEST_TIMEOUT_MS,
+    );
+  } finally {
+    lease.then(
+      (pool) => pool.release(),
+      () => {},
+    );
+  }
 }
 
 /** Queues a sync now and says where sync stands. */
