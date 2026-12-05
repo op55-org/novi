@@ -14,9 +14,10 @@ import { newQuestionSearch, queryableTables } from "./start.ts";
 /**
  * "New question" asks one thing: what data? Every data source's tables the
  * person may build on, searchable, the ones they used recently first, each
- * with its description.
+ * with its description. `forDashboard` is the dashboard the question is
+ * built for, kept in the address of the question that follows.
  */
-export function DataPicker() {
+export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
   const navigate = useNavigate();
   const me = useMe();
   const datasources = useDatasources();
@@ -111,7 +112,7 @@ export function DataPicker() {
           });
           void navigate({
             to: "/question/new",
-            search: newQuestionSearch(entry.source.id, entry.table),
+            search: { ...newQuestionSearch(entry.source.id, entry.table), dashboard: forDashboard },
           });
         }}
       />
