@@ -44,6 +44,11 @@ import type {
  *   arrives after rows did ends `batches` with that error.
  * - **What a run read** is reported where the engine says
  *   (`RunHandle.read`): while it runs, and its totals once it ends.
+ * - **A listing says what it covered by its order.** `introspect` gives the
+ *   tables of each schema together, in order of schema and then name as the
+ *   engine sorts them, and ends only once it has listed every table of its
+ *   schemas. A caller that stops early has therefore listed in full each
+ *   schema it has moved past, and only those.
  * - **Keys are reported as the engine keeps them.** `primaryKey` marks only
  *   a key the engine enforces as unique; a key it only declares is
  *   `declaredPrimaryKey`, and a sort key that is not unique is neither
@@ -166,7 +171,12 @@ export interface Connection {
    * the port, the password, TLS).
    */
   test(): Promise<{ version: string }>;
-  /** The tables and views people can read, a batch at a time. */
+  /**
+   * The tables and views people can read, a batch at a time: each schema's
+   * together, in order of schema and then name, so that a listing cut short
+   * has covered in full the schemas it moved past. Ending means every
+   * table of the schemas asked for was listed.
+   */
   introspect(options?: IntrospectOptions): AsyncIterable<IntrospectedTable[]>;
   /**
    * Runs one statement. Resolves once the engine has accepted it and its

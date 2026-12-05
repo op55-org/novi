@@ -1,6 +1,6 @@
-import type { IntrospectedTable } from "@novi/connectors";
-import { type FieldEdit, isNoviError, newId, type TableEdit } from "@novi/core";
-import { and, eq, notInArray } from "drizzle-orm";
+import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
+import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
+import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { queueProfile } from "../pipeline/profile.ts";
@@ -11,44 +11,84 @@ import { humanize, inferSemanticType } from "./naming.ts";
 /**
  * Sync: read a data source's tables and columns from its driver and record
  * them. New tables and fields get a humanized display name and an inferred
- * semantic type. Tables and fields that disappear are marked inactive; one
- * that returns under the same name is the same row, with its metadata and
- * grants. What an administrator edited is never overwritten.
+ * semantic type. What an administrator edited is never overwritten.
+ *
+ * - **Rounds and passes.** A round reads every table of the source (of its
+ *   chosen schemas), and may take several passes: a pass reads for at most
+ *   `SYNC_PASS_MS`, and the next one, queued within a minute, goes on. Each
+ *   table records the round that last read it, so a pass skips what its
+ *   round has already read and there is no limit on how many tables a
+ *   source has.
+ * - **Gone means gone from a schema read in full.** The driver lists each
+ *   schema's tables together (see the driver contract), so once a listing
+ *   moves past a schema, that schema was read in full: its tables the round
+ *   did not read are marked inactive then. When the listing ends, every
+ *   table the round did not read is (including those of schemas no longer
+ *   there, or no longer chosen). A table that returns under the same name
+ *   is the same row, with its metadata and grants.
+ * - **A pass that stops early** (its time ran out, it was stopped, or the
+ *   database failed after some tables were read) leaves the source
+ *   `incomplete`, with what the round has read and why it stopped, and
+ *   everything it has not read as it was.
+ * - **Each page is one transaction** that locks the rows it writes and
+ *   reads them there, so an administrator's edit committed at any moment is
+ *   seen and kept.
  */
 
-/** At most this many tables are read from one source; the rest wait for a narrower schema filter. */
-const MAX_TABLES = 10_000;
+/** How long one sync job may run before it is stopped. */
+export const SYNC_JOB_TIMEOUT_MS = 15 * 60_000;
+
+/** How long one pass reads before it stops and leaves the rest to the next. */
+export const SYNC_PASS_MS = 10 * 60_000;
+
+/** How much one pass may do; the default unless a test sets less. */
+export interface SyncLimits {
+  /** Milliseconds of reading; a pass always records at least one page. */
+  budgetMs: number;
+}
+
+type FieldRow = typeof fields.$inferSelect;
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
+const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether a table's round is other than `round` (it was not read in this round). */
+const notReadIn = (round: number) =>
+  or(sql`${tables.seenRound} is null`, sql`${tables.seenRound} <> ${round}`);
 
 /**
- * Records what introspection found, in one transaction. When a table or
- * field appeared, went, or changed shape, the source's metadata generation
- * is raised, so results cached for the older shape are not served.
+ * Records one page of a listing: upserts its tables and their columns,
+ * marking each read in `round`, and skips the tables the round already
+ * read. Run in the page's transaction; the rows it changes are locked
+ * before they are read.
  */
-export async function applyIntrospection(
-  executor: Executor,
+async function applyPage(
+  tx: Executor,
   now: Date,
   datasourceId: string,
-  found: readonly IntrospectedTable[],
-): Promise<{ tables: number; fields: number; changed: boolean }> {
-  const existing = await executor
+  round: number,
+  page: readonly IntrospectedTable[],
+): Promise<{ read: number; changed: boolean }> {
+  if (page.length === 0) return { read: 0, changed: false };
+  const names = [...new Set(page.map((table) => table.name))];
+  const existing = await tx
     .select()
     .from(tables)
-    .where(eq(tables.datasourceId, datasourceId));
-  const key = (schema: string | null, name: string) => JSON.stringify([schema, name]);
-  const byKey = new Map(existing.map((row) => [key(row.schema, row.name), row]));
-  const seenTableIds: string[] = [];
-  let fieldCount = 0;
+    .where(and(eq(tables.datasourceId, datasourceId), inArray(tables.name, names)))
+    .for("update");
+  const byKey = new Map(existing.map((row) => [tableKey(row.schema, row.name), row]));
   let changed = false;
+  const toRead: { tableId: string; table: IntrospectedTable }[] = [];
 
-  for (const table of found) {
-    const prior = byKey.get(key(table.schema, table.name));
+  for (const table of page) {
+    const prior = byKey.get(tableKey(table.schema, table.name));
+    if (prior?.seenRound === round) continue;
     const tableId = prior?.id ?? newId(now.getTime());
-    seenTableIds.push(tableId);
+    toRead.push({ tableId, table });
     if (prior) {
       if (!prior.active || prior.kind !== table.kind) changed = true;
-      await executor
+      await tx
         .update(tables)
         .set({
           kind: table.kind,
@@ -56,6 +96,7 @@ export async function applyIntrospection(
           partitionKey: table.partitionKey,
           sortKey: table.sortKey,
           active: true,
+          seenRound: round,
           ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
             ? { description: table.description }
             : {}),
@@ -65,7 +106,7 @@ export async function applyIntrospection(
         .where(eq(tables.id, tableId));
     } else {
       changed = true;
-      await executor.insert(tables).values({
+      await tx.insert(tables).values({
         id: tableId,
         datasourceId,
         schema: table.schema,
@@ -78,44 +119,78 @@ export async function applyIntrospection(
         rowEstimate: table.rowEstimate,
         partitionKey: table.partitionKey,
         sortKey: table.sortKey,
+        seenRound: round,
         edited: [],
         found: { description: table.description },
         createdAt: now,
         updatedAt: now,
       });
     }
-    const columns = await applyColumns(executor, now, tableId, table);
-    fieldCount += columns.count;
-    if (columns.changed) changed = true;
   }
 
-  const gone = await executor
-    .update(tables)
+  if (toRead.length === 0) return { read: 0, changed };
+  const fieldRows = await tx
+    .select()
+    .from(fields)
+    .where(
+      inArray(
+        fields.tableId,
+        toRead.map((entry) => entry.tableId),
+      ),
+    )
+    .for("update");
+  const byTable = new Map<string, FieldRow[]>();
+  for (const row of fieldRows) {
+    const list = byTable.get(row.tableId) ?? [];
+    list.push(row);
+    byTable.set(row.tableId, list);
+  }
+  const inserts: (typeof fields.$inferInsert)[] = [];
+  const kept: string[] = [];
+  const updates: (() => Promise<unknown>)[] = [];
+  for (const { tableId, table } of toRead) {
+    if (applyColumns(tx, now, tableId, table, byTable.get(tableId) ?? [], inserts, kept, updates)) {
+      changed = true;
+    }
+  }
+  for (const update of updates) await update();
+  // Fields no longer there go before the new ones arrive, which are not in `kept`.
+  const gone = await tx
+    .update(fields)
     .set({ active: false, updatedAt: now })
     .where(
       and(
-        eq(tables.datasourceId, datasourceId),
-        eq(tables.active, true),
-        ...(seenTableIds.length > 0 ? [notInArray(tables.id, seenTableIds)] : []),
+        inArray(
+          fields.tableId,
+          toRead.map((entry) => entry.tableId),
+        ),
+        eq(fields.active, true),
+        ...(kept.length > 0 ? [notInArray(fields.id, kept)] : []),
       ),
     )
-    .returning({ id: tables.id });
+    .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
-  if (changed) await advanceMetadataGeneration(executor, datasourceId);
-  return { tables: found.length, fields: fieldCount, changed };
+  if (inserts.length > 0) await tx.insert(fields).values(inserts);
+  return { read: toRead.length, changed };
 }
 
-/** Records a table's columns; says how many, and whether any appeared, went, or changed. */
-async function applyColumns(
-  executor: Executor,
+/**
+ * Compares a table's columns with its fields: collects the new ones to
+ * insert, the ids of those still there, and an update for each that
+ * changed. Says whether any field appeared or changed shape.
+ */
+function applyColumns(
+  tx: Executor,
   now: Date,
   tableId: string,
   table: IntrospectedTable,
-): Promise<{ count: number; changed: boolean }> {
-  const existing = await executor.select().from(fields).where(eq(fields.tableId, tableId));
+  existing: readonly FieldRow[],
+  inserts: (typeof fields.$inferInsert)[],
+  kept: string[],
+  pending: (() => Promise<unknown>)[],
+): boolean {
   const byName = new Map(existing.map((row) => [row.name, row]));
   const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk]));
-  const seen: string[] = [];
   let changed = false;
 
   for (const column of table.columns) {
@@ -142,142 +217,283 @@ async function applyColumns(
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
     const prior = byName.get(column.name);
-    if (prior) {
-      seen.push(prior.id);
-      const own = prior.edited;
-      if (
-        !prior.active ||
-        prior.databaseType !== column.databaseType ||
-        prior.baseType !== column.baseType ||
-        prior.position !== column.position ||
-        prior.nullable !== column.nullable ||
-        prior.primaryKey !== column.primaryKey ||
-        prior.declaredPrimaryKey !== column.declaredPrimaryKey ||
-        (!edited<FieldEdit>(own, "temporalStorage") &&
-          prior.temporalStorage !== column.temporalStorage) ||
-        (!edited<FieldEdit>(own, "foreignKey") &&
-          JSON.stringify(prior.foreignKey) !== JSON.stringify(foreignKey))
-      ) {
-        changed = true;
-      }
-      await executor
-        .update(fields)
-        .set({
-          databaseType: column.databaseType,
-          baseType: column.baseType,
-          nullable: column.nullable,
-          primaryKey: column.primaryKey,
-          declaredPrimaryKey: column.declaredPrimaryKey,
-          position: column.position,
-          active: true,
-          ...(edited<FieldEdit>(own, "temporalStorage")
-            ? {}
-            : { temporalStorage: column.temporalStorage }),
-          ...(edited<FieldEdit>(own, "semanticType") ? {} : { semanticType: inferred }),
-          ...(edited<FieldEdit>(own, "foreignKey") ? {} : { foreignKey }),
-          ...(column.description !== null && !edited<FieldEdit>(own, "description")
-            ? { description: column.description }
-            : {}),
-          found,
-          updatedAt: now,
-        })
-        .where(eq(fields.id, prior.id));
-    } else {
+    if (!prior) {
       changed = true;
-      const id = newId(now.getTime());
-      seen.push(id);
-      await executor.insert(fields).values({
-        id,
-        tableId,
-        name: column.name,
-        displayName: humanize(column.name),
-        description: column.description,
-        databaseType: column.databaseType,
-        baseType: column.baseType,
-        semanticType: inferred,
-        temporalStorage: column.temporalStorage,
-        position: column.position,
-        nullable: column.nullable,
-        primaryKey: column.primaryKey,
-        declaredPrimaryKey: column.declaredPrimaryKey,
-        foreignKey,
-        visibility: "visible",
-        display: null,
-        fingerprint: null,
-        active: true,
-        edited: [],
-        found,
-        createdAt: now,
-        updatedAt: now,
-      });
+      inserts.push(newField(now, tableId, column, inferred, foreignKey, found));
+      continue;
     }
+    kept.push(prior.id);
+    const own = prior.edited;
+    const next: Partial<FieldRow> = {
+      databaseType: column.databaseType,
+      baseType: column.baseType,
+      nullable: column.nullable,
+      primaryKey: column.primaryKey,
+      declaredPrimaryKey: column.declaredPrimaryKey,
+      position: column.position,
+      active: true,
+      ...(edited<FieldEdit>(own, "temporalStorage")
+        ? {}
+        : { temporalStorage: column.temporalStorage }),
+      ...(edited<FieldEdit>(own, "semanticType") ? {} : { semanticType: inferred }),
+      ...(edited<FieldEdit>(own, "foreignKey") ? {} : { foreignKey }),
+      ...(column.description !== null && !edited<FieldEdit>(own, "description")
+        ? { description: column.description }
+        : {}),
+      found,
+    };
+    const differs = Object.entries(next).filter(
+      ([key, value]) => !same(prior[key as keyof FieldRow], value),
+    );
+    if (differs.length === 0) continue;
+    const shape = new Set([
+      "active",
+      "databaseType",
+      "baseType",
+      "position",
+      "nullable",
+      "primaryKey",
+      "declaredPrimaryKey",
+      "temporalStorage",
+      "foreignKey",
+    ]);
+    if (differs.some(([key]) => shape.has(key))) changed = true;
+    pending.push(() =>
+      tx
+        .update(fields)
+        .set({ ...next, updatedAt: now })
+        .where(eq(fields.id, prior.id)),
+    );
   }
-  const gone = await executor
-    .update(fields)
-    .set({ active: false, updatedAt: now })
-    .where(
-      and(
-        eq(fields.tableId, tableId),
-        eq(fields.active, true),
-        ...(seen.length > 0 ? [notInArray(fields.id, seen)] : []),
-      ),
-    )
-    .returning({ id: fields.id });
-  return { count: table.columns.length, changed: changed || gone.length > 0 };
+  return changed;
+}
+
+function newField(
+  now: Date,
+  tableId: string,
+  column: IntrospectedColumn,
+  semanticType: string | null,
+  foreignKey: FieldRow["foreignKey"],
+  found: FieldRow["found"],
+): typeof fields.$inferInsert {
+  return {
+    id: newId(now.getTime()),
+    tableId,
+    name: column.name,
+    displayName: humanize(column.name),
+    description: column.description,
+    databaseType: column.databaseType,
+    baseType: column.baseType,
+    semanticType,
+    temporalStorage: column.temporalStorage,
+    position: column.position,
+    nullable: column.nullable,
+    primaryKey: column.primaryKey,
+    declaredPrimaryKey: column.declaredPrimaryKey,
+    foreignKey,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+    active: true,
+    edited: [],
+    found,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 /**
- * Syncs one data source: marks it running, introspects it, records what it
- * found, and marks it done or failed with a message an administrator can
- * act on. A failure is rethrown, so the job is retried.
+ * Marks inactive the tables the round has not read: of one schema read in
+ * full, or (`schema` undefined) of the whole source once a listing ended.
+ * Says whether any were.
  */
-export async function syncDatasource(services: Services, datasourceId: string): Promise<void> {
-  const started = services.clock.now();
-  const updated = await services.db
-    .update(dataSources)
-    .set({ syncStatus: "running", syncStartedAt: started })
-    .where(eq(dataSources.id, datasourceId))
-    .returning({ id: dataSources.id });
-  if (updated.length === 0) return; // Deleted since the job was queued.
-  try {
-    const { connection } = await services.connections.get(datasourceId);
-    const found: IntrospectedTable[] = [];
-    for await (const batch of connection.introspect()) {
-      found.push(...batch);
-      if (found.length > MAX_TABLES) {
-        found.length = MAX_TABLES;
-        services.logger.warn(
-          "A data source has more tables than sync reads; the rest were skipped.",
-          {
-            datasourceId,
-            limit: MAX_TABLES,
-          },
-        );
-        break;
-      }
-    }
-    const counts = await services.db.transaction((tx) =>
-      applyIntrospection(tx, services.clock.now(), datasourceId, found),
-    );
-    await services.db
-      .update(dataSources)
-      .set({ syncStatus: "ok", lastSyncedAt: services.clock.now(), lastSyncError: null })
-      .where(eq(dataSources.id, datasourceId));
-    services.logger.info("Synced a data source.", { datasourceId, ...counts });
-    await queueProfile(services, services.db, datasourceId);
-  } catch (error) {
-    const message = isNoviError(error)
-      ? error.message
-      : "Sync failed unexpectedly; the server log has details.";
-    await services.db
-      .update(dataSources)
-      .set({ syncStatus: "failed", lastSyncError: message })
-      .where(eq(dataSources.id, datasourceId));
-    throw error;
+async function retireUnread(
+  tx: Executor,
+  now: Date,
+  datasourceId: string,
+  round: number,
+  schema?: string | null,
+): Promise<boolean> {
+  const gone = await tx
+    .update(tables)
+    .set({ active: false, updatedAt: now })
+    .where(
+      and(
+        eq(tables.datasourceId, datasourceId),
+        eq(tables.active, true),
+        notReadIn(round),
+        ...(schema === undefined ? [] : [sql`${tables.schema} is not distinct from ${schema}`]),
+      ),
+    )
+    .returning({ id: tables.id });
+  return gone.length > 0;
+}
+
+/** What an administrator reads about a sync that stopped before it read every table. */
+function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): string {
+  switch (stoppedBy) {
+    case "time-limit":
+      return "This data source has more tables than Novi reads in one pass. The next pass continues where this one stopped; choosing the schemas Novi reads makes each sync shorter.";
+    case "stopped":
+      return "The sync was stopped before it read every table. The next pass continues where it stopped.";
+    case "error":
+      return `${isNoviError(error) ? error.message : "The sync stopped unexpectedly; the server log has details."} The tables it had not read yet are kept as they were.`;
   }
 }
 
-/** Queues a sync for each source whose interval has passed since its last attempt. */
+/**
+ * One pass of a source's sync: begins a round unless one is unfinished,
+ * reads the listing page by page within `limits.budgetMs`, and records the
+ * source as synced, incomplete, or failed. A failure is rethrown, so the
+ * job is retried (and goes on from what the round has read).
+ */
+export async function syncDatasource(
+  services: Services,
+  datasourceId: string,
+  options: { signal?: AbortSignal; limits?: SyncLimits } = {},
+): Promise<void> {
+  const { signal } = options;
+  const budgetMs = options.limits?.budgetMs ?? SYNC_PASS_MS;
+  const [source] = await services.db
+    .update(dataSources)
+    .set({
+      syncStatus: "running",
+      syncStartedAt: services.clock.now(),
+      syncRound: sql`case when ${dataSources.syncProgress} is null then ${dataSources.syncRound} + 1 else ${dataSources.syncRound} end`,
+    })
+    .where(eq(dataSources.id, datasourceId))
+    .returning({
+      round: dataSources.syncRound,
+      schemas: dataSources.schemas,
+      progress: dataSources.syncProgress,
+    });
+  if (!source) return; // Deleted since the job was queued.
+  const { round, schemas: chosen } = source;
+  const until = Date.now() + budgetMs;
+  let read = source.progress?.tables ?? 0;
+  let through = source.progress?.through ?? null;
+  /** The schemas this pass's listing has moved past: read in full in this round. */
+  const passed = new Set<string | null>();
+  let current: { schema: string | null } | null = null;
+  let stoppedBy: SyncProgress["stoppedBy"] | null = null;
+  let failure: unknown = null;
+  const progressNow = (why: SyncProgress["stoppedBy"]): SyncProgress => ({
+    tables: read,
+    schemas: passed.size,
+    through,
+    stoppedBy: why,
+  });
+
+  let pool: Awaited<ReturnType<Services["connections"]["lease"]>> | null = null;
+  try {
+    pool = await services.connections.lease(datasourceId);
+    const listing = pool.connection.introspect({
+      ...(chosen !== null ? { schemas: chosen } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    let timeUp = false;
+    for await (const batch of listing) {
+      // Out of time, and the listing goes on: this pass ends here. (A listing that ends instead is complete.)
+      if (timeUp) {
+        stoppedBy = "time-limit";
+        break;
+      }
+      // A driver that does not filter by schema is filtered here.
+      const page =
+        chosen === null
+          ? batch
+          : batch.filter((table) => table.schema !== null && chosen.includes(table.schema));
+      const finished: (string | null)[] = [];
+      for (const table of page) {
+        if (current !== null && current.schema !== table.schema && !passed.has(current.schema)) {
+          finished.push(current.schema);
+          passed.add(current.schema);
+        }
+        current = { schema: table.schema };
+      }
+      const last = page.at(-1);
+      if (last) through = { schema: last.schema, name: last.name };
+      const now = services.clock.now();
+      const applied = await services.db.transaction(async (tx) => {
+        const result = await applyPage(tx, now, datasourceId, round, page);
+        let changed = result.changed;
+        for (const schema of finished) {
+          if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
+        }
+        read += result.read;
+        // Kept as it goes, so a pass that ends without a word still leaves its round to continue.
+        await tx
+          .update(dataSources)
+          .set({ syncProgress: progressNow(source.progress?.stoppedBy ?? "time-limit") })
+          .where(eq(dataSources.id, datasourceId));
+        if (changed) await advanceMetadataGeneration(tx, datasourceId);
+        return result.read;
+      });
+      if (signal?.aborted) {
+        stoppedBy = "stopped";
+        break;
+      }
+      if (applied > 0 && Date.now() >= until) timeUp = true;
+    }
+  } catch (error) {
+    failure = error;
+    stoppedBy = signal?.aborted ? "stopped" : "error";
+  } finally {
+    pool?.release();
+  }
+
+  const now = services.clock.now();
+  if (stoppedBy === null) {
+    // The listing ended: every table of the chosen schemas was read.
+    await services.db.transaction(async (tx) => {
+      if (await retireUnread(tx, now, datasourceId, round)) {
+        await advanceMetadataGeneration(tx, datasourceId);
+      }
+      await tx
+        .update(dataSources)
+        .set({ syncStatus: "ok", lastSyncedAt: now, lastSyncError: null, syncProgress: null })
+        .where(eq(dataSources.id, datasourceId));
+    });
+    services.logger.info("Synced a data source.", { datasourceId, tables: read });
+    await queueProfile(services, services.db, datasourceId);
+    return;
+  }
+
+  if (read === 0 && failure !== null) {
+    // Nothing of this round was read: the source could not be listed at all.
+    await services.db
+      .update(dataSources)
+      .set({
+        syncStatus: "failed",
+        lastSyncError: isNoviError(failure)
+          ? failure.message
+          : "Sync failed unexpectedly; the server log has details.",
+        syncProgress: null,
+      })
+      .where(eq(dataSources.id, datasourceId));
+    throw failure;
+  }
+  await services.db
+    .update(dataSources)
+    .set({
+      syncStatus: "incomplete",
+      lastSyncError: stoppedMessage(stoppedBy, failure),
+      syncProgress: progressNow(stoppedBy),
+    })
+    .where(eq(dataSources.id, datasourceId));
+  services.logger.warn("A sync stopped before it read every table; the next pass continues.", {
+    datasourceId,
+    tables: read,
+    stoppedBy,
+  });
+  if (failure !== null) throw failure;
+}
+
+/**
+ * Queues a sync for each source whose interval has passed since its last
+ * attempt, and at once for one whose last pass ran out of time or was
+ * stopped, so a large source is read in passes one after another.
+ */
 export async function queueDueSyncs(services: Services): Promise<void> {
   const now = services.clock.now().getTime();
   const sources = await services.db
@@ -285,24 +501,35 @@ export async function queueDueSyncs(services: Services): Promise<void> {
       id: dataSources.id,
       interval: dataSources.syncIntervalMinutes,
       startedAt: dataSources.syncStartedAt,
+      progress: dataSources.syncProgress,
     })
     .from(dataSources);
   for (const source of sources) {
+    const continuing =
+      source.progress?.stoppedBy === "time-limit" || source.progress?.stoppedBy === "stopped";
     const due =
-      source.startedAt === null || source.startedAt.getTime() + source.interval * 60_000 <= now;
+      continuing ||
+      source.startedAt === null ||
+      source.startedAt.getTime() + source.interval * 60_000 <= now;
     if (due) await queueSync(services, services.db, source.id);
   }
 }
 
-/** Queues a sync of one source now, unless one is already waiting or running. */
+/** The key that keeps one sync of a source waiting or running at a time. */
+export const syncKey = (datasourceId: string) => `sync:${datasourceId}`;
+
+/**
+ * Queues a sync of one source now, unless one is already waiting or
+ * running. Returns the new job's id, or null when one was already there.
+ */
 export async function queueSync(
   services: Pick<Services, "jobs">,
   executor: Executor,
   datasourceId: string,
-): Promise<void> {
-  await services.jobs.enqueue(executor, {
+): Promise<string | null> {
+  return services.jobs.enqueue(executor, {
     kind: "sync",
     payload: { datasourceId },
-    dedupeKey: `sync:${datasourceId}`,
+    dedupeKey: syncKey(datasourceId),
   });
 }

@@ -1,5 +1,6 @@
 import {
   ADMIN_GROUP_ID,
+  type MembershipOrigin,
   NoviError,
   type OneTimeLink,
   type UserAttributes,
@@ -9,11 +10,12 @@ import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { collections, groups, memberships, users } from "../db/schema.ts";
+import { collections, groups, memberships, signInProviders, users } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { insertUser } from "./accounts.ts";
 import { issueLink } from "./links.ts";
+import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { endUserSessions } from "./sessions.ts";
 
 /**
@@ -32,7 +34,7 @@ const ADMIN_LOCK = 7_366_840_113;
 export async function assertAnotherAdmin(executor: Executor, userId: string): Promise<void> {
   await executor.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
   const [row] = await executor
-    .select({ count: sql<number>`count(*)::int` })
+    .select({ count: sql<number>`count(distinct ${users.id})::int` })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(
@@ -81,21 +83,28 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
             userId: memberships.userId,
             id: groups.id,
             name: groups.name,
-            source: memberships.source,
+            ...originColumns,
           })
           .from(memberships)
           .innerJoin(groups, eq(groups.id, memberships.groupId))
+          .leftJoin(signInProviders, providerOfMembership)
           .where(
             inArray(
               memberships.userId,
               rows.map((row) => row.id),
             ),
           )
-          .orderBy(asc(groups.name));
+          .orderBy(asc(groups.name), asc(groups.id));
   const admins = await activeAdminIds(executor);
   return rows.map((row) => {
     const own = groupRows.filter((group) => group.userId === row.id);
     const isAdmin = own.some((group) => group.id === ADMIN_GROUP_ID);
+    const byGroup = new Map<string, { id: string; name: string; origins: MembershipOrigin[] }>();
+    for (const group of own) {
+      const entry = byGroup.get(group.id) ?? { id: group.id, name: group.name, origins: [] };
+      entry.origins.push(originOf(group));
+      byGroup.set(group.id, entry);
+    }
     return {
       id: row.id,
       email: row.email,
@@ -104,7 +113,10 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
       hasPassword: row.hasPassword,
       isAdmin,
       attributes: row.attributes,
-      groups: own.map(({ id, name, source }) => ({ id, name, source })),
+      groups: [...byGroup.values()].map((group) => ({
+        ...group,
+        origins: sortOrigins(group.origins),
+      })),
       personalCollectionId: row.personalCollectionId,
       createdAt: row.createdAt.toISOString(),
       lastSignInAt: row.lastSignInAt?.toISOString() ?? null,

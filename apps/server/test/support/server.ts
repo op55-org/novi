@@ -21,7 +21,7 @@ import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
-import { createPasswordHasher } from "../../src/platform/passwords.ts";
+import { createPasswordHasher, type PasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
 import { createFakeDriver, type FakeState, fakeState, permissiveContext } from "./fake-driver.ts";
 
@@ -77,10 +77,14 @@ export interface TestServerOptions {
   webDist?: string;
   /** Lower limits for query runs. */
   runLimits?: Partial<RunLimits>;
+  /** The application database (migrated here); a new one in memory when absent. */
+  database?: DatabaseHandle;
+  /** How passwords are hashed; a cheap scrypt when absent. */
+  passwords?: PasswordHasher;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
-  const database = await openEmbeddedDatabase(null);
+  const database = options.database ?? (await openEmbeddedDatabase(null));
   await database.migrate();
   const config = loadConfig({
     NOVI_SITE_URL: ORIGIN,
@@ -99,7 +103,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     logger: logs,
     secrets: createSecretBox([TEST_KEY]),
     clock,
-    passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
+    passwords: options.passwords ?? createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),

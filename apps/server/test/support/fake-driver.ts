@@ -45,10 +45,16 @@ export interface FakeState {
   closes: number;
   /** When set, introspection fails with this. */
   introspectError?: NoviError;
+  /** When set, introspection fails with `introspectError` after this many pages. */
+  introspectFailAfter?: number;
+  /** Tables per page of a listing; half of them when absent (two pages). */
+  pageSize?: number;
+  /** The schemas each listing was asked for, newest last. */
+  listings: (readonly string[] | undefined)[];
 }
 
 export function fakeState(tables: FakeTable[] = []): FakeState {
-  return { tables, password: "right", connects: [], closes: 0 };
+  return { tables, password: "right", connects: [], closes: 0, listings: [] };
 }
 
 export function createFakeDriver(state: FakeState, id = "fake"): Driver {
@@ -91,9 +97,20 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
           }
           return { version: "Fake 1.0" };
         },
-        async *introspect() {
-          if (state.introspectError) throw state.introspectError;
-          const tables: IntrospectedTable[] = state.tables.map((table) => ({
+        async *introspect(options = {}) {
+          state.listings.push(options.schemas);
+          if (state.introspectError && state.introspectFailAfter === undefined) {
+            throw state.introspectError;
+          }
+          const chosen = options.schemas;
+          // Each schema's tables together, in order of schema and name, as the contract says.
+          const listed = state.tables
+            .filter((table) => chosen === undefined || chosen.includes(table.schema ?? ""))
+            .sort(
+              (a, b) =>
+                (a.schema ?? "").localeCompare(b.schema ?? "") || a.name.localeCompare(b.name),
+            );
+          const tables: IntrospectedTable[] = listed.map((table) => ({
             schema: table.schema,
             name: table.name,
             kind: table.kind ?? "table",
@@ -114,10 +131,16 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             partitionKey: table.partitionKey ?? [],
             sortKey: table.sortKey ?? [],
           }));
-          // Two batches, as a paging driver would send them.
-          const half = Math.ceil(tables.length / 2);
-          yield tables.slice(0, half);
-          if (tables.length > half) yield tables.slice(half);
+          const size = state.pageSize ?? Math.max(1, Math.ceil(tables.length / 2));
+          for (let start = 0, page = 0; start < tables.length; start += size, page++) {
+            if (options.signal?.aborted) {
+              throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+            }
+            if (state.introspectError && page === state.introspectFailAfter) {
+              throw state.introspectError;
+            }
+            yield tables.slice(start, start + size);
+          }
         },
         async run() {
           throw new NoviError("unsupported", "The fake driver does not run queries.");

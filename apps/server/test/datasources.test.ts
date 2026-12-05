@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources } from "../src/db/schema.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
+import { openGatedDatabase } from "./support/gate.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 const PASSWORD = "s3cr3t-pässword";
@@ -488,11 +489,16 @@ describe("testing connections", () => {
 });
 
 describe("changing a data source", () => {
+  const read = () => admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+
   it("keeps a secret left out, reopens the pool when the connection changes, and clears a secret set to null", async () => {
     const closesBefore = server.fake.closes;
     const kept = await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { settings: { host: "db2.internal", database: "shop" } },
+      body: {
+        settings: { host: "db2.internal", database: "shop" },
+        settingsVersion: (await read()).settingsVersion,
+      },
     });
     answers.push(kept);
     expect(kept.settings).toEqual({ host: "db2.internal", database: "shop" });
@@ -508,7 +514,11 @@ describe("changing a data source", () => {
 
     const renamed = await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { name: "Shop warehouse", timeZone: "Europe/Podgorica" },
+      body: {
+        name: "Shop warehouse",
+        timeZone: "Europe/Podgorica",
+        settingsVersion: kept.settingsVersion,
+      },
     });
     expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
     await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
@@ -516,7 +526,10 @@ describe("changing a data source", () => {
 
     const cleared = await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { settings: { host: "db2.internal", database: "shop", password: null } },
+      body: {
+        settings: { host: "db2.internal", database: "shop", password: null },
+        settingsVersion: renamed.settingsVersion,
+      },
     });
     expect(cleared.secrets.password).toEqual({ set: false });
     await admin.fails(
@@ -526,8 +539,119 @@ describe("changing a data source", () => {
     );
     await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { settings: { host: "db2.internal", database: "shop", password: PASSWORD } },
+      body: {
+        settings: { host: "db2.internal", database: "shop", password: PASSWORD },
+        settingsVersion: cleared.settingsVersion,
+      },
     });
+  });
+
+  it("needs the connection's revision to change it, and refuses an older one", async () => {
+    const before = await read();
+    await admin.fails(
+      datasourceRoutes.update,
+      { params: { id: sourceId }, body: { settings: { host: "elsewhere", database: "shop" } } },
+      "invalid-request",
+    );
+    await admin.fails(
+      datasourceRoutes.update,
+      { params: { id: sourceId }, body: { timeZone: "Asia/Tokyo" } },
+      "invalid-request",
+    );
+    // Another administrator changes the password first.
+    const changed = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: {
+        settings: { host: before.settings.host ?? null, database: "shop", password: "rotated" },
+        settingsVersion: before.settingsVersion,
+      },
+    });
+    expect(changed.settingsVersion).toBe(before.settingsVersion + 1);
+    await admin.fails(
+      datasourceRoutes.update,
+      {
+        params: { id: sourceId },
+        body: {
+          settings: { host: "elsewhere", database: "shop" },
+          settingsVersion: before.settingsVersion,
+        },
+      },
+      "conflict",
+    );
+    // A change that leaves the connection alone needs no revision, and keeps the new password.
+    const renamed = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: "Shop warehouse 2", timeZone: changed.timeZone },
+    });
+    expect(renamed.settingsVersion).toBe(changed.settingsVersion);
+    await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } }).catch(() => null);
+    expect(server.fake.connects.at(-1)?.config.password).toBe("rotated");
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: {
+        settings: { host: before.settings.host ?? null, database: "shop", password: PASSWORD },
+        settingsVersion: renamed.settingsVersion,
+      },
+    });
+  });
+
+  it("lets a rename that read the source before a change to the connection keep that change", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const local = await createTestServer({ database });
+    try {
+      local.fake.password = PASSWORD;
+      const owner = await local.setupAdmin();
+      const created = await owner.ok(datasourceRoutes.create, {
+        body: {
+          name: "Shop",
+          engine: "fake",
+          settings: { host: "db.internal", database: "shop", password: PASSWORD },
+          access: "query",
+        },
+      });
+      // The rename stops just before its transaction, having read whatever it reads first.
+      const held = gate.hold({ transaction: true });
+      const renaming = owner.call(datasourceRoutes.update, {
+        params: { id: created.id },
+        body: { name: "Shop warehouse" },
+      });
+      await held.reached;
+      await owner.ok(datasourceRoutes.update, {
+        params: { id: created.id },
+        body: {
+          settings: { host: "db3.internal", database: "shop", password: "rotated" },
+          settingsVersion: created.settingsVersion,
+        },
+      });
+      held.release();
+      expect((await renaming).status).toBe(200);
+      const after = await owner.ok(datasourceRoutes.get, { params: { id: created.id } });
+      expect(after).toMatchObject({
+        name: "Shop warehouse",
+        settings: { host: "db3.internal", database: "shop" },
+        settingsVersion: created.settingsVersion + 1,
+      });
+      await owner.ok(datasourceRoutes.testSaved, { params: { id: created.id } }).catch(() => null);
+      expect(local.fake.connects.at(-1)?.config).toMatchObject({
+        host: "db3.internal",
+        password: "rotated",
+      });
+    } finally {
+      await local.stop();
+    }
+  });
+});
+
+describe("asking for a sync", () => {
+  it("answers with the queued job, or the one already waiting", async () => {
+    const first = await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    expect(first.status).toBe("queued");
+    const again = await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    expect(again).toEqual(first);
+    await server.services.jobs.runDue();
+    const next = await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    expect(next.jobId).not.toBe(first.jobId);
+    await server.services.jobs.runDue();
   });
 });
 
@@ -539,6 +663,8 @@ describe("what people see", () => {
         id: sourceId,
         engineName: "Fake engine",
         access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+        // The builder needs what the engine supports.
+        capabilities: expect.objectContaining({ structured: true, native: true, binds: true }),
       }),
     ]);
     answers.push(mine);

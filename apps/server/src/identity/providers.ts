@@ -1,5 +1,6 @@
 import type { Json } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
 import { users } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import type { Subject } from "./subject.ts";
@@ -31,7 +32,19 @@ export interface CredentialsProvider {
   authenticate(
     services: Services,
     input: { identifier: string; secret: string },
-  ): Promise<{ userId: string } | null>;
+  ): Promise<CredentialsCheck | null>;
+}
+
+/** Credentials that were right when they were checked. */
+export interface CredentialsCheck {
+  userId: string;
+  /**
+   * Whether they still are, asked inside the transaction that starts the
+   * session: it locks the person's row and rereads it, so a password
+   * changed or an account deactivated since the check refuses the sign-in.
+   * It may write in that transaction (a rehash of the password).
+   */
+  confirm(tx: Executor): Promise<boolean>;
 }
 
 /** What a redirect provider learned about the person at the end of a sign-in. */
@@ -133,15 +146,28 @@ export const passwordProvider: CredentialsProvider = {
       await services.passwords.burn(secret);
       return null;
     }
-    const result = await services.passwords.verify(secret, user.passwordHash);
+    const verified = user.passwordHash;
+    const result = await services.passwords.verify(secret, verified);
     if (!result.ok) return null;
-    if (result.needsRehash) {
-      const passwordHash = await services.passwords.hash(secret);
-      await services.db
-        .update(users)
-        .set({ passwordHash, updatedAt: services.clock.now() })
-        .where(eq(users.id, user.id));
-    }
-    return { userId: user.id };
+    // Hashed here, outside the transaction; written there only over the hash that was verified.
+    const rehash = result.needsRehash ? await services.passwords.hash(secret) : null;
+    return {
+      userId: user.id,
+      async confirm(tx) {
+        const [current] = await tx
+          .select({ passwordHash: users.passwordHash, active: users.active })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .for("update");
+        if (!current?.active || current.passwordHash !== verified) return false;
+        if (rehash !== null) {
+          await tx
+            .update(users)
+            .set({ passwordHash: rehash, updatedAt: services.clock.now() })
+            .where(and(eq(users.id, user.id), eq(users.passwordHash, verified)));
+        }
+        return true;
+      },
+    };
   },
 };

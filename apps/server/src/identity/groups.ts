@@ -10,9 +10,10 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { groups, memberships, users } from "../db/schema.ts";
+import { groups, MANUAL_ORIGIN, memberships, signInProviders, users } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { assertAnotherAdmin } from "./people.ts";
 
 /**
@@ -32,11 +33,14 @@ async function describeGroups(executor: Executor, id?: string): Promise<GroupDet
       id: groups.id,
       name: groups.name,
       description: groups.description,
+      // Written with aliases: Drizzle leaves columns of a one-table query unqualified, which
+      // inside the subquery would name its own tables' columns instead of the group's.
       memberCount: sql<number>`(
-        case when ${groups.id} = ${EVERYONE_GROUP_ID}
-          then (select count(*) from ${users} where ${users.active})
-          else (select count(*) from ${memberships} join ${users} on ${users.id} = ${memberships.userId}
-                where ${memberships.groupId} = ${groups.id} and ${users.active})
+        case when "groups"."id" = ${EVERYONE_GROUP_ID}
+          then (select count(*) from "users" "u" where "u"."active")
+          else (select count(distinct "m"."user_id") from "memberships" "m"
+                join "users" "u" on "u"."id" = "m"."user_id"
+                where "m"."group_id" = "groups"."id" and "u"."active")
         end)::int`,
     })
     .from(groups)
@@ -163,7 +167,7 @@ export async function listMembers(
       name: users.name,
       email: users.email,
       active: users.active,
-      source: memberships.source,
+      ...originColumns,
       addedById: addedBy.id,
       addedByName: addedBy.name,
       addedAt: memberships.createdAt,
@@ -171,19 +175,28 @@ export async function listMembers(
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .leftJoin(addedBy, eq(addedBy.id, memberships.grantedBy))
+    .leftJoin(signInProviders, providerOfMembership)
     .where(eq(memberships.groupId, id))
-    .orderBy(asc(users.name));
-  const activeAdmins = rows.filter((row) => row.active).length;
-  return rows.map((row) => ({
-    user: { id: row.userId, name: row.name, email: row.email, active: row.active },
-    source: row.source,
-    addedBy:
-      row.addedById === null || row.addedByName === null
-        ? null
-        : { id: row.addedById, name: row.addedByName },
-    addedAt: row.addedAt.toISOString(),
-    canRemove: !(id === ADMIN_GROUP_ID && row.active && activeAdmins <= 1),
-  }));
+    .orderBy(asc(users.name), asc(users.id), asc(memberships.createdAt));
+  const byUser = new Map<string, typeof rows>();
+  for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row]);
+  const activeAdmins = new Set(rows.filter((row) => row.active).map((row) => row.userId)).size;
+  return [...byUser.values()].map((own) => {
+    const [first] = own as [(typeof own)[number], ...typeof own];
+    const manual = own.find((row) => row.origin === MANUAL_ORIGIN);
+    // Removing takes away only an administrator's membership; another origin keeps them in.
+    const removesAdmin = id === ADMIN_GROUP_ID && first.active && own.length === 1;
+    return {
+      user: { id: first.userId, name: first.name, email: first.email, active: first.active },
+      origins: sortOrigins(own.map(originOf)),
+      addedBy:
+        manual?.addedById == null || manual.addedByName == null
+          ? null
+          : { id: manual.addedById, name: manual.addedByName },
+      addedAt: first.addedAt.toISOString(),
+      canRemove: manual !== undefined && !(removesAdmin && activeAdmins <= 1),
+    };
+  });
 }
 
 export async function addMember(
@@ -204,7 +217,7 @@ export async function addMember(
       .values({
         groupId,
         userId,
-        source: "person",
+        origin: MANUAL_ORIGIN,
         grantedBy: actor.subject.userId,
         createdAt: services.clock.now(),
       })
@@ -235,10 +248,29 @@ export async function removeMember(
   }
   await services.db.transaction(async (tx) => {
     await getGroup(tx, groupId);
-    if (groupId === ADMIN_GROUP_ID) await assertAnotherAdmin(tx, userId);
+    const held = await tx
+      .select({ origin: memberships.origin })
+      .from(memberships)
+      .where(and(eq(memberships.groupId, groupId), eq(memberships.userId, userId)))
+      .for("update");
+    if (!held.some((row) => row.origin === MANUAL_ORIGIN)) {
+      if (held.length === 0) return;
+      throw new NoviError(
+        "conflict",
+        "A sign-in provider puts this person in the group; change the provider's group mappings instead.",
+      );
+    }
+    // Leaving Administrators altogether needs another administrator; another origin keeps them in.
+    if (groupId === ADMIN_GROUP_ID && held.length === 1) await assertAnotherAdmin(tx, userId);
     const removed = await tx
       .delete(memberships)
-      .where(and(eq(memberships.groupId, groupId), eq(memberships.userId, userId)))
+      .where(
+        and(
+          eq(memberships.groupId, groupId),
+          eq(memberships.userId, userId),
+          eq(memberships.origin, MANUAL_ORIGIN),
+        ),
+      )
       .returning({ userId: memberships.userId });
     if (removed.length === 0) return;
     await audit(services, tx, actor, {

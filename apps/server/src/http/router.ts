@@ -34,6 +34,8 @@ export interface AppEnv {
     request: RequestInfo;
     /** Loaded once, on first use: who the request is from, or null. */
     auth: Promise<Authenticated | null>;
+    /** Set on a page Novi serves: the nonce its `<style>` elements carry (`http/web.ts`). */
+    styleNonce?: string;
   };
 }
 

@@ -5,7 +5,7 @@ import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { downloadAdHoc, downloadCard, downloadQuestion } from "./download.ts";
 import { runAdHoc, runDashboard, runQuestion, statementOf } from "./operations.ts";
-import { PROFILE_JOB, profileDatasource } from "./profile.ts";
+import { PASS_BUDGET_MS, PROFILE_JOB, profileDatasource } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
@@ -107,9 +107,14 @@ export function registerPipeline(router: Router, services: Services): void {
     ),
   );
 
-  services.jobs.register(PROFILE_JOB, async (payload) => {
-    const id = payload.datasourceId;
-    if (typeof id !== "string") throw new Error("A profile job needs a datasourceId.");
-    await profileDatasource(services, id);
-  });
+  services.jobs.register(
+    PROFILE_JOB,
+    async (payload, run) => {
+      const id = payload.datasourceId;
+      if (typeof id !== "string") throw new Error("A profile job needs a datasourceId.");
+      await profileDatasource(services, id, undefined, run.signal);
+    },
+    // A pass stops itself at its budget; the deadline is the backstop.
+    { timeoutMs: PASS_BUDGET_MS + 5 * 60_000 },
+  );
 }

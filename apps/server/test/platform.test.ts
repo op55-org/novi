@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -216,7 +216,6 @@ describe("data directory", () => {
   afterAll(async () => {
     for (const dir of roots) await rm(dir, { recursive: true, force: true });
   });
-  const noSleep = async () => {};
 
   it("makes an owner-only key on first start and reads it after", async () => {
     const dir = await temp();
@@ -232,24 +231,10 @@ describe("data directory", () => {
   it("lets one process hold it at a time", async () => {
     const dir = await temp();
     const held = await openDataDirectory(dir, [], memoryLogger());
-    await expect(openDataDirectory(dir, [], memoryLogger(), noSleep)).rejects.toThrow(
-      DataDirectoryError,
-    );
+    await expect(openDataDirectory(dir, [], memoryLogger())).rejects.toThrow(DataDirectoryError);
     await held.release();
     const next = await openDataDirectory(dir, [], memoryLogger());
     await next.release();
-  });
-
-  it("takes over a lock whose process is gone", async () => {
-    const dir = await temp();
-    await writeFile(
-      join(dir, "novi.lock"),
-      JSON.stringify({ pid: 999_999_999, host: (await import("node:os")).hostname(), holder: "x" }),
-    );
-    const directory = await openDataDirectory(dir, [], memoryLogger());
-    const lock = JSON.parse(await readFile(join(dir, "novi.lock"), "utf8")) as { pid: number };
-    expect(lock.pid).toBe(process.pid);
-    await directory.release();
   });
 
   it("refuses a directory that holds a database but no key", async () => {

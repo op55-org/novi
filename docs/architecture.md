@@ -106,9 +106,9 @@ The application database holds:
 | User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
-| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership records whether a person or a sign-in provider gave it. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
-| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule). |
+| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
@@ -125,7 +125,9 @@ The application database holds:
   by `core`'s schemas. Each carries a `version`; a version this release does
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
-  over a newer revision is refused with `conflict`.
+  over a newer revision is refused with `conflict`. So does a change to a
+  data source's connection (its `settingsVersion`); any other change to a
+  data source writes only the fields it names.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
 
 ## Queries
@@ -609,6 +611,11 @@ written in, registered with the server as one entry
   and the folder is emptied when the source opens and closes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
+- A source's pool is replaced when its connection settings change. Runs in
+  flight finish on the pool they started on, which closes once they end,
+  and at the latest after the longest a run may take; deleting a source
+  ends its runs at once. A connection test, connecting included, has 30
+  seconds, and its answer never waits for the connection to close.
 
 The contract's rules are written in full beside its types
 (`packages/connectors/src/types.ts`), and the conformance suite holds every
@@ -664,6 +671,22 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
+   - There is no limit on how many tables a source has. A sync reads in
+     passes of at most 10 minutes, page by page, each page in a
+     transaction of its own; when a pass runs out of time, the next one
+     starts within a minute and goes on where it stopped. Each table
+     records the sync that last read it.
+   - Drivers list each schema's tables together, so once a listing moves
+     past a schema, that schema was read in full. Only tables missing from
+     a schema read in full are marked inactive; when the listing ends, so
+     are tables of schemas no longer there or no longer chosen.
+   - A pass that stops early (its time ran out, it was stopped, or the
+     database failed after some tables were read) leaves the source
+     `incomplete`, saying what it has read and why it stopped; what it has
+     not read stays as it was. One that could not read anything is
+     `failed`.
+   - An administrator may limit a source to chosen schemas (`schemas`, for
+     engines whose tables live in schemas). Changing them starts a sync.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
@@ -692,7 +715,9 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit. Sync also records what it read
+declare. A sync never overwrites an edit: sync and edits each lock the rows
+they change and read them inside their transaction, so an edit committed
+at any moment is kept. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are
@@ -1177,12 +1202,19 @@ scheduled reports use.
 ## Sign-in
 
 - **Setup.** A new installation prints a one-time setup link. Creating the
-  first administrator needs its token and closes setup in the same
-  transaction.
+  first administrator needs its token, which is checked before any
+  password is hashed (attempts are limited per address), and closes setup
+  in the same transaction.
 - **Passwords.** scrypt hashes with their parameters stored beside them,
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - A sign-in starts its session, and writes a rehash, only if the password
+    it checked is still the person's and they are still active, read under
+    a lock on their row; a password change is written only over the one it
+    checked. A reset in the middle of either wins.
+  - Setting a password (accepting an invitation, a reset, a change) ends
+    every other invitation and reset link the person has.
 - **OpenID Connect** (authorization code with PKCE): any conforming
   provider. Each attempt is a short-lived, single-use transaction holding
   its state, nonce, verifier, and return path, bound to the browser. An
@@ -1307,16 +1339,40 @@ Rules for every agent, whatever it runs on:
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
-| Claiming a new installation | A one-time setup token; setup closes atomically. |
+| Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
-| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
-| Password guessing | Limits by account and by address, kept in the database so replicas share them; forwarded addresses trusted only from configured proxies. |
+| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
+| Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
-| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs; database error text only for people with native access. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+
+### Content security policy
+
+Every response carries one (`apps/server/src/http/security.ts`).
+
+| Directive | Allows | Why |
+| --- | --- | --- |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
+| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
+| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
+| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+
+- **The nonce.** The server makes 128 random bits for each response of
+  the page and writes them where the build left a placeholder (Vite's
+  `html.cspNonce`, on the page's tags and in
+  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
+  no-store`. Other responses name no nonce; scripts never take one.
+- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to the scroll lock (`get-nonce`) and to each Radix part that
+  takes a `nonce`. A part that adds a `<style>` element takes it from there.
+- **Herceg's grid** adds `<style>` elements and takes no nonce yet (on
+  Herceg's roadmap). The policy refuses them, so tables are drawn without
+  the grid's stylesheet on a served build.
 
 ## Web app
 
@@ -1421,10 +1477,19 @@ startup.
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step; a server is ready only when the schema is exactly the
   one it expects, so servers of an older release stop serving once the
-  database moves ahead of them. The server's commands are `serve` (the
-  default), `migrate`, and `recovery-link <email>`.
+  database moves ahead of them, and their background work pauses. Each
+  migration records the release that made it, and a server of an older
+  release refuses to start on (or migrate) a newer database, naming the
+  release it needs, before it runs a job or accepts a request. The
+  server's commands are `serve` (the default), `migrate`, and
+  `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync.
+  time, so replicas do not repeat a sync. A claim counts an attempt and
+  holds a lease its server renews while the job runs; a job whose lease
+  runs out (its server died or stalled) is queued again, or failed once
+  its attempts are used up, and only the claim that holds it may record
+  how it ended. Jobs therefore run at least once, and each kind has a
+  deadline past which it is stopped.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load

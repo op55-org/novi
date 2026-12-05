@@ -12,6 +12,8 @@ import {
   querySchema,
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
+  syncProgressSchema,
+  syncSchemasSchema,
   userAttributesSchema,
   visualizationSchema,
 } from "@novi/core";
@@ -216,9 +218,15 @@ export const groups = pgTable(
   (t) => [uniqueIndex("groups_name_key").on(sql`lower(${t.name})`)],
 );
 
-export const MEMBERSHIP_SOURCES = ["person", "provider"] as const;
+/** The origin of a membership an administrator gave. */
+export const MANUAL_ORIGIN = "manual";
 
-/** Who is in which group, and who put them there. Everyone has no rows: every user is in it. */
+/**
+ * Who is in which group, and why: one row per origin, so a person an
+ * administrator added and a provider's claims also place in a group has
+ * two, kept and removed apart. They are a member while any row is there.
+ * Everyone has no rows: every user is in it.
+ */
 export const memberships = pgTable(
   "memberships",
   {
@@ -228,23 +236,23 @@ export const memberships = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    source: text("source", { enum: MEMBERSHIP_SOURCES }).notNull(),
-    /** The person who added them, when a person did. */
+    /** `manual` (an administrator added them), or the id of the sign-in provider whose claims did. */
+    origin: text("origin").notNull(),
+    /** The person who added them, for a manual membership. */
     grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
-    /** The provider whose claims added them, when one did. */
+    /** The provider whose claims added them, when one did; its memberships go with it. */
     providerId: uuid("provider_id").references(() => signInProviders.id, {
       onDelete: "cascade",
     }),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ name: "memberships_pkey", columns: [t.groupId, t.userId] }),
+    primaryKey({ name: "memberships_pkey", columns: [t.groupId, t.userId, t.origin] }),
     index("memberships_user_idx").on(t.userId),
     check("memberships_not_everyone", sql`${t.groupId} <> ${literal(EVERYONE_GROUP_ID)}`),
-    check("memberships_source_check", sql`${t.source} in (${oneOf(MEMBERSHIP_SOURCES)})`),
     check(
-      "memberships_provider_check",
-      sql`(${t.source} = 'provider') = (${t.providerId} is not null)`,
+      "memberships_origin_check",
+      sql`case when ${t.origin} = ${literal(MANUAL_ORIGIN)} then ${t.providerId} is null else ${t.origin} = ${t.providerId}::text end`,
     ),
   ],
 );
@@ -253,7 +261,7 @@ export const memberships = pgTable(
 // Data sources and their metadata
 // ---------------------------------------------------------------------------
 
-export const SYNC_STATUSES = ["pending", "running", "ok", "failed"] as const;
+export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
 
 export const dataSources = pgTable(
   "data_sources",
@@ -286,10 +294,20 @@ export const dataSources = pgTable(
     profiling: boolean("profiling").notNull().default(true),
     /** Raised whenever its data grants are replaced. */
     grantsRevision: integer("grants_revision").notNull().default(0),
+    /** The only schemas sync reads; null for every schema. */
+    schemas: document(syncSchemasSchema, "list of schemas")("schemas"),
     syncStatus: text("sync_status", { enum: SYNC_STATUSES }).notNull().default("pending"),
     syncStartedAt: at("sync_started_at"),
     lastSyncedAt: at("last_synced_at"),
     lastSyncError: text("last_sync_error"),
+    /**
+     * Counts the source's syncs from start to finish. Each table records the
+     * round it was last read in, so a sync that takes several passes knows
+     * what it has read.
+     */
+    syncRound: integer("sync_round").notNull().default(0),
+    /** While a round is unfinished, what it has read; null once it finished. */
+    syncProgress: document(syncProgressSchema.nullable(), "sync progress")("sync_progress"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -334,6 +352,8 @@ export const tables = pgTable(
     sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
+    /** The source's sync round that last read it (see `data_sources.sync_round`). */
+    seenRound: integer("seen_round"),
     /** Properties an administrator changed, which sync leaves alone. */
     edited: document(editedSchema, "list of edits")("edited").notNull(),
     /** What the last sync read from the database, to put an edit back to. */
@@ -685,11 +705,20 @@ export const jobs = pgTable(
     status: text("status", { enum: JOB_STATUSES }).notNull().default("queued"),
     /** Not before this time. */
     runAt: at("run_at").notNull(),
+    /** Claims so far, counted when each is made, so a run whose server died uses one up. */
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(3),
     /** The server process running it. */
     lockedBy: text("locked_by"),
     lockedAt: at("locked_at"),
+    /**
+     * Random, written by each claim: only the run holding it may renew the
+     * lease or record how the job ended, so a run whose lease was lost
+     * changes nothing.
+     */
+    claimToken: text("claim_token"),
+    /** When a running job whose lease is not renewed counts as abandoned. */
+    leaseExpiresAt: at("lease_expires_at"),
     finishedAt: at("finished_at"),
     lastError: text("last_error"),
     /** At most one queued or running job has a given key, so a schedule does not pile work up. */

@@ -201,7 +201,11 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       }
       return call(datasourceRoutes.update, {
         params: { id: saved.id },
-        body: { ...common, ...(connectionChanged ? { settings: sentSettings } : {}) },
+        body: {
+          ...common,
+          settingsVersion: saved.settingsVersion,
+          ...(connectionChanged ? { settings: sentSettings } : {}),
+        },
       });
     },
     onSuccess: async (detail) => {

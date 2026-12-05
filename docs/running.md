@@ -376,7 +376,8 @@ for setups that want it as a step with its own log and result:
 docker compose -f deploy/compose.yaml run --rm novi migrate
 ```
 
-**Going back.** An older version does not serve a newer database. To
+**Going back.** An older version does not serve a newer database: it
+refuses to start, and its log names the version the database needs. To
 return to it, restore the backup taken in step 1 and start the old image.
 
 ## Backups

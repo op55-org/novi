@@ -5,14 +5,43 @@ import {
   groupRoutes,
   healthRoutes,
   meRoutes,
+  newId,
   userRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { memberships, signInProviders } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** A sign-in provider's row, as an administrator would configure one. */
+function providerRow(name: string) {
+  const now = new Date("2026-03-02T09:00:00Z");
+  return {
+    id: newId(),
+    type: "oidc",
+    name,
+    slug: name.toLowerCase().replace(/[^a-z]+/g, "-"),
+    enabled: true,
+    settings: {},
+    admission: {},
+    groupMappings: {},
+    attributeMappings: {},
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+async function addProvider(name: string): Promise<string> {
+  const [row] = await server.services.db
+    .insert(signInProviders)
+    .values(providerRow(name))
+    .returning({ id: signInProviders.id });
+  if (!row) throw new Error("No provider.");
+  return row.id;
+}
 
 let server: TestServer;
 let admin: TestClient;
@@ -450,7 +479,10 @@ describe("groups", () => {
     await admin.ok(groupRoutes.addMember, { params: { id, userId } });
     const members = await admin.ok(groupRoutes.members, { params: { id } });
     expect(members.members).toHaveLength(1);
-    expect(members.members[0]).toMatchObject({ source: "person", addedBy: { name: "First" } });
+    expect(members.members[0]).toMatchObject({
+      origins: [{ kind: "manual" }],
+      addedBy: { name: "First" },
+    });
     expect((await user.me()).groups.map((group) => group.name)).toContain("Analysts");
     await admin.ok(groupRoutes.removeMember, { params: { id, userId } });
     await admin.fails(
@@ -463,6 +495,82 @@ describe("groups", () => {
       { params: { id: EVERYONE_GROUP_ID, userId } },
       "invalid-request",
     );
+  });
+
+  it("keeps each origin of a membership apart: removing an administrator's leaves a provider's", async () => {
+    const id = await makeGroup(admin, "Finance");
+    const user = await server.addUser(admin, { email: "fin@example.com", name: "Fin" });
+    const userId = (await user.me()).user.id;
+    const providerId = await addProvider("Company sign-in");
+    await admin.ok(groupRoutes.addMember, { params: { id, userId } });
+    await server.services.db.insert(memberships).values({
+      groupId: id,
+      userId,
+      origin: providerId,
+      providerId,
+      createdAt: server.clock.now(),
+    });
+
+    const both = await admin.ok(userRoutes.get, { params: { id: userId } });
+    expect(both.groups.find((group) => group.id === id)?.origins).toEqual([
+      { kind: "manual" },
+      { kind: "provider", providerId, providerName: "Company sign-in" },
+    ]);
+    const [member] = (await admin.ok(groupRoutes.members, { params: { id } })).members;
+    expect(member).toMatchObject({ canRemove: true, addedBy: { name: "First" } });
+    expect(member?.origins).toHaveLength(2);
+    const group = (await admin.ok(groupRoutes.list, {})).groups.find((each) => each.id === id);
+    expect(group?.memberCount).toBe(1);
+
+    // The administrator's membership goes; the provider's keeps them in the group.
+    await admin.ok(groupRoutes.removeMember, { params: { id, userId } });
+    expect((await user.me()).groups.map((each) => each.id)).toContain(id);
+    const [left] = (await admin.ok(groupRoutes.members, { params: { id } })).members;
+    expect(left).toMatchObject({
+      origins: [{ kind: "provider", providerId, providerName: "Company sign-in" }],
+      addedBy: null,
+      canRemove: false,
+    });
+    const error = await admin.fails(
+      groupRoutes.removeMember,
+      { params: { id, userId } },
+      "conflict",
+    );
+    expect(error.message).toMatch(/sign-in provider puts this person in the group/);
+
+    // Added again by an administrator: two origins once more.
+    await admin.ok(groupRoutes.addMember, { params: { id, userId } });
+    expect(
+      (await admin.ok(userRoutes.get, { params: { id: userId } })).groups.find(
+        (each) => each.id === id,
+      )?.origins,
+    ).toHaveLength(2);
+  });
+
+  it("lets the last administrator's own membership go while a provider keeps them one", async () => {
+    const solo = await createTestServer();
+    try {
+      const owner = await solo.setupAdmin();
+      const ownerId = (await owner.me()).user.id;
+      const [provider] = await solo.services.db
+        .insert(signInProviders)
+        .values(providerRow("Company sign-in"))
+        .returning({ id: signInProviders.id });
+      const providerId = provider?.id ?? "";
+      await solo.services.db.insert(memberships).values({
+        groupId: ADMIN_GROUP_ID,
+        userId: ownerId,
+        origin: providerId,
+        providerId,
+        createdAt: solo.clock.now(),
+      });
+      await owner.ok(groupRoutes.removeMember, {
+        params: { id: ADMIN_GROUP_ID, userId: ownerId },
+      });
+      expect((await owner.me()).isAdmin).toBe(true);
+    } finally {
+      await solo.stop();
+    }
   });
 
   it("keeps at least one active administrator", async () => {
