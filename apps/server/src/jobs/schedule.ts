@@ -10,6 +10,8 @@ import { pruneJobs } from "./queue.ts";
 /**
  * The kinds of background work and when they are queued:
  *
+ * Each has a deadline, past which its signal aborts (see `queue.ts`).
+ *
  * | Job | Does | Queued |
  * | --- | --- | --- |
  * | `sync` | Introspects one data source | After it is added or its connection changes; then every `syncIntervalMinutes` |
@@ -17,23 +19,31 @@ import { pruneJobs } from "./queue.ts";
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs and recent items | Hourly |
  */
 export function registerJobs(services: Services): void {
-  services.jobs.register("sync", async (payload) => {
-    const id = payload.datasourceId;
-    if (typeof id !== "string") throw new Error("A sync job needs a datasourceId.");
-    await syncDatasource(services, id);
-  });
+  services.jobs.register(
+    "sync",
+    async (payload, run) => {
+      const id = payload.datasourceId;
+      if (typeof id !== "string") throw new Error("A sync job needs a datasourceId.");
+      await syncDatasource(services, id, { signal: run.signal });
+    },
+    { timeoutMs: 15 * 60_000 },
+  );
 
-  services.jobs.register("prune", async () => {
-    const now = services.clock.now();
-    await pruneSessions(services);
-    await pruneLinks(services);
-    await pruneRateLimits(services);
-    await pruneJobs(services.db, now);
-    await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, now));
-    await services.db
-      .delete(recentViews)
-      .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
-  });
+  services.jobs.register(
+    "prune",
+    async () => {
+      const now = services.clock.now();
+      await pruneSessions(services);
+      await pruneLinks(services);
+      await pruneRateLimits(services);
+      await pruneJobs(services.db, now);
+      await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, now));
+      await services.db
+        .delete(recentViews)
+        .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
+    },
+    { timeoutMs: 5 * 60_000 },
+  );
 
   services.jobs.schedule("queue-syncs", 60_000, () => queueDueSyncs(services));
   services.jobs.schedule("queue-prune", 60 * 60_000, async () => {

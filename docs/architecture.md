@@ -1415,7 +1415,12 @@ startup.
   server's commands are `serve` (the default), `migrate`, and
   `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync.
+  time, so replicas do not repeat a sync. A claim counts an attempt and
+  holds a lease its server renews while the job runs; a job whose lease
+  runs out (its server died or stalled) is queued again, or failed once
+  its attempts are used up, and only the claim that holds it may record
+  how it ended. Jobs therefore run at least once, and each kind has a
+  deadline past which it is stopped.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load

@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { type Json, NoviError, newId } from "@novi/core";
-import { and, asc, eq, inArray, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import type { Database, Executor } from "../db/database.ts";
 import { jobs } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
@@ -8,15 +9,35 @@ import type { Logger } from "../platform/logger.ts";
 
 /**
  * Background work as rows of `jobs`, claimed by one server at a time with
- * `FOR UPDATE SKIP LOCKED`, so replicas share a queue without repeating
- * work. A runner started with the server claims due jobs and runs the
- * periodic schedules (which only enqueue jobs, deduplicated by key).
+ * `FOR UPDATE SKIP LOCKED`, so replicas share a queue. A runner started
+ * with the server claims due jobs and runs the periodic schedules (which
+ * only enqueue jobs, deduplicated by key).
+ *
+ * **Jobs run at least once.** A claim writes a random claim token, counts
+ * an attempt, and takes a lease, which the run renews while its handler
+ * works. A job whose lease runs out (its server died or stalled) is queued
+ * again, or failed once its attempts are used up, and another server may
+ * then run it while the first, if it was only stalled, is still working.
+ * Only the run holding the claim token may renew the lease or record how
+ * the job ended, so a run that lost its lease is told (its signal aborts)
+ * and changes nothing. Handlers must therefore be safe to repeat, and
+ * should stop when their signal aborts.
+ *
+ * **Every handler has a deadline** (`timeoutMs` when registered). At the
+ * deadline its signal aborts; the job fails (and is retried while it has
+ * attempts) once the handler stops, or after a short grace if it does not.
  */
 
-export type JobHandler = (
-  payload: Record<string, Json>,
-  job: { id: string; attempt: number },
-) => Promise<void>;
+/** What a handler is given about the run. */
+export interface JobRun {
+  id: string;
+  /** Which attempt this is, from 1. */
+  attempt: number;
+  /** Aborts at the handler's deadline, when the lease is lost, or when the server stops. */
+  signal: AbortSignal;
+}
+
+export type JobHandler = (payload: Record<string, Json>, run: JobRun) => Promise<void>;
 
 export interface EnqueueOptions {
   kind: string;
@@ -28,11 +49,21 @@ export interface EnqueueOptions {
   maxAttempts?: number;
 }
 
+export interface RegisterOptions {
+  /** How long one run may take before its signal aborts; 15 minutes when absent. */
+  timeoutMs?: number;
+}
+
 export interface JobQueue {
   /** Adds a job; returns its id, or null when a job with the same key is already waiting or running. */
   enqueue(executor: Executor, options: EnqueueOptions): Promise<string | null>;
-  /** Says what runs jobs of a kind. */
-  register(kind: string, handler: JobHandler): void;
+  /** The id and status of the queued or running job with a key, if there is one. */
+  pending(
+    executor: Executor,
+    dedupeKey: string,
+  ): Promise<{ id: string; status: "queued" | "running" } | null>;
+  /** Says what runs jobs of a kind, and how long a run may take. */
+  register(kind: string, handler: JobHandler, options?: RegisterOptions): void;
   /** Adds work the runner does every `everyMs` (typically enqueueing jobs). */
   schedule(name: string, everyMs: number, task: () => Promise<void>): void;
   /** Claims and runs one due job. Returns false when none was due. */
@@ -45,10 +76,16 @@ export interface JobQueue {
   stop(): Promise<void>;
 }
 
-/** A job running longer than this is taken to be abandoned (its server died) and queued again. */
-const LEASE_MS = 30 * 60_000;
+/** How long a claim holds a job before it counts as abandoned, unless renewed. */
+const LEASE_MS = 2 * 60_000;
+/** How often a running job renews its lease. */
+const RENEW_MS = 30_000;
+/** A handler's deadline when it registers none. */
+const DEFAULT_TIMEOUT_MS = 15 * 60_000;
+/** How long a handler whose signal aborted has to stop before the run is ended without it. */
+const STOP_GRACE_MS = 30_000;
 
-export function createJobQueue(deps: {
+export interface JobQueueOptions {
   db: Database;
   clock: Clock;
   logger: Logger;
@@ -57,16 +94,47 @@ export function createJobQueue(deps: {
    * not (a newer release has upgraded it), nothing is scheduled or claimed.
    */
   ready?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
-}): JobQueue {
+  /** The lease, its renewal, and the grace after a deadline, in milliseconds; tests shorten them. */
+  leaseMs?: number;
+  renewMs?: number;
+  stopGraceMs?: number;
+}
+
+/** A time limit in words: `15 minutes`, `1 second`. */
+function duration(ms: number): string {
+  const [amount, unit] =
+    ms >= 60_000
+      ? [Math.round(ms / 60_000), "minute"]
+      : [Math.max(1, Math.round(ms / 1000)), "second"];
+  return `${amount} ${unit}${amount === 1 ? "" : "s"}`;
+}
+
+/** Why a run ended without its handler's own result. */
+class RunEnded extends Error {
+  readonly reason: "deadline" | "lease" | "stopping";
+  constructor(reason: "deadline" | "lease" | "stopping", message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+export function createJobQueue(deps: JobQueueOptions): JobQueue {
   const { db, clock, logger } = deps;
-  let paused = false;
+  const leaseMs = deps.leaseMs ?? LEASE_MS;
+  const renewMs = deps.renewMs ?? RENEW_MS;
+  const stopGraceMs = deps.stopGraceMs ?? STOP_GRACE_MS;
   const worker = `${hostname()}:${process.pid}:${newId().slice(-8)}`;
-  const handlers = new Map<string, JobHandler>();
+  const handlers = new Map<string, { handler: JobHandler; timeoutMs: number }>();
   const schedules: { name: string; everyMs: number; task: () => Promise<void>; nextAt: number }[] =
     [];
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<unknown> = Promise.resolve();
   let stopped = false;
+  let paused = false;
+  /** Aborts the run in hand when the server stops. */
+  let stopping = new AbortController();
+
+  const leaseEnd = () => new Date(clock.now().getTime() + leaseMs);
 
   const enqueue: JobQueue["enqueue"] = async (executor, options) => {
     const now = clock.now();
@@ -88,15 +156,39 @@ export function createJobQueue(deps: {
     return inserted[0]?.id ?? null;
   };
 
+  /**
+   * Queues again, or fails once its attempts are used up, every running job
+   * whose lease has run out: its server stopped or stalled.
+   */
+  async function reclaimExpired(now: Date): Promise<void> {
+    const exhausted = sql`${jobs.attempts} >= ${jobs.maxAttempts}`;
+    const expired = await db
+      .update(jobs)
+      .set({
+        status: sql`case when ${exhausted} then 'failed' else 'queued' end`,
+        claimToken: null,
+        lockedBy: null,
+        leaseExpiresAt: null,
+        runAt: now,
+        finishedAt: sql`case when ${exhausted} then ${now.toISOString()}::timestamptz else null end`,
+        lastError: sql`case when ${exhausted}
+          then 'The server running it stopped before it finished, and it has no attempts left.'
+          else 'The server running it stopped before it finished; it was queued again.' end`,
+      })
+      .where(and(eq(jobs.status, "running"), lt(jobs.leaseExpiresAt, now)))
+      .returning({ id: jobs.id, kind: jobs.kind, status: jobs.status });
+    for (const job of expired) {
+      logger.warn("A background job's server stopped before it finished.", {
+        jobId: job.id,
+        kind: job.kind,
+        status: job.status,
+      });
+    }
+  }
+
   async function claim() {
     const now = clock.now();
-    // Requeue jobs whose server stopped while running them.
-    await db
-      .update(jobs)
-      .set({ status: "queued", lockedBy: null, lockedAt: null })
-      .where(
-        and(eq(jobs.status, "running"), lt(jobs.lockedAt, new Date(now.getTime() - LEASE_MS))),
-      );
+    await reclaimExpired(now);
     const next = db
       .select({ id: jobs.id })
       .from(jobs)
@@ -106,53 +198,158 @@ export function createJobQueue(deps: {
       .for("update", { skipLocked: true });
     const [job] = await db
       .update(jobs)
-      .set({ status: "running", lockedBy: worker, lockedAt: now })
+      .set({
+        status: "running",
+        lockedBy: worker,
+        lockedAt: now,
+        claimToken: randomBytes(16).toString("hex"),
+        attempts: sql`${jobs.attempts} + 1`,
+        leaseExpiresAt: new Date(now.getTime() + leaseMs),
+      })
       .where(inArray(jobs.id, next))
       .returning();
     return job;
   }
 
+  /** Writes how a run ended, only while it still holds its claim. Returns false when it no longer did. */
+  async function finish(
+    id: string,
+    token: string,
+    values: Partial<typeof jobs.$inferInsert>,
+  ): Promise<boolean> {
+    const updated = await db
+      .update(jobs)
+      .set({ ...values, claimToken: null, lockedBy: null, leaseExpiresAt: null })
+      .where(and(eq(jobs.id, id), eq(jobs.claimToken, token), eq(jobs.status, "running")))
+      .returning({ id: jobs.id });
+    return updated.length > 0;
+  }
+
+  /**
+   * Runs a handler until it settles, or until its signal has been aborted
+   * for `stopGraceMs` without it settling.
+   */
+  async function runHandler(
+    handler: JobHandler,
+    payload: Record<string, Json>,
+    run: JobRun,
+  ): Promise<void> {
+    const work = handler(payload, run);
+    let giveUp: NodeJS.Timeout | undefined;
+    const abandoned = new Promise<never>((_, reject) => {
+      const start = () => {
+        giveUp = setTimeout(() => {
+          const reason = run.signal.reason;
+          reject(reason instanceof RunEnded ? reason : new RunEnded("stopping", "It was stopped."));
+        }, stopGraceMs);
+        giveUp.unref();
+      };
+      if (run.signal.aborted) start();
+      else run.signal.addEventListener("abort", start, { once: true });
+    });
+    abandoned.catch(() => {});
+    try {
+      await Promise.race([work, abandoned]);
+    } finally {
+      clearTimeout(giveUp);
+    }
+  }
+
   async function runNext(): Promise<boolean> {
     const job = await claim();
     if (!job) return false;
-    const attempt = job.attempts + 1;
-    const handler = handlers.get(job.kind);
+    const token = job.claimToken;
+    if (token === null) throw new Error("A claimed job has no claim token.");
+    const attempt = job.attempts;
+    const registered = handlers.get(job.kind);
+    const timeoutMs = registered?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, stopping.signal]);
+    let lost = false;
+
+    const deadline = setTimeout(() => {
+      controller.abort(
+        new RunEnded("deadline", `It ran past its time limit of ${duration(timeoutMs)}.`),
+      );
+    }, timeoutMs);
+    deadline.unref();
+    let renewing: Promise<void> = Promise.resolve();
+    const renewal = setInterval(() => {
+      renewing = renewing.then(async () => {
+        if (lost) return;
+        try {
+          const renewed = await db
+            .update(jobs)
+            .set({ leaseExpiresAt: leaseEnd() })
+            .where(and(eq(jobs.id, job.id), eq(jobs.claimToken, token), eq(jobs.status, "running")))
+            .returning({ id: jobs.id });
+          if (renewed.length === 0) {
+            lost = true;
+            controller.abort(
+              new RunEnded("lease", "Its lease ran out and another server may be running it."),
+            );
+          }
+        } catch (error) {
+          logger.warn("Renewing a background job's lease failed.", { jobId: job.id, error });
+        }
+      });
+    }, renewMs);
+    renewal.unref();
+
+    let failure: unknown = null;
     try {
-      if (!handler) throw new Error(`No handler for jobs of kind "${job.kind}".`);
-      await handler(job.payload, { id: job.id, attempt });
-      await db
-        .update(jobs)
-        .set({
-          status: "done",
-          attempts: attempt,
-          finishedAt: clock.now(),
-          lockedBy: null,
-          lastError: null,
-        })
-        .where(eq(jobs.id, job.id));
+      if (!registered) throw new Error(`No handler for jobs of kind "${job.kind}".`);
+      await runHandler(registered.handler, job.payload, { id: job.id, attempt, signal });
     } catch (error) {
-      const message =
-        error instanceof NoviError ? error.message : "The job failed; the server log has details.";
-      const retry = attempt < job.maxAttempts;
-      logger.warn("A background job failed.", {
+      failure = error;
+    } finally {
+      clearTimeout(deadline);
+      clearInterval(renewal);
+      await renewing;
+    }
+    if (failure === null && signal.aborted && signal.reason instanceof RunEnded) {
+      failure = signal.reason;
+    }
+    if (lost) {
+      logger.warn("A background job lost its lease; what it did is left to the run that has it.", {
         jobId: job.id,
         kind: job.kind,
         attempt,
-        retry,
-        error,
       });
-      await db
-        .update(jobs)
-        .set({
-          status: retry ? "queued" : "failed",
-          attempts: attempt,
-          lockedBy: null,
-          lastError: message,
-          runAt: retry ? new Date(clock.now().getTime() + attempt * attempt * 30_000) : job.runAt,
-          finishedAt: retry ? null : clock.now(),
-        })
-        .where(eq(jobs.id, job.id));
+      return true;
     }
+
+    if (failure === null) {
+      const recorded = await finish(job.id, token, {
+        status: "done",
+        finishedAt: clock.now(),
+        lastError: null,
+      });
+      if (!recorded)
+        logger.warn("A background job's claim was gone when it finished.", { jobId: job.id });
+      return true;
+    }
+
+    const message =
+      failure instanceof RunEnded || failure instanceof NoviError
+        ? failure.message
+        : "The job failed; the server log has details.";
+    const retry = attempt < job.maxAttempts;
+    logger.warn("A background job failed.", {
+      jobId: job.id,
+      kind: job.kind,
+      attempt,
+      retry,
+      error: failure,
+    });
+    const recorded = await finish(job.id, token, {
+      status: retry ? "queued" : "failed",
+      lastError: message,
+      runAt: retry ? new Date(clock.now().getTime() + attempt * attempt * 30_000) : job.runAt,
+      finishedAt: retry ? null : clock.now(),
+    });
+    if (!recorded)
+      logger.warn("A background job's claim was gone when it failed.", { jobId: job.id });
     return true;
   }
 
@@ -184,9 +381,22 @@ export function createJobQueue(deps: {
 
   return {
     enqueue,
-    register(kind, handler) {
+    async pending(executor, dedupeKey) {
+      const [row] = await executor
+        .select({ id: jobs.id, status: jobs.status })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.dedupeKey, dedupeKey),
+            or(eq(jobs.status, "queued"), eq(jobs.status, "running")),
+          ),
+        );
+      if (!row || (row.status !== "queued" && row.status !== "running")) return null;
+      return { id: row.id, status: row.status };
+    },
+    register(kind, handler, options = {}) {
       if (handlers.has(kind)) throw new Error(`Jobs of kind "${kind}" already have a handler.`);
-      handlers.set(kind, handler);
+      handlers.set(kind, { handler, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS });
     },
     schedule(name, everyMs, task) {
       schedules.push({ name, everyMs, task, nextAt: 0 });
@@ -195,6 +405,7 @@ export function createJobQueue(deps: {
     runDue,
     start(pollMs = 5_000) {
       stopped = false;
+      if (stopping.signal.aborted) stopping = new AbortController();
       const tick = () => {
         running = runDue()
           .catch((error: unknown) => logger.error("The job runner failed.", { error }))
@@ -207,6 +418,7 @@ export function createJobQueue(deps: {
     async stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
+      stopping.abort(new RunEnded("stopping", "The server stopped while it ran."));
       await running;
     },
   };

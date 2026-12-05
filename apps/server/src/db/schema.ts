@@ -685,11 +685,20 @@ export const jobs = pgTable(
     status: text("status", { enum: JOB_STATUSES }).notNull().default("queued"),
     /** Not before this time. */
     runAt: at("run_at").notNull(),
+    /** Claims so far, counted when each is made, so a run whose server died uses one up. */
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(3),
     /** The server process running it. */
     lockedBy: text("locked_by"),
     lockedAt: at("locked_at"),
+    /**
+     * Random, written by each claim: only the run holding it may renew the
+     * lease or record how the job ended, so a run whose lease was lost
+     * changes nothing.
+     */
+    claimToken: text("claim_token"),
+    /** When a running job whose lease is not renewed counts as abandoned. */
+    leaseExpiresAt: at("lease_expires_at"),
     finishedAt: at("finished_at"),
     lastError: text("last_error"),
     /** At most one queued or running job has a given key, so a schedule does not pile work up. */

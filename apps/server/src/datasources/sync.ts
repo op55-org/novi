@@ -231,7 +231,11 @@ async function applyColumns(
  * found, and marks it done or failed with a message an administrator can
  * act on. A failure is rethrown, so the job is retried.
  */
-export async function syncDatasource(services: Services, datasourceId: string): Promise<void> {
+export async function syncDatasource(
+  services: Services,
+  datasourceId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
   const started = services.clock.now();
   const updated = await services.db
     .update(dataSources)
@@ -242,7 +246,9 @@ export async function syncDatasource(services: Services, datasourceId: string): 
   try {
     const { connection } = await services.connections.get(datasourceId);
     const found: IntrospectedTable[] = [];
-    for await (const batch of connection.introspect()) {
+    for await (const batch of connection.introspect(
+      options.signal ? { signal: options.signal } : {},
+    )) {
       found.push(...batch);
       if (found.length > MAX_TABLES) {
         found.length = MAX_TABLES;
