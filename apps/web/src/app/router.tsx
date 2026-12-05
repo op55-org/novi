@@ -19,10 +19,7 @@ import { HomePage } from "../features/home/HomePage.tsx";
 import {
   AdminAreaPage,
   AdminHomePage,
-  BrowsePage,
   DashboardPage,
-  NewQuestionPage,
-  QuestionPage,
 } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import { NotFoundPage } from "./NotFound.tsx";
@@ -100,10 +97,12 @@ const homeRoute = createRoute({
   component: HomePage,
 });
 
+// The browse and question pages are loaded when first opened: the builder,
+// the query library, and the drawing code are not in the app's first bundle.
 const browseRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "browse",
-  component: BrowsePage,
+  component: lazyRouteComponent(() => import("../features/browse/BrowsePage.tsx"), "BrowsePage"),
 });
 
 const collectionRoute = createRoute({
@@ -118,19 +117,28 @@ const trashRoute = createRoute({
   component: TrashPage,
 });
 
+/** An unsaved question in the address: `q`, read by the question pages (see `features/questions/draft.ts`). */
+const draftSearch = (q: unknown): string | undefined =>
+  typeof q === "string" && q !== "" ? q : undefined;
+
 const newQuestionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/new",
-  validateSearch: (search: { mode?: "sql" } & SearchSchemaInput) => ({
+  validateSearch: (search: { mode?: "sql"; q?: string } & SearchSchemaInput) => ({
     mode: search.mode === "sql" ? ("sql" as const) : undefined,
+    q: draftSearch(search.q),
   }),
-  component: NewQuestionPage,
+  component: lazyRouteComponent(() => import("../features/questions/index.tsx"), "NewQuestionPage"),
 });
 
 const questionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/$id",
-  component: QuestionPage,
+  validateSearch: (search: { q?: string } & SearchSchemaInput) => ({ q: draftSearch(search.q) }),
+  component: lazyRouteComponent(
+    () => import("../features/questions/index.tsx"),
+    "SavedQuestionPage",
+  ),
 });
 
 const dashboardRoute = createRoute({

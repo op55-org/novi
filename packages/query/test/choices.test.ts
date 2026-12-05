@@ -91,6 +91,12 @@ describe("groupingsFor", () => {
     expect(resolve(query, metadata).diagnostics).toEqual([]);
   });
 
+  it("groups a key by its values", () => {
+    expect(groupingsFor({ ref: col("id"), baseType: "integer", semanticType: "key" })).toEqual([
+      { kind: "value", label: "", expr: col("id"), preferred: true },
+    ]);
+  });
+
   it("groups other columns by their values", () => {
     expect(groupingsFor({ ref: col("status"), baseType: "string" })).toEqual([
       { kind: "value", label: "", expr: col("status"), preferred: true },

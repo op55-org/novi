@@ -1,0 +1,387 @@
+import type { ResultSet, Visualization as StoredVisualization, StructuredQuery } from "@novi/core";
+import { isNoviError } from "@novi/core";
+import {
+  type Drill,
+  drills,
+  type EditResult,
+  removePart,
+  resultSort,
+  sentence,
+  sortByColumns,
+} from "@novi/query";
+import type { StoredSettings } from "@novi/viz";
+import { ChartColumnBig, CircleStop, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { formatRelative } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  LinkButton,
+  NoAccess,
+  SegmentedControl,
+} from "../../../ui/index.ts";
+import {
+  type ColumnSort,
+  type HeaderSort,
+  useVisualizationRegistry,
+  Visualization,
+  type VisualizationClickEvent,
+  VisualizationPicker,
+  VisualizationSettings,
+} from "../../visualization/index.ts";
+import type { QuestionMetadata } from "../metadata.ts";
+import type { QuestionRunner, RunSnapshot } from "../runs.ts";
+import { DrillMenu } from "./DrillMenu.tsx";
+import { formatDuration, RunStatus } from "./RunStatus.tsx";
+
+export interface ResultAreaProps {
+  snapshot: RunSnapshot;
+  runner: QuestionRunner;
+  query: StructuredQuery;
+  metadata: QuestionMetadata;
+  /** The stored visualization. */
+  visualization: StoredVisualization;
+  /** Stores a visualization; absent when the person may not change it. `merge` joins a run of settings changes into one step. */
+  onVisualizationChange?:
+    | ((visualization: StoredVisualization, merge?: string) => void)
+    | undefined;
+  /** The question's name: the drawing's accessible name. */
+  label: string;
+  /**
+   * Applies an edit to the question: removing a filter from "No rows
+   * match", sorting a result cut short from its table. Absent when the
+   * person may not build on the data, and then clicks open nothing.
+   */
+  onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
+  /** Opens the question a drill leads to. */
+  onDrill?: ((query: StructuredQuery) => void) | undefined;
+  /** Shown instead of the answer: why the question cannot run yet. */
+  notice?: ReactNode;
+}
+
+interface MenuState {
+  drills: Drill[];
+  anchor: VisualizationClickEvent["anchor"];
+  returnTo: HTMLElement | null;
+}
+
+/**
+ * The answer: the result drawn as the visualization that fits (or the one
+ * chosen), a picker beside it, settings in a panel, a switch to its table,
+ * what the run came to under it, and a menu where a click lands. A run
+ * under way says what it waits on, for how long, and can be cancelled.
+ */
+export function ResultArea({
+  snapshot,
+  runner,
+  query,
+  metadata,
+  visualization,
+  onVisualizationChange,
+  label,
+  onEdit,
+  onDrill,
+  notice,
+}: ResultAreaProps) {
+  const registry = useVisualizationRegistry();
+  const [view, setView] = useState<"chart" | "table">("chart");
+  const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const result = snapshot.result;
+
+  // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
+  const latest = useRef({ query, metadata, onEdit, onDrill, onVisualizationChange, visualization });
+  latest.current = { query, metadata, onEdit, onDrill, onVisualizationChange, visualization };
+
+  const onClick = useCallback((event: VisualizationClickEvent) => {
+    const { query: current, metadata: known, onDrill: drill } = latest.current;
+    if (!drill) return;
+    const found = drills(current, event.values, known.provider);
+    const returnTo =
+      event.cause === "keyboard" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setMenu({ drills: found, anchor: event.anchor, returnTo });
+  }, []);
+  const onRetry = useCallback(() => runner.retry(), [runner]);
+  const onTypeChange = useCallback((type: string) => {
+    const { onVisualizationChange: change, visualization: current } = latest.current;
+    change?.({ type, settings: current.settings });
+  }, []);
+  const onSettings = useCallback((settings: StoredSettings) => {
+    const { onVisualizationChange: change, visualization: current } = latest.current;
+    change?.({ type: current.type, settings }, "settings");
+  }, []);
+
+  // The table's headers show the question's order; a result cut short is sorted by the question.
+  const sorted = useMemo(() => resultSort(query, metadata.provider), [query, metadata]);
+  const truncated = result?.truncated === true;
+  const canSort = onEdit !== undefined;
+  const headerSort = useMemo<HeaderSort>(
+    () =>
+      truncated && canSort
+        ? {
+            sorted,
+            onSort: (next: ColumnSort[]) =>
+              latest.current.onEdit?.((current) =>
+                sortByColumns(current, next, { metadata: latest.current.metadata.provider }),
+              ),
+          }
+        : { sorted },
+    [sorted, truncated, canSort],
+  );
+
+  const emptyDescription = useMemo(
+    () => <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />,
+    [query, metadata, onEdit],
+  );
+
+  const run = snapshot.run;
+  const failure = run?.status === "failed" ? run.error : undefined;
+  let stage: ReactNode;
+  if (notice) {
+    stage = <div className="viz-state">{notice}</div>;
+  } else if (isNoviError(failure) && failure.code === "forbidden") {
+    stage = (
+      <div className="viz-state">
+        <NoAccess
+          size="compact"
+          what={t("the data this question reads")}
+          who={`${failure.message} ${t("An administrator can give one of your groups access. Ask them, and say what you need it for.")}`}
+        />
+      </div>
+    );
+  } else if (run === null) {
+    stage = snapshot.cancelled ? (
+      <div className="viz-state">
+        <EmptyState
+          size="compact"
+          icon={<CircleStop />}
+          title={t("The run was stopped")}
+          description={t("Nothing ran to the end, so there is no answer to show yet.")}
+          action={
+            <Button variant="primary" icon={<RotateCw />} onClick={() => runner.retry()}>
+              {t("Run again")}
+            </Button>
+          }
+        />
+      </div>
+    ) : null;
+  } else {
+    stage = (
+      <Visualization
+        run={run}
+        type={visualization.type}
+        settings={visualization.settings}
+        showTable={view === "table"}
+        label={label}
+        onClick={onDrill ? onClick : undefined}
+        onRetry={onRetry}
+        onTypeChange={onVisualizationChange ? onTypeChange : undefined}
+        headerSort={headerSort}
+        emptyDescription={emptyDescription}
+      />
+    );
+  }
+
+  const picker = panel === "picker" && onVisualizationChange;
+  const settings = panel === "settings" && onVisualizationChange;
+  return (
+    <section className="question-result" aria-label={t("Answer")}>
+      <div className="question-result__bar">
+        <SegmentedControl
+          label={t("Show as")}
+          size="compact"
+          value={view}
+          onValueChange={(value) => setView(value === "table" ? "table" : "chart")}
+          options={[
+            { value: "chart", label: t("Chart"), icon: <ChartColumnBig aria-hidden /> },
+            { value: "table", label: t("Table"), icon: <Table2 aria-hidden /> },
+          ]}
+        />
+        {onVisualizationChange ? (
+          <>
+            <Button
+              size="compact"
+              variant={panel === "picker" ? "secondary" : "quiet"}
+              aria-pressed={panel === "picker"}
+              aria-expanded={panel === "picker"}
+              onClick={() => setPanel(panel === "picker" ? null : "picker")}
+            >
+              {t("Visualization: {name}", {
+                name:
+                  visualization.type === "auto"
+                    ? t("Automatic")
+                    : (registry.get(visualization.type)?.name ?? visualization.type),
+              })}
+            </Button>
+            <Button
+              size="compact"
+              variant={panel === "settings" ? "secondary" : "quiet"}
+              icon={<SlidersHorizontal />}
+              aria-pressed={panel === "settings"}
+              aria-expanded={panel === "settings"}
+              onClick={() => setPanel(panel === "settings" ? null : "settings")}
+            >
+              {t("Settings")}
+            </Button>
+          </>
+        ) : null}
+        <div className="question-result__status">
+          {snapshot.busy && snapshot.startedAt !== null ? (
+            <RunStatus
+              startedAt={snapshot.startedAt}
+              phase={snapshot.phase}
+              onCancel={() => runner.cancel()}
+            />
+          ) : null}
+        </div>
+      </div>
+      <div className="question-result__body" data-panel={panel ?? undefined}>
+        {picker ? (
+          <aside
+            className="question-result__panel question-result__panel--picker"
+            aria-label={t("Visualizations")}
+          >
+            <PanelHeader title={t("Visualization")} onClose={() => setPanel(null)} />
+            <VisualizationPicker
+              result={result ?? undefined}
+              value={visualization.type}
+              onValueChange={onTypeChange}
+            />
+          </aside>
+        ) : null}
+        <div className="question-result__stage">{stage}</div>
+        {settings ? (
+          <aside
+            className="question-result__panel question-result__panel--settings"
+            aria-label={t("Settings")}
+          >
+            <PanelHeader title={t("Settings")} onClose={() => setPanel(null)} />
+            <VisualizationSettings
+              result={result ?? undefined}
+              type={visualization.type}
+              settings={visualization.settings}
+              onChange={onSettings}
+            />
+          </aside>
+        ) : null}
+      </div>
+      {result ? (
+        <ResultFooter
+          result={result}
+          finishedAt={snapshot.finishedAt}
+          stale={snapshot.cancelled}
+          onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
+        />
+      ) : null}
+      <DrillMenu
+        drills={menu?.drills ?? null}
+        anchor={menu?.anchor ?? null}
+        returnTo={menu?.returnTo ?? null}
+        onClose={() => setMenu(null)}
+        onDrill={(next) => {
+          setMenu(null);
+          latest.current.onDrill?.(next);
+        }}
+      />
+    </section>
+  );
+}
+
+function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div className="question-result__panel-header">
+      <h2>{title}</h2>
+      <IconButton
+        size="compact"
+        variant="quiet"
+        label={t("Close {panel}", { panel: title })}
+        icon={<X />}
+        onClick={onClose}
+      />
+    </div>
+  );
+}
+
+/** "No rows match": the filters that left every row out, each removable there. */
+function EmptyFilters({
+  query,
+  metadata,
+  onEdit,
+}: {
+  query: StructuredQuery;
+  metadata: QuestionMetadata;
+  onEdit: ResultAreaProps["onEdit"];
+}) {
+  const filters = sentence(query, metadata.provider).filter((part) => part.kind === "filter");
+  if (filters.length === 0) {
+    return t("The question ran and found no rows. The table may be empty.");
+  }
+  return (
+    <>
+      {t("These filters leave every row out:")}{" "}
+      {/* biome-ignore lint/a11y/useSemanticElements: the empty state's description is a paragraph, which cannot hold a list element. */}
+      <span className="question-empty__filters" role="list">
+        {filters.map((part, index) => {
+          const ref = part.ref;
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: an item of the list above, inside a paragraph.
+            <span key={part.path ?? index} role="listitem" className="question-empty__filter">
+              <span>{part.text}</span>
+              {onEdit && ref ? (
+                <button
+                  type="button"
+                  aria-label={t("Remove the filter {filter}", { filter: part.text })}
+                  onClick={() =>
+                    onEdit((current) => removePart(current, ref, { metadata: metadata.provider }))
+                  }
+                >
+                  <X aria-hidden />
+                </button>
+              ) : null}
+            </span>
+          );
+        })}
+      </span>
+    </>
+  );
+}
+
+/** What the run came to: rows, whether it was cut short, how long it took, and when it ran. */
+function ResultFooter({
+  result,
+  finishedAt,
+  stale,
+  onRefresh,
+}: {
+  result: ResultSet;
+  finishedAt: number | null;
+  stale: boolean;
+  onRefresh: (() => void) | undefined;
+}) {
+  const cached = result.cachedAt;
+  const when = cached ?? (finishedAt === null ? null : new Date(finishedAt).toISOString());
+  return (
+    <p className="question-result__footer">
+      <span>{t("{count} rows", { count: result.rowCount })}</span>
+      {result.truncated ? (
+        <span>
+          {t("Cut short: there are more. Add a filter or a summary to narrow the question.")}
+        </span>
+      ) : null}
+      <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      {when ? (
+        <span>
+          {cached
+            ? t("From the cache, computed {when}", { when: formatRelative(when) })
+            : t("Ran {when}", { when: formatRelative(when) })}
+        </span>
+      ) : null}
+      {stale ? <span>{t("Stopped: this is the answer from before your last change.")}</span> : null}
+      {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
+    </p>
+  );
+}

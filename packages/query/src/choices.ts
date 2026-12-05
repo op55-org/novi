@@ -90,6 +90,8 @@ export interface GroupingChoice {
 export interface GroupingColumn {
   ref: Expr;
   baseType: BaseType;
+  /** A key or a reference to one is grouped by its values only: its numbers name rows, they do not measure. */
+  semanticType?: string | null | undefined;
   /** The field's profile, when known: its range picks the default unit of time. */
   fingerprint?: Pick<Fingerprint, "min" | "max"> | null | undefined;
 }
@@ -101,8 +103,8 @@ const BIN_COUNTS = [10, 50, 100] as const;
  * The ways the builder offers to group by a column. A date or a time is
  * grouped by a unit of time (day, week, month, quarter, year; and hour for
  * a time), the one giving a chart-sized number of points over the field's
- * range preferred; a number by its values or in 10, 50, or 100 bins; any
- * other column by its values.
+ * range preferred; a number by its values or in 10, 50, or 100 bins; a key
+ * and any other column by its values.
  */
 export function groupingsFor(column: GroupingColumn): GroupingChoice[] {
   const family = familyOf(column.baseType);
@@ -117,7 +119,8 @@ export function groupingsFor(column: GroupingColumn): GroupingChoice[] {
       preferred: unit === preferred,
     }));
   }
-  if (family === "number") {
+  const key = column.semanticType === "key" || column.semanticType === "foreign-key";
+  if (family === "number" && !key) {
     return [
       { kind: "value", label: "Not binned", expr: column.ref, preferred: true },
       ...BIN_COUNTS.map((count) => ({

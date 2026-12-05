@@ -1,0 +1,582 @@
+import {
+  type Collection,
+  collectionRoutes,
+  type Question,
+  questionRoutes,
+  type Visualization as StoredVisualization,
+  type StructuredQuery,
+} from "@novi/core";
+import { type EditResult, hasErrors, resolve, sameExpr, sentence } from "@novi/query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { CircleAlert, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { Page } from "../../app/shell/Page.tsx";
+import { t } from "../../i18n/index.ts";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  isMac,
+  Link,
+  Loading,
+  Menu,
+  type MenuEntry,
+  Skeleton,
+  useToast,
+} from "../../ui/index.ts";
+import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
+import { collectionName, collectionParam } from "../collections/items.tsx";
+import { preloadDrawing } from "../visualization/index.ts";
+import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
+import { decodeDraft, draftOf, encodeDraft, type QuestionDraft, sameDraft } from "./draft.ts";
+import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import { useQuestionMetadata } from "./metadata.ts";
+import { ResultArea } from "./result/ResultArea.tsx";
+import { type RunRequest, useQuestionRun } from "./runs.ts";
+import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
+import { TitleField } from "./TitleField.tsx";
+
+export interface QuestionEditorProps {
+  /** The draft to start from: the address's, the saved question's, or a new one on a table. */
+  initial: QuestionDraft;
+  /** The saved question being looked at or changed; null for a new one. */
+  question: Question | null;
+}
+
+/** The sentence's words as one line: a new question's default name. */
+export function sentenceText(parts: readonly { text: string }[]): string {
+  return parts
+    .map((part) => part.text)
+    .reduce(
+      (text, words) =>
+        text === "" ? words : /^[,.]/.test(words) ? `${text}${words}` : `${text} ${words}`,
+      "",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+/**
+ * A question being asked: its sentence, edited part by part with undo and
+ * redo; its answer, run again as the sentence changes; and saving. The
+ * unsaved draft lives in the address (`?q=`), so reload, back, forward,
+ * and a shared link all bring it back; leaving a saved question with
+ * unsaved changes asks first. What the person may do comes from the API.
+ */
+export function QuestionEditor({ initial, question }: QuestionEditorProps) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const search = useSearch({ strict: false }) as { q?: string | undefined };
+  const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
+  const present = state.present;
+  const query = present.query;
+
+  const saved = useMemo<QuestionDraft | null>(
+    () =>
+      question && question.query.type === "structured"
+        ? { query: question.query, visualization: question.visualization }
+        : null,
+    [question],
+  );
+  const dirty = saved === null || !sameDraft(present, saved);
+  const changed = question !== null && dirty;
+
+  // Herceg arrives while the first run goes.
+  useEffect(() => {
+    void preloadDrawing();
+  }, []);
+
+  const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(query);
+  const canQuery = metadata?.canQuery(query) ?? false;
+  const canChangeChart = canQuery || question?.canEdit === true;
+
+  // -- The address follows the draft, and the draft follows the address (back, forward) --
+  const seen = useRef(search.q);
+  const replaceNext = useRef(false);
+  useEffect(() => {
+    const q = search.q;
+    let holds: boolean;
+    if (!changed && question !== null) holds = q === undefined;
+    else if (q === undefined) holds = false;
+    else {
+      const read = decodeDraft(q);
+      holds = !("error" in read) && sameDraft(read, present);
+    }
+    if (holds || q !== seen.current) return;
+    const next = question !== null && !changed ? undefined : encodeDraft(present);
+    seen.current = next;
+    void navigate({
+      to: ".",
+      search: (previous: Record<string, unknown>) => ({ ...previous, q: next }),
+      replace: replaceNext.current,
+    });
+    replaceNext.current = false;
+  }, [present, changed]);
+  useEffect(() => {
+    if (search.q === seen.current) return;
+    seen.current = search.q;
+    const next = search.q === undefined ? saved : decodeDraft(search.q);
+    if (next === null || "error" in next) return;
+    if (!sameDraft(next, present)) dispatch({ type: "replace", draft: next });
+  }, [search.q]);
+
+  // -- Leaving a saved question with unsaved changes asks first --
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname,
+    disabled: !changed,
+    enableBeforeUnload: changed,
+    withResolver: true,
+  });
+
+  // -- Editing --
+  const onEdit = useCallback((edit: (query: StructuredQuery) => EditResult) => {
+    replaceNext.current = false;
+    dispatch({ type: "edit", edit });
+  }, []);
+  const onVisualizationChange = useCallback(
+    (visualization: StoredVisualization, merge?: string) => {
+      replaceNext.current = merge !== undefined;
+      dispatch({ type: "visualization", visualization, merge });
+    },
+    [],
+  );
+  const undo = useCallback(() => dispatch({ type: "undo" }), []);
+  const redo = useCallback(() => dispatch({ type: "redo" }), []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo]);
+  const onDrill = useCallback(
+    (next: StructuredQuery) => {
+      void navigate({ to: "/question/new", search: { q: encodeDraft(draftOf(next)) } });
+    },
+    [navigate],
+  );
+
+  // -- Running --
+  const problems = useMemo(
+    () => (metadata ? resolve(query, metadata.provider).diagnostics : []),
+    [query, metadata],
+  );
+  const broken = hasErrors(problems);
+  const asSaved = question !== null && sameExpr(query, question.query);
+  const request = useMemo<RunRequest | null>(() => {
+    if (question !== null && asSaved) return { kind: "question", questionId: question.id };
+    if (!metadata || broken || !canQuery) return null;
+    return { kind: "query", query };
+  }, [question, asSaved, metadata, broken, canQuery, query]);
+  const runKey =
+    request === null
+      ? null
+      : request.kind === "question"
+        ? `question:${request.questionId}:${question?.revision ?? 0}`
+        : `query:${JSON.stringify(request.query)}`;
+  const { runner, snapshot } = useQuestionRun(request, runKey);
+
+  // -- Names and saving --
+  const parts = useMemo(
+    () => (metadata ? sentence(query, metadata.provider) : []),
+    [query, metadata],
+  );
+  const suggestedName = sentenceText(parts);
+  const name = question?.name ?? (suggestedName || t("New question"));
+  const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
+  const saveChanges = useSaveChanges(question, () => {
+    replaceNext.current = true;
+    toast({ title: t("Saved"), tone: "success" });
+  });
+  const trash = useMutation({
+    mutationFn: () => {
+      if (!question) throw new Error("There is no saved question.");
+      return call(questionRoutes.trash, { params: { id: question.id } });
+    },
+    onSuccess: async () => {
+      await invalidateContent(queryClient);
+      await queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
+    },
+  });
+
+  const collection = useQuery({
+    ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
+    enabled: question?.collectionId != null,
+  });
+
+  const queryChanged = question !== null && !asSaved;
+  const mayEditSaved = question?.canEdit === true && (!queryChanged || question.canEditQuery);
+  const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
+
+  const moreEntries: MenuEntry[] = [];
+  if (canWriteNative && metadata && !broken) {
+    moreEntries.push({
+      label: t("View the SQL"),
+      icon: <Code aria-hidden />,
+      onSelect: () => setDialog("sql"),
+    });
+  }
+  if (question?.canEdit && question.collectionId) {
+    if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
+    moreEntries.push(
+      { label: t("Move"), icon: <FolderInput aria-hidden />, onSelect: () => setDialog("move") },
+      {
+        label: t("Move to trash"),
+        icon: <Trash2 aria-hidden />,
+        danger: true,
+        onSelect: () => setDialog("trash"),
+      },
+    );
+  }
+
+  const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
+  const actions = (
+    <>
+      {canQuery || canChangeChart ? (
+        <>
+          <IconButton
+            label={t("Undo")}
+            shortcut={undoLabel}
+            icon={<Undo2 />}
+            variant="quiet"
+            disabled={state.past.length === 0}
+            onClick={undo}
+          />
+          <IconButton
+            label={t("Redo")}
+            shortcut={isMac() ? "⇧⌘Z" : "Ctrl Y"}
+            icon={<Redo2 />}
+            variant="quiet"
+            disabled={state.future.length === 0}
+            onClick={redo}
+          />
+        </>
+      ) : null}
+      {moreEntries.length > 0 ? (
+        <Menu
+          align="end"
+          trigger={<IconButton label={t("More")} icon={<Ellipsis />} variant="quiet" />}
+          entries={moreEntries}
+        />
+      ) : null}
+      {question === null ? (
+        canQuery && metadata ? (
+          <Button variant="primary" disabled={broken} onClick={() => setDialog("save")}>
+            {t("Save")}
+          </Button>
+        ) : null
+      ) : changed ? (
+        <>
+          {canQuery && metadata ? (
+            <Button
+              variant={mayEditSaved ? "secondary" : "primary"}
+              disabled={broken}
+              onClick={() => setDialog("save-as")}
+            >
+              {t("Save as new")}
+            </Button>
+          ) : null}
+          {mayEditSaved && metadata ? (
+            <Button
+              variant="primary"
+              disabled={broken}
+              loading={saveChanges.isPending}
+              onClick={() =>
+                saveChanges.mutate(
+                  { draft: present, metadata },
+                  {
+                    onError: (error) =>
+                      toast({
+                        title: t("Novi could not save your changes"),
+                        description: saveFailure(error),
+                        tone: "error",
+                      }),
+                  },
+                )
+              }
+            >
+              {t("Save changes")}
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+
+  const crumbs = useCrumbs(question, collection.data, name);
+
+  if (metadataError && !metadata) {
+    return (
+      <Page title={name} crumbs={crumbs} width="full">
+        <ErrorState
+          title={t("Novi could not load this question's data")}
+          error={metadataError}
+          onRetry={retryMetadata}
+          headingLevel={1}
+        />
+      </Page>
+    );
+  }
+
+  const sentenceView = metadata ? (
+    <QuestionSentence
+      query={query}
+      metadata={metadata}
+      onEdit={canQuery ? onEdit : undefined}
+      className="question-page__sentence"
+    />
+  ) : (
+    <Loading label={t("Loading the question")}>
+      <Skeleton width="60%" height={34} />
+    </Loading>
+  );
+
+  let stageNotice: ReactNode;
+  if (metadata && broken) {
+    stageNotice = (
+      <EmptyState
+        size="compact"
+        icon={<CircleAlert />}
+        title={t("This question cannot run yet")}
+        description={t("Fix or remove the parts marked in the sentence: {problem}", {
+          problem: problems.find((problem) => problem.severity === "error")?.message ?? "",
+        })}
+      />
+    );
+  }
+
+  return (
+    <Page title={name} crumbs={crumbs} width="full">
+      <div className="question-page">
+        {question === null ? (
+          <header className="question-page__header">
+            <h1 className="visually-hidden">{t("New question")}</h1>
+            {sentenceView}
+            <div className="question-page__actions">{actions}</div>
+          </header>
+        ) : (
+          <>
+            <header className="question-page__header">
+              <div className="question-page__titles">
+                {question.canEdit ? (
+                  <TitleField question={question} />
+                ) : (
+                  <h1 className="question-title">{question.name}</h1>
+                )}
+                {question.description ? (
+                  <p className="question-page__description">{question.description}</p>
+                ) : null}
+              </div>
+              <div className="question-page__actions">{actions}</div>
+            </header>
+            {question.archived ? (
+              <p className="question-page__banner" role="note">
+                {t("This question is in the trash. It can be restored from the trash.")}
+              </p>
+            ) : null}
+            {sentenceView}
+          </>
+        )}
+        <Notice
+          notice={state.notice}
+          onUndo={undo}
+          onDismiss={() => dispatch({ type: "dismiss" })}
+        />
+        {metadata ? (
+          <ResultArea
+            snapshot={snapshot}
+            runner={runner}
+            query={query}
+            metadata={metadata}
+            visualization={present.visualization}
+            onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
+            label={name}
+            onEdit={canQuery ? onEdit : undefined}
+            onDrill={canQuery ? onDrill : undefined}
+            notice={stageNotice}
+          />
+        ) : null}
+      </div>
+
+      {metadata ? (
+        <SaveDialog
+          open={dialog === "save" || dialog === "save-as"}
+          onOpenChange={(open) => setDialog(open ? dialog : null)}
+          draft={present}
+          metadata={metadata}
+          suggestedName={
+            dialog === "save-as" && question
+              ? t("{name} (copy)", { name: question.name })
+              : suggestedName
+          }
+          collectionId={question?.collectionId ?? null}
+          title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
+          onSaved={(created) => {
+            toast({ title: t("Saved"), tone: "success" });
+            void navigate({
+              to: "/question/$id",
+              params: { id: created.id },
+              search: { q: undefined },
+              replace: question === null,
+              ignoreBlocker: true,
+            });
+          }}
+        />
+      ) : null}
+      {dialog === "sql" ? (
+        <SqlDialog open onOpenChange={(open) => setDialog(open ? "sql" : null)} query={query} />
+      ) : null}
+      {question ? (
+        <MoveDialog
+          open={dialog === "move"}
+          onOpenChange={(open) => setDialog(open ? "move" : null)}
+          item={{
+            type: "question",
+            id: question.id,
+            name: question.name,
+            collectionId: question.collectionId,
+          }}
+          onMoved={() => {
+            void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
+            toast({ title: t("Moved"), tone: "success" });
+          }}
+        />
+      ) : null}
+      {question ? (
+        <ConfirmDialog
+          open={dialog === "trash"}
+          onOpenChange={(open) => setDialog(open ? "trash" : null)}
+          title={t("Move “{name}” to the trash?", { name: question.name })}
+          description={t(
+            "It leaves its collection and any dashboard showing it. It can be restored from the trash.",
+          )}
+          confirmLabel={t("Move to trash")}
+          tone="danger"
+          onConfirm={async () => {
+            await trash.mutateAsync();
+            toast({ title: t("Moved to the trash"), tone: "success" });
+            if (question.collectionId) {
+              void navigate({
+                to: "/collection/$id",
+                params: { id: collectionParam(question.collectionId) },
+                ignoreBlocker: true,
+              });
+            } else void navigate({ to: "/", ignoreBlocker: true });
+          }}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && blocker.status === "blocked") blocker.reset();
+        }}
+        title={t("Leave without saving?")}
+        description={t("Your changes to “{name}” are not saved. If you leave, they are lost.", {
+          name: question?.name ?? name,
+        })}
+        confirmLabel={t("Leave")}
+        tone="danger"
+        onConfirm={async () => {
+          if (blocker.status === "blocked") blocker.proceed();
+        }}
+      />
+    </Page>
+  );
+}
+
+/** Where a saved question is: its collection's path, then its name; for a new question, its name. */
+function useCrumbs(
+  question: Question | null,
+  collection: Collection | undefined,
+  name: string,
+): ReactNode[] {
+  const me = useMe();
+  if (question === null) return [t("New question")];
+  if (!question.collectionId || !collection) return [name];
+  const crumbs: ReactNode[] = collection.path.map((crumb) => (
+    <Link
+      key={crumb.id}
+      to="/collection/$id"
+      params={{ id: collectionParam(crumb.id) }}
+      data-quiet=""
+    >
+      {crumb.name}
+    </Link>
+  ));
+  crumbs.push(
+    <Link
+      key={collection.id}
+      to="/collection/$id"
+      params={{ id: collectionParam(collection.id) }}
+      data-quiet=""
+    >
+      {collectionName(collection, me)}
+    </Link>,
+  );
+  crumbs.push(name);
+  return crumbs;
+}
+
+/** What the last change said: the parts it dropped, with Undo, or why it was not made. */
+function Notice({
+  notice,
+  onUndo,
+  onDismiss,
+}: {
+  notice: EditNotice | null;
+  onUndo: () => void;
+  onDismiss: () => void;
+}) {
+  if (notice === null) return <div className="question-notice" role="status" />;
+  return (
+    <div className="question-notice" role="status" data-kind={notice.kind}>
+      <CircleAlert aria-hidden />
+      <span>
+        {notice.kind === "refused"
+          ? t("That change was not made. {reason}", { reason: notice.reason })
+          : notice.parts
+              .map((part) =>
+                t("Removed “{part}”: {reason}", { part: part.displayName, reason: part.reason }),
+              )
+              .join(" ")}
+      </span>
+      {notice.kind === "dropped" ? (
+        <Button size="compact" variant="quiet" onClick={onUndo}>
+          {t("Undo")}
+        </Button>
+      ) : null}
+      <IconButton
+        size="compact"
+        variant="quiet"
+        label={t("Dismiss")}
+        icon={<X />}
+        onClick={onDismiss}
+      />
+    </div>
+  );
+}
