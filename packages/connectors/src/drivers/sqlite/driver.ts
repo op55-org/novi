@@ -25,6 +25,7 @@ const BUSY_TIMEOUT_MS = 5000;
 /** Tables described per page of `introspect`. */
 const PAGE_SIZE = 100;
 
+/** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
   sections: [
     {
@@ -33,7 +34,6 @@ const form: FormSpec = {
           key: "path",
           kind: "text",
           label: "Database file",
-          help: "The full path of the SQLite file on Novi's server, such as /data/shop.db. It must be in a folder the server's operator allows. Novi opens it read-only.",
           placeholder: "/data/shop.db",
           required: true,
         },
@@ -41,7 +41,6 @@ const form: FormSpec = {
           key: "maxConnections",
           kind: "number",
           label: "Queries at once",
-          help: "How many queries may read the file at the same time. Each runs in a background thread of its own.",
           min: 1,
           max: 16,
           integer: true,

@@ -137,7 +137,7 @@ const OWN_SETTINGS = new Set([
   "max_bytes_to_read",
 ]);
 
-/** The connection form. Explanations are in "Connecting ClickHouse" in docs/running.md. */
+/** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const FORM: FormSpec = {
   sections: [
     {
@@ -179,7 +179,7 @@ const FORM: FormSpec = {
           options: [
             { value: "verify", label: "Encrypted and verified" },
             { value: "require", label: "Encrypted, certificate not checked" },
-            { value: "disable", label: "Off" },
+            { value: "disable", label: "Off (trusted networks only)" },
           ],
           default: "verify",
         },
@@ -839,7 +839,7 @@ function profileForbids(message: string): NoviError {
   const name = /(?:setting|Setting)\s+'?`?([A-Za-z_][A-Za-z0-9_]*)/.exec(message)?.[1];
   const which = name === undefined ? "the settings" : `the setting ${name}`;
   return unavailable(
-    `This user's settings profile forbids ${which}, which Novi sends with every query so that answers mean what they mean on other engines. Set readonly = 2 for the user, and allow the setting (see "Connecting ClickHouse" in Novi's documentation).`,
+    `This user's settings profile forbids ${which}, which Novi sends with every query so that answers mean what they mean on other engines. Set readonly = 2 for the user, and allow the setting (Novi's documentation on connecting ClickHouse lists them).`,
   );
 }
 

@@ -124,11 +124,8 @@ export function checkServer(version: string, zoneProbe: unknown): string {
 export function mysqlDriver(): Driver {
   return {
     id: "mysql",
-    displayName: "MySQL / MariaDB",
-    form: serverForm(
-      3306,
-      "Experimental: this connection has not yet been tested against a MySQL or MariaDB server. It needs MySQL 8.0.17 or later (or MariaDB), with the server's time zone tables loaded.",
-    ),
+    displayName: "MySQL / MariaDB (experimental)",
+    form: serverForm(3306),
     capabilities: {
       structured: true,
       native: true,

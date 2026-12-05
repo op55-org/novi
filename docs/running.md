@@ -8,6 +8,7 @@ modes and lists every setting.
 - [The first administrator](#the-first-administrator)
 - [With PostgreSQL](#with-postgresql)
 - [What data sources may reach](#what-data-sources-may-reach)
+- [Connecting data sources](#connecting-data-sources)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -104,6 +105,91 @@ whatever is allowed.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
   also allows Novi's own application database; never give that database's
   user to a data source.
+
+## Connecting data sources
+
+What each engine's connection form asks for. Settings marked *advanced*
+are under the form's "Advanced".
+
+### Encryption
+
+PostgreSQL, MySQL, and ClickHouse offer the same choices.
+
+| Choice | Means |
+| --- | --- |
+| Encrypted and verified | The connection is encrypted, and the server's certificate must be valid for the host. The safest. |
+| Encrypted, certificate not checked | The connection is encrypted, but anyone in the path could pose as the server. |
+| Off (trusted networks only) | Passwords and data cross the network in the clear. Only for a server on a network you trust. |
+
+**CA certificate (PEM)**, with "Encrypted and verified": the certificate
+of the authority that signed the server's certificate, in PEM format (it
+starts with `-----BEGIN CERTIFICATE-----`). Leave it empty to trust the
+usual public authorities. Managed databases that sign with their own
+authority, such as Amazon RDS, need theirs here.
+
+### SQLite
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Database file | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach). |
+| Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
+
+Novi opens the file read-only, with extensions off.
+
+### DuckDB
+
+A DuckDB database file, data files, or both. Novi opens everything
+read-only, and queries cannot read any other file.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Database file | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
+| Data files | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
+| Queries at once (advanced) | 2 | How many queries may run at the same time. |
+| Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
+| Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
+| Disk at most (GB) (advanced) | 10 | With the disk on: the most disk the source's queries may use together. A query that needs more fails. |
+
+Files must be in a folder [the operator allows](#what-data-sources-may-reach).
+
+### PostgreSQL
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it. |
+| Port | 5432 | |
+| Database name | | |
+| User name, Password | | An account that can only read (below). |
+| Encryption (TLS) | Encrypted, certificate not checked | [Encryption](#encryption). |
+| Connections at most (advanced) | 5 | How many connections Novi may open to the database at once. |
+
+Novi never writes, and runs each statement in a read-only transaction
+that it rolls back; an account that cannot write makes sure. For the
+`public` schema of a database named `analytics`:
+
+```sql
+CREATE ROLE novi_reader LOGIN PASSWORD 'a long random password';
+GRANT CONNECT ON DATABASE analytics TO novi_reader;
+GRANT USAGE ON SCHEMA public TO novi_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO novi_reader;
+-- Tables the role running this creates later:
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
+```
+
+### MySQL and MariaDB
+
+Experimental: this connection has not yet been tested against a MySQL or
+MariaDB server. Its form is PostgreSQL's, with port 3306.
+
+- MySQL 8.0.17 or later, or MariaDB.
+- The server's time zone tables must be loaded (`mysql_tzinfo_to_sql`).
+  Testing the connection says so when they are not.
+- An account that can only read:
+
+  ```sql
+  CREATE USER 'novi_reader'@'%' IDENTIFIED BY 'a long random password';
+  GRANT SELECT ON analytics.* TO 'novi_reader'@'%';
+  ```
 
 ## Behind a proxy
 

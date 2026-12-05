@@ -40,17 +40,15 @@ import { chunkRows, duckdbColumnType } from "./types.ts";
 /** Tables per page of `introspect`. */
 const PAGE_SIZE = 100;
 
+/** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
   sections: [
     {
-      description:
-        "Give a DuckDB database file, data files, or both. Novi opens everything read-only, and queries cannot read any other file.",
       controls: [
         {
           key: "path",
           kind: "text",
           label: "Database file",
-          help: "The full path of a DuckDB database file on Novi's server, such as /data/analytics.duckdb. Leave it empty to query only the data files below.",
           placeholder: "/data/analytics.duckdb",
         },
         {
@@ -58,14 +56,12 @@ const form: FormSpec = {
           kind: "text",
           multiline: true,
           label: "Data files",
-          help: "CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: /data/sales.csv becomes sales.",
           placeholder: "/data/sales.csv\n/data/events.parquet",
         },
         {
           key: "maxConnections",
           kind: "number",
           label: "Queries at once",
-          help: "How many queries may run at the same time.",
           min: 1,
           max: 16,
           integer: true,
@@ -76,7 +72,6 @@ const form: FormSpec = {
           key: "memoryLimitMb",
           kind: "number",
           label: "Memory limit (MB)",
-          help: "The most memory this data source's queries may use together. A query that needs more fails instead of slowing the server.",
           min: 64,
           max: 1_048_576,
           integer: true,
@@ -87,7 +82,7 @@ const form: FormSpec = {
           key: "spill",
           kind: "toggle",
           label: "Use disk when memory runs out",
-          help: "Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact count of distinct values over a very large table) finish by writing its work to a folder Novi makes for this data source in its data directory. The data source's data is then written to the server's disk while the query runs. The folder is emptied when the data source is opened and closed.",
+          help: "Writes data from this source to the server's disk.",
           default: false,
           advanced: true,
         },
@@ -95,7 +90,6 @@ const form: FormSpec = {
           key: "spillLimitGb",
           kind: "number",
           label: "Disk at most (GB)",
-          help: "The most disk the data source's queries may use together; a query that needs more fails.",
           min: 1,
           max: 10_000,
           integer: true,

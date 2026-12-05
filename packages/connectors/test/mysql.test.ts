@@ -39,9 +39,9 @@ const config = (port: number) => ({
 });
 
 describe("the MySQL driver", () => {
-  it("says it is experimental on its form", () => {
+  it("says it is experimental in its name", () => {
     const driver = mysqlDriver();
-    expect(driver.form.sections[0]?.description).toMatch(/Experimental/);
+    expect(driver.displayName).toMatch(/experimental/);
     expect(driver.capabilities.readOnly).toBe("transaction");
   });
 
