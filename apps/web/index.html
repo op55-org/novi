@@ -5,7 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Novi</title>
+    <!-- The PNG is for browsers that do not draw an SVG icon; the others take the SVG. -->
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <!-- Applies the chosen theme before the first paint. A file, not inline:
          the content security policy forbids inline scripts. -->
     <script src="/theme.js"></script>
