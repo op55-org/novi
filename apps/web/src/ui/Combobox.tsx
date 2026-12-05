@@ -1,0 +1,273 @@
+import "./floating.css";
+import "./input.css";
+import "./Combobox.css";
+import { Check, ChevronsUpDown, Search } from "lucide-react";
+import { Popover as Primitive } from "radix-ui";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { t } from "../i18n/index.ts";
+import { cx } from "./cx.ts";
+import { useFieldControl } from "./Field.tsx";
+import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+
+export interface ComboboxOption {
+  value: string;
+  label: string;
+  description?: string;
+  icon?: ReactNode;
+  /** Options with the same group are listed together under its name. */
+  group?: string;
+  /** More words that find it: a table's schema, a column's database name. */
+  keywords?: string;
+  disabled?: boolean;
+}
+
+export interface ComboboxProps {
+  value: string | null;
+  onValueChange: (value: string) => void;
+  options: readonly ComboboxOption[];
+  /** Shown while nothing is chosen. */
+  placeholder?: string;
+  /** Labels the search box: "Search tables". */
+  searchLabel?: string;
+  /** Shown when the search matches nothing. */
+  emptyText?: string;
+  disabled?: boolean;
+  invalid?: boolean;
+  required?: boolean;
+  size?: "default" | "compact";
+  id?: string;
+  className?: string;
+  "aria-label"?: string;
+}
+
+/** Options as they are listed: in groups, keeping the order each group first appears in. */
+function grouped(
+  options: readonly ComboboxOption[],
+): { group: string | undefined; options: ComboboxOption[] }[] {
+  const groups: { group: string | undefined; options: ComboboxOption[] }[] = [];
+  for (const option of options) {
+    let entry = groups.find((candidate) => candidate.group === option.group);
+    if (!entry) {
+      entry = { group: option.group, options: [] };
+      groups.push(entry);
+    }
+    entry.options.push(option);
+  }
+  return groups;
+}
+
+/**
+ * One choice from a list long enough to search: a table, a column, a
+ * collection. Typing narrows the list; arrow keys and Enter choose.
+ */
+export function Combobox({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  searchLabel,
+  emptyText,
+  disabled,
+  invalid,
+  required,
+  size = "default",
+  id,
+  className,
+  "aria-label": ariaLabel,
+}: ComboboxProps) {
+  const field = useFieldControl({ id, invalid, required });
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const selected = options.find((option) => option.value === value) ?? null;
+
+  const visible = useMemo(() => {
+    const found = search.trim()
+      ? options.filter((option) =>
+          matches(
+            `${option.label} ${option.description ?? ""} ${option.keywords ?? ""} ${option.group ?? ""}`,
+            search,
+          ),
+        )
+      : options;
+    // Listed in the order shown, so arrow keys follow the groups.
+    return grouped(found).flatMap((group) => group.options);
+  }, [options, search]);
+
+  const choose = (option: ComboboxOption) => {
+    onValueChange(option.value);
+    setOpen(false);
+  };
+
+  const nav = useListNavigation({
+    items: visible,
+    isDisabled: (option) => option.disabled === true,
+    onChoose: choose,
+  });
+  const optionId = (index: number) => `${listId}-option-${index}`;
+
+  useEffect(() => {
+    if (open) scrollOptionIntoView(optionId(nav.active));
+  });
+
+  const openWith = (text: string) => {
+    setSearch(text);
+    setOpen(true);
+  };
+
+  // Start on the chosen option when the list opens, and only then.
+  useEffect(() => {
+    if (!open) return;
+    const index = visible.findIndex((option) => option.value === value);
+    if (index !== -1 && search === "") nav.setActive(index);
+  }, [open]);
+
+  let index = -1;
+  return (
+    <Primitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch("");
+      }}
+    >
+      <Primitive.Trigger
+        id={field.id}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-describedby={field["aria-describedby"]}
+        aria-invalid={field["aria-invalid"]}
+        aria-required={field.required}
+        aria-haspopup="listbox"
+        className={cx("ui-input", "ui-input--trigger", className)}
+        data-size={size}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openWith("");
+          } else if (
+            event.key.length === 1 &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            event.key !== " "
+          ) {
+            event.preventDefault();
+            openWith(event.key);
+          }
+        }}
+      >
+        {selected ? (
+          <span className="ui-combobox__value">
+            {selected.icon}
+            <span>{selected.label}</span>
+          </span>
+        ) : (
+          <span className="ui-input__placeholder">{placeholder ?? t("Choose…")}</span>
+        )}
+        <ChevronsUpDown aria-hidden />
+      </Primitive.Trigger>
+      <Primitive.Portal>
+        <Primitive.Content
+          className="ui-floating ui-combobox__content"
+          data-padding="none"
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          style={{ padding: 0 }}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            input.current?.focus();
+          }}
+        >
+          <div className="ui-combobox__search">
+            <Search aria-hidden />
+            <input
+              ref={input}
+              role="combobox"
+              aria-label={searchLabel ?? t("Search")}
+              aria-expanded="true"
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={visible.length > 0 ? optionId(nav.active) : undefined}
+              placeholder={searchLabel ?? t("Search")}
+              value={search}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={nav.onKeyDown}
+            />
+          </div>
+          {visible.length === 0 ? (
+            <p className="ui-listbox__empty" role="status">
+              {emptyText ?? t("Nothing matches “{search}”.", { search })}
+            </p>
+          ) : null}
+          <div
+            className="ui-listbox"
+            role="listbox"
+            id={listId}
+            aria-label={ariaLabel ?? searchLabel}
+            hidden={visible.length === 0}
+          >
+            {grouped(visible).map((group, groupIndex) => {
+              const items = group.options.map((option) => {
+                index += 1;
+                const at = index;
+                return (
+                  // biome-ignore lint/a11y: an option the search field drives through aria-activedescendant; focus stays in the field, which handles the keys.
+                  <div
+                    key={option.value}
+                    id={optionId(at)}
+                    role="option"
+                    className="ui-item"
+                    aria-selected={option.value === value}
+                    aria-disabled={option.disabled || undefined}
+                    data-active={at === nav.active ? "true" : undefined}
+                    onMouseMove={() => {
+                      if (nav.active !== at && !option.disabled) nav.setActive(at);
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      if (!option.disabled) choose(option);
+                    }}
+                  >
+                    {option.icon}
+                    <span className="ui-item__label">
+                      {option.label}
+                      {option.description ? (
+                        <span className="ui-item__description">{option.description}</span>
+                      ) : null}
+                    </span>
+                    {option.value === value ? (
+                      <span className="ui-item__check">
+                        <Check size={16} aria-hidden />
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              });
+              if (group.group === undefined) return <div key="">{items}</div>;
+              const labelId = `${listId}-group-${groupIndex}`;
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: a group of options in a listbox, not of form controls.
+                <div
+                  key={group.group}
+                  role="group"
+                  aria-labelledby={labelId}
+                  className="ui-listbox__group"
+                >
+                  <div id={labelId} className="ui-listbox__group-label" role="presentation">
+                    {group.group}
+                  </div>
+                  {items}
+                </div>
+              );
+            })}
+          </div>
+        </Primitive.Content>
+      </Primitive.Portal>
+    </Primitive.Root>
+  );
+}

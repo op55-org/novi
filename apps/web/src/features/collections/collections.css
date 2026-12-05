@@ -1,0 +1,97 @@
+.app-dialog-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* An item's name in a list: its icon, then its name as a link. */
+.app-item-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  font-weight: 650;
+}
+
+.app-item-link > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.app-item-link > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Under the name, past the icon. */
+.app-item-description {
+  display: block;
+  padding-left: 24px;
+  max-width: 60ch;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-item-meta {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app-collection__actions-hint {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.app-list-skeleton {
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.app-list-skeleton > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 40px;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-list-skeleton > div:last-child {
+  border-bottom: 0;
+}
+
+@media (max-width: 639px) {
+  .app-hide-phone {
+    display: none;
+  }
+}
+
+/* Says a page's subject is in the trash, with the way out. */
+.app-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.app-notice > span {
+  flex: 1;
+  min-width: 200px;
+}

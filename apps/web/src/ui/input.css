@@ -1,0 +1,148 @@
+/*
+ * The surface every typed control shares: text fields, text areas, number
+ * fields, and the triggers of selects and comboboxes.
+ */
+
+.ui-input {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-body);
+  text-align: left;
+  transition:
+    border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.ui-input::placeholder,
+.ui-input[data-placeholder] > span:first-child,
+.ui-input__placeholder {
+  color: var(--ink-3);
+}
+
+/* Each state below outranks the one before by coming later, at the same weight. */
+.ui-input:hover,
+.ui-input[data-force="hover"] {
+  border-color: color-mix(in srgb, var(--line) 50%, var(--ink-3));
+}
+
+/* Inputs show focus whether it came from a pointer or the keyboard: you type into them. */
+.ui-input:focus,
+.ui-input:focus-within,
+.ui-input:focus-visible,
+.ui-input[data-force="focus"] {
+  border-color: var(--ink-2);
+  border-radius: var(--radius-control);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.ui-input[aria-invalid="true"],
+.ui-input:has([aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+
+.ui-input:disabled,
+.ui-input[data-disabled],
+.ui-input:has(:disabled) {
+  background: var(--stone-2);
+  border-color: var(--line);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.ui-input[readonly] {
+  background: var(--stone-2);
+}
+
+.ui-input[data-size="compact"] {
+  height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+}
+
+/* A text field with an icon before it, or something after it. */
+.ui-input--affixed {
+  gap: var(--space-2);
+  cursor: text;
+}
+
+.ui-input--affixed > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+.ui-input--affixed > input:focus-visible {
+  box-shadow: none;
+}
+
+.ui-input__icon {
+  display: flex;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.ui-input__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ui-input__end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: calc(var(--space-2) * -1);
+  color: var(--ink-2);
+}
+
+textarea.ui-input {
+  height: auto;
+  min-height: calc(var(--control-height) * 2);
+  padding: 6px var(--space-3);
+  resize: vertical;
+}
+
+textarea.ui-input[data-code] {
+  font: var(--text-code);
+}
+
+.ui-input[inputmode="decimal"],
+.ui-input[inputmode="numeric"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A trigger that opens a list: a select, a combobox. */
+.ui-input--trigger {
+  justify-content: space-between;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.ui-input--trigger > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-input--trigger > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.ui-input--trigger[data-state="open"] {
+  border-color: var(--ink-2);
+}

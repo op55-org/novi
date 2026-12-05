@@ -1,0 +1,59 @@
+.ui-breadcrumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ui-breadcrumbs > ol {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ui-breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.ui-breadcrumbs li > a,
+.ui-breadcrumbs li > span {
+  overflow: hidden;
+  padding: 2px 4px;
+  border-radius: var(--radius-chip);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Steps above the page give way first; the page's own name keeps more of its room. */
+.ui-breadcrumbs li:not(:last-child) {
+  flex-shrink: 3;
+}
+
+.ui-breadcrumbs li:last-child {
+  flex-shrink: 1;
+}
+
+.ui-breadcrumbs li > a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.ui-breadcrumbs li > a:hover {
+  background: var(--stone-2);
+  color: var(--ink);
+}
+
+.ui-breadcrumbs [aria-current="page"] {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.ui-breadcrumbs__separator {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+}

@@ -1,0 +1,192 @@
+import "./Dialog.css";
+import { NoviError } from "@novi/core";
+import { CircleAlert, X } from "lucide-react";
+import { AlertDialog, Dialog as Primitive } from "radix-ui";
+import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import { t } from "../i18n/index.ts";
+import { Button } from "./Button.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { useReturnFocus } from "./returnFocus.ts";
+
+export interface DialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: ReactNode;
+  /** A sentence under the title saying what the dialog is for. */
+  description?: ReactNode;
+  /** The element that opens it, if the dialog owns its trigger. */
+  trigger?: ReactElement;
+  size?: "small" | "medium" | "large";
+  /** The dialog's content; put its buttons in a `DialogFooter`. */
+  children: ReactNode;
+}
+
+/**
+ * A task that needs the person's full attention before they go on: naming
+ * a new collection, choosing where to move something. Focus moves into it,
+ * stays there, and returns to what opened it.
+ */
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  trigger,
+  size = "small",
+  children,
+}: DialogProps) {
+  const body = useRef<HTMLDivElement>(null);
+  const returnFocus = useReturnFocus(open);
+  return (
+    <Primitive.Root open={open} onOpenChange={onOpenChange}>
+      {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
+      <Primitive.Portal>
+        <Primitive.Overlay className="ui-dialog__overlay" />
+        <Primitive.Content
+          className="ui-dialog"
+          data-size={size}
+          onCloseAutoFocus={returnFocus}
+          // Start in the dialog's content, not on its close button, whose tooltip would open.
+          onOpenAutoFocus={(event) => {
+            const first = body.current?.querySelector<HTMLElement>(FOCUSABLE);
+            if (!first) return;
+            event.preventDefault();
+            first.focus();
+          }}
+          // Without a description, say so; Radix otherwise warns that one is missing.
+          {...(description ? {} : { "aria-describedby": undefined })}
+        >
+          <div className="ui-dialog__header">
+            <div className="ui-dialog__titles">
+              <Primitive.Title className="ui-dialog__title">{title}</Primitive.Title>
+              {description ? (
+                <Primitive.Description className="ui-dialog__description">
+                  {description}
+                </Primitive.Description>
+              ) : null}
+            </div>
+            <Primitive.Close asChild>
+              <IconButton className="ui-dialog__close" label={t("Close")} icon={<X />} />
+            </Primitive.Close>
+          </div>
+          <div className="ui-dialog__body" ref={body}>
+            {children}
+          </div>
+        </Primitive.Content>
+      </Primitive.Portal>
+    </Primitive.Root>
+  );
+}
+
+/**
+ * What can take focus when a dialog opens. (A field with `autoFocus` is
+ * focused before this is asked, and keeps focus.)
+ */
+const FOCUSABLE =
+  "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])";
+
+/** The row of a dialog's buttons: the primary one last. */
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <div className="ui-dialog__footer">{children}</div>;
+}
+
+/** Shows why a dialog's action failed, above its buttons. */
+export function DialogError({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <div className="ui-dialog__error" role="alert">
+      <CircleAlert aria-hidden />
+      <span>{error instanceof Error ? error.message : t("Something went wrong. Try again.")}</span>
+    </div>
+  );
+}
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The question, naming the thing: "Move “Sales” to the trash?" */
+  title: ReactNode;
+  /** What will happen, and whether it can be undone. */
+  description: ReactNode;
+  /** The action, as the button says it: "Move to trash". */
+  confirmLabel: string;
+  /** `danger` when the action destroys or removes. */
+  tone?: "default" | "danger";
+  /** Runs the action. The dialog closes when it resolves and shows the error when it rejects. */
+  onConfirm: () => Promise<unknown> | undefined;
+}
+
+/**
+ * Asks before an action that removes or changes a lot. It says what will
+ * happen and names the action on its button; Cancel has focus first, so
+ * Enter alone never destroys.
+ */
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  tone = "default",
+  onConfirm,
+}: ConfirmDialogProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const returnFocus = useReturnFocus(open);
+
+  const change = (next: boolean) => {
+    if (busy) return;
+    if (!next) setError(null);
+    onOpenChange(next);
+  };
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm();
+      setBusy(false);
+      onOpenChange(false);
+    } catch (caught) {
+      setBusy(false);
+      setError(caught instanceof Error ? caught : new NoviError("internal", String(caught)));
+    }
+  };
+
+  return (
+    <AlertDialog.Root open={open} onOpenChange={change}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="ui-dialog__overlay" />
+        <AlertDialog.Content className="ui-dialog" onCloseAutoFocus={returnFocus}>
+          <div className="ui-dialog__header">
+            <div className="ui-dialog__titles">
+              <AlertDialog.Title className="ui-dialog__title">{title}</AlertDialog.Title>
+              <AlertDialog.Description className="ui-dialog__description">
+                {description}
+              </AlertDialog.Description>
+            </div>
+          </div>
+          <div className="ui-dialog__body">
+            <DialogError error={error} />
+            <DialogFooter>
+              <AlertDialog.Cancel asChild>
+                <Button variant="secondary" disabled={busy}>
+                  {t("Cancel")}
+                </Button>
+              </AlertDialog.Cancel>
+              <Button
+                variant={tone === "danger" ? "danger" : "primary"}
+                loading={busy}
+                onClick={() => {
+                  void confirm();
+                }}
+              >
+                {confirmLabel}
+              </Button>
+            </DialogFooter>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}

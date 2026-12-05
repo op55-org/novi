@@ -1,0 +1,144 @@
+/*
+ * The question sentence (docs/design.md, "The question sentence"): plain
+ * connecting words written by the app, and phrases (the parts of the
+ * question) underlined in mimosa that open an editor in place. It is text,
+ * and wraps like text.
+ */
+
+.ui-sentence {
+  max-width: 64ch;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--text-display);
+  font-weight: 400;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.ui-sentence[data-size="title"] {
+  font: var(--text-title);
+  font-weight: 400;
+}
+
+.ui-phrase {
+  margin: 0 -3px;
+  padding: 0 3px;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font-weight: 650;
+  text-decoration-line: underline;
+  text-decoration-color: var(--mimosa);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+  cursor: pointer;
+  /* Each line of a phrase that wraps gets its own ground and ring. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    text-decoration-color var(--duration-fast) var(--ease);
+}
+
+.ui-phrase:is(:hover, [data-force="hover"]) {
+  background: var(--mimosa-wash);
+}
+
+/* Being edited: the marker's ground stays while its editor is open. */
+.ui-phrase[data-state="open"] {
+  background: var(--mimosa-wash);
+  text-decoration-color: var(--ink);
+}
+
+.ui-phrase:is(:focus-visible, [data-force="focus"]) {
+  background: var(--mimosa-wash);
+  border-radius: var(--radius-chip);
+  box-shadow:
+    0 0 0 2px var(--stone-0),
+    0 0 0 4px var(--ink);
+  outline: none;
+}
+
+/* A part not chosen yet ("pick a table"): the slot shows, the words are quieter. */
+.ui-phrase[data-placeholder] {
+  color: var(--ink-2);
+  font-weight: 400;
+  text-decoration-style: dashed;
+}
+
+.ui-phrase-add {
+  position: relative;
+  top: -0.12em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-width: 28px;
+  margin: 0 2px;
+  padding: 0 6px;
+  vertical-align: middle;
+  background: transparent;
+  border: 1px dashed var(--ink-3);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font: var(--text-body);
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.ui-phrase-add svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.ui-phrase-add:is(:hover, [data-force="hover"]),
+.ui-phrase-add[data-state="open"] {
+  background: var(--mimosa-wash);
+  border-color: var(--mimosa);
+  border-style: solid;
+  color: var(--ink);
+}
+
+.ui-phrase-add:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.ui-phrase__editor {
+  width: 340px;
+}
+
+.ui-phrase__editor-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.ui-phrase__editor-footer > :last-child {
+  margin-left: auto;
+}
+
+@media (max-width: 639px) {
+  .ui-sentence {
+    font-size: 22px;
+    line-height: 30px;
+  }
+}
+
+.ui-sentence[data-size="title"] .ui-phrase {
+  text-decoration-thickness: 2px;
+}
+
+.ui-sentence[data-size="title"] .ui-phrase-add {
+  top: -0.06em;
+  height: 24px;
+  min-width: 24px;
+}

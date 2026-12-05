@@ -1,0 +1,148 @@
+.ui-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.ui-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* Rows are 32 px (docs/design.md, "Density"); `comfortable` gives lists with two lines room. */
+.ui-table th,
+.ui-table td {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ui-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.ui-table th {
+  height: 36px;
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ui-table th:first-child,
+.ui-table td:first-child {
+  padding-left: var(--space-4);
+}
+
+.ui-table th:last-child,
+.ui-table td:last-child {
+  padding-right: var(--space-4);
+}
+
+.ui-table [data-align="end"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-table__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ui-table__sort:hover {
+  background: var(--stone-2);
+  color: var(--ink);
+}
+
+.ui-table__sort svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ui-table__sort[data-active] {
+  color: var(--ink);
+}
+
+.ui-table__sort:not([data-active]) svg {
+  opacity: 0.45;
+}
+
+.ui-table tbody tr {
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.ui-table tbody tr:hover {
+  background: color-mix(in srgb, var(--stone-2) 60%, transparent);
+}
+
+.ui-table tbody tr[data-selected] {
+  background: var(--bay-wash);
+}
+
+.ui-table__select,
+.ui-table__actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.ui-table td.ui-table__select,
+.ui-table th.ui-table__select {
+  padding-right: 0;
+}
+
+.ui-table__actions {
+  text-align: right;
+}
+
+.ui-table td.ui-table__actions {
+  padding-right: var(--space-2);
+}
+
+/* Row actions are always reachable, and fade in on hover for pointers. */
+@media (hover: hover) {
+  .ui-table
+    tbody
+    tr:not(:hover, :focus-within, [data-selected])
+    .ui-table__actions
+    .ui-button:not([data-state="open"]) {
+    opacity: 0;
+  }
+}
+
+.ui-table caption {
+  padding: var(--space-3) var(--space-4) 0;
+  text-align: left;
+}
+
+.ui-table tbody th[scope="row"] {
+  color: var(--ink);
+  font: var(--text-body);
+  white-space: normal;
+}
+
+.ui-table[data-density="comfortable"] td,
+.ui-table[data-density="comfortable"] tbody th[scope="row"] {
+  height: 44px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+@media (max-width: 639px) {
+  .ui-table [data-hide="phone"] {
+    display: none;
+  }
+}

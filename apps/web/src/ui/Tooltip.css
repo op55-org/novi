@@ -1,0 +1,17 @@
+.ui-tooltip {
+  z-index: 60;
+  max-width: 280px;
+  padding: 4px var(--space-2);
+  background: var(--ink);
+  border-radius: var(--radius-chip);
+  box-shadow: var(--shadow-popover);
+  color: var(--stone-0);
+  font: var(--text-small);
+  animation: ui-floating-in var(--duration-fast) var(--ease);
+}
+
+.ui-tooltip kbd {
+  margin-left: var(--space-2);
+  color: color-mix(in srgb, var(--stone-0) 70%, transparent);
+  font: inherit;
+}

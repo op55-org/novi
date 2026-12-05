@@ -1,0 +1,66 @@
+.ui-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ui-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ui-badge[data-tone="bay"] {
+  background: var(--bay-wash);
+  color: var(--bay-strong);
+}
+
+.ui-badge[data-tone="success"] {
+  background: var(--success-wash);
+  color: color-mix(in srgb, var(--success) 70%, var(--ink));
+}
+
+.ui-badge[data-tone="danger"] {
+  background: var(--danger-wash);
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+}
+
+.ui-badge[data-tone="mimosa"] {
+  background: var(--mimosa-wash);
+  color: var(--ink);
+}
+
+/* The one pill in the app. */
+.ui-count {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  background: var(--stone-2);
+  border-radius: 9px;
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.ui-count[data-tone="bay"] {
+  background: var(--bay);
+  color: var(--on-bay);
+}
+
+.ui-count[data-tone="mimosa"] {
+  background: var(--mimosa);
+  color: #10262b;
+}

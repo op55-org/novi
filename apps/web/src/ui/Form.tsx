@@ -1,0 +1,355 @@
+import "./Form.css";
+import type { FormControl, FormSpec, FormValue, Json } from "@novi/core";
+import { ChevronRight, KeyRound, Trash2 } from "lucide-react";
+import { Collapsible } from "radix-ui";
+import { type ReactNode, useId, useState } from "react";
+import { t } from "../i18n/index.ts";
+import { Button } from "./Button.tsx";
+import { Field } from "./Field.tsx";
+import { type FormErrors, isVisible, type SecretsState } from "./formValue.ts";
+import { LinkButton } from "./Link.tsx";
+import { NumberField } from "./NumberField.tsx";
+import { RadioGroup } from "./RadioGroup.tsx";
+import { Select } from "./Select.tsx";
+import { Switch } from "./Switch.tsx";
+import { TextArea, TextField } from "./TextField.tsx";
+
+export interface FormProps {
+  spec: FormSpec;
+  value: FormValue;
+  onChange: (value: FormValue) => void;
+  /** Which secrets are already stored, so the form can say so and offer to replace them. */
+  secrets?: SecretsState;
+  /** Messages by control key: from `validateForm`, or from the server. */
+  errors?: FormErrors;
+  disabled?: boolean;
+}
+
+/** A choice's options as the strings selects and radio buttons hold. */
+const token = (value: string | number | boolean) => JSON.stringify(value);
+
+/** Choices with up to this many options show as radio buttons; longer ones as a select. */
+const RADIO_LIMIT = 4;
+
+/**
+ * The fields of a form described as data (`FormSpec` in `@novi/core`): a
+ * driver's connection settings, a sign-in provider's settings. Put it in a
+ * `<form>` with its buttons; check the value with `validateForm` and send
+ * `formValueToSubmit(spec, value)`.
+ *
+ * Controls with `visibleWhen` show only while the control they depend on
+ * has one of the listed values. Advanced controls are under "Advanced
+ * options" in their section, opened by themselves when one of them has an
+ * error.
+ */
+export function Form({ spec, value, onChange, secrets = {}, errors = {}, disabled }: FormProps) {
+  const set = (key: string, next: Json | undefined) => {
+    const copy: Record<string, Json> = { ...value };
+    if (next === undefined) delete copy[key];
+    else copy[key] = next;
+    onChange(copy);
+  };
+
+  return (
+    <div className="ui-form">
+      {spec.sections.map((section, index) => {
+        const shown = section.controls.filter((control) => isVisible(control, value));
+        if (shown.length === 0) return null;
+        const basic = shown.filter((control) => !control.advanced);
+        const advanced = shown.filter((control) => control.advanced);
+        const render = (control: FormControl) => (
+          <FormControlField
+            key={control.key}
+            control={control}
+            value={value[control.key]}
+            stored={secrets[control.key]?.set === true}
+            error={errors[control.key]}
+            disabled={disabled}
+            onChange={(next) => set(control.key, next)}
+          />
+        );
+        return (
+          <section key={index} className="ui-form__section">
+            {section.title || section.description ? (
+              <div className="ui-form__section-head">
+                {section.title ? <h3 className="ui-form__section-title">{section.title}</h3> : null}
+                {section.description ? (
+                  <p className="ui-form__section-description">{section.description}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {basic.map(render)}
+            {advanced.length > 0 ? (
+              <Advanced hasError={advanced.some((control) => errors[control.key] !== undefined)}>
+                {advanced.map(render)}
+              </Advanced>
+            ) : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function Advanced({ hasError, children }: { hasError: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible.Root open={open || hasError} onOpenChange={setOpen} className="ui-form__advanced">
+      <Collapsible.Trigger className="ui-form__advanced-toggle">
+        <ChevronRight aria-hidden />
+        {t("Advanced options")}
+      </Collapsible.Trigger>
+      <Collapsible.Content className="ui-form__advanced-body">{children}</Collapsible.Content>
+    </Collapsible.Root>
+  );
+}
+
+interface ControlProps {
+  control: FormControl;
+  value: Json | undefined;
+  /** For a secret: whether a value is stored. */
+  stored: boolean;
+  error: string | undefined;
+  disabled: boolean | undefined;
+  onChange: (value: Json | undefined) => void;
+}
+
+function FormControlField({ control, value, stored, error, disabled, onChange }: ControlProps) {
+  const id = useId();
+  const optional = !control.required && control.kind !== "toggle";
+  switch (control.kind) {
+    case "toggle":
+      return (
+        <Switch
+          checked={value === true}
+          onCheckedChange={onChange}
+          disabled={disabled}
+          description={control.help}
+        >
+          {control.label}
+        </Switch>
+      );
+    case "choice": {
+      const options = control.options.map((option) => ({
+        value: token(option.value),
+        label: option.label,
+        description: option.help,
+      }));
+      const current =
+        value === undefined || value === null ? null : token(value as string | number | boolean);
+      const choose = (picked: string) => {
+        const option = control.options.find((candidate) => token(candidate.value) === picked);
+        if (option) onChange(option.value);
+      };
+      if (control.options.length <= RADIO_LIMIT) {
+        return (
+          <RadioGroup
+            legend={control.label}
+            help={control.help}
+            error={error}
+            optional={optional}
+            value={current}
+            onValueChange={choose}
+            options={options}
+            disabled={disabled}
+          />
+        );
+      }
+      return (
+        <Field
+          id={id}
+          label={control.label}
+          help={control.help}
+          error={error}
+          optional={optional}
+          required={control.required}
+        >
+          <Select
+            value={current}
+            onValueChange={choose}
+            options={options}
+            disabled={disabled}
+            placeholder={t("Choose…")}
+          />
+        </Field>
+      );
+    }
+    case "number":
+      return (
+        <Field
+          id={id}
+          label={control.label}
+          help={control.help}
+          error={error}
+          optional={optional}
+          required={control.required}
+        >
+          <NumberField
+            value={typeof value === "number" ? value : null}
+            onValueChange={(next) => onChange(next === null ? undefined : next)}
+            min={control.min}
+            max={control.max}
+            integer={control.integer}
+            placeholder={control.placeholder}
+            disabled={disabled}
+          />
+        </Field>
+      );
+    case "secret":
+      return (
+        <Field
+          id={id}
+          label={control.label}
+          help={control.help}
+          error={error}
+          optional={optional}
+          required={control.required}
+        >
+          <SecretInput
+            id={id}
+            label={control.label}
+            multiline={control.multiline === true}
+            value={value}
+            stored={stored}
+            required={control.required === true}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        </Field>
+      );
+    default:
+      return (
+        <Field
+          id={id}
+          label={control.label}
+          help={control.help}
+          error={error}
+          optional={optional}
+          required={control.required}
+        >
+          {control.multiline ? (
+            <TextArea
+              value={typeof value === "string" ? value : ""}
+              onChange={(event) => onChange(event.target.value)}
+              placeholder={control.placeholder}
+              disabled={disabled}
+            />
+          ) : (
+            <TextField
+              value={typeof value === "string" ? value : ""}
+              onChange={(event) => onChange(event.target.value)}
+              placeholder={control.placeholder}
+              disabled={disabled}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          )}
+        </Field>
+      );
+  }
+}
+
+interface SecretInputProps {
+  id: string;
+  label: string;
+  multiline: boolean;
+  /** Absent: keep the stored one. Text: replace it. Null: remove it. */
+  value: Json | undefined;
+  stored: boolean;
+  required: boolean;
+  disabled: boolean | undefined;
+  onChange: (value: Json | undefined) => void;
+}
+
+/**
+ * A password, key, or certificate. A stored one is never shown, only said
+ * to exist, with a way to replace it (and to remove it, when it is optional).
+ */
+function SecretInput({
+  id,
+  label,
+  multiline,
+  value,
+  stored,
+  required,
+  disabled,
+  onChange,
+}: SecretInputProps) {
+  if (stored && value === undefined) {
+    return (
+      <div className="ui-secret">
+        <span className="ui-secret__saved" id={`${id}-state`}>
+          <KeyRound aria-hidden />
+          {t("Saved. It is not shown.")}
+        </span>
+        <Button
+          id={id}
+          disabled={disabled}
+          onClick={() => onChange("")}
+          aria-label={t("Replace {label}", { label })}
+          aria-describedby={`${id}-state`}
+        >
+          {t("Replace")}
+        </Button>
+        {required ? null : (
+          <Button
+            variant="quiet"
+            icon={<Trash2 />}
+            disabled={disabled}
+            onClick={() => onChange(null)}
+            aria-label={t("Remove {label}", { label })}
+          >
+            {t("Remove")}
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (stored && value === null) {
+    return (
+      <div className="ui-secret">
+        <span className="ui-secret__saved" data-removing="">
+          <Trash2 aria-hidden />
+          {t("{label} will be removed when you save.", { label })}
+        </span>
+        <Button
+          id={id}
+          disabled={disabled}
+          onClick={() => onChange(undefined)}
+          aria-label={t("Keep {label}", { label })}
+        >
+          {t("Keep it")}
+        </Button>
+      </div>
+    );
+  }
+  const text = typeof value === "string" ? value : "";
+  const input = multiline ? (
+    <TextArea
+      value={text}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={disabled}
+      code
+      autoComplete="off"
+      placeholder={stored ? t("Enter the new value") : undefined}
+    />
+  ) : (
+    <TextField
+      type="password"
+      value={text}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={disabled}
+      autoComplete="new-password"
+      placeholder={stored ? t("Enter the new value") : undefined}
+    />
+  );
+  if (!stored) return input;
+  return (
+    <div className="ui-secret__replace">
+      {input}
+      <LinkButton onClick={() => onChange(undefined)} disabled={disabled}>
+        {t("Keep the saved value")}
+      </LinkButton>
+    </div>
+  );
+}

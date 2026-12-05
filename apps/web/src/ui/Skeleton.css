@@ -1,0 +1,21 @@
+/*
+ * The shape of what is loading. It does not shimmer: nothing in Novi moves
+ * on its own.
+ */
+.ui-skeleton {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+}
+
+.ui-skeleton-text {
+  display: grid;
+  gap: 8px;
+}
+
+.ui-skeleton-text > .ui-skeleton {
+  height: 12px;
+  margin: 4px 0;
+}

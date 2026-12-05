@@ -1,0 +1,192 @@
+/*
+ * Checkboxes, radio buttons, and switches: native inputs, drawn over by a
+ * box that follows their state, so the keyboard, forms, and assistive
+ * technology get the real thing.
+ */
+
+.ui-choice {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 24px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ui-choice[data-disabled] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.ui-choice__control {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-top: 2px;
+}
+
+.ui-choice__control > input {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.ui-choice__text {
+  display: grid;
+  gap: 2px;
+}
+
+.ui-choice__description {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+/*
+ * The drawn box follows its input's state. Each state below is one step
+ * more specific than the one before, so the last that applies wins:
+ * checked, invalid, focused, hovered (only while unchecked and enabled),
+ * then disabled.
+ */
+
+.ui-checkbox__box {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  background: var(--stone-1);
+  border: 1.5px solid var(--ink-3);
+  border-radius: var(--radius-chip);
+  color: var(--on-bay);
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
+}
+
+.ui-checkbox__box svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+  opacity: 0;
+}
+
+.ui-radio__dot {
+  width: 16px;
+  height: 16px;
+  background: var(--stone-1);
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  transition:
+    border-color var(--duration-fast) var(--ease),
+    border-width var(--duration-fast) var(--ease);
+}
+
+.ui-switch__track {
+  display: flex;
+  align-items: center;
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  background: var(--ink-3);
+  border-radius: 9px;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.ui-switch__thumb {
+  width: 14px;
+  height: 14px;
+  background: var(--stone-1);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+/* Checked */
+.ui-choice input:checked + .ui-checkbox__box,
+.ui-choice input:indeterminate + .ui-checkbox__box {
+  background: var(--bay);
+  border-color: var(--bay);
+}
+
+.ui-choice input:checked + .ui-radio__dot {
+  border: 5px solid var(--bay);
+}
+
+.ui-choice input:checked + .ui-switch__track {
+  background: var(--bay);
+}
+
+.ui-choice input:checked + .ui-switch__track .ui-switch__thumb {
+  transform: translateX(12px);
+}
+
+.ui-choice input:checked + .ui-checkbox__box .ui-checkbox__check,
+.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__dash {
+  opacity: 1;
+}
+
+.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__check,
+.ui-choice input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
+  display: none;
+}
+
+/* Invalid */
+.ui-choice input[aria-invalid="true"] + .ui-checkbox__box,
+.ui-choice input[aria-invalid="true"] + .ui-radio__dot {
+  border-color: var(--danger);
+}
+
+/* Focused */
+.ui-choice input:focus-visible + .ui-checkbox__box,
+.ui-choice input:focus-visible + .ui-radio__dot,
+.ui-choice input:focus-visible + .ui-switch__track {
+  box-shadow: var(--focus-ring);
+}
+
+/* Hovered: only boxes that are empty and can be pressed. */
+.ui-choice:hover
+  input:not(:checked, :indeterminate, :disabled, [aria-invalid="true"])
+  + .ui-checkbox__box,
+.ui-choice:hover input:not(:checked, :disabled, [aria-invalid="true"]) + .ui-radio__dot {
+  border-color: var(--ink-2);
+}
+
+/* Disabled (the label carries data-disabled too) */
+.ui-choice[data-disabled] input:disabled + .ui-checkbox__box,
+.ui-choice[data-disabled] input:disabled + .ui-radio__dot {
+  background: var(--stone-2);
+  border-color: var(--line);
+}
+
+.ui-choice[data-disabled] input:disabled:checked + .ui-checkbox__box {
+  background: var(--ink-3);
+  border-color: var(--ink-3);
+}
+
+.ui-choice[data-disabled] input:disabled:checked + .ui-radio__dot {
+  border-color: var(--ink-3);
+}
+
+.ui-choice[data-disabled] input:disabled + .ui-switch__track {
+  background: var(--line);
+}
+
+.ui-choice[data-disabled] input:disabled:checked + .ui-switch__track {
+  background: var(--ink-3);
+}
+
+/* Radio group */
+.ui-radio-group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ui-radio-group[data-orientation="horizontal"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}

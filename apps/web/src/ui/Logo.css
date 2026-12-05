@@ -1,0 +1,30 @@
+.ui-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  font: var(--text-title);
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+.ui-logo__mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.ui-logo__ground {
+  fill: var(--bay);
+}
+
+.ui-logo__sun {
+  fill: var(--mimosa);
+}
+
+.ui-logo__wave {
+  fill: none;
+  stroke: var(--bay-wash);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}

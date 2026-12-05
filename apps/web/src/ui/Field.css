@@ -1,0 +1,59 @@
+.ui-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ui-field__label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--ink);
+  font: var(--text-body);
+  font-weight: 650;
+}
+
+.ui-field__optional {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.ui-field__help {
+  max-width: 75ch;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.ui-field__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger);
+  font: var(--text-small);
+}
+
+.ui-field__error svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+/* A group of controls with one label (radio buttons, a segmented control). */
+.ui-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ui-fieldset > legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.ui-fieldset > legend + * {
+  clear: both;
+}
