@@ -582,6 +582,22 @@ describe("with low limits", () => {
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
   });
 
+  it("holds the whole run to its time limit, not only the database's part", async () => {
+    let slow = true;
+    world.server.services.pipeline.hooks.add("afterPrepare", async () => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 1_700));
+    });
+    try {
+      const error = await runError(world.clients.viewer, runRoutes.question, {
+        params: { id: world.ids.questions.byStatus },
+        body: {},
+      });
+      expect(error.code).toBe("query-timeout");
+    } finally {
+      slow = false;
+    }
+  });
+
   it("makes a person over their limit wait, then refuses with why", async () => {
     const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
       body: { query: world.native(ENDLESS) },
@@ -608,6 +624,9 @@ describe("with low limits", () => {
   });
 
   it("refuses when the data source has no place, with why", async () => {
+    // Runs stopped by earlier tests keep their places until their threads exit.
+    const gate = world.server.services.pipeline.gate;
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
     const open = [];
     for (const who of ["admin", "analyst"] as const) {
       const response = await rawRequest(world.server, world.clients[who], runRoutes.adHoc, {

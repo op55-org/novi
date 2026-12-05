@@ -75,6 +75,8 @@ export interface GraphOptions {
   rootScope: TableScope;
   /** Functions and what the data source's dialect supports. */
   resolve: ResolveOptions;
+  /** Called before each question is loaded; throws to stop (a run cancelled or out of time). */
+  checkpoint?: (() => void) | undefined;
 }
 
 const refuse = (code: "forbidden" | "invalid-query", message: string) =>
@@ -95,6 +97,7 @@ export async function resolveSources(
 
   const visit = async (id: string, depth: number): Promise<void> => {
     if (nodes.has(id)) return;
+    options.checkpoint?.();
     if (visiting.has(id)) {
       throw refuse(
         "invalid-query",

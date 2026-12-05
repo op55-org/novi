@@ -481,3 +481,39 @@ describe("limits", () => {
     });
   });
 });
+
+describe("the run's signal and time limit", () => {
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, b) => [[b, `batch ${b}`]] as DriverValue[][]);
+  const columns = [column("integer", "id"), column("string", "name")];
+
+  it("stop reading between batches, and release the handle", async () => {
+    const late = fakeHandle(columns, many(10));
+    await expect(
+      collect(late.handle, { ...defaults, deadline: Date.now() - 1 }),
+    ).rejects.toMatchObject({ code: "query-timeout" });
+    expect(late.state.released).toBe(true);
+
+    const controller = new AbortController();
+    const cancelled = fakeHandle(columns, many(10));
+    const reading = collect(cancelled.handle, { ...defaults, signal: controller.signal });
+    controller.abort();
+    await expect(reading).rejects.toMatchObject({ code: "query-cancelled" });
+    expect(cancelled.state.released).toBe(true);
+  });
+
+  it("let timers run while a fast source hands over many batches", async () => {
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+    }, 0);
+    try {
+      const { handle } = fakeHandle(columns, many(2000));
+      const result = await collect(handle, { ...defaults, maxRows: 100_000 });
+      expect(result.rowCount).toBe(2000);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(ticks).toBeGreaterThan(0);
+  });
+});

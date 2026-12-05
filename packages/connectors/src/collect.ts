@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   type BaseType,
   type ColumnData,
@@ -8,6 +9,7 @@ import {
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, valueBytes } from "./batch-bytes.ts";
+import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
 /**
@@ -35,6 +37,10 @@ export interface CollectOptions {
    * in the columns' order. Without them, the driver's reported types decide.
    */
   decodings?: readonly ColumnDecoding[] | undefined;
+  /** Aborted when the run is cancelled: reading stops with `query-cancelled`. */
+  signal?: AbortSignal | undefined;
+  /** When the run's time is up, as `Date.now()` milliseconds: reading stops with `query-timeout`. */
+  deadline?: number | undefined;
 }
 
 /** One column of a collected result: what it is, and its values in their encoding. */
@@ -67,7 +73,10 @@ export interface Collected {
 /**
  * Reads a run's rows into columns. It stops at `maxRows` or `maxBytes` and
  * marks the result truncated, and always releases the handle: when the rows
- * run out, when it stops early, and when reading fails.
+ * run out, when it stops early, and when reading fails. Between batches it
+ * checks the run's signal and deadline, and lets the event loop turn, so a
+ * large result read from a fast source starves neither heartbeats nor
+ * cancellation.
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -95,6 +104,11 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
       if (next.done) {
         finished = true;
         break;
+      }
+      await nextTurn();
+      if (options.signal?.aborted) throw stoppedError("cancelled");
+      if (options.deadline !== undefined && Date.now() >= options.deadline) {
+        throw stoppedError("timeout");
       }
       for (const row of next.value) {
         if (rowCount >= options.maxRows) {

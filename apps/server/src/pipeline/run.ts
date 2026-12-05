@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { type Collected, type CollectedColumn, collect, type Driver } from "@novi/connectors";
+import {
+  type Collected,
+  type CollectedColumn,
+  collect,
+  type Driver,
+  stoppedError,
+} from "@novi/connectors";
 import {
   type ColumnDecoding,
   type Expr,
@@ -152,6 +158,12 @@ export interface RunContext {
   readonly startedAt: Date;
   /** `performance.now()` when the run began, for its duration. */
   readonly began: number;
+  /**
+   * When the run's time is up, as `Date.now()` milliseconds: its time limit
+   * from when it began, covering every phase, plus the time it waited for a
+   * place at the data source (that wait has its own limit).
+   */
+  deadline: number;
   question: QuestionRow | null;
   datasource: RunDatasource | null;
   driver: Driver | null;
@@ -197,12 +209,14 @@ const PHASES: readonly {
 ];
 
 function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
+  const limit = env.services.pipeline.limits.timeoutMs;
   return {
     runId: spec.runId ?? newId(env.services.clock.now().getTime()),
     spec,
     env,
     startedAt: env.services.clock.now(),
     began: performance.now(),
+    deadline: Date.now() + Math.min(limit, spec.timeoutMs ?? limit),
     question: null,
     datasource: null,
     driver: null,
@@ -227,7 +241,7 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
   for (const phase of PHASES) {
     started ||= phase.name === from;
     if (!started) continue;
-    if (context.env.signal.aborted) throw cancelled();
+    checkTime(context);
     await phase.run(context);
     if (phase.after) await context.env.services.pipeline.hooks.run(phase.after, context);
     if (phase.name === until) return;
@@ -301,6 +315,12 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 // ---------------------------------------------------------------------------
 // Phases
 // ---------------------------------------------------------------------------
+
+/** Stops a run that was cancelled or whose time is up. */
+function checkTime(context: RunContext): void {
+  if (context.env.signal.aborted) throw cancelled();
+  if (Date.now() >= context.deadline) throw timedOut();
+}
 
 async function load(context: RunContext): Promise<void> {
   const { services, scope } = context.env;
@@ -409,6 +429,7 @@ async function resolveGraph(context: RunContext): Promise<void> {
     rootQuestionId: context.question?.id ?? context.spec.replaces,
     rootScope: context.spec.origin === "saved" ? "all" : "visible",
     resolve: resolveOptions(context),
+    checkpoint: () => checkTime(context),
   });
 }
 
@@ -616,15 +637,19 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
+  // Waiting for a place has its own limit, so the wait does not count against the run's.
+  const waitStarted = Date.now();
   const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
     signal,
   });
+  context.deadline += Date.now() - waitStarted;
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<void>[] = [];
   try {
     const { connection } = await services.connections.get(source.id);
     const started = performance.now();
-    const timeoutMs = Math.min(limits.timeoutMs, context.spec.timeoutMs ?? limits.timeoutMs);
+    checkTime(context);
+    const timeoutMs = Math.max(1, context.deadline - Date.now());
     const handle = await connection.run(statement.request, {
       signal,
       timeoutMs,
@@ -637,6 +662,8 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
       timeZone: zones.report,
       sourceTimeZone: zones.source,
       decodings: statement.decoding ?? undefined,
+      signal,
+      deadline: context.deadline,
     });
     const result: CachedResult = {
       collected,
@@ -798,7 +825,8 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
   );
 }
 
-const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");
+const cancelled = (): NoviError => stoppedError("cancelled");
+const timedOut = (): NoviError => stoppedError("timeout");
 
 /** A phase's product, which must exist once that phase has run. */
 function need<T>(value: T | null, phase: PhaseName): T {
