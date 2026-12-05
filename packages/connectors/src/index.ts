@@ -10,4 +10,5 @@ export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { builtinDrivers, createDriverRegistry } from "./registry.ts";
+export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
 export type * from "./types.ts";

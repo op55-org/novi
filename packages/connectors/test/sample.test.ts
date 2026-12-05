@@ -1,0 +1,148 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  collect,
+  createConnectContext,
+  createSampleDatabase,
+  type IntrospectedTable,
+  sqliteDriver,
+} from "../src/index.ts";
+
+const base = mkdtempSync(join(tmpdir(), "novi-sample-"));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const NOW = Date.UTC(2026, 11, 5, 15, 30);
+const TABLES = ["customers", "products", "orders", "order_items", "reviews", "page_views"];
+
+/** A digest of every row of every table, in id order. */
+function digest(path: string): string {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const hash = createHash("sha256");
+  for (const table of TABLES) {
+    for (const row of db.prepare(`SELECT * FROM ${table} ORDER BY id`).all())
+      hash.update(JSON.stringify(row));
+  }
+  db.close();
+  return hash.digest("hex");
+}
+
+describe("createSampleDatabase", { timeout: 30_000 }, () => {
+  const path = join(base, "sample.db");
+  let summary: Awaited<ReturnType<typeof createSampleDatabase>>;
+  let elapsed = 0;
+
+  it("writes a small business's three years, quickly and compactly", async () => {
+    const started = Date.now();
+    summary = await createSampleDatabase(path, { now: NOW });
+    elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(10_000);
+    expect(statSync(path).size).toBeLessThan(30_000_000);
+    expect(summary.rows.orders).toBeGreaterThan(20_000);
+    expect(summary.rows.customers).toBeGreaterThan(5_000);
+    expect(summary.rows.order_items).toBeGreaterThan(summary.rows.orders ?? 0);
+    expect(summary.rows.products).toBeGreaterThan(50);
+    expect(summary.rows.reviews).toBeGreaterThan(1_000);
+    expect(summary.rows.page_views).toBeGreaterThan(10_000);
+  });
+
+  it("gives the same database for the same seed, and another for another", async () => {
+    const again = join(base, "again.db");
+    const other = join(base, "other.db");
+    await createSampleDatabase(again, { now: NOW });
+    await createSampleDatabase(other, { now: NOW, seed: 8 });
+    expect(digest(again)).toBe(digest(path));
+    expect(digest(other)).not.toBe(digest(path));
+  });
+
+  it("keeps its foreign keys", () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    const orphans = db
+      .prepare(
+        "SELECT (SELECT count(*) FROM orders WHERE customer_id NOT IN (SELECT id FROM customers)) + (SELECT count(*) FROM order_items WHERE order_id NOT IN (SELECT id FROM orders)) AS n",
+      )
+      .get();
+    expect(orphans?.n).toBe(0);
+    db.close();
+  });
+
+  it("ends the day before it is made and spans about three years", () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    const span = db
+      .prepare("SELECT min(created_at) AS first, max(created_at) AS last FROM orders")
+      .get();
+    expect(String(span?.last) < "2026-12-05").toBe(true);
+    expect(String(span?.last) >= "2026-12-04").toBe(true);
+    expect(String(span?.first) < "2023-12-10").toBe(true);
+    const signedUpLate = db
+      .prepare(
+        "SELECT count(*) AS n FROM orders o JOIN customers c ON c.id = o.customer_id WHERE c.signup_date > substr(o.created_at, 1, 10)",
+      )
+      .get();
+    expect(signedUpLate?.n).toBe(0);
+    db.close();
+  });
+
+  it("has shapes worth charting: growth, a holiday peak, and missing values", () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    const count = (sql: string) => Number(db.prepare(sql).get()?.n);
+    const firstYear = count("SELECT count(*) AS n FROM orders WHERE created_at < '2024-12-01'");
+    const lastYear = count("SELECT count(*) AS n FROM orders WHERE created_at >= '2025-12-01'");
+    expect(lastYear / firstYear).toBeGreaterThan(1.8);
+    const november = count("SELECT count(*) AS n FROM orders WHERE created_at LIKE '2025-11%'");
+    const january = count("SELECT count(*) AS n FROM orders WHERE created_at LIKE '2026-01%'");
+    expect(november).toBeGreaterThan(january);
+    expect(count("SELECT count(*) AS n FROM customers WHERE city IS NULL")).toBeGreaterThan(0);
+    expect(count("SELECT count(*) AS n FROM orders WHERE discount IS NULL")).toBeGreaterThan(0);
+    expect(count("SELECT count(*) AS n FROM reviews WHERE comment IS NULL")).toBeGreaterThan(0);
+    expect(count("SELECT count(DISTINCT status) AS n FROM orders")).toBe(5);
+    expect(count("SELECT count(*) AS n FROM customers WHERE name LIKE 'Customer%'")).toBe(0);
+    expect(count("SELECT count(*) AS n FROM customers WHERE email NOT LIKE '%@example.%'")).toBe(0);
+    db.close();
+  });
+
+  it("reads through the SQLite driver with its keys and row counts", async () => {
+    const connection = await sqliteDriver().connect(
+      { path },
+      createConnectContext({ fileRoots: [base] }),
+    );
+    try {
+      const tables: IntrospectedTable[] = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      expect(tables.map((table) => table.name).sort()).toEqual([...TABLES].sort());
+      const items = tables.find((table) => table.name === "order_items");
+      expect(items?.foreignKeys.map((key) => [key.column, key.references.table])).toEqual(
+        expect.arrayContaining([
+          ["order_id", "orders"],
+          ["product_id", "products"],
+        ]),
+      );
+      expect(items?.rowEstimate).toBe(summary.rows.order_items);
+      const created = tables
+        .find((table) => table.name === "orders")
+        ?.columns.find((column) => column.name === "created_at");
+      expect(created).toMatchObject({ baseType: "datetime", temporalStorage: "iso-text" });
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT category, sum(quantity * unit_price) AS revenue FROM order_items JOIN products ON products.id = product_id GROUP BY category ORDER BY revenue DESC",
+          params: [],
+        },
+        { signal: new AbortController().signal, timeoutMs: 10_000 },
+      );
+      const result = await collect(handle, {
+        maxRows: 100,
+        maxBytes: 1_000_000,
+        timeZone: "UTC",
+        sourceTimeZone: "UTC",
+      });
+      expect(result.rowCount).toBe(6);
+    } finally {
+      await connection.close();
+    }
+  });
+});
