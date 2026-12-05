@@ -1,0 +1,240 @@
+import type { DriverRegistry } from "@novi/connectors";
+import {
+  authRoutes,
+  type ErrorBody,
+  type ErrorCode,
+  groupRoutes,
+  type Me,
+  meRoutes,
+  type RouteContract,
+  type RouteInput,
+  type RouteResponse,
+  routeUrl,
+  userRoutes,
+} from "@novi/core";
+import { expect } from "vitest";
+import { createApp, type NoviApp } from "../../src/app.ts";
+import { loadConfig } from "../../src/config.ts";
+import { createDriverRegistry } from "../../src/datasources/driver-registry.ts";
+import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
+import { ensureSetupLink } from "../../src/identity/accounts.ts";
+import type { Clock } from "../../src/platform/clock.ts";
+import { memoryLogger } from "../../src/platform/logger.ts";
+import { createPasswordHasher } from "../../src/platform/passwords.ts";
+import { createSecretBox } from "../../src/platform/secret-box.ts";
+import { createFakeDriver, type FakeState, fakeState, permissiveContext } from "./fake-driver.ts";
+
+/**
+ * A server over an in-memory PGlite for route tests, with a clock tests
+ * move, cheap password hashing, a fake driver, and every response checked
+ * against its contract.
+ */
+
+export const ORIGIN = "http://novi.test";
+export const TEST_KEY = Buffer.alloc(32, 7);
+
+export interface ManualClock extends Clock {
+  advance(ms: number): void;
+  set(date: Date): void;
+}
+
+export function manualClock(start = new Date("2026-03-02T09:00:00Z")): ManualClock {
+  let now = start.getTime();
+  return {
+    now: () => new Date(now),
+    advance: (ms) => {
+      now += ms;
+    },
+    set: (date) => {
+      now = date.getTime();
+    },
+  };
+}
+
+export interface TestServer extends NoviApp {
+  database: DatabaseHandle;
+  clock: ManualClock;
+  logs: ReturnType<typeof memoryLogger>;
+  fake: FakeState;
+  /** A client without a session. */
+  client(options?: ClientOptions): TestClient;
+  /** Runs setup and returns the first administrator's client. */
+  setupAdmin(): Promise<TestClient>;
+  /** Invites someone as `admin`, accepts the invitation, and returns their client. */
+  addUser(
+    admin: TestClient,
+    input: { email: string; name: string; groupIds?: string[] },
+  ): Promise<TestClient>;
+  stop(): Promise<void>;
+}
+
+export interface TestServerOptions {
+  env?: Record<string, string>;
+  drivers?: DriverRegistry;
+}
+
+export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
+  const database = await openEmbeddedDatabase(null);
+  await database.migrate();
+  const config = loadConfig({
+    NOVI_SITE_URL: ORIGIN,
+    NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
+    ...options.env,
+  });
+  const clock = manualClock();
+  const logs = memoryLogger("debug");
+  const fake = fakeState();
+  const novi = createApp({
+    config,
+    db: database.db,
+    ready: database.ready,
+    drivers: options.drivers ?? createDriverRegistry([createFakeDriver(fake)]),
+    connectContext: permissiveContext,
+    logger: logs,
+    secrets: createSecretBox([TEST_KEY]),
+    clock,
+    passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
+    validateResponses: true,
+  });
+
+  const server: TestServer = {
+    ...novi,
+    database,
+    clock,
+    logs,
+    fake,
+    client: (clientOptions) => new TestClient(novi, clientOptions),
+    async setupAdmin() {
+      const link = await ensureSetupLink(novi.services);
+      const token = link?.split("#token=")[1];
+      if (!token) throw new Error("No setup link: the server is already set up.");
+      const client = server.client();
+      await client.ok(authRoutes.setup, {
+        body: { token, email: "admin@example.com", name: "Ada Admin", password: "correct horse" },
+      });
+      return client;
+    },
+    async addUser(admin, input) {
+      const created = await admin.ok(userRoutes.create, { body: input });
+      const token = created.invitation.url.split("#token=")[1]!;
+      const client = server.client();
+      await client.ok(authRoutes.completeLink, { body: { token, password: "a good password" } });
+      return client;
+    },
+    async stop() {
+      await novi.close();
+      await database.close();
+    },
+  };
+  return server;
+}
+
+export interface ClientOptions {
+  /** The peer address the request appears to come from. */
+  ip?: string;
+}
+
+export interface CallOptions {
+  /** `Origin` to send; the site's own by default; null sends none. */
+  origin?: string | null;
+  /** Leave out `X-Novi-Request`. */
+  withoutRequestHeader?: boolean;
+  headers?: Record<string, string>;
+}
+
+export interface CallResult {
+  status: number;
+  body: unknown;
+  headers: Headers;
+}
+
+/** Calls routes by their contracts, keeping the session cookie like a browser. */
+export class TestClient {
+  cookie: string | null = null;
+  readonly #novi: NoviApp;
+  readonly #options: ClientOptions;
+
+  constructor(novi: NoviApp, options: ClientOptions = {}) {
+    this.#novi = novi;
+    this.#options = options;
+  }
+
+  async call<R extends RouteContract>(
+    route: R,
+    input: RouteInput<R>,
+    options: CallOptions = {},
+  ): Promise<CallResult> {
+    const params = input.params as Record<string, string> | undefined;
+    const query = input.query as Record<string, unknown> | undefined;
+    const headers: Record<string, string> = { ...options.headers };
+    if (route.method !== "GET") {
+      const origin = options.origin === undefined ? ORIGIN : options.origin;
+      if (origin !== null) headers.origin = origin;
+      if (!options.withoutRequestHeader) headers["x-novi-request"] = "1";
+    }
+    if (input.body !== undefined) headers["content-type"] = "application/json";
+    if (this.cookie) headers.cookie = this.cookie;
+    const response = await this.#novi.app.request(
+      routeUrl(route.path, params, query),
+      {
+        method: route.method,
+        headers,
+        ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
+      },
+      { incoming: { socket: { remoteAddress: this.#options.ip ?? "203.0.113.5" } } },
+    );
+    const setCookie = response.headers.get("set-cookie");
+    if (setCookie) {
+      const [pair] = setCookie.split(";");
+      const [name, value] = (pair ?? "").split("=");
+      this.cookie = value && !/max-age=0/i.test(setCookie) ? `${name}=${value}` : null;
+    }
+    const text = await response.text();
+    let body: unknown = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // Not JSON: keep the text.
+    }
+    return { status: response.status, body, headers: response.headers };
+  }
+
+  /** Calls a route and expects it to succeed; returns its typed answer. */
+  async ok<R extends RouteContract>(
+    route: R,
+    input: RouteInput<R>,
+    options?: CallOptions,
+  ): Promise<RouteResponse<R>> {
+    const result = await this.call(route, input, options);
+    if (result.status !== 200) {
+      throw new Error(
+        `${route.method} ${route.path} answered ${result.status}: ${JSON.stringify(result.body)}`,
+      );
+    }
+    return result.body as RouteResponse<R>;
+  }
+
+  /** Calls a route and expects it to fail with `code`; returns the error. */
+  async fails<R extends RouteContract>(
+    route: R,
+    input: RouteInput<R>,
+    code: ErrorCode,
+    options?: CallOptions,
+  ): Promise<ErrorBody["error"]> {
+    const result = await this.call(route, input, options);
+    expect(
+      { status: result.status, body: result.body },
+      `${route.method} ${route.path} should fail with ${code}`,
+    ).toMatchObject({ body: { error: { code } } });
+    return (result.body as ErrorBody).error;
+  }
+
+  me(): Promise<Me> {
+    return this.ok(meRoutes.get, {});
+  }
+}
+
+/** Makes a group as `admin` and returns its id. */
+export async function makeGroup(admin: TestClient, name: string): Promise<string> {
+  return (await admin.ok(groupRoutes.create, { body: { name } })).id;
+}

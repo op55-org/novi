@@ -1,0 +1,530 @@
+import {
+  ADMIN_GROUP_ID,
+  authRoutes,
+  EVERYONE_GROUP_ID,
+  groupRoutes,
+  healthRoutes,
+  meRoutes,
+  userRoutes,
+} from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
+import { countSessions } from "../src/identity/sessions.ts";
+import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+let server: TestServer;
+let admin: TestClient;
+
+beforeAll(async () => {
+  server = await createTestServer();
+});
+afterAll(() => server.stop());
+
+describe("health", () => {
+  it("is live and ready once migrated", async () => {
+    const client = server.client();
+    expect(await client.ok(healthRoutes.live, {})).toEqual({ status: "live" });
+    expect(await client.ok(healthRoutes.ready, {})).toEqual({ status: "ready" });
+  });
+});
+
+describe("setup", () => {
+  it("is required before anyone exists", async () => {
+    const status = await server.client().ok(authRoutes.status, {});
+    expect(status).toMatchObject({ setupRequired: true, signedIn: false });
+    expect(status.methods).toEqual([
+      { id: "password", name: "Email and password", shape: "credentials" },
+    ]);
+  });
+
+  it("refuses a wrong token", async () => {
+    await ensureSetupLink(server.services);
+    await server.client().fails(
+      authRoutes.setup,
+      {
+        body: {
+          token: "x".repeat(43),
+          email: "mallory@example.com",
+          name: "Mallory",
+          password: "long enough",
+        },
+      },
+      "not-found",
+    );
+  });
+
+  it("lets exactly one of two concurrent attempts create the first administrator", async () => {
+    const link = await ensureSetupLink(server.services);
+    const token = link!.split("#token=")[1]!;
+    const attempt = (email: string) =>
+      server.client().call(authRoutes.setup, {
+        body: { token, email, name: "First", password: "correct horse" },
+      });
+    const results = await Promise.all([attempt("one@example.com"), attempt("two@example.com")]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+  });
+
+  it("is closed afterwards, and makes no new link", async () => {
+    expect(await ensureSetupLink(server.services)).toBeNull();
+    const status = await server.client().ok(authRoutes.status, {});
+    expect(status.setupRequired).toBe(false);
+    await server.client().fails(
+      authRoutes.setup,
+      {
+        body: {
+          token: "y".repeat(43),
+          email: "late@example.com",
+          name: "Late",
+          password: "long enough",
+        },
+      },
+      "conflict",
+    );
+  });
+});
+
+describe("sign-in and sessions", () => {
+  let first: string;
+
+  beforeAll(async () => {
+    const users = await server.services.db.query.users.findMany();
+    first = users[0]!.email;
+    admin = server.client();
+    await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+  });
+
+  it("sets an HttpOnly, SameSite=Lax, host-only session cookie", async () => {
+    const client = server.client();
+    const result = await client.call(authRoutes.signIn, {
+      body: { email: first.toUpperCase(), password: "correct horse" },
+    });
+    expect(result.status).toBe(200);
+    const cookie = result.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^novi_session=[A-Za-z0-9_-]{43};/);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Lax/);
+    expect(cookie).toMatch(/Path=\//);
+    expect(cookie).not.toMatch(/Domain=/i);
+    expect(cookie).not.toMatch(/Secure/);
+    const me = await client.me();
+    expect(me.isAdmin).toBe(true);
+    expect(me.groups.map((group) => group.id)).toEqual([EVERYONE_GROUP_ID, ADMIN_GROUP_ID]);
+  });
+
+  it("gives a new token at each sign-in", async () => {
+    const client = server.client();
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    const one = client.cookie;
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    expect(client.cookie).not.toBe(one);
+  });
+
+  it("refuses a wrong password without saying which part was wrong", async () => {
+    const error = await server
+      .client()
+      .fails(authRoutes.signIn, { body: { email: first, password: "wrong" } }, "unauthenticated");
+    expect(error.message).toMatch(/email and password/);
+    await server
+      .client()
+      .fails(
+        authRoutes.signIn,
+        { body: { email: "nobody@example.com", password: "wrong" } },
+        "unauthenticated",
+      );
+  });
+
+  it("needs a session for user routes", async () => {
+    await server.client().fails(meRoutes.get, {}, "unauthenticated");
+    const forged = server.client();
+    forged.cookie = "novi_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    await forged.fails(meRoutes.get, {}, "unauthenticated");
+  });
+
+  it("ends a session after its idle lifetime", async () => {
+    const client = server.client();
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    server.clock.advance(6 * DAY);
+    await client.ok(meRoutes.get, {});
+    server.clock.advance(6 * DAY);
+    await client.ok(meRoutes.get, {});
+    server.clock.advance(7 * DAY + 1000);
+    await client.fails(meRoutes.get, {}, "unauthenticated");
+  });
+
+  it("ends a session after its absolute lifetime, however active", async () => {
+    const client = server.client();
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    for (let day = 0; day < 29; day++) {
+      server.clock.advance(DAY);
+      await client.ok(meRoutes.get, {});
+    }
+    server.clock.advance(DAY + 1000);
+    await client.fails(meRoutes.get, {}, "unauthenticated");
+    await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+  });
+
+  it("signs out one session, or all of them", async () => {
+    const one = server.client();
+    const two = server.client();
+    await one.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    await two.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    await one.ok(authRoutes.signOut, {});
+    expect(one.cookie).toBeNull();
+    await two.ok(meRoutes.get, {});
+    await two.ok(authRoutes.signOutEverywhere, {});
+    await admin.fails(meRoutes.get, {}, "unauthenticated");
+    await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+  });
+
+  it("limits failed sign-ins per account, even with the right password after", async () => {
+    const victim = await server.addUser(admin, { email: "victim@example.com", name: "Victim" });
+    expect((await victim.me()).user.email).toBe("victim@example.com");
+    for (let i = 0; i < 10; i++) {
+      await server
+        .client({ ip: `198.51.100.${i}` })
+        .fails(
+          authRoutes.signIn,
+          { body: { email: "victim@example.com", password: "nope" } },
+          "unauthenticated",
+        );
+    }
+    const error = await server
+      .client()
+      .fails(
+        authRoutes.signIn,
+        { body: { email: "victim@example.com", password: "a good password" } },
+        "rate-limited",
+      );
+    expect(error.details?.retryAfterSeconds).toBeGreaterThan(0);
+    server.clock.advance(16 * 60 * 1000);
+    await server.client().ok(authRoutes.signIn, {
+      body: { email: "victim@example.com", password: "a good password" },
+    });
+  });
+
+  it("limits failed sign-ins per address, and ignores forwarding headers from untrusted peers", async () => {
+    const attacker = server.client({ ip: "192.0.2.66" });
+    for (let i = 0; i < 50; i++) {
+      await attacker.call(
+        authRoutes.signIn,
+        { body: { email: `guess${i}@example.com`, password: "nope" } },
+        { headers: { "x-forwarded-for": `10.9.${i}.1` } },
+      );
+    }
+    await attacker.fails(
+      authRoutes.signIn,
+      { body: { email: first, password: "correct horse" } },
+      "rate-limited",
+      { headers: { "x-forwarded-for": "10.200.0.1" } },
+    );
+    await server.client({ ip: "192.0.2.67" }).ok(authRoutes.signIn, {
+      body: { email: first, password: "correct horse" },
+    });
+  });
+});
+
+describe("cross-site requests", () => {
+  const signIn = { body: { email: "admin@example.com", password: "x" } };
+
+  it("refuses a missing, null, or foreign Origin, sign-in included", async () => {
+    const client = server.client();
+    await client.fails(authRoutes.signIn, signIn, "forbidden", { origin: null });
+    await client.fails(authRoutes.signIn, signIn, "forbidden", { origin: "null" });
+    await client.fails(authRoutes.signIn, signIn, "forbidden", { origin: "https://evil.example" });
+    await client.fails(authRoutes.signIn, signIn, "forbidden", { origin: "http://novi.test:8080" });
+    await client.fails(authRoutes.signOut, {}, "forbidden", { origin: null });
+  });
+
+  it("refuses a request without X-Novi-Request", async () => {
+    await admin.fails(groupRoutes.create, { body: { name: "Sneaky" } }, "forbidden", {
+      withoutRequestHeader: true,
+    });
+  });
+
+  it("does not answer CORS preflights", async () => {
+    const response = await server.app.request("/api/v1/groups", {
+      method: "OPTIONS",
+      headers: { origin: "https://evil.example", "access-control-request-method": "POST" },
+    });
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("security headers", () => {
+  it("sends a content security policy without inline scripts", async () => {
+    const result = await server.client().call(healthRoutes.live, {});
+    const csp = result.headers.get("content-security-policy")!;
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("style-src-attr 'unsafe-inline'");
+    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(result.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(result.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(result.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("answers unknown API routes with a not-found error body", async () => {
+    const response = await server.app.request("/api/v1/nothing-here");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: "not-found" } });
+  });
+});
+
+describe("people", () => {
+  let member: TestClient;
+  let memberId: string;
+
+  beforeAll(async () => {
+    member = await server.addUser(admin, { email: "mia@example.com", name: "Mia Member" });
+    memberId = (await member.me()).user.id;
+  });
+
+  it("invites with a one-time link that can be inspected, then used once", async () => {
+    const created = await admin.ok(userRoutes.create, {
+      body: { email: "Ivy@Example.com", name: "Ivy" },
+    });
+    expect(created.user).toMatchObject({
+      email: "ivy@example.com",
+      hasPassword: false,
+      active: true,
+    });
+    expect(created.invitation.url).toMatch(/^http:\/\/novi\.test\/auth\/invitation#token=/);
+    const token = created.invitation.url.split("#token=")[1]!;
+    const info = await server.client().ok(authRoutes.inspectLink, { body: { token } });
+    expect(info).toMatchObject({ kind: "invitation", email: "ivy@example.com", name: "Ivy" });
+    const ivy = server.client();
+    const me = await ivy.ok(authRoutes.completeLink, {
+      body: { token, password: "ivy's password" },
+    });
+    expect(me.user.email).toBe("ivy@example.com");
+    await server
+      .client()
+      .fails(authRoutes.completeLink, { body: { token, password: "another one" } }, "not-found");
+  });
+
+  it("refuses a second person with the same email, ignoring case", async () => {
+    await admin.fails(
+      userRoutes.create,
+      { body: { email: "MIA@example.com", name: "Other Mia" } },
+      "conflict",
+    );
+  });
+
+  it("keeps administration to administrators", async () => {
+    await member.fails(userRoutes.list, {}, "forbidden");
+    await member.fails(
+      userRoutes.create,
+      { body: { email: "x@example.com", name: "X" } },
+      "forbidden",
+    );
+    await member.fails(groupRoutes.list, {}, "forbidden");
+    await member.fails(
+      userRoutes.update,
+      { params: { id: memberId }, body: { attributes: { region: "EMEA" } } },
+      "forbidden",
+    );
+    await server.client().fails(userRoutes.list, {}, "unauthenticated");
+  });
+
+  it("lets administrators set attributes, which people cannot set themselves", async () => {
+    const updated = await admin.ok(userRoutes.update, {
+      params: { id: memberId },
+      body: { attributes: { region: "EMEA", accounts: [1, 2] } },
+    });
+    expect(updated.attributes).toEqual({ region: "EMEA", accounts: [1, 2] });
+    expect((await member.me()).user.attributes).toEqual({ region: "EMEA", accounts: [1, 2] });
+    await member.fails(
+      meRoutes.update,
+      // @ts-expect-error: the contract has no attributes, and the server refuses unknown keys.
+      { body: { name: "Mia", attributes: { region: "ALL" } } },
+      "invalid-request",
+    );
+  });
+
+  it("ends a person's sessions and refuses sign-in when deactivated, and lets them back when reactivated", async () => {
+    const user = await server.addUser(admin, { email: "dee@example.com", name: "Dee" });
+    const id = (await user.me()).user.id;
+    await admin.ok(userRoutes.update, { params: { id }, body: { active: false } });
+    await user.fails(meRoutes.get, {}, "unauthenticated");
+    expect(await countSessions(server.services.db, id)).toBe(0);
+    await server
+      .client()
+      .fails(
+        authRoutes.signIn,
+        { body: { email: "dee@example.com", password: "a good password" } },
+        "unauthenticated",
+      );
+    await admin.ok(userRoutes.update, { params: { id }, body: { active: true } });
+    await server
+      .client()
+      .ok(authRoutes.signIn, { body: { email: "dee@example.com", password: "a good password" } });
+  });
+
+  it("makes a password reset link that ends other sessions", async () => {
+    const before = server.client();
+    await before.ok(authRoutes.signIn, {
+      body: { email: "mia@example.com", password: "a good password" },
+    });
+    const link = await admin.ok(userRoutes.passwordReset, { params: { id: memberId } });
+    expect(link.url).toMatch(/\/auth\/reset-password#token=/);
+    const token = link.url.split("#token=")[1]!;
+    const after = server.client();
+    await after.ok(authRoutes.completeLink, { body: { token, password: "a newer password" } });
+    await before.fails(meRoutes.get, {}, "unauthenticated");
+    await member.fails(meRoutes.get, {}, "unauthenticated");
+    member = after;
+  });
+
+  it("changes one's own password, ending every other session", async () => {
+    const other = server.client();
+    await other.ok(authRoutes.signIn, {
+      body: { email: "mia@example.com", password: "a newer password" },
+    });
+    await member.fails(
+      meRoutes.changePassword,
+      { body: { currentPassword: "wrong", newPassword: "the newest password" } },
+      "forbidden",
+    );
+    await member.ok(meRoutes.changePassword, {
+      body: { currentPassword: "a newer password", newPassword: "the newest password" },
+    });
+    await member.ok(meRoutes.get, {});
+    await other.fails(meRoutes.get, {}, "unauthenticated");
+  });
+
+  it("refuses passwords that are too short or too long", async () => {
+    await member.fails(
+      meRoutes.changePassword,
+      { body: { currentPassword: "the newest password", newPassword: "short" } },
+      "invalid-request",
+    );
+    await member.fails(
+      meRoutes.changePassword,
+      { body: { currentPassword: "the newest password", newPassword: "x".repeat(257) } },
+      "invalid-request",
+    );
+  });
+
+  it("makes a recovery link from the command line", async () => {
+    const link = await recoveryLink(server.services, (await admin.me()).user.email);
+    expect(link.url).toMatch(/\/auth\/reset-password#token=/);
+    expect(link.expiresAt.getTime() - server.clock.now().getTime()).toBe(60 * 60 * 1000);
+  });
+});
+
+describe("groups", () => {
+  it("makes, renames, and deletes groups, with names unique ignoring case", async () => {
+    const id = await makeGroup(admin, "Sales");
+    await admin.fails(groupRoutes.create, { body: { name: "sales" } }, "conflict");
+    const renamed = await admin.ok(groupRoutes.update, {
+      params: { id },
+      body: { name: "Sales EMEA", description: "The sales team in Europe" },
+    });
+    expect(renamed).toMatchObject({ name: "Sales EMEA", kind: "custom", canDelete: true });
+    await admin.ok(groupRoutes.delete, { params: { id } });
+    await admin.fails(groupRoutes.delete, { params: { id } }, "not-found");
+  });
+
+  it("keeps the built-in groups", async () => {
+    for (const id of [EVERYONE_GROUP_ID, ADMIN_GROUP_ID]) {
+      await admin.fails(groupRoutes.delete, { params: { id } }, "forbidden");
+      await admin.fails(
+        groupRoutes.update,
+        { params: { id }, body: { name: "Renamed" } },
+        "forbidden",
+      );
+    }
+    const list = await admin.ok(groupRoutes.list, {});
+    expect(list.groups.slice(0, 2).map((group) => group.kind)).toEqual([
+      "everyone",
+      "administrators",
+    ]);
+  });
+
+  it("manages members, but not Everyone's", async () => {
+    const id = await makeGroup(admin, "Analysts");
+    const user = await server.addUser(admin, { email: "ana@example.com", name: "Ana" });
+    const userId = (await user.me()).user.id;
+    await admin.ok(groupRoutes.addMember, { params: { id, userId } });
+    await admin.ok(groupRoutes.addMember, { params: { id, userId } });
+    const members = await admin.ok(groupRoutes.members, { params: { id } });
+    expect(members.members).toHaveLength(1);
+    expect(members.members[0]).toMatchObject({ source: "person", addedBy: { name: "First" } });
+    expect((await user.me()).groups.map((group) => group.name)).toContain("Analysts");
+    await admin.ok(groupRoutes.removeMember, { params: { id, userId } });
+    await admin.fails(
+      groupRoutes.addMember,
+      { params: { id: EVERYONE_GROUP_ID, userId } },
+      "invalid-request",
+    );
+    await admin.fails(
+      groupRoutes.removeMember,
+      { params: { id: EVERYONE_GROUP_ID, userId } },
+      "invalid-request",
+    );
+  });
+
+  it("keeps at least one active administrator", async () => {
+    const me = await admin.me();
+    const adminId = me.user.id;
+    await admin.fails(
+      groupRoutes.removeMember,
+      { params: { id: ADMIN_GROUP_ID, userId: adminId } },
+      "conflict",
+    );
+    await admin.fails(
+      userRoutes.update,
+      { params: { id: adminId }, body: { active: false } },
+      "conflict",
+    );
+    const detail = await admin.ok(userRoutes.get, { params: { id: adminId } });
+    expect(detail.canDeactivate).toBe(false);
+
+    const second = await server.addUser(admin, { email: "second@example.com", name: "Second" });
+    const secondId = (await second.me()).user.id;
+    await admin.ok(groupRoutes.addMember, { params: { id: ADMIN_GROUP_ID, userId: secondId } });
+    expect((await second.me()).isAdmin).toBe(true);
+    await second.ok(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: adminId } });
+    expect((await admin.me()).isAdmin).toBe(false);
+    await admin.fails(userRoutes.list, {}, "forbidden");
+    await second.fails(
+      groupRoutes.removeMember,
+      { params: { id: ADMIN_GROUP_ID, userId: secondId } },
+      "conflict",
+    );
+    await second.ok(groupRoutes.addMember, { params: { id: ADMIN_GROUP_ID, userId: adminId } });
+  });
+});
+
+describe("audit", () => {
+  it("records changes with who made them and from where, without secrets", async () => {
+    const events = await server.services.db.query.auditEvents.findMany();
+    const actions = new Set(events.map((event) => event.action));
+    for (const action of [
+      "instance.setup",
+      "session.sign-in",
+      "user.invite",
+      "user.accept-invitation",
+      "user.deactivate",
+      "user.reactivate",
+      "group.create",
+      "group.add-member",
+    ]) {
+      expect(actions, action).toContain(action);
+    }
+    const text = JSON.stringify(events);
+    expect(text).not.toContain("correct horse");
+    expect(text).not.toContain("#token=");
+    expect(events.find((event) => event.action === "session.sign-in")?.ipAddress).toBe(
+      "203.0.113.5",
+    );
+  });
+
+  it("logs no passwords or tokens", () => {
+    const text = JSON.stringify(server.logs.lines);
+    expect(text).not.toContain("correct horse");
+    expect(text).not.toContain("a good password");
+    expect(text).not.toMatch(/novi_session=/);
+  });
+});

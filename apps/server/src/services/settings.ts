@@ -1,0 +1,89 @@
+import {
+  DEFAULT_INSTANCE_SETTINGS,
+  type InstanceSettings,
+  instanceSettingsSchema,
+  type Json,
+} from "@novi/core";
+import { eq, inArray, sql } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
+import { settings } from "../db/schema.ts";
+
+/**
+ * Instance settings, stored by key in `settings`. A key that is absent has
+ * its default, so a new installation needs no rows.
+ */
+
+/** The keys of the settings an administrator changes, by their name in `InstanceSettings`. */
+const KEYS: Record<keyof InstanceSettings, string> = {
+  siteName: "site-name",
+  reportTimeZone: "report-time-zone",
+  weekStart: "week-start",
+};
+
+/** Bumped each time the content grants are replaced (see the permissions screens). */
+export const CONTENT_GRANTS_REVISION = "content-grants-revision";
+
+export async function readInstanceSettings(executor: Executor): Promise<InstanceSettings> {
+  const rows = await executor
+    .select()
+    .from(settings)
+    .where(inArray(settings.key, Object.values(KEYS)));
+  const byKey = new Map(rows.map((row) => [row.key, row.value]));
+  const merged: Record<string, Json> = { ...DEFAULT_INSTANCE_SETTINGS };
+  for (const [name, key] of Object.entries(KEYS)) {
+    const value = byKey.get(key);
+    if (value !== undefined) merged[name] = value;
+  }
+  const parsed = instanceSettingsSchema.safeParse(merged);
+  return parsed.success ? parsed.data : DEFAULT_INSTANCE_SETTINGS;
+}
+
+export async function writeInstanceSettings(
+  executor: Executor,
+  changes: Partial<InstanceSettings>,
+  by: { userId: string | null; at: Date },
+): Promise<void> {
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) continue;
+    const key = KEYS[name as keyof InstanceSettings];
+    await executor
+      .insert(settings)
+      .values({ key, value, updatedAt: by.at, updatedBy: by.userId })
+      .onConflictDoUpdate({
+        target: settings.key,
+        set: { value, updatedAt: by.at, updatedBy: by.userId },
+      });
+  }
+}
+
+/** A counter kept in `settings`; 0 when absent. */
+export async function readCounter(executor: Executor, key: string): Promise<number> {
+  const [row] = await executor.select().from(settings).where(eq(settings.key, key));
+  return typeof row?.value === "number" ? row.value : 0;
+}
+
+/**
+ * Raises a counter from `expected` by one, or returns false when it is no
+ * longer `expected` (someone else raised it first).
+ */
+export async function bumpCounter(
+  executor: Executor,
+  key: string,
+  expected: number,
+  at: Date,
+): Promise<boolean> {
+  if (expected === 0) {
+    const inserted = await executor
+      .insert(settings)
+      .values({ key, value: 1, updatedAt: at })
+      .onConflictDoNothing()
+      .returning({ key: settings.key });
+    if (inserted.length > 0) return true;
+  }
+  const updated = await executor
+    .update(settings)
+    .set({ value: expected + 1, updatedAt: at })
+    .where(sql`${settings.key} = ${key} and ${settings.value} = ${JSON.stringify(expected)}::jsonb`)
+    .returning({ key: settings.key });
+  return updated.length > 0;
+}

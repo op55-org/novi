@@ -1,0 +1,126 @@
+import type {
+  ConnectContext,
+  Connection,
+  Driver,
+  IntrospectedColumn,
+  IntrospectedTable,
+} from "@novi/connectors";
+import { type FormValue, NoviError } from "@novi/core";
+
+/**
+ * A driver over tables held in memory, for server tests. Its form has a
+ * host, a database, and a secret password; a connection whose password is
+ * not `state.password` fails its test like a real engine would.
+ */
+
+export interface FakeColumn {
+  name: string;
+  databaseType?: string;
+  baseType: IntrospectedColumn["baseType"];
+  nullable?: boolean;
+  primaryKey?: boolean;
+  temporalStorage?: IntrospectedColumn["temporalStorage"];
+}
+
+export interface FakeTable {
+  schema: string | null;
+  name: string;
+  kind?: IntrospectedTable["kind"];
+  columns: FakeColumn[];
+  foreignKeys?: IntrospectedTable["foreignKeys"];
+}
+
+export interface FakeState {
+  tables: FakeTable[];
+  password: string;
+  /** What `connect` received, newest last (secrets included: tests check decryption). */
+  connects: { config: FormValue; context: ConnectContext }[];
+  closes: number;
+  /** When set, introspection fails with this. */
+  introspectError?: NoviError;
+}
+
+export function fakeState(tables: FakeTable[] = []): FakeState {
+  return { tables, password: "right", connects: [], closes: 0 };
+}
+
+export function createFakeDriver(state: FakeState, id = "fake"): Driver {
+  return {
+    id,
+    displayName: "Fake engine",
+    dialect: "postgres",
+    form: {
+      sections: [
+        {
+          controls: [
+            { kind: "text", key: "host", label: "Host", required: true },
+            { kind: "number", key: "port", label: "Port", default: 5432, integer: true },
+            { kind: "text", key: "database", label: "Database", required: true },
+            { kind: "secret", key: "password", label: "Password" },
+            { kind: "toggle", key: "ssl", label: "Use TLS", default: true, advanced: true },
+          ],
+        },
+      ],
+    },
+    capabilities: {
+      structured: true,
+      native: true,
+      schemas: true,
+      foreignKeys: true,
+      cancellation: false,
+      readOnly: "transaction",
+    },
+    async connect(config, context): Promise<Connection> {
+      state.connects.push({ config, context });
+      return {
+        async test() {
+          if (config.password !== state.password) {
+            throw new NoviError(
+              "datasource-unavailable",
+              `The database refused the password for ${String(config.host)}. Check the password and try again.`,
+            );
+          }
+          return { version: "Fake 1.0" };
+        },
+        async *introspect() {
+          if (state.introspectError) throw state.introspectError;
+          const tables: IntrospectedTable[] = state.tables.map((table) => ({
+            schema: table.schema,
+            name: table.name,
+            kind: table.kind ?? "table",
+            description: null,
+            rowEstimate: null,
+            columns: table.columns.map((column, position) => ({
+              name: column.name,
+              databaseType: column.databaseType ?? column.baseType,
+              baseType: column.baseType,
+              temporalStorage: column.temporalStorage ?? null,
+              nullable: column.nullable ?? true,
+              primaryKey: column.primaryKey ?? false,
+              position,
+              description: null,
+            })),
+            foreignKeys: table.foreignKeys ?? [],
+          }));
+          // Two batches, as a paging driver would send them.
+          const half = Math.ceil(tables.length / 2);
+          yield tables.slice(0, half);
+          if (tables.length > half) yield tables.slice(half);
+        },
+        async run() {
+          throw new NoviError("unsupported", "The fake driver does not run queries.");
+        },
+        async close() {
+          state.closes++;
+        },
+      };
+    },
+  };
+}
+
+/** A context that allows every host and file, for tests. */
+export const permissiveContext = (options: { sourceTimeZone: string }): ConnectContext => ({
+  resolveHost: async () => ({ address: "127.0.0.1", family: 4 }),
+  resolveFile: async (path) => path,
+  sourceTimeZone: options.sourceTimeZone,
+});
