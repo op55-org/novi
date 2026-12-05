@@ -83,50 +83,37 @@ export function meaningLabel(type: string | null): string {
   return known[type]?.label ?? type;
 }
 
+/** What hiding a table or a field means, said once, when it is hidden. */
+export function hidingNote(): string {
+  return t("Hiding does not restrict access.");
+}
+
 /** Where a field may be shown, as offered to administrators. */
 export function visibilityChoices(): {
   value: FieldVisibility;
   label: string;
-  description: string;
+  description?: string;
 }[] {
   return [
-    { value: "visible", label: t("Shown"), description: t("Offered everywhere.") },
+    { value: "visible", label: t("Shown") },
     {
       value: "details",
       label: t("Only in details"),
-      description: t("Offered in the builder, left out of a table's first columns."),
+      description: t("Not in a table's first columns"),
     },
-    { value: "hidden", label: t("Hidden"), description: t("Not offered or shown.") },
+    { value: "hidden", label: t("Hidden") },
   ];
 }
 
-/** Each way a column can store times, with a sentence and an example value. */
+/** Each way a column can store times, with an example value of it. */
 export function storageChoices(): Record<TemporalStorage, { label: string; description: string }> {
   return {
-    instant: {
-      label: t("A moment, with its time zone"),
-      description: t("Such as 2026-03-01 14:30:00+01:00. The same instant everywhere."),
-    },
-    local: {
-      label: t("A date and time, without a zone"),
-      description: t("Such as 2026-03-01 14:30:00, read as a time in the data source's time zone."),
-    },
-    date: {
-      label: t("A calendar day"),
-      description: t("Such as 2026-03-01, with no time of day."),
-    },
-    "iso-text": {
-      label: t("Text in ISO 8601 form"),
-      description: t("Such as “2026-03-01T14:30:00Z”, stored as text."),
-    },
-    "epoch-seconds": {
-      label: t("Seconds since 1970"),
-      description: t("Such as 1772371800: a count of seconds since 1 January 1970, UTC."),
-    },
-    "epoch-ms": {
-      label: t("Milliseconds since 1970"),
-      description: t("Such as 1772371800000: a count of milliseconds since 1 January 1970, UTC."),
-    },
+    instant: { label: t("A moment, with its time zone"), description: "2026-03-01 14:30:00+01:00" },
+    local: { label: t("A date and time, without a zone"), description: "2026-03-01 14:30:00" },
+    date: { label: t("A calendar day"), description: "2026-03-01" },
+    "iso-text": { label: t("Text in ISO 8601 form"), description: "2026-03-01T14:30:00Z" },
+    "epoch-seconds": { label: t("Seconds since 1970"), description: "1772371800" },
+    "epoch-ms": { label: t("Milliseconds since 1970"), description: "1772371800000" },
   };
 }
 

@@ -134,13 +134,17 @@ export function useMetadataEdits(datasourceId: string) {
     [queryClient, key],
   );
 
-  /** Says it saved, and offers to undo it; an undo that fails says so. */
+  /**
+   * Says it saved, and offers to undo it; an undo that fails says so. A
+   * `note` replaces what was saved under "Saved", for what a change means
+   * that the control cannot show (that hiding does not restrict access).
+   */
   const saved = useCallback(
-    (what: string, undo: () => Promise<unknown>) =>
+    (what: string, undo: () => Promise<unknown>, note?: string) =>
       toast({
         tone: "success",
         title: t("Saved"),
-        description: what,
+        description: note ?? what,
         action: {
           label: t("Undo"),
           onAction: () => {
@@ -161,15 +165,20 @@ export function useMetadataEdits(datasourceId: string) {
 
   /** Saves a change to a table; rejects with the server's error, so the control keeps what was typed. */
   const saveTable = useCallback(
-    async (table: TableMetadata, change: TableChange, what: string) => {
+    async (table: TableMetadata, change: TableChange, what: string, note?: string) => {
       const undo = undoTableChange(table, change);
       const updated = await call(metadataRoutes.updateTable, {
         params: { id: table.id },
         body: change,
       });
       putTable(updated);
-      saved(what, async () =>
-        putTable(await call(metadataRoutes.updateTable, { params: { id: table.id }, body: undo })),
+      saved(
+        what,
+        async () =>
+          putTable(
+            await call(metadataRoutes.updateTable, { params: { id: table.id }, body: undo }),
+          ),
+        note,
       );
       return updated;
     },
@@ -178,15 +187,20 @@ export function useMetadataEdits(datasourceId: string) {
 
   /** Saves a change to a field, as `saveTable` does. */
   const saveField = useCallback(
-    async (field: Field, change: FieldChange, what: string) => {
+    async (field: Field, change: FieldChange, what: string, note?: string) => {
       const undo = undoFieldChange(field, change);
       const updated = await call(metadataRoutes.updateField, {
         params: { id: field.id },
         body: change,
       });
       putField(updated);
-      saved(what, async () =>
-        putField(await call(metadataRoutes.updateField, { params: { id: field.id }, body: undo })),
+      saved(
+        what,
+        async () =>
+          putField(
+            await call(metadataRoutes.updateField, { params: { id: field.id }, body: undo }),
+          ),
+        note,
       );
       return updated;
     },

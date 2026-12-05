@@ -1,13 +1,14 @@
 import "./dataModel.css";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Database, Table2 } from "lucide-react";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
   ErrorState,
   Link,
+  LinkList,
+  LinkListItem,
   Loading,
   PageHeader,
   Select,
@@ -29,24 +30,19 @@ import {
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
 
-/** What the data model is for, under every page's title. */
-function about(): string {
-  return t(
-    "Name tables and fields the way people talk, say what fields mean, and tidy away what nobody needs. Sync never overwrites what you change here: changed values are marked Edited, and Put back returns one to what sync found.",
-  );
-}
-
 /** The data model's first page: which data source to describe. */
 export function DataModelSourcesPage() {
   const sources = useQuery(datasourcesQuery());
   return (
     <AdminDataPage title={t("Data model")} crumbs={[t("Data model")]}>
-      <PageHeader title={t("Data model")} description={about()} />
+      <PageHeader title={t("Data model")} />
       {sources.isPending ? (
         <Loading label={t("Loading data sources")}>
-          <div className="dm-sources">
+          <div className="app-list-skeleton dm-sources">
             {Array.from({ length: 3 }, (_, index) => (
-              <Skeleton key={index} height={72} radius="card" />
+              <div key={index}>
+                <Skeleton width={160} />
+              </div>
             ))}
           </div>
         </Loading>
@@ -63,9 +59,7 @@ export function DataModelSourcesPage() {
         )
       ) : sources.data.datasources.length === 0 ? (
         <EmptyState
-          icon={<Database />}
           title={t("No data sources yet")}
-          description={t("Connect a database first; then describe its tables here.")}
           action={
             <ButtonLink to="/admin/datasources/new" search={{}} variant="primary">
               {t("Add a data source")}
@@ -73,30 +67,27 @@ export function DataModelSourcesPage() {
           }
         />
       ) : (
-        <ul className="dm-sources" aria-label={t("Data sources")}>
+        <LinkList label={t("Data sources")} className="dm-sources">
           {sources.data.datasources.map((source) => (
-            <li key={source.id}>
-              <Link
-                to="/admin/data-model/$datasourceId"
-                params={{ datasourceId: source.id }}
-                className="dm-source"
-                quiet
-              >
-                <span className="dm-source__name">
-                  <Database aria-hidden />
-                  {source.name}
-                </span>
-                <span className="dm-source__meta">
-                  {source.engineName}
-                  {source.tableCount === undefined
-                    ? null
-                    : ` · ${t("{count} tables", { count: source.tableCount })}`}
-                </span>
-                <SyncSummary sync={source.sync} />
-              </Link>
-            </li>
+            <LinkListItem
+              key={source.id}
+              link={
+                <Link
+                  to="/admin/data-model/$datasourceId"
+                  params={{ datasourceId: source.id }}
+                  quiet
+                />
+              }
+              name={source.name}
+              description={
+                source.tableCount === undefined
+                  ? source.engineName
+                  : `${source.engineName} · ${t("{count} tables", { count: source.tableCount })}`
+              }
+              meta={<SyncSummary sync={source.sync} />}
+            />
           ))}
-        </ul>
+        </LinkList>
       )}
     </AdminDataPage>
   );
@@ -125,7 +116,6 @@ export function DataModelPage() {
   const header = (
     <PageHeader
       title={name}
-      description={about()}
       actions={
         sources.data && sources.data.datasources.length > 1 ? (
           <Select
@@ -151,7 +141,6 @@ export function DataModelPage() {
           <DataNoAccess />
         ) : isNotFound(error) ? (
           <EmptyState
-            icon={<Database />}
             title={t("This data source does not exist")}
             description={t("It may have been removed, or the link is mistyped.")}
             action={
@@ -216,18 +205,15 @@ export function DataModelPage() {
       {header}
       {list.length === 0 ? (
         <EmptyState
-          icon={<Table2 />}
           title={isSyncing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
             isSyncing(detail.sync)
-              ? t("They appear here when the sync ends. This page follows it.")
+              ? undefined
               : detail.sync.status === "failed"
                 ? t("The last sync failed: {reason}", {
                     reason: detail.sync.lastError ?? t("the server did not say why."),
                   })
-                : t(
-                    "Sync found no tables this account may read. Check the account's grants in the database, then sync again.",
-                  )
+                : t("Sync found none this account may read. Check its grants, then sync again.")
           }
           action={
             <ButtonLink to="/admin/datasources/$id" params={{ id: datasourceId }}>
@@ -248,18 +234,12 @@ export function DataModelPage() {
               <TableDetail key={table.id} datasourceId={datasourceId} table={table} tables={list} />
             ) : tableId !== undefined ? (
               <EmptyState
-                icon={<Table2 />}
                 size="compact"
                 title={t("This table is not here")}
                 description={t("It may have been removed from the database since the last sync.")}
               />
             ) : (
-              <EmptyState
-                icon={<Table2 />}
-                size="compact"
-                title={t("Choose a table")}
-                description={t("Its name, description, and fields open here.")}
-              />
+              <EmptyState size="compact" title={t("Choose a table")} />
             )}
           </div>
         </div>

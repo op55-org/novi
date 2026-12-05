@@ -1,13 +1,12 @@
 import type { TableEdit, TableMetadata } from "@novi/core";
-import { ArrowLeft, Info } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
-import { tRich } from "../../../i18n/rich.tsx";
 import { Link, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import { useMetadataEdits, useSaving } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
-import { databaseName, rowEstimateText } from "./words.ts";
+import { databaseName, hidingNote, rowEstimateText } from "./words.ts";
 
 export interface TableDetailProps {
   datasourceId: string;
@@ -45,6 +44,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
       table,
       { visible: next },
       t("Whether people see {table}", { table: table.displayName }),
+      next ? undefined : hidingNote(),
     ),
   );
   const estimate = rowEstimateText(table.rowEstimate);
@@ -109,14 +109,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
       </div>
 
       <div className="dm-property">
-        <Switch
-          checked={visible.shown}
-          onCheckedChange={(next) => void visible.commit(next)}
-          description={tRich(
-            "Hidden tables are left out of Browse data and the question builder. Hiding tidies what people see; it does not protect data. To keep a table from a group, use {permissions}.",
-            { permissions: <Link to="/admin/permissions">{t("Permissions")}</Link> },
-          )}
-        >
+        <Switch checked={visible.shown} onCheckedChange={(next) => void visible.commit(next)}>
           {t("People see this table")}
         </Switch>
         <EditedMark
@@ -141,15 +134,6 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
           </h3>
           <span className="app-item-meta">{t("{count} fields", { count: fields.length })}</span>
         </div>
-        <p className="dm-note">
-          <Info aria-hidden />
-          <span>
-            {tRich(
-              "Hiding a field tidies what people see; it does not protect data. Anyone who may query this table can still read every field. To keep data from a group, use {permissions}, or give Novi a view without it.",
-              { permissions: <Link to="/admin/permissions">{t("Permissions")}</Link> },
-            )}
-          </span>
-        </p>
         <div className="dm-fields__columns" aria-hidden>
           <span>{t("Field")}</span>
           <span>{t("Meaning")}</span>
@@ -160,13 +144,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         ) : (
           <ul className="dm-fields__list">
             {fields.map((field) => (
-              <FieldItem
-                key={field.id}
-                field={field}
-                table={table}
-                tables={tables}
-                save={saveField}
-              />
+              <FieldItem key={field.id} field={field} tables={tables} save={saveField} />
             ))}
           </ul>
         )}

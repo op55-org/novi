@@ -182,7 +182,7 @@ export function FieldDisplayEditor({
             defaultValue={typeof options.currency === "string" ? options.currency : "USD"}
             disabled={disabled}
             spellCheck={false}
-            aria-describedby={`${id}-currency-help`}
+            placeholder="USD"
             onBlur={(event) => {
               const code = event.target.value.trim().toUpperCase();
               // Only a complete code is a currency `Intl` knows.
@@ -191,9 +191,6 @@ export function FieldDisplayEditor({
               }
             }}
           />
-          <p className="dm-help" id={`${id}-currency-help`}>
-            {t("Three letters, such as USD, EUR, or GBP.")}
-          </p>
         </>
       ) : null}
     </div>

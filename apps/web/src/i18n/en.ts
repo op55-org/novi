@@ -26,18 +26,17 @@ export const en: Catalog = {
   },
   "{count} tables": { one: "{count} table", other: "{count} tables" },
   "{count} fields": { one: "{count} field", other: "{count} fields" },
-  "Found {count} tables.": { one: "Found {count} table.", other: "Found {count} tables." },
   "{count} of {total} tables match": {
     one: "{count} of {total} tables matches",
     other: "{count} of {total} tables match",
   },
   "about {count} rows": { one: "about {count} row", other: "about {count} rows" },
-  "From all {count} rows of the table, read {date}.": {
-    one: "From the table's only row, read {date}.",
-    other: "From all {count} rows of the table, read {date}.",
+  "All {count} rows, read {date}": {
+    one: "The only row, read {date}",
+    other: "All {count} rows, read {date}",
   },
-  "From a sample of {count} rows, taken {date}. The rest of the table may differ.": {
-    one: "From a sample of {count} row, taken {date}. The rest of the table may differ.",
-    other: "From a sample of {count} rows, taken {date}. The rest of the table may differ.",
+  "{count} rows sampled {date}": {
+    one: "{count} row sampled {date}",
+    other: "{count} rows sampled {date}",
   },
 };
