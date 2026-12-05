@@ -31,6 +31,12 @@ import { currentValue } from "./filters.ts";
  * - A change that makes a card in the stream under way stale (a filter
  *   wired to it, a refresh) cancels that stream; its cards that are still
  *   current are asked again with the next batch.
+ * - What the runner keeps is apart from what it may run. It keeps the
+ *   answers of every card on the dashboard, so coming back to a tab shows
+ *   them without a run; it runs only the cards the page plans now (on the
+ *   tab shown, with their required filters set). Work waiting for a card
+ *   that left the plan is dropped, and a stream that serves only such
+ *   cards is ended.
  * - Results stay out of React state: each card reads its own snapshot,
  *   which changes once per event about it.
  */
@@ -61,6 +67,16 @@ export interface CardRunState {
 }
 
 const IDLE: CardRunState = { run: null, phase: null, startedAt: null, finishedAt: null };
+
+/** A card's state once a run of it is let go: the answer it had, or none. */
+function settledBefore(state: CardRunState): Partial<CardRunState> {
+  const result = state.run?.status === "running" ? state.run.result : undefined;
+  return {
+    run: result ? { status: "done", result } : state.run?.status === "running" ? null : state.run,
+    phase: null,
+    startedAt: null,
+  };
+}
 
 /**
  * Every card that ran failed, and for one reason (the server cannot be
@@ -175,10 +191,13 @@ export class DashboardRunner {
   // -- What the page says ---------------------------------------------------
 
   /**
-   * The cards and the filters' values now. A card whose key changed has a
-   * stale answer; the stream under way is cancelled when it holds one.
+   * The cards that may run now and the filters' values. A card whose key
+   * changed has a stale answer; the stream under way is cancelled when it
+   * holds one, or when every card it serves left the plan. `kept` names the
+   * cards whose answers are kept for coming back (the dashboard's cards);
+   * every planned card is kept too.
    */
-  plan(cards: readonly PlannedCard[], values: ParameterValues): void {
+  plan(cards: readonly PlannedCard[], values: ParameterValues, kept: Iterable<string> = []): void {
     this.#stopped = false;
     this.#values = values;
     const planned = new Set<string>();
@@ -189,9 +208,16 @@ export class DashboardRunner {
       entry.key = card.key;
       entry.route = card.route;
     }
+    const keep = new Set(kept);
     for (const id of [...this.#entries.keys()]) {
       const entry = this.#entries.get(id);
-      if (!planned.has(id) && entry && entry.listeners.size === 0 && entry.runningKey === null) {
+      if (
+        entry &&
+        !planned.has(id) &&
+        !keep.has(id) &&
+        entry.listeners.size === 0 &&
+        entry.runningKey === null
+      ) {
         this.#entries.delete(id);
       }
     }
@@ -312,24 +338,32 @@ export class DashboardRunner {
   }
 
   #needs(entry: Entry): boolean {
-    if (entry.key === "" || entry.visibility === "far") return false;
+    if (!this.#planned.has(entry.id) || entry.key === "" || entry.visibility === "far")
+      return false;
     const key = this.#fullKey(entry);
     return entry.doneKey !== key && entry.runningKey !== key;
   }
 
-  /** Cancels the stream under way when one of its cards is now asked for with another key. */
+  /**
+   * Cancels the stream under way when one of its cards is now asked for
+   * with another key, or when none of the cards it still serves is planned.
+   */
   #cancelStale(): void {
     const batch = this.#batch;
     if (!batch) return;
     const stale = [...batch.pending].some((id) => {
       const entry = this.#entries.get(id);
-      return !entry || this.#fullKey(entry) !== batch.keys.get(id);
+      return !entry || (this.#planned.has(id) && this.#fullKey(entry) !== batch.keys.get(id));
     });
-    if (!stale) return;
+    const unplanned = [...batch.pending].every((id) => !this.#planned.has(id));
+    if (!stale && !unplanned) return;
     batch.controller.abort();
     for (const id of batch.pending) {
       const entry = this.#entries.get(id);
-      if (entry) entry.runningKey = null;
+      if (!entry) continue;
+      entry.runningKey = null;
+      // A card no longer planned shows what it showed before it was asked for, until it is again.
+      if (!this.#planned.has(id)) this.#set(entry, settledBefore(entry.state));
     }
     this.#finish(batch);
   }

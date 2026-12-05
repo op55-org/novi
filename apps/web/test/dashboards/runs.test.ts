@@ -348,6 +348,62 @@ describe("running a dashboard's cards", () => {
     expect(streams[0]?.body).toEqual({});
   });
 
+  it("never asks for a card that left the plan, though a refresh makes its answer stale", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a", [{ id: "required", value: "Paid" }]), card("b")], {
+      required: "Paid",
+    });
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    // The required filter is cleared: a no longer runs; its card, still on screen, asks for a value.
+    runs.subscribe("a", () => {});
+    runs.plan([card("b")], {}, ["a", "b"]);
+    runs.refresh();
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["b"]);
+    answerAll(streams[1]);
+    await settle();
+    expect(streams).toHaveLength(2);
+  });
+
+  it("ends a stream that serves only cards that left the plan, and runs the planned ones", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {}, ["a", "b", "c"]);
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    expect(streams[0]?.body.cardIds).toEqual(["a", "b"]);
+    // Another tab is shown before they answer.
+    runs.plan([card("c")], {}, ["a", "b", "c"]);
+    runs.setVisibility("c", "visible");
+    await settle();
+    expect(streams[0]?.aborted()).toBe(true);
+    expect(streams[1]?.body.cardIds).toEqual(["c"]);
+    expect(runs.snapshot("a").run).toBeNull();
+  });
+
+  it("shows a tab's kept answers when it comes back, without a run", async () => {
+    const { runs, streams } = runner();
+    const all = ["a", "b"];
+    runs.plan([card("a")], {}, all);
+    runs.setVisibility("a", "visible");
+    await settle();
+    answerAll(streams[0], 7);
+    await settle();
+    runs.plan([card("b")], {}, all);
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[1], 8);
+    await settle();
+    runs.plan([card("a")], {}, all);
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(runs.snapshot("a").run).toMatchObject({ status: "done" });
+  });
+
   it("cancels what runs when the page goes, and asks again if it comes back", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a")], {});

@@ -308,6 +308,10 @@ describe("filtering a dashboard", () => {
     const required = { ...gift, required: true };
     const api = shop([required]);
     openDashboard(api);
+    const chip = (name: string) =>
+      within(screen.getByRole("group", { name: "Filters" })).getByRole("button", {
+        name: new RegExp(`^${name}`),
+      });
     const orders = await screen.findByRole("region", { name: "Orders" });
     expect(
       await within(orders).findByRole("heading", { name: "Gift needs a value" }),
@@ -322,5 +326,16 @@ describe("filtering a dashboard", () => {
     );
     const run = await nextRun(api, 1);
     expect(run?.cardIds).toEqual([ORDERS]);
+
+    // Cleared again, then refreshed: the card waits for its value and is not asked for.
+    await user.click(chip("Gift"));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear" }));
+    expect(
+      await within(orders).findByRole("heading", { name: "Gift needs a value" }),
+    ).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    const refreshed = await nextRun(api, 2);
+    expect(refreshed?.cardIds).not.toContain(ORDERS);
+    expect(refreshed?.fresh).toBe(true);
   });
 });

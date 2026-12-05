@@ -286,9 +286,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     return planned;
   }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
   const planKey = JSON.stringify(plan) + JSON.stringify(runValues);
+  // Every card's answer is kept for coming back to its tab; only the planned ones run.
+  const cardIds = draft.cards.map((card) => card.id).join(",");
   useEffect(() => {
-    runner.plan(plan, runValues);
-  }, [planKey]);
+    runner.plan(plan, runValues, cardIds.split(","));
+  }, [planKey, cardIds]);
 
   // -- Refresh, auto-refresh, full screen --
   const refreshMinutes = REFRESH_MINUTES.find((minutes) => minutes === Number(search.refresh)) ?? 0;
