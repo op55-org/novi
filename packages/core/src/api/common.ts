@@ -1,0 +1,108 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+
+/**
+ * Pieces every area of the API shares. Each area's contracts are in a file
+ * of their own (`auth.ts`, `questions.ts`, ...); all paths start with
+ * `/api/v1/`.
+ */
+
+/** The answer of a route that changes something and has nothing else to say. */
+export const okSchema = z.strictObject({ ok: z.literal(true) });
+export type Ok = z.infer<typeof okSchema>;
+
+/** An instant as ISO 8601 text, as every response writes times. */
+export const instantSchema = z.iso.datetime({ offset: true });
+
+/** A route parameter that is an id. */
+export const idParamsSchema = z.strictObject({ id: idSchema });
+
+/** A person as other people see them on content: who made it, who changed it. */
+export const personSummarySchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+});
+export type PersonSummary = z.infer<typeof personSummarySchema>;
+
+/** A name people type for something they make: a collection, a question, a group. */
+export const entityNameSchema = z
+  .string()
+  .trim()
+  .min(1, "A name is needed.")
+  .max(255, "A name can be at most 255 characters.");
+
+/** A description people type; empty text is stored as none. */
+export const descriptionSchema = z
+  .string()
+  .trim()
+  .max(10_000, "A description can be at most 10,000 characters.")
+  .nullable()
+  .transform((text) => (text === null || text === "" ? null : text));
+
+/** An email address, compared without regard to case. */
+export const emailSchema = z
+  .email("Enter an email address such as name@example.com.")
+  .max(254)
+  .transform((email) => email.toLowerCase());
+
+/**
+ * A password someone chooses. The upper limit bounds the work of hashing it.
+ * No other rules: length is what makes a password strong.
+ */
+export const newPasswordSchema = z
+  .string()
+  .min(8, "A password needs at least 8 characters.")
+  .max(256, "A password can be at most 256 characters.");
+
+/** A one-time token from a link (setup, invitation, password reset). */
+export const linkTokenSchema = z
+  .string()
+  .min(16)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/, "This link is not complete. Copy the whole link and try again.");
+
+/**
+ * The values of a user's attributes, which row policies read
+ * (`{ "region": "EMEA", "accounts": [12, 40] }`). A list stands for several
+ * values: a policy comparing with it matches any of them.
+ */
+export const attributeValueSchema = z.union([
+  z.string().max(1000),
+  z.number(),
+  z.boolean(),
+  z.array(z.union([z.string().max(1000), z.number()])).max(1000),
+]);
+export type AttributeValue = z.infer<typeof attributeValueSchema>;
+
+export const userAttributesSchema = z
+  .record(
+    z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z_][A-Za-z0-9_.-]*$/, "Attribute names are letters, digits, _, . and -."),
+    attributeValueSchema,
+  )
+  .refine((attributes) => Object.keys(attributes).length <= 100, {
+    message: "A person can have at most 100 attributes.",
+  });
+export type UserAttributes = z.infer<typeof userAttributesSchema>;
+
+/**
+ * A link people may follow from content (a link card, a field display):
+ * `http`, `https`, or `mailto` only.
+ */
+export const safeUrlSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine(
+    (text) => {
+      try {
+        return ["http:", "https:", "mailto:"].includes(new URL(text).protocol);
+      } catch {
+        return false;
+      }
+    },
+    { message: "Links must start with http://, https://, or mailto:." },
+  );

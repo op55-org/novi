@@ -1,0 +1,210 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { defineRoute } from "../route.ts";
+import {
+  emailSchema,
+  entityNameSchema,
+  instantSchema,
+  linkTokenSchema,
+  newPasswordSchema,
+  okSchema,
+  userAttributesSchema,
+} from "./common.ts";
+
+/**
+ * Health, setup, sign-in, and the signed-in person.
+ *
+ * Every request that changes something (sign-in and sign-out included) must
+ * carry `Origin` equal to the site's own origin and the header
+ * `X-Novi-Request: 1`; others are refused with `forbidden`. A session lives
+ * in an `HttpOnly` cookie the server sets; clients never handle its token.
+ */
+
+// ---------------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------------
+
+export const healthRoutes = {
+  live: defineRoute({
+    method: "GET",
+    path: "/api/v1/health/live",
+    access: "public",
+    response: z.strictObject({ status: z.literal("live") }),
+    summary: "Says the process is up.",
+  }),
+  ready: defineRoute({
+    method: "GET",
+    path: "/api/v1/health/ready",
+    access: "public",
+    response: z.strictObject({ status: z.literal("ready") }),
+    summary:
+      "Says the server can serve: its database answers and has the schema this release expects. Answers `unavailable` otherwise.",
+  }),
+};
+
+// ---------------------------------------------------------------------------
+// The signed-in person
+// ---------------------------------------------------------------------------
+
+export const groupSummarySchema = z.strictObject({ id: idSchema, name: z.string() });
+export type GroupSummary = z.infer<typeof groupSummarySchema>;
+
+/** Who is signed in, and what they may do in the app's chrome. */
+export const meSchema = z.strictObject({
+  user: z.strictObject({
+    id: idSchema,
+    email: z.string(),
+    name: z.string(),
+    /** Their attributes, which row policies read. Only administrators change them. */
+    attributes: userAttributesSchema,
+    personalCollectionId: idSchema,
+    lastSignInAt: instantSchema.nullable(),
+  }),
+  /** Their groups, Everyone included. */
+  groups: z.array(groupSummarySchema),
+  isAdmin: z.boolean(),
+  /** Which administration screens to offer. */
+  can: z.strictObject({
+    manageDataSources: z.boolean(),
+    managePeople: z.boolean(),
+    managePermissions: z.boolean(),
+    manageSettings: z.boolean(),
+  }),
+  /** When this session ends at the latest, whatever activity there is. */
+  sessionExpiresAt: instantSchema,
+});
+export type Me = z.infer<typeof meSchema>;
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+/** A way to sign in that the sign-in page offers. */
+export const signInMethodSchema = z.strictObject({
+  /** `password`, or a configured provider's id. */
+  id: z.string(),
+  name: z.string(),
+  /**
+   * `credentials`: a form posted to `signIn`. `redirect`: the browser goes to
+   * the provider and back.
+   */
+  shape: z.enum(["credentials", "redirect"]),
+});
+export type SignInMethod = z.infer<typeof signInMethodSchema>;
+
+export const authStatusSchema = z.strictObject({
+  /** True until the first administrator is created with the setup link. */
+  setupRequired: z.boolean(),
+  signedIn: z.boolean(),
+  siteName: z.string(),
+  methods: z.array(signInMethodSchema),
+});
+export type AuthStatus = z.infer<typeof authStatusSchema>;
+
+/** What a one-time link is for, shown before someone chooses a password. */
+export const linkInfoSchema = z.strictObject({
+  kind: z.enum(["invitation", "password-reset"]),
+  email: z.string(),
+  name: z.string(),
+  expiresAt: instantSchema,
+});
+export type LinkInfo = z.infer<typeof linkInfoSchema>;
+
+export const authRoutes = {
+  status: defineRoute({
+    method: "GET",
+    path: "/api/v1/auth/status",
+    access: "public",
+    response: authStatusSchema,
+    summary: "Whether setup is needed, whether a session is active, and the ways to sign in.",
+  }),
+  setup: defineRoute({
+    method: "POST",
+    path: "/api/v1/setup",
+    access: "public",
+    body: z.strictObject({
+      /** The token from the setup link the server printed at its first start. */
+      token: linkTokenSchema,
+      email: emailSchema,
+      name: entityNameSchema,
+      password: newPasswordSchema,
+      siteName: entityNameSchema.optional(),
+    }),
+    response: meSchema,
+    summary:
+      "Creates the first administrator and signs them in. Works once: setup closes in the same transaction.",
+  }),
+  signIn: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/sign-in",
+    access: "public",
+    body: z.strictObject({
+      email: z.string().trim().min(1).max(254),
+      password: z.string().min(1).max(256),
+    }),
+    response: meSchema,
+    summary:
+      "Signs in with an email and password and sets a new session cookie. Limited per account and per address.",
+  }),
+  signOut: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/sign-out",
+    access: "public",
+    response: okSchema,
+    summary: "Ends this browser's session, if it has one.",
+  }),
+  signOutEverywhere: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/sign-out-everywhere",
+    access: "user",
+    response: okSchema,
+    summary: "Ends every session of the signed-in person, this one included.",
+  }),
+  inspectLink: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/link",
+    access: "public",
+    body: z.strictObject({ token: linkTokenSchema }),
+    response: linkInfoSchema,
+    summary: "Says what an invitation or password reset link is for, without using it.",
+  }),
+  completeLink: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/link/complete",
+    access: "public",
+    body: z.strictObject({ token: linkTokenSchema, password: newPasswordSchema }),
+    response: meSchema,
+    summary:
+      "Sets a password from an invitation or reset link, ends the person's other sessions, and signs them in.",
+  }),
+};
+
+export const meRoutes = {
+  get: defineRoute({
+    method: "GET",
+    path: "/api/v1/me",
+    access: "user",
+    response: meSchema,
+    summary: "The signed-in person, their groups, and what they may administer.",
+  }),
+  update: defineRoute({
+    method: "PATCH",
+    path: "/api/v1/me",
+    access: "user",
+    body: z.strictObject({ name: entityNameSchema }),
+    response: meSchema,
+    summary: "Changes the signed-in person's name.",
+  }),
+  changePassword: defineRoute({
+    method: "PUT",
+    path: "/api/v1/me/password",
+    access: "user",
+    body: z.strictObject({
+      currentPassword: z.string().min(1).max(256),
+      newPassword: newPasswordSchema,
+    }),
+    response: meSchema,
+    summary:
+      "Changes the signed-in person's password, ends all their sessions, and starts a new one here.",
+  }),
+};

@@ -1,0 +1,16 @@
+/**
+ * The HTTP API's route contracts, area by area. The server mounts each
+ * contract with its handler; the web app calls them with a typed client.
+ * Every path starts with `/api/v1/`.
+ */
+export * from "./auth.ts";
+export * from "./collections.ts";
+export * from "./common.ts";
+export * from "./dashboards.ts";
+export * from "./datasources.ts";
+export * from "./metadata.ts";
+export * from "./people.ts";
+export * from "./permissions.ts";
+export * from "./questions.ts";
+export * from "./search.ts";
+export * from "./settings.ts";

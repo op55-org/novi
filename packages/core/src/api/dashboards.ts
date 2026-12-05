@@ -1,0 +1,218 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { parameterSchema, parameterTargetSchema } from "../query.ts";
+import { queryColumnSchema } from "../result.ts";
+import { defineRoute } from "../route.ts";
+import {
+  descriptionSchema,
+  entityNameSchema,
+  idParamsSchema,
+  instantSchema,
+  okSchema,
+  personSummarySchema,
+  safeUrlSchema,
+} from "./common.ts";
+import { visualizationSchema } from "./questions.ts";
+
+/**
+ * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
+ * filter bar) wired to question cards. A dashboard is read and saved as one
+ * document; saving sends the revision it was read at, and a save over a
+ * newer one is refused with `conflict`.
+ */
+
+/** Columns of the dashboard grid. */
+export const DASHBOARD_COLUMNS = 24;
+
+const layoutShape = {
+  /** Made by the client (`newId()`) for a new card, so the document can refer to it before it is saved. */
+  id: idSchema,
+  /** The tab it is on; null when the dashboard has no tabs. */
+  tabId: idSchema.nullable(),
+  /** Column of its left edge, from 0. */
+  x: z
+    .number()
+    .int()
+    .min(0)
+    .max(DASHBOARD_COLUMNS - 1),
+  /** Row of its top edge, from 0. */
+  y: z.number().int().min(0).max(10_000),
+  /** Width in columns. */
+  w: z.number().int().min(1).max(DASHBOARD_COLUMNS),
+  /** Height in rows. */
+  h: z.number().int().min(1).max(200),
+};
+
+/** What a question card changes about its question, on this dashboard only. */
+export const cardOverridesSchema = z.strictObject({
+  title: z.string().trim().max(255).nullable().optional(),
+  /** Replaces the question's visualization on this card. */
+  visualization: visualizationSchema.optional(),
+});
+export type CardOverrides = z.infer<typeof cardOverridesSchema>;
+
+/** One parameter wired to a question card. */
+export const cardWiringSchema = z.strictObject({
+  parameterId: z.string().min(1).max(64),
+  target: parameterTargetSchema,
+});
+export type CardWiring = z.infer<typeof cardWiringSchema>;
+
+/** A card as the client saves it. */
+export const cardInputSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("question"),
+    questionId: idSchema,
+    overrides: cardOverridesSchema.optional(),
+    wiring: z.array(cardWiringSchema).max(100).optional(),
+  }),
+  /** Markdown, rendered through a sanitizer. */
+  z.strictObject({ ...layoutShape, kind: z.literal("text"), text: z.string().max(20_000) }),
+  z.strictObject({ ...layoutShape, kind: z.literal("heading"), text: z.string().max(255) }),
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("link"),
+    url: safeUrlSchema,
+    title: z.string().max(255).optional(),
+  }),
+]);
+export type CardInput = z.infer<typeof cardInputSchema>;
+
+export const tabSchema = z.strictObject({
+  id: idSchema,
+  name: z.string().trim().min(1).max(255),
+});
+export type Tab = z.infer<typeof tabSchema>;
+
+/**
+ * A card's question as the dashboard shows it: enough to draw the card. A
+ * person who may not see the question gets `available: false` and nothing
+ * else of it: no name, no query, no wiring.
+ */
+export const cardQuestionSchema = z.discriminatedUnion("available", [
+  z.strictObject({
+    available: z.literal(true),
+    name: z.string(),
+    description: z.string().nullable(),
+    queryType: z.enum(["structured", "native"]),
+    datasourceId: idSchema,
+    visualization: visualizationSchema,
+    resultColumns: z.array(queryColumnSchema),
+    /** Whether it belongs to this dashboard rather than to a collection. */
+    ownedByDashboard: z.boolean(),
+    canEdit: z.boolean(),
+  }),
+  z.strictObject({ available: z.literal(false) }),
+]);
+export type CardQuestion = z.infer<typeof cardQuestionSchema>;
+
+/** A card as the dashboard document returns it. */
+export const cardSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("question"),
+    questionId: idSchema,
+    question: cardQuestionSchema,
+    /** Empty for a card whose question is not available to the person. */
+    overrides: cardOverridesSchema,
+    wiring: z.array(cardWiringSchema),
+  }),
+  z.strictObject({ ...layoutShape, kind: z.literal("text"), text: z.string() }),
+  z.strictObject({ ...layoutShape, kind: z.literal("heading"), text: z.string() }),
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("link"),
+    url: z.string(),
+    title: z.string().optional(),
+  }),
+]);
+export type Card = z.infer<typeof cardSchema>;
+
+export const dashboardSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  collectionId: idSchema,
+  parameters: z.array(parameterSchema),
+  tabs: z.array(tabSchema),
+  cards: z.array(cardSchema),
+  revision: z.number().int().min(1),
+  archived: z.boolean(),
+  createdBy: personSummarySchema.nullable(),
+  updatedBy: personSummarySchema.nullable(),
+  createdAt: instantSchema,
+  updatedAt: instantSchema,
+  /** May save the document, move it, and trash it. */
+  canEdit: z.boolean(),
+});
+export type Dashboard = z.infer<typeof dashboardSchema>;
+
+/**
+ * The whole dashboard as the client saves it. Tabs and cards missing from
+ * it are removed. A card whose question the person may not see keeps its
+ * question, overrides, and wiring whatever the client sends; only its place
+ * changes, or it is removed.
+ */
+export const dashboardDocumentSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  name: entityNameSchema,
+  description: descriptionSchema,
+  parameters: z.array(parameterSchema).max(50),
+  tabs: z.array(tabSchema).max(50),
+  cards: z.array(cardInputSchema).max(500),
+});
+export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
+
+export const dashboardRoutes = {
+  create: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards",
+    body: z.strictObject({
+      name: entityNameSchema,
+      description: descriptionSchema.optional(),
+      collectionId: idSchema,
+    }),
+    response: dashboardSchema,
+    summary: "Makes an empty dashboard in a collection the person may edit.",
+  }),
+  get: defineRoute({
+    method: "GET",
+    path: "/api/v1/dashboards/:id",
+    params: idParamsSchema,
+    response: dashboardSchema,
+    summary:
+      "The dashboard document. Needs `view` on its collection; each card's question is shown only to those who may see it.",
+  }),
+  save: defineRoute({
+    method: "PUT",
+    path: "/api/v1/dashboards/:id",
+    params: idParamsSchema,
+    body: dashboardDocumentSchema,
+    response: dashboardSchema,
+    summary:
+      "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`.",
+  }),
+  move: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/move",
+    params: idParamsSchema,
+    body: z.strictObject({ collectionId: idSchema }),
+    response: dashboardSchema,
+    summary: "Moves a dashboard, with the questions that belong to it, to another collection.",
+  }),
+  trash: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/trash",
+    params: idParamsSchema,
+    response: okSchema,
+    summary: "Moves a dashboard to the trash.",
+  }),
+  restore: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/restore",
+    params: idParamsSchema,
+    response: dashboardSchema,
+    summary: "Takes a dashboard out of the trash.",
+  }),
+};
