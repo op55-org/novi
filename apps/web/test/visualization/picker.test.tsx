@@ -1,8 +1,10 @@
 import * as fixtures from "@novi/viz/fixtures";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VisualizationPicker } from "../../src/features/visualization/index.ts";
+import { en } from "../../src/i18n/en.ts";
+import { setLocale } from "../../src/i18n/index.ts";
 import { renderWithRegistry } from "./harness.tsx";
 
 const byMonth = fixtures.revenueByMonth();
@@ -85,5 +87,28 @@ describe("the visualization picker", () => {
     );
     expect(screen.getByRole("button", { name: /^Automatic/ }).textContent).toBe("Automatic");
     expect(screen.getByRole("button", { name: "Sankey" })).toBeDefined();
+  });
+
+  describe("in another language", () => {
+    afterEach(() => setLocale("en", en));
+
+    it("names the visualizations, their groups, and why they do not fit through the app's catalog", () => {
+      setLocale("de", {
+        ...en,
+        Line: "Linie",
+        Pie: "Kreis",
+        "Time and comparison": "Zeit und Vergleich",
+        "Needs a grouping of names, such as a category, to slice by.":
+          "Braucht eine Gruppierung nach Namen.",
+        "Does not fit: {reason}": "Passt nicht: {reason}",
+      });
+      picker();
+      expect(screen.getByRole("button", { name: /^Automatic/ }).textContent).toBe("AutomaticLinie");
+      const group = screen.getByRole("group", { name: "Zeit und Vergleich" });
+      expect(within(group).getAllByRole("button")[0]?.textContent).toBe("Linie");
+      const pie = screen.getByRole("button", { name: "Kreis" });
+      const reason = document.getElementById(pie.getAttribute("aria-describedby") ?? "");
+      expect(reason?.textContent).toBe("Passt nicht: Braucht eine Gruppierung nach Namen.");
+    });
   });
 });

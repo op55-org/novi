@@ -344,8 +344,8 @@ function Misfit({
       <EmptyState
         size="compact"
         icon={<VisualizationIcon icon={alternative?.icon ?? []} />}
-        title={t("{name} does not fit these results", { name })}
-        description={reason}
+        title={t("{name} does not fit these results", { name: t(name) })}
+        description={t(reason)}
         action={
           alternative ? (
             <Button
@@ -354,8 +354,8 @@ function Misfit({
               onClick={() => onChoose(alternative.id)}
             >
               {stored
-                ? t("Use {name}", { name: alternative.name })
-                : t("Show as {name}", { name: alternative.name })}
+                ? t("Use {name}", { name: t(alternative.name) })
+                : t("Show as {name}", { name: t(alternative.name) })}
             </Button>
           ) : null
         }

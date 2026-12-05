@@ -214,7 +214,7 @@ export function ResultArea({
                 name:
                   visualization.type === "auto"
                     ? t("Automatic")
-                    : (registry.get(visualization.type)?.name ?? visualization.type),
+                    : t(registry.get(visualization.type)?.name ?? visualization.type),
               })}
             </Button>
             <Button

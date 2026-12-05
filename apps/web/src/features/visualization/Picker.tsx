@@ -143,7 +143,7 @@ export function VisualizationPicker({
             {automatic ? (
               <span className="viz-picker__now">
                 <VisualizationIcon icon={automatic.icon} />
-                {automatic.name}
+                {t(automatic.name)}
               </span>
             ) : null}
           </button>
@@ -206,7 +206,7 @@ function Item({
       type="button"
       className="viz-picker__item"
       data-item
-      data-name={definition.name}
+      data-name={t(definition.name)}
       data-fits={misfit === null ? "" : undefined}
       aria-pressed={selected}
       aria-describedby={misfit === null ? undefined : reasonId}
@@ -215,7 +215,7 @@ function Item({
       onKeyDown={onKeyDown}
     >
       <VisualizationIcon icon={definition.icon} />
-      <span className="viz-picker__name">{definition.name}</span>
+      <span className="viz-picker__name">{t(definition.name)}</span>
     </button>
   );
   if (misfit === null) return button;
@@ -226,7 +226,7 @@ function Item({
         {button}
       </Tooltip>
       <span id={reasonId} className="visually-hidden">
-        {t("Does not fit: {reason}", { reason: misfit })}
+        {t("Does not fit: {reason}", { reason: t(misfit) })}
       </span>
     </>
   );

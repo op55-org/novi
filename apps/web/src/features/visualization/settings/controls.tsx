@@ -39,6 +39,11 @@ export interface ControlProps<C> {
 
 type Basic<K extends FormControl["kind"]> = Extract<FormControl, { kind: K }>;
 
+/** A definition's words, translated as the app's own are; none where it gives none. */
+function translated(text: string | undefined): string | undefined {
+  return text === undefined ? undefined : t(text);
+}
+
 /** A row's common props: its name, help, changed mark, and reset. */
 function rowProps(
   control: { label: string; help?: string | undefined },
@@ -70,14 +75,14 @@ export function TextSetting({
             {...ids}
             rows={2}
             value={value}
-            placeholder={placeholder ?? control.placeholder}
+            placeholder={placeholder ?? translated(control.placeholder)}
             onChange={(event) => context.set(path, event.target.value)}
           />
         ) : (
           <TextField
             {...ids}
             value={value}
-            placeholder={placeholder ?? control.placeholder}
+            placeholder={placeholder ?? translated(control.placeholder)}
             autoComplete="off"
             onChange={(event) => context.set(path, event.target.value)}
           />
@@ -105,7 +110,7 @@ export function NumberSetting({
           min={control.min}
           max={control.max}
           integer={control.integer}
-          placeholder={placeholder ?? control.placeholder ?? t("Automatic")}
+          placeholder={placeholder ?? translated(control.placeholder) ?? t("Automatic")}
           // Emptied: back to automatic.
           onValueChange={(next) => (next === null ? context.reset(path) : context.set(path, next))}
         />
