@@ -159,6 +159,18 @@ export function axisTitle(
   return text.trim() !== "" && !isSmall(context) ? { title: text } : {};
 }
 
+/**
+ * Ticks at whole numbers for an axis of whole numbers spanning a dozen or
+ * fewer (quantities 1 to 5): left to itself the axis would tick at halves,
+ * which an integer format writes as the whole numbers beside them.
+ */
+export function wholeTicks(column: VizColumn, stats: ResultStats): { ticks?: { every: number } } {
+  if (column.baseType !== "integer" || family(column) !== "number" || column.binning) return {};
+  const { min, max } = statsOf(stats, column.name);
+  if (typeof min !== "number" || typeof max !== "number" || max - min > 12) return {};
+  return { ticks: { every: 1 } };
+}
+
 /** A round number at or above `value`: 1, 2, 2.5, 5 times a power of ten. */
 export function niceCeil(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 1;

@@ -166,10 +166,11 @@ export function resolveCartesian(
             }
             // Split only where the x groupings repeat: one row per x needs no series.
             if (statsOf(stats, x).distinct >= stats.rowCount) return null;
-            const other = columns.find(seriesCandidate);
-            if (!other) return null;
-            const { distinct } = statsOf(stats, other.name);
-            return distinct <= MAX_SERIES ? other.name : null;
+            // Where they repeat, a split however many values it has: drawn
+            // unsplit, a line zigzags through every row at each x and bars
+            // overlap. Past the palette, colors repeat; the picker ranks such
+            // charts low.
+            return columns.find(seriesCandidate)?.name ?? null;
           },
           true,
         );
@@ -731,7 +732,7 @@ export function buildCartesian(
       const rightTitle =
         right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
       options.yRight = {
-        ...(rightTitle !== "" ? { title: rightTitle } : {}),
+        ...axisTitle(rightTitle, context),
         ...(rightFormat ? { format: rightFormat } : {}),
       };
     }

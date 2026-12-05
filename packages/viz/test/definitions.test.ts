@@ -339,6 +339,51 @@ describe("defaults people would choose", () => {
     expect(JSON.stringify(pie.options.marks[0]?.spec)).toContain('"labels":false');
   });
 
+  it("drops the right axis' title and a scatter's key of sizes on a small card too", async () => {
+    const card = { ...interactiveContext(), width: 240, height: 160 };
+    const page = { ...interactiveContext(), width: 960, height: 480 };
+    const combo = { y: ["sum_total", "count"] };
+    const months = fixtures.revenueByMonth();
+    const small = chart((await draw("combo", months, combo, card)).drawing).options;
+    const large = chart((await draw("combo", months, combo, page)).drawing).options;
+    expect(small.yRight).toBeDefined();
+    expect(small.yRight).not.toHaveProperty("title");
+    expect(large.yRight).toHaveProperty("title", "Count");
+    const cities = fixtures.customersByCity();
+    const sized = { x: "count", y: "sum_total", size: "count_2" };
+    const onCard = chart((await draw("scatter", cities, sized, card)).drawing);
+    const onPage = chart((await draw("scatter", cities, sized, page)).drawing);
+    expect(JSON.stringify(onCard.options.marks[0]?.spec)).toContain('"legend":false');
+    expect(JSON.stringify(onPage.options.marks[0]?.spec)).not.toContain('"legend":false');
+  });
+
+  it("ticks an axis of a few whole numbers at whole numbers", async () => {
+    const orders = fixtures.rawOrders(400);
+    const settings = { x: "quantity", y: "total" };
+    const { options } = chart((await draw("scatter", orders, settings)).drawing);
+    expect(options.x).toHaveProperty("ticks", { every: 1 });
+    // Totals span hundreds: the axis chooses its own ticks.
+    expect(options.y).not.toHaveProperty("ticks");
+  });
+
+  it("splits a line by another grouping however many values it has, rather than zigzag", async () => {
+    const months = fixtures.periods({ year: 2025, month: 1 }, 6, "month");
+    const rows = months.flatMap((month) =>
+      Array.from({ length: 30 }, (_, store) => [month, `Store ${store}`, 100 + store]),
+    );
+    const result = fixtures.makeResult(
+      [
+        { name: "month", baseType: "datetime", unit: "month" },
+        { name: "store", baseType: "string" },
+        { name: "sum_total", baseType: "float", kind: "aggregation", additive: true },
+      ],
+      rows,
+    );
+    const { settings, drawing } = await draw("line", result);
+    expect(settings).toMatchObject({ x: "month", series: "store" });
+    expect(chart(drawing).series).toHaveLength(30);
+  });
+
   it("totals only the columns that add up", async () => {
     const result = fixtures.revenueByMonth();
     const { drawing } = await draw("table", result, { totals: true });

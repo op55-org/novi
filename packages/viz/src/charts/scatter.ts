@@ -28,9 +28,11 @@ import {
   axisTitle,
   baseOptions,
   categoryValues,
+  isSmall,
   legendOption,
   requireColumn,
   valueAxisFormat,
+  wholeTicks,
   withSeriesTitles,
 } from "./common.ts";
 
@@ -235,6 +237,8 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(size
           ? { size: size.name, radiusRange: [3, 22] as [number, number] }
           : { radius: stats.rowCount > 2000 ? 2 : 3.5 }),
+        // A small card keeps its room for the points: no key of sizes.
+        ...(size && isSmall(context) ? { legend: false } : {}),
         fillOpacity: size || stats.rowCount > 500 ? 0.65 : 0.85,
         ...(itemKey ? { itemKey } : {}),
         ...(names.length > 0 ? { tooltip: { fields: names.map((column) => column.name) } } : {}),
@@ -263,14 +267,14 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         show: settings.showXAxis,
         zero: false,
         ...axisTitle(settings.xTitle, context),
-        ...(settings.xScale === "log" ? { type: "log" as const } : {}),
+        ...(settings.xScale === "log" ? { type: "log" as const } : wholeTicks(x, stats)),
         ...(xFormat ? { format: xFormat } : {}),
       },
       y: {
         show: settings.showYAxis,
         zero: false,
         ...axisTitle(settings.yTitle, context),
-        ...(settings.yScale === "log" ? { type: "log" as const } : {}),
+        ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks(y, stats)),
         ...(yFormat ? { format: yFormat } : {}),
         ...(settings.yMin !== null && settings.yMax !== null && settings.yMin < settings.yMax
           ? { domain: [settings.yMin, settings.yMax] as [number, number] }
