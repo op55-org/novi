@@ -1,9 +1,10 @@
 // A real ClickHouse server for the tests of the packages that run SQL on it
 // (`packages/sql`, `packages/connectors`): their Vitest configurations name
 // this file as a global setup. It starts `clickhouse server` from the binary
-// in NOVI_TEST_CLICKHOUSE on ports of its own, with its data and
-// configuration in a temporary directory, hands the tests its address, and
-// stops it by its process id and deletes the directory when they end.
+// in NOVI_TEST_CLICKHOUSE (or tmp/engines/clickhouse) on ports of its own,
+// with its data and configuration in a temporary directory, hands the tests
+// its address, and stops it by its process id and deletes the directory
+// when they end.
 //
 // Without the binary, tests are given the reason instead and skip.
 import { spawn } from "node:child_process";
@@ -12,9 +13,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-/** Where the binary is looked for when NOVI_TEST_CLICKHOUSE is not set. */
-const DEFAULT_BINARY = "/Users/electron/Documents/Projects/Novi/tmp/engines/clickhouse";
+/**
+ * Where the binary is looked for when NOVI_TEST_CLICKHOUSE is not set: the
+ * repository's own scratch folder, which git ignores.
+ */
+const DEFAULT_BINARY = fileURLToPath(new URL("../tmp/engines/clickhouse", import.meta.url));
 
 /**
  * The server's own zone: not UTC, so a statement whose answer depends on the
