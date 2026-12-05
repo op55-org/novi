@@ -222,6 +222,11 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     });
   });
 
+  it("takes errors from the protocol only, never from the data", async () => {
+    const text = "ERROR:  Query (150) canceled on user's request (SQLSTATE 57014)";
+    expect(await value(`SELECT '${text.replaceAll("'", "''")}' AS message`)).toBe(text);
+  });
+
   it("keeps a stopped run's place until its statement has ended", async () => {
     const controller = new AbortController();
     let stopped: Promise<void> | undefined;
