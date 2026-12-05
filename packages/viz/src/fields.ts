@@ -33,7 +33,7 @@ export interface DisplayIssue {
 }
 
 /** The kind of Herceg field a column becomes (see `toHercegTable`). */
-export function fieldKind(column: Pick<VizColumn, "baseType">): DisplayedKind {
+export function fieldKind(column: Pick<VizColumn, "baseType" | "encoding">): DisplayedKind {
   switch (family(column)) {
     case "number":
       return "number";

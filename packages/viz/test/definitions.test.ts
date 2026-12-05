@@ -346,6 +346,37 @@ describe("defaults people would choose", () => {
     expect(render(drawing, result)).toContain("Showing the first 50 rows.");
   });
 
+  it("draws integers too large for a double as their digits, and measures none of them", async () => {
+    const result = fixtures.makeResult(
+      [
+        {
+          name: "id",
+          displayName: "ID",
+          baseType: "integer",
+          kind: "raw",
+          role: "dimension",
+          semanticType: "key",
+          encoding: "string",
+        },
+        { name: "balance", baseType: "integer", kind: "raw", role: "measure", encoding: "string" },
+        { name: "total", baseType: "float", kind: "raw", role: "measure" },
+      ],
+      [
+        ["9007199254740993", "123456789012345678901", 12.5],
+        ["9007199254740995", "1", 3],
+      ],
+    );
+    const drawn = await draw("auto", result, { totals: true });
+    expect(drawn.type).toBe("table");
+    const text = render(drawn.drawing, result);
+    expect(text).toContain("9007199254740993");
+    expect(text).toContain("123456789012345678901");
+    // Only the number that travels as a number is totalled.
+    expect(drawn.drawing.kind === "grid" && drawn.drawing.totals).toEqual({ total: "sum" });
+    const { drawing } = await draw("number", result);
+    expect(drawing.kind === "tile" && drawing.tile.text).toBe("12.5");
+  });
+
   it("refuses to draw what the result cannot be drawn as, in words", async () => {
     await expect(draw("map", fixtures.revenueByCategory())).rejects.toThrow(/latitude/);
   });
