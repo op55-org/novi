@@ -15,10 +15,11 @@ Metadata:
         Parameters:
           - Image
           - MigrateImage
+          - CpuArchitecture
           - SecretKeyArn
+          - SecretKeyKmsKeyArn
           - DesiredCount
-          - Cpu
-          - Memory
+          - ServerSize
           - AllowedHosts
           - LogLevel
       - Label: { default: Application database }
@@ -41,14 +42,18 @@ Parameters:
     Type: List<AWS::EC2::Subnet::Id>
     Description: >-
       At least two subnets in different zones for the servers and the
-      database. They need a way out (a NAT gateway, or endpoints for ECR,
-      Secrets Manager, and CloudWatch Logs) to pull the image and read secrets.
+      database. They need a way out to pull the image and read secrets: a
+      NAT gateway, or VPC endpoints for ECR (both ecr.api and ecr.dkr), S3
+      (a gateway endpoint: image layers come from it), Secrets Manager, and
+      CloudWatch Logs.
   TrustedProxies:
     Type: String
     Description: >-
-      The network the load balancer's addresses come from, so Novi reads
-      people's own addresses from its forwarding header: the VPC's CIDR
-      block, such as 10.0.0.0/16.
+      The CIDR blocks of the public subnets, separated by commas: the load
+      balancer's addresses come from them, and Novi reads people's own
+      addresses from its forwarding header only when a request arrives from
+      these. Keep other machines out of those subnets, and do not give the
+      whole VPC: anything in a trusted block can claim any address.
     AllowedPattern: ^[0-9a-fA-F.:/, ]+$
   SiteHost:
     Type: String
@@ -62,13 +67,21 @@ Parameters:
     Type: String
     Description: >-
       The image to run, in a registry the tasks can pull from. Build it with
-      deploy/aws/Dockerfile so it holds the RDS certificate bundle.
+      deploy/aws/Dockerfile so it holds the RDS certificate bundle, for the
+      architecture chosen below.
   MigrateImage:
     Type: String
     Default: ""
     Description: >-
       The image the migration task runs; the same as Image when empty. For a
       new version, set this first and run the task, then set Image.
+  CpuArchitecture:
+    Type: String
+    Default: X86_64
+    AllowedValues: [X86_64, ARM64]
+    Description: >-
+      What the image was built for: X86_64 for "docker build --platform
+      linux/amd64", ARM64 for "--platform linux/arm64".
   SecretKeyArn:
     Type: String
     Description: >-
@@ -76,21 +89,27 @@ Parameters:
       output of "openssl rand -base64 32"). It is kept outside this stack on
       purpose: losing it loses every stored data source password.
     AllowedPattern: ^arn:aws[a-z-]*:secretsmanager:.+$
+  SecretKeyKmsKeyArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The KMS key that secret is encrypted with, if it is one of your own
+      rather than the account's default for Secrets Manager. Its key policy
+      must let this account's roles use it.
+    AllowedPattern: ^$|^arn:aws[a-z-]*:kms:.+$
   DesiredCount:
     Type: Number
     Default: 2
     MinValue: 1
     Description: How many servers run.
-  Cpu:
+  ServerSize:
     Type: String
-    Default: "1024"
-    AllowedValues: ["512", "1024", "2048", "4096"]
-    Description: CPU units per server (1024 is one vCPU).
-  Memory:
-    Type: String
-    Default: "2048"
-    AllowedValues: ["1024", "2048", "4096", "8192", "16384"]
-    Description: Memory per server, in MiB. Results are held in memory while they are read.
+    Default: medium
+    AllowedValues: [small, medium, large, xlarge]
+    Description: >-
+      Each server's size: small is half a vCPU with 2 GiB, medium 1 vCPU
+      with 4 GiB, large 2 vCPU with 8 GiB, xlarge 4 vCPU with 16 GiB.
+      Results are held in memory while they are read.
   AllowedHosts:
     Type: String
     Default: ""
@@ -119,9 +138,17 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: Whether the database keeps a standby in a second zone.
 
+Mappings:
+  ServerSizes:
+    small: { Cpu: "512", Memory: "2048" }
+    medium: { Cpu: "1024", Memory: "4096" }
+    large: { Cpu: "2048", Memory: "8192" }
+    xlarge: { Cpu: "4096", Memory: "16384" }
+
 Conditions:
   HasAllowedHosts: !Not [!Equals [!Ref AllowedHosts, ""]]
   HasMigrateImage: !Not [!Equals [!Ref MigrateImage, ""]]
+  HasSecretKeyKmsKey: !Not [!Equals [!Ref SecretKeyKmsKeyArn, ""]]
 
 Resources:
   # --- Who may talk to whom -------------------------------------------------
@@ -252,6 +279,12 @@ Resources:
                 Resource:
                   - !Ref DatabaseUrl
                   - !Ref SecretKeyArn
+              - !If
+                - HasSecretKeyKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref SecretKeyKmsKeyArn
+                - !Ref AWS::NoValue
 
   # What Novi itself may do in AWS: nothing.
   TaskRole:
@@ -270,8 +303,11 @@ Resources:
       Family: !Sub ${AWS::StackName}
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
-      Cpu: !Ref Cpu
-      Memory: !Ref Memory
+      Cpu: !FindInMap [ServerSizes, !Ref ServerSize, Cpu]
+      Memory: !FindInMap [ServerSizes, !Ref ServerSize, Memory]
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: !Ref CpuArchitecture
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
       TaskRoleArn: !GetAtt TaskRole.Arn
       ContainerDefinitions:
@@ -300,9 +336,9 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: novi
 
-  # Applies migrations and exits, for bringing the database up to date before
-  # a new version's servers start (docs/running.md). Servers also apply them
-  # at startup, one at a time.
+  # Applies migrations and exits: a way to bring the database up to date as
+  # a step of its own (docs/running.md). Servers also apply them at startup,
+  # one at a time.
   MigrateTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -311,6 +347,9 @@ Resources:
       NetworkMode: awsvpc
       Cpu: "512"
       Memory: "1024"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: !Ref CpuArchitecture
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
       TaskRoleArn: !GetAtt TaskRole.Arn
       ContainerDefinitions:

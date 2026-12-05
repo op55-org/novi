@@ -668,7 +668,7 @@ startup.
 | Application database | PGlite in `NOVI_DATA_DIR` | `NOVI_DATABASE_URL` |
 | Processes | Exactly one, holding a lock on the directory | Any number behind a load balancer |
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
-| Backups | `novi backup` writes a dump that PostgreSQL can load | The database's own |
+| Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
 
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
@@ -692,8 +692,9 @@ startup.
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
-  `migrate` step for rolling upgrades; a server is ready only when the
-  schema is the one it expects. The server's commands are `serve` (the
+  `migrate` step; a server is ready only when the schema is exactly the
+  one it expects, so servers of an older release stop serving once the
+  database moves ahead of them. The server's commands are `serve` (the
   default), `migrate`, and `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync.

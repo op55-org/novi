@@ -14,11 +14,20 @@ services:
       dockerfile: deploy/Dockerfile
     image: novi
     restart: unless-stopped
+    # Novi gives runs in flight 15 seconds to end when it is told to stop.
+    stop_grace_period: 30s
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "${NOVI_PUBLISH:-3000}:3000"
+      # This machine only, for a proxy on it that serves HTTPS. Set
+      # NOVI_PUBLISH to 3000 to publish plain HTTP on every interface.
+      - "${NOVI_PUBLISH:-127.0.0.1:3000}:3000"
     environment:
       # The address people type into their browser, without a path.
       NOVI_SITE_URL: ${NOVI_SITE_URL:?Set NOVI_SITE_URL in deploy/.env, for example https://bi.example.com}
@@ -26,7 +35,8 @@ services:
       # Encrypts data source passwords. Losing it loses them.
       NOVI_SECRET_KEY: ${NOVI_SECRET_KEY:?Set NOVI_SECRET_KEY in deploy/.env; make one with openssl rand -base64 32}
       # When set, data sources may connect only to these hosts and networks.
-      # Empty: any host, except cloud metadata addresses.
+      # Empty: any host, except cloud metadata addresses. That includes the
+      # db service below: list the hosts of the databases people analyze.
       NOVI_ALLOWED_HOSTS: ${NOVI_ALLOWED_HOSTS:-}
       # The proxy in front of Novi, if there is one, so sign-in limits see
       # people's own addresses.
@@ -40,6 +50,7 @@ services:
   db:
     image: postgres:17
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: novi
       POSTGRES_PASSWORD: ${NOVI_DB_PASSWORD:?Set NOVI_DB_PASSWORD in deploy/.env}
