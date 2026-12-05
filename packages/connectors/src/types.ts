@@ -40,6 +40,15 @@ import type {
  *   caller stops reading early (`return()` on `batches`), which stops the
  *   rest of the work in the engine where the engine can be stopped.
  *   `capabilities.cancellation` says how firmly; nothing promises more.
+ * - **What a run may still read bounds what the driver holds.** A driver
+ *   holds at most the batch it builds (`BATCH_BYTES`), plus what the run
+ *   may still read (`RunOptions.maxBytes`), plus `READ_SLACK`, plus a
+ *   constant of its own: a row larger than the remaining budget plus
+ *   `READ_SLACK` is not taken in (the reader stops before holding it, and
+ *   the rows end cut by bytes), or is handed over as an `OversizeValue`
+ *   where that can be done without holding it. What arrives in pieces is
+ *   scanned once. (SQLite's worker thread reads a value before measuring
+ *   it, apart from the server's thread.)
  * - **A result is complete only when the engine said it reached the end.**
  *   `batches` ends with a `RunEnd`: complete when the engine said there are
  *   no more rows, else why the rows were cut. There is no way to end them

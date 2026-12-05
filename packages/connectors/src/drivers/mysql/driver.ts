@@ -1,7 +1,7 @@
-import type { Readable } from "node:stream";
+import type { EventEmitter } from "node:events";
 import { NoviError } from "@novi/core";
 import mysql from "mysql2";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, READ_SLACK, valueBytes } from "../../batch-bytes.ts";
 import {
   errorField,
   messageOf,
@@ -47,8 +47,6 @@ import { type MysqlField, mysqlColumnType, mysqlFieldType, mysqlValue } from "./
 
 const FORM_OPTIONS: ServerFormOptions = { port: 3306 };
 const BATCH_SIZE = 2000;
-/** Rows the result stream reads ahead of the batch being made. */
-const READ_AHEAD = 64;
 const PAGE_SIZE = 100;
 const SYSTEM_SCHEMAS = ["mysql", "information_schema", "performance_schema", "sys"];
 
@@ -379,7 +377,7 @@ class MysqlConnection implements Connection {
       destroyed = true;
       this.#kill(connection);
     });
-    let rows: AsyncIterator<unknown>;
+    let rows: RowQueue;
     let fields: MysqlField[];
     let first: DriverValue[][];
     let done: boolean;
@@ -392,21 +390,19 @@ class MysqlConnection implements Connection {
       await untilStopped(query(connection, sessionSettings(mariadb, limit)), control);
       await untilStopped(query(connection, "START TRANSACTION READ ONLY"), control);
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
+      // Fields arrive before the first row (or the statement's error), maybe
+      // in the same read, so what converting a row needs is set as they do.
       const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
-        command.on("fields", (received: MysqlField[]) => resolve(received ?? []));
+        command.on("fields", (received: MysqlField[]) => {
+          instants = (received ?? []).map((field) => mysqlFieldType(field).instant);
+          resolve(received ?? []);
+        });
         command.on("end", () => resolve([]));
         command.on("error", reject);
       });
-      const stream: Readable = command.stream({ highWaterMark: READ_AHEAD });
-      rows = stream[Symbol.asyncIterator]();
-      // Fields arrive before the first row (or the statement's error), so
-      // rows are converted, and measured, as they are read.
+      rows = new RowQueue(command, connection, (row) => convert(row, instants));
       fields = await untilStopped(fieldsReady, control);
-      instants = fields.map((field) => mysqlFieldType(field).instant);
-      const batch = await untilStopped(
-        readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
-        control,
-      );
+      const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
       first = batch.rows;
       done = batch.done;
     } catch (error) {
@@ -431,10 +427,7 @@ class MysqlConnection implements Connection {
       read: async () => {
         // The result's stream ends at the server's end-of-rows packet.
         if (done) return COMPLETE;
-        const batch = await untilStopped(
-          readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
-          control,
-        );
+        const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
         done = batch.done;
         if (batch.rows.length === 0) return COMPLETE;
         return batch.rows;
@@ -464,23 +457,104 @@ function convert(row: unknown, instants: readonly boolean[]): DriverValue[] {
   return values.map((value, index) => mysqlValue(value, instants[index] === true));
 }
 
+/** What `RowQueue` pauses and resumes: the connection a statement's rows arrive on. */
+export interface Pausable {
+  pause(): void;
+  resume(): void;
+}
+
 /**
- * Up to `size` rows from the stream, converted, and whether it ended. The
- * batch also ends at about `BATCH_BYTES`, or after a value too large for
- * what the run may still read (`ByteMeter`).
+ * A statement's rows as they arrive, converted and measured (`valueBytes`),
+ * read ahead of the driver by at most `READ_SLACK` bytes: past that the
+ * connection is paused until the driver takes rows. `mysql2` reads a whole
+ * protocol packet before it decodes a row, so one row (up to the server's
+ * `max_allowed_packet`) is held before the driver can measure it; the
+ * driver holds no more than that, the read-ahead, and the batch it builds.
+ */
+export class RowQueue {
+  readonly #rows: { row: DriverValue[]; bytes: number }[] = [];
+  #bytes = 0;
+  #ended = false;
+  #error: unknown = null;
+  #wake: (() => void) | null = null;
+  readonly #connection: Pausable;
+  #paused = false;
+
+  constructor(
+    command: EventEmitter,
+    connection: Pausable,
+    convert: (row: unknown) => DriverValue[],
+  ) {
+    this.#connection = connection;
+    command.on("result", (raw: unknown) => {
+      const row = convert(raw);
+      let bytes = 0;
+      for (const value of row) bytes += valueBytes(value);
+      this.#rows.push({ row, bytes });
+      this.#bytes += bytes;
+      if (this.#bytes > READ_SLACK && !this.#paused) {
+        this.#paused = true;
+        connection.pause();
+      }
+      this.#notify();
+    });
+    command.on("end", () => {
+      this.#ended = true;
+      this.#notify();
+    });
+    command.on("error", (error: unknown) => {
+      this.#error = error;
+      this.#notify();
+    });
+  }
+
+  /** The next row; null once the statement's rows have ended. */
+  async next(): Promise<DriverValue[] | null> {
+    for (;;) {
+      const first = this.#rows.shift();
+      if (first !== undefined) {
+        this.#bytes -= first.bytes;
+        if (this.#paused && this.#bytes <= READ_SLACK) {
+          this.#paused = false;
+          this.#connection.resume();
+        }
+        return first.row;
+      }
+      if (this.#error !== null) throw this.#error;
+      if (this.#ended) return null;
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+    }
+  }
+
+  /** Bytes of rows read ahead and not yet taken. */
+  get bytes(): number {
+    return this.#bytes;
+  }
+
+  #notify(): void {
+    const wake = this.#wake;
+    this.#wake = null;
+    wake?.();
+  }
+}
+
+/**
+ * Up to `size` rows from the queue, and whether they ended. The batch also
+ * ends at about `BATCH_BYTES`, or after a value too large for what the run
+ * may still read (`ByteMeter`).
  */
 export async function readRows(
-  rows: AsyncIterator<unknown>,
+  rows: RowQueue,
   size: number,
   meter: ByteMeter,
-  convertRow: (row: unknown) => DriverValue[],
 ): Promise<{ rows: DriverValue[][]; done: boolean }> {
   const batch: DriverValue[][] = [];
   meter.begin();
   while (batch.length < size) {
-    const next = await rows.next();
-    if (next.done) return { rows: batch, done: true };
-    const row = convertRow(next.value);
+    const row = await rows.next();
+    if (row === null) return { rows: batch, done: true };
     batch.push(row);
     if (!meter.add(row)) break;
   }

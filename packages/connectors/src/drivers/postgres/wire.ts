@@ -34,6 +34,7 @@ import type {
   SqlParam,
 } from "../../types.ts";
 import { type ServerSettings, tlsOptions } from "../server-settings.ts";
+import { type OversizeRow, type RowGate, rowGate } from "./row-gate.ts";
 
 /**
  * What engines that speak PostgreSQL's protocol share, through `pg`: a pool
@@ -47,8 +48,11 @@ const BATCH_SIZE = 2000;
 /** Rows of the first read, before the rows' size is known, where the types do not bound it. */
 const FIRST_READ = 64;
 /**
- * The most bytes of rows one read may bring, by the bound of the columns'
- * types (`WireEngine.rowBytes`); a read always brings at least one row.
+ * About how many bytes of rows one read asks for, by the columns' declared
+ * sizes (`WireEngine.rowBytes`); a read asks for at least one row. This
+ * sizes reads, to spare round trips; what the client holds is bounded by
+ * the run's budget through the row gate (`row-gate.ts`), whatever the
+ * types declare.
  */
 const FETCH_BYTES = 4 * BATCH_BYTES;
 /** How long the cancel request's own connection may take. */
@@ -96,10 +100,11 @@ export interface WireEngine {
    */
   cancelGraceMs: number | null;
   /**
-   * The most bytes one row of these columns can take as text, from their
-   * types; absent where a type has no such bound. Given, the first read
-   * brings one row and each read at most `FETCH_BYTES` by this bound, so
-   * the client never holds more than that, or one row.
+   * About how many bytes one row of these columns takes as text, from their
+   * declared sizes; absent where types declare none. Given, the first read
+   * asks for one row and each read for about `FETCH_BYTES` by this size. It
+   * sizes reads only: a declared size may be wrong (an expression's text
+   * without a length), and the row gate bounds what is held.
    */
   rowBytes?: ((fields: readonly pg.FieldDef[]) => number) | undefined;
 }
@@ -119,6 +124,8 @@ function readCursor(
 /** A client checked out for one run, and how far the run got. */
 interface Lease {
   client: pg.PoolClient;
+  /** Keeps the client from taking in a row larger than the run may still read. */
+  gate: RowGate;
   cursor: Cursor | null;
   /** The read in flight, if any. */
   reading: Promise<unknown> | null;
@@ -295,6 +302,7 @@ export class WirePool {
     });
     const lease: Lease = {
       client,
+      gate: rowGate(client),
       cursor: null,
       reading: null,
       failed: false,
@@ -316,6 +324,7 @@ export class WirePool {
    */
   async #finish(lease: Lease): Promise<void> {
     const { client } = lease;
+    lease.gate.unwatch();
     try {
       // A read still in flight (the run was stopped) ends once the cancel
       // request or the grace timer has acted; a failed read leaves no portal.
@@ -462,10 +471,12 @@ export class WirePool {
       lease.cursor = cursor;
       // The engine's limit counts from the statement's start, a little after this.
       lease.deadline = Date.now() + limit;
+      lease.gate.watch(meter.rowLimit);
       const reading = readCursor(cursor, firstRead);
       lease.reading = reading;
       first = await untilStopped(reading, control);
       lease.reading = null;
+      markOversize(first.rows, lease.gate.take());
       lease.complete = first.rows.length < firstRead;
       const bound = engine.rowBytes?.(first.fields);
       if (bound !== undefined) {
@@ -488,11 +499,13 @@ export class WirePool {
         // A read of fewer rows than asked for reached the portal's end.
         if (lease.complete || lease.cursor === null) return COMPLETE;
         const size = readSize();
+        lease.gate.watch(meter.rowLimit);
         const reading = readCursor(lease.cursor, size);
         lease.reading = reading;
         try {
           const next = await untilStopped(reading, control);
           lease.reading = null;
+          markOversize(next.rows, lease.gate.take());
           if (next.rows.length < size) lease.complete = true;
           return next.rows.length === 0 ? COMPLETE : take(next.rows);
         } catch (error) {
@@ -521,6 +534,19 @@ export class WirePool {
       if (lease.reading !== null) lease.client.connection.stream.destroy();
     }
     await withTimeout(this.#pool.end(), 5000).catch(ignore);
+  }
+}
+
+/**
+ * Rows the gate kept from the client, as they are handed over: the first
+ * value an `OversizeValue` of the row's size, the rest missing. The rows end
+ * there (`BatchStream`).
+ */
+function markOversize(rows: unknown[][], kept: readonly OversizeRow[]): void {
+  for (const { row, bytes } of kept) {
+    const fields = rows[row];
+    if (fields !== undefined)
+      rows[row] = fields.map((_, index) => (index === 0 ? { oversize: bytes } : null));
   }
 }
 

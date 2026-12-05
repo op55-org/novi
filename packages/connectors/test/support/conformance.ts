@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   type ColumnData,
   type FormValue,
@@ -7,7 +9,7 @@ import {
   valueAt,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BATCH_BYTES, valueBytes } from "../../src/batch-bytes.ts";
+import { BATCH_BYTES, READ_SLACK, valueBytes } from "../../src/batch-bytes.ts";
 import {
   type ConnectContext,
   type Connection,
@@ -162,6 +164,52 @@ async function stopped(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** V8's collector, so that what is measured is what is held, not what is left to collect. */
+function collector(): () => void {
+  setFlagsFromString("--expose-gc");
+  return runInNewContext("gc") as () => void;
+}
+
+/** What this thread holds: its heap, and the buffers outside it. */
+const held = () => {
+  const usage = process.memoryUsage();
+  return usage.heapUsed + usage.external;
+};
+
+/**
+ * The most this thread held, above what it held before, while `work` ran:
+ * measured every few milliseconds after two collections a turn apart (the
+ * collector gives back freed buffers' memory a little after it frees them).
+ */
+async function peakHeld(work: () => Promise<void>): Promise<number> {
+  const gc = collector();
+  const settled = async () => {
+    gc();
+    await new Promise((resolve) => setImmediate(resolve));
+    gc();
+    return held();
+  };
+  const before = await settled();
+  let peak = before;
+  let running = true;
+  const sampling = (async () => {
+    while (running) {
+      peak = Math.max(peak, await settled());
+      await sleep(10);
+    }
+  })();
+  try {
+    await work();
+  } finally {
+    running = false;
+    await sampling;
+  }
+  return Math.max(peak, await settled()) - before;
+}
+
+/** What a measure of `peakHeld` may show beyond what a driver holds: the test's own allocations. */
+const MEASURE_NOISE = 2 * 1024 * 1024;
 
 /** Waits until `check` holds, for at most `ms`; true if it did. */
 async function eventually(check: () => Promise<boolean>, ms: number): Promise<boolean> {
@@ -365,6 +413,22 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         rows: result.rowCount,
         truncated: result.rowCount < count,
       });
+    });
+
+    it("holds no more than its budget allows while it reads one large value", async () => {
+      const budget = 1024;
+      let result: { rowCount: number; truncated: boolean } | undefined;
+      const peak = await peakHeld(async () => {
+        const handle = await connection.run(
+          { kind: "sql", text: engine.wideRows(1, 16 * 1024 * 1024), params: [], kinds: [] },
+          options({ maxBytes: budget }),
+        );
+        result = await collect(handle, { ...limits, maxBytes: budget });
+      });
+      expect(result).toMatchObject({ rowCount: 0, truncated: true });
+      expect(peak).toBeLessThan(BATCH_BYTES + budget + READ_SLACK + MEASURE_NOISE);
+      const after = await rowsOf(await run(connection, "SELECT 5 AS five"));
+      expect(at(after.columns[0]?.data, 0)).toBe(5);
     });
 
     it("binds parameters as values, never as SQL", async (context) => {

@@ -416,10 +416,18 @@ In short:
   `RunOptions.lingering`. Where the driver had to cut the connection
   instead, nothing says it ended; keep the place until the engine's own
   time limit for the statement has passed.
-- **Memory is bounded while a row is read, not only after.** A client
-  that holds whole rows holds a read's worth of them: size each read by
-  the bytes that could arrive (the most the columns' types allow, where
-  they say), not only by a row count, and say what bound that gives.
+- **What a run may still read bounds what the driver holds.** At most the
+  batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
+  `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
+  much of one row the reader may take in now: a row past it is not built
+  (stop reading, and end the rows with `cutBy("bytes")`), or is handed
+  over as an `OversizeValue` where its size is known without holding it.
+  What arrives in pieces is scanned once, not joined and split again. A
+  client library that reads whole rows or messages before handing them
+  over holds what it reads: watch its stream (`row-gate.ts`), or measure
+  where the engine keeps a value (DuckDB's vectors), and say what is left
+  that the driver cannot bound. The conformance suite measures this with
+  a 16 MB value and a 1 KB budget.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
 - **What a run read** comes from the engine (`RunHandle.read`); leave it

@@ -360,6 +360,9 @@ importers:
       '@duckdb/node-api':
         specifier: 2.0.1-r.1
         version: 2.0.1-r.1
+      '@duckdb/node-bindings':
+        specifier: 2.0.1-r.1
+        version: 2.0.1-r.1
       '@novi/core':
         specifier: workspace:*
         version: link:../core

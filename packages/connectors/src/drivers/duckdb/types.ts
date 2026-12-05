@@ -6,6 +6,7 @@ import {
   type DuckDBValue,
   JsonDuckDBValueConverter,
 } from "@duckdb/node-api";
+import bindings from "@duckdb/node-bindings";
 import type { BaseType, TemporalStorage } from "@novi/core";
 import type { ByteMeter } from "../../batch-bytes.ts";
 import type { DriverValue } from "../../types.ts";
@@ -69,7 +70,13 @@ const INFINITE_DAYS = 2_147_483_647;
  * up to the end of the chunk, or until `meter` ends the batch. Rows are
  * converted one at a time, so what a batch leaves stays in DuckDB's memory.
  * Times and large numbers stay as DuckDB's text or as `bigint`, for
- * `collect`; binary goes on as its length.
+ * `collect`; binary goes on as its length, read without its content.
+ *
+ * Text is measured where DuckDB keeps it (`stringLengths`) before it is
+ * converted: a value longer than the meter lets a row take in
+ * (`ByteMeter.rowLimit`) is never made into a string, and goes on as an
+ * `OversizeValue`. Lists, structs, and maps are converted before they are
+ * measured.
  */
 export function chunkRows(
   chunk: DuckDBDataChunk,
@@ -78,15 +85,23 @@ export function chunkRows(
   meter: ByteMeter,
 ): { rows: DriverValue[][]; next: number } {
   const nested = types.some((type) => isNested(type.typeId));
+  const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
+  const vectors = types.map((_, c) => chunk.getColumnVector(c));
   const rows: DriverValue[][] = [];
   meter.begin();
   let r = from;
   while (r < chunk.rowCount) {
-    const values = chunk.getRowValues(r);
     const json = nested ? chunk.convertRowValues(r, JsonDuckDBValueConverter) : null;
-    const row = values.map((value, c) => {
-      const type = types[c];
-      if (value === null || type === undefined) return null;
+    const row = types.map((type, c): DriverValue => {
+      const length = lengths[c]?.(r);
+      if (length === null) return null;
+      if (length !== undefined) {
+        if (type.typeId === DuckDBTypeId.BLOB) return { byteLength: length };
+        // At least its bytes and its quotes, as `valueBytes` counts text.
+        if (length + 3 > meter.rowLimit) return { oversize: length + 3 };
+      }
+      const value = vectors[c]?.getItem(r) ?? null;
+      if (value === null) return null;
       if (isNested(type.typeId)) return JSON.stringify(json?.[c] ?? null);
       return driverValue(value, type.typeId);
     });
@@ -95,6 +110,34 @@ export function chunkRows(
     if (!meter.add(row)) break;
   }
   return { rows, next: r };
+}
+
+/** Types DuckDB keeps as a `duckdb_string_t`: text and bytes of any length. */
+const STRINGS = new Set([DuckDBTypeId.VARCHAR, DuckDBTypeId.BLOB]);
+
+/**
+ * For a column of text or bytes, the byte length of the value in each row
+ * (null when it is missing), read from DuckDB's own vector without making
+ * the value: a `duckdb_string_t` is 16 bytes that start with its length, a
+ * 32-bit unsigned number in the platform's (little-endian) order. Undefined
+ * for other columns.
+ */
+function stringLengths(
+  chunk: DuckDBDataChunk,
+  column: number,
+  typeId: DuckDBTypeId,
+): ((row: number) => number | null) | undefined {
+  if (!STRINGS.has(typeId)) return undefined;
+  const vector = bindings.data_chunk_get_vector(chunk.chunk, column);
+  const data = bindings.vector_get_data(vector, chunk.rowCount * 16);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  // A mask of 64-bit words, one bit a row, little-endian; none when every row has a value.
+  const validity: Uint8Array | null =
+    bindings.vector_get_validity(vector, Math.ceil(chunk.rowCount / 64) * 8) ?? null;
+  return (row) => {
+    const valid = validity === null || (((validity[row >> 3] ?? 0) >> (row & 7)) & 1) === 1;
+    return valid ? view.getUint32(row * 16, true) : null;
+  };
 }
 
 function isNested(typeId: DuckDBTypeId): boolean {

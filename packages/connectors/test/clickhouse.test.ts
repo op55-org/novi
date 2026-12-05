@@ -132,8 +132,9 @@ if (server.url === null) {
       engineLimit: "SELECT getSetting('max_execution_time') * 1000 AS ms",
       manyRows: (count) =>
         `SELECT number + 1 AS x, concat('row ', toString(number + 1)) AS label FROM numbers(${count})`,
+      // `repeat` makes at most a million copies: long text is made of kilobytes.
       wideRows: (count, width) =>
-        `SELECT number + 1 AS x, repeat('x', ${width}) AS label FROM numbers(${count})`,
+        `SELECT number + 1 AS x, concat(repeat(repeat('x', 1024), ${Math.floor(width / 1024)}), repeat('x', ${width % 1024})) AS label FROM numbers(${count})`,
       // 33 bytes to ClickHouse (a 256-bit number and its null flag), 4 to Novi ("0",).
       denseRows: (count) => `SELECT toNullable(toUInt256(number % 2)) AS x FROM numbers(${count})`,
       schema: database,

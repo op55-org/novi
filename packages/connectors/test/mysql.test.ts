@@ -1,9 +1,11 @@
+import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
-import { BATCH_BYTES, ByteMeter } from "../src/batch-bytes.ts";
+import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import {
   checkServer,
   MYSQL_SQL_MODE,
+  RowQueue,
   readRows,
   sessionSettings,
 } from "../src/drivers/mysql/driver.ts";
@@ -209,25 +211,62 @@ describe("MySQL types", () => {
 });
 
 describe("reading MySQL's rows in batches", () => {
-  /** The driver's row stream, over rows made on demand. */
-  function stream(count: number, width: number): AsyncIterator<unknown> {
-    let made = 0;
-    return {
-      async next() {
-        if (made >= count) return { done: true, value: undefined };
-        made++;
-        return { done: false, value: [made, "x".repeat(width)] };
+  const convert = (row: unknown) => row as (string | number)[];
+
+  /**
+   * A statement's rows as `mysql2` emits them, over a connection that sends
+   * the next row only while it is not paused, as a socket does.
+   */
+  function statement(count: number, width: number) {
+    const command = new EventEmitter();
+    const connection = { paused: false, pauses: 0, sent: 0 };
+    const send = () => {
+      while (!connection.paused && connection.sent < count) {
+        connection.sent++;
+        command.emit("result", [connection.sent, "x".repeat(width)]);
+      }
+      if (connection.sent >= count) command.emit("end");
+    };
+    const pausable = {
+      pause() {
+        connection.paused = true;
+        connection.pauses++;
+      },
+      resume() {
+        connection.paused = false;
+        setImmediate(send);
       },
     };
+    const queue = new RowQueue(command, pausable, convert);
+    setImmediate(send);
+    return { queue, connection };
   }
-  const convert = (row: unknown) => row as (string | number)[];
+  const stream = (count: number, width: number) => statement(count, width).queue;
+
+  it("reads ahead of the driver by bytes, pausing the connection past READ_SLACK", async () => {
+    const { queue, connection } = statement(500, 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Ten-kilobyte rows: the connection stops after READ_SLACK of them, not 64.
+    expect(connection.sent).toBe(Math.floor(READ_SLACK / 10_003) + 1);
+    expect(queue.bytes).toBeLessThanOrEqual(READ_SLACK + 10_003);
+    const meter = new ByteMeter(undefined);
+    let read = 0;
+    for (;;) {
+      const batch = await readRows(queue, 2000, meter);
+      read += batch.rows.length;
+      expect(queue.bytes).toBeLessThanOrEqual(READ_SLACK + 10_003);
+      if (batch.done) break;
+    }
+    expect(read).toBe(500);
+    expect(connection.pauses).toBeGreaterThan(10);
+  });
 
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
     const rows = stream(3000, 4000);
     const meter = new ByteMeter(undefined);
     const sizes: number[] = [];
     for (;;) {
-      const batch = await readRows(rows, 2000, meter, convert);
+      const batch = await readRows(rows, 2000, meter);
       if (batch.rows.length > 0) sizes.push(batch.rows.length);
       if (batch.done) break;
     }
@@ -236,7 +275,7 @@ describe("reading MySQL's rows in batches", () => {
   });
 
   it("puts the size in place of a value larger than what the run may still read", async () => {
-    const batch = await readRows(stream(5, 2000), 2000, new ByteMeter(3000), convert);
+    const batch = await readRows(stream(5, 2000), 2000, new ByteMeter(3000));
     expect(batch.rows).toHaveLength(2);
     expect(batch.rows[1]?.[1]).toEqual({ oversize: 2003 });
     expect(batch.done).toBe(false);

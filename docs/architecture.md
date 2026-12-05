@@ -587,15 +587,23 @@ written in, registered with the server as one entry
 - Connections return to the pool with their session state reset.
 - Rows arrive in batches that end at a row count or at about 4 MB. A run
   says how many bytes it may still read; a value larger than that is not
-  handed over (its size stands in for it, and reading stops there), and a
-  binary value is handed over as its length only. Bytes are counted one
-  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
-  DuckDB, and ClickHouse read a value off the wire before it can be
-  measured; SQLite measures it in its worker thread, so the server's
-  thread never holds it. Redshift's types bound every value's size, so its
-  driver reads first one row, then as many rows as fit 16 MiB at the most
-  their types allow: the server holds at most that, or one row where a row
-  may be larger (a `SUPER` value can be 16 MiB).
+  handed over (its size stands in for it, and the rows end there, cut),
+  and a binary value is handed over as its length only. Bytes are counted
+  one way everywhere: the value's JSON text in UTF-8.
+- What a run may still read bounds what a driver holds while it reads: at
+  most the batch it builds (4 MB), plus the run's budget, plus 64 KB
+  (`READ_SLACK`), plus a constant of its own; the conformance suite
+  measures it with a 16 MB value and a 1 KB budget. ClickHouse's driver
+  stops reading a line past that without building it. PostgreSQL's and
+  Redshift's watch the protocol's messages as they arrive and pass a row
+  too large on as missing values, dropping its bytes unheld, so the
+  connection stays usable; their declared sizes only decide how many rows
+  each read asks for. DuckDB's reads a text's length from DuckDB's own
+  vector before it makes a string of it (lists and structs are converted
+  first). MySQL's client library reads one whole protocol packet (a row,
+  up to the server's `max_allowed_packet`) before the driver can measure
+  it; past that it reads ahead at most 64 KB. SQLite measures a value in
+  its worker thread, so the server's thread never holds it.
 - A stopped run keeps its places until the engine says its statement has
   ended. The PostgreSQL and Redshift drivers send the protocol's cancel
   request on a connection of its own and wait for the statement to fail as

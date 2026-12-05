@@ -315,9 +315,11 @@ groups include `novi-run-*`, with wildcards on, takes all of Novi's
 statements. Cancelling a question sends Redshift a cancel request; the
 statement stops then, or at its `statement_timeout`, which Novi sets a
 little above the question's time limit, and the question keeps its place
-among the source's queries until it has. Redshift gathers a whole result
-on its leader node before handing it over, so a result larger than the
-leader allows a cursor on that node type fails.
+among the source's queries until it has. Rows are read a few at a time:
+each read asks for about 16 MB of rows by the columns' declared lengths,
+an expression's text without a length counted at 65,535 bytes, so a
+result of wide columns takes more round trips. What Novi holds while it
+reads is bounded by the result's size limit whatever the lengths say.
 
 **Checking Novi against a cluster.** With a user that may create schemas
 in the database (not `novi_reader`):

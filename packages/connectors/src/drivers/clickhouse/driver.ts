@@ -63,6 +63,8 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  */
 
 const ROWS_PER_BATCH = 2000;
+/** The longest line of a statement of Novi's own (the catalog, a stop) the driver reads. */
+const OWN_LINE_BYTES = 16 * 1024 * 1024;
 /** How long a run that stops may wait for the server to confirm its statement ended. */
 const KILL_GRACE_MS = 5000;
 /** A pooled connection unused this long is closed: the server closes them after 30 s idle. */
@@ -111,6 +113,8 @@ const OUTPUT = {
   output_format_json_quote_denormals: 1,
   output_format_json_validate_utf8: 1,
   output_format_json_named_tuples_as_objects: 1,
+  // A line's bytes then track Novi's measure of its values, which bounds a read.
+  output_format_json_escape_forward_slashes: 0,
   output_format_decimal_trailing_zeros: 0,
   date_time_output_format: "iso",
   http_write_exception_in_output_format: 1,
@@ -502,8 +506,10 @@ class ClickHouseConnection implements Connection {
         [queryId],
         { readonly: 2, default_format: "JSONCompactEachRowWithProgress" },
       );
-      while ((await lines.next()) !== null) {
+      for (;;) {
         // The answer lists the statements it stopped; it is enough that it came.
+        const message = await lines.next(OWN_LINE_BYTES);
+        if (message === null || message === TOO_LONG) break;
       }
     } catch {
       // The statement ends anyway when its request is gone (the server cancels it).
@@ -536,8 +542,11 @@ class ClickHouseConnection implements Connection {
       );
       const rows: unknown[][] = [];
       for (;;) {
-        const message = await lines.next();
+        const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
+        if (message === TOO_LONG) {
+          throw unavailable("ClickHouse's catalog holds an entry too large to read.");
+        }
         if (message.row !== undefined) rows.push(message.row);
       }
       lease.complete = true;
@@ -729,6 +738,8 @@ class ClickHouseConnection implements Connection {
       result_overflow_mode: "break",
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
+    // What the run may still read bounds every line read, its columns' too.
+    const meter = new ByteMeter(options.maxBytes);
     let lines: LineReader;
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
@@ -737,8 +748,14 @@ class ClickHouseConnection implements Connection {
       // The columns come first; progress may come before them.
       let meta: Message["meta"];
       for (;;) {
-        const message = await untilStopped(lines.next(), control);
+        const message = await untilStopped(lines.next(meter.rowLimit), control);
         if (message === null) throw new Error("ClickHouse sent no columns.");
+        if (message === TOO_LONG) {
+          throw new NoviError(
+            "query-failed",
+            "This result's columns take more to describe than its size limit allows. Ask for fewer columns.",
+          );
+        }
         progress(message);
         if (message.meta !== undefined) {
           meta = message.meta;
@@ -757,7 +774,6 @@ class ClickHouseConnection implements Connection {
       if (control.reason === null) await releasing;
       throw control.settle(this.#translate(error));
     }
-    const meter = new ByteMeter(options.maxBytes);
     let rows = 0;
     let end: RunEnd | null = null;
     const source: BatchSource = {
@@ -766,11 +782,16 @@ class ClickHouseConnection implements Connection {
         const batch: DriverValue[][] = [];
         meter.begin();
         while (batch.length < ROWS_PER_BATCH) {
-          const message = await lines.next();
+          const message = await lines.next(meter.rowLimit);
           if (message === null) {
             lease.complete = true;
             read.final = true;
             end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
+            break;
+          }
+          // A row past what the run may still read is not taken in.
+          if (message === TOO_LONG) {
+            end = cutBy("bytes");
             break;
           }
           progress(message);
@@ -1001,6 +1022,9 @@ interface Message {
   progress?: { read_rows: string; read_bytes: string };
 }
 
+/** What `LineReader` gives for a line longer than it was allowed to take in. */
+const TOO_LONG = Symbol("too long");
+
 /**
  * The response's lines, as messages. An error is read from the protocol's
  * own framing, never from what a row holds: the format's top-level
@@ -1009,6 +1033,11 @@ interface Message {
  * tag (`EXCEPTION_TAG`). Either fails the read, so a result cut short by an
  * error never looks complete. A line that is neither JSON nor that block is
  * a response Novi cannot read, and fails the read too.
+ *
+ * Each read takes in at most `limit` bytes of a line: a longer one is not
+ * built (its pieces are dropped as they arrive past the limit) and the
+ * reader stops there. Each piece of the response is scanned once, so a line
+ * that arrives in many pieces costs time in proportion to its length.
  */
 class LineReader {
   readonly #stream: Readable;
@@ -1016,9 +1045,12 @@ class LineReader {
   readonly #decoder = new TextDecoder();
   /** The response's exception tag; null where the server sends none. */
   readonly #tag: string | null;
-  #pending = "";
-  #lines: string[] = [];
-  #index = 0;
+  /** The pieces of the line being read, and how many bytes they hold. */
+  #pieces: Buffer[] = [];
+  #held = 0;
+  /** The piece being scanned, and where its unread part starts. */
+  #piece: Buffer | null = null;
+  #offset = 0;
   #done = false;
 
   constructor(stream: Readable, tag: string | null) {
@@ -1027,39 +1059,66 @@ class LineReader {
     this.#tag = tag;
   }
 
-  /** The next message; null once the response has ended. */
-  async next(): Promise<Message | null> {
+  /**
+   * The next message; null once the response has ended; `TOO_LONG` for a
+   * line of more than `limit` bytes, after which nothing more is read.
+   */
+  async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
     for (;;) {
-      const line = await this.#line();
-      if (line === null) return null;
+      const line = await this.#line(limit);
+      if (line === null || line === TOO_LONG) return line;
       if (line === "") continue;
       if (line.startsWith("{")) return parse(line);
-      throw await this.#failure(line);
+      throw await this.#failure(line, limit);
     }
   }
 
   /** The next line without its newline; null once the response has ended. */
-  async #line(): Promise<string | null> {
+  async #line(limit: number): Promise<string | null | typeof TOO_LONG> {
     for (;;) {
-      if (this.#index < this.#lines.length) return this.#lines[this.#index++] as string;
-      if (this.#done) {
-        if (this.#pending === "") return null;
-        const line = this.#pending;
-        this.#pending = "";
-        return line;
+      const piece = this.#piece;
+      if (piece !== null) {
+        const newline = piece.indexOf(NEWLINE, this.#offset);
+        const end = newline < 0 ? piece.length : newline;
+        const part = piece.subarray(this.#offset, end);
+        if (this.#held + part.length > limit) return this.#stop();
+        if (newline < 0) {
+          this.#piece = null;
+          if (part.length > 0) {
+            this.#pieces.push(part);
+            this.#held += part.length;
+          }
+        } else {
+          this.#offset = newline + 1;
+          return this.#take(part);
+        }
       }
+      if (this.#done) return this.#held === 0 ? null : this.#take(Buffer.alloc(0));
       const { done, value } = await this.#iterator.next();
-      if (done) {
-        this.#done = true;
-        this.#pending += this.#decoder.decode();
-        continue;
+      if (done) this.#done = true;
+      else {
+        this.#piece = value;
+        this.#offset = 0;
       }
-      const text = this.#pending + this.#decoder.decode(value, { stream: true });
-      const lines = text.split("\n");
-      this.#pending = lines.pop() ?? "";
-      this.#lines = lines;
-      this.#index = 0;
     }
+  }
+
+  /** The line made of the pieces held and `last`, which ends it. */
+  #take(last: Buffer): string {
+    const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
+    this.#pieces = [];
+    this.#held = 0;
+    return this.#decoder.decode(bytes);
+  }
+
+  /** Stops reading: what is held is dropped, and the response is not read further. */
+  #stop(): typeof TOO_LONG {
+    this.#pieces = [];
+    this.#held = 0;
+    this.#piece = null;
+    this.#done = true;
+    this.destroy();
+    return TOO_LONG;
   }
 
   /**
@@ -1068,16 +1127,20 @@ class LineReader {
    * length and the tag, `__exception__\r`), or else the line itself, which
    * older servers write as plain text.
    */
-  async #failure(line: string): Promise<Error> {
+  async #failure(line: string, limit: number): Promise<Error> {
     const tag = this.#tag;
+    const next = async () => {
+      const read = await this.#line(limit);
+      return read === TOO_LONG ? null : read;
+    };
     if (tag !== null && (line === "\r" || line === "__exception__\r")) {
-      const opening = line === "\r" ? await this.#line() : line;
-      if (opening === "__exception__\r" && (await this.#line()) === `${tag}\r`) {
+      const opening = line === "\r" ? await next() : line;
+      if (opening === "__exception__\r" && (await next()) === `${tag}\r`) {
         const message: string[] = [];
         for (let read = 0; read < MAX_ERROR_LINES; read++) {
-          const next = await this.#line();
-          if (next === null || next.endsWith(` ${tag}\r`)) break;
-          message.push(next);
+          const text = await next();
+          if (text === null || text.endsWith(` ${tag}\r`)) break;
+          message.push(text);
         }
         return serverError(message.join("\n"));
       }
@@ -1089,6 +1152,8 @@ class LineReader {
     this.#stream.destroy();
   }
 }
+
+const NEWLINE = 0x0a;
 
 /** The most lines of an error message the driver reads. */
 const MAX_ERROR_LINES = 1000;
