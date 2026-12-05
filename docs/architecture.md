@@ -1173,16 +1173,24 @@ Rules for every agent, whatever it runs on:
 | Home | `/` | Recent and pinned items; onboarding when empty. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the SQL editor, the chart and its settings. |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
 | Dashboard | `/dashboard/:id` | View and edit. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
-- Server state is cached by TanStack Query. An unsaved question lives in
-  the URL, so drills and the back button work; editors keep a reducer with
-  undo, whose edits are `@novi/query`'s.
+- Server state is cached by TanStack Query. An unsaved question, and
+  unsaved changes to a saved one, live in the URL (`?q=`: the query and
+  its visualization as a versioned draft, base64url), so drills, reloads,
+  and the back button work; an address of an unknown version is refused.
+  Editors keep a reducer with undo, whose edits are `@novi/query`'s;
+  leaving a saved question with changes asks first.
+- The browse and question pages, with the query library and the builder,
+  load when first opened; they are not in the app's first bundle.
+- A question runs one run at a time: a change cancels the run before, and
+  after 200 ms the page says whether the run waits for other questions or
+  is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a
@@ -1193,11 +1201,17 @@ Rules for every agent, whatever it runs on:
   each visualization's code load when a result is first drawn.
 - Results are kept out of React state: Herceg tables are cached by run id,
   and cards are memoized so layout changes do not redraw charts.
+- A table's headers sort the rows on screen when the result is complete.
+  When it was cut short, a page may take header clicks itself
+  (`headerSort`): the question page then changes the question's sort and
+  runs it again, since sorting the rows on screen would sort only some.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
-  `--strict` fails on console errors and warnings.
+  `--strict` fails on console errors and warnings. With `--script` it
+  walks through a flow against a running server, a step at a time, and
+  shoots each state (`apps/web/scripts/walkthroughs/`).
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 
