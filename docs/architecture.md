@@ -509,7 +509,7 @@ A driver is an object registered under an id:
 | Member | Does |
 | --- | --- |
 | `id`, `displayName`, `dialect` | Names it and the SQL dialect it speaks. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, help. The admin form is rendered from it. |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
 | `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access. Planned with the warehouse engines: whether it binds values, which limits the engine itself enforces, how well cancelling works, and whether the engine bills by the data a statement reads. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. |
 | `test()` | Checks reachability and credentials, with errors a person can act on. |

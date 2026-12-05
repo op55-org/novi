@@ -122,7 +122,7 @@ export function mysqlDriver(): Driver {
     dialect: "mysql",
     form: serverForm(
       3306,
-      "Experimental: this connection has not yet been tested against a MySQL or MariaDB server. It needs MySQL 8.0.17 or later (or MariaDB), with the server's time zone tables loaded.",
+      "Experimental. Needs MySQL 8.0.17 or later, or MariaDB, with its time zone tables loaded.",
     ),
     capabilities: {
       structured: true,

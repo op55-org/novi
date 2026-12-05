@@ -57,7 +57,11 @@ const PAGE_SIZE = 100;
 const TLS_MODES = ["disable", "require", "verify"] as const;
 type TlsMode = (typeof TLS_MODES)[number];
 
-/** The connection form PostgreSQL and MySQL share, with each engine's default port. */
+/**
+ * The connection form PostgreSQL and MySQL share, with each engine's default
+ * port. Labels and placeholders say what to enter; help is kept to the few
+ * words a wrong value would cost (docs/design.md, "How much to say").
+ */
 export function serverForm(defaultPort: number, description?: string): FormSpec {
   return {
     sections: [
@@ -68,7 +72,6 @@ export function serverForm(defaultPort: number, description?: string): FormSpec 
             key: "host",
             kind: "text",
             label: "Host",
-            help: "The database server's name or address, as Novi's server reaches it.",
             placeholder: "db.example.com",
             required: true,
           },
@@ -91,35 +94,17 @@ export function serverForm(defaultPort: number, description?: string): FormSpec 
             key: "user",
             kind: "text",
             label: "User name",
-            help: "Use an account that can only read. Novi never writes, but an account that cannot makes sure.",
             required: true,
           },
           { key: "password", kind: "secret", label: "Password" },
-        ],
-      },
-      {
-        title: "Security",
-        controls: [
           {
             key: "tls",
             kind: "choice",
             label: "Encryption (TLS)",
             options: [
-              {
-                value: "verify",
-                label: "Encrypted and verified",
-                help: "Checks that the server's certificate is valid for this host. The safest choice.",
-              },
-              {
-                value: "require",
-                label: "Encrypted",
-                help: "Encrypts the connection without checking the server's certificate.",
-              },
-              {
-                value: "disable",
-                label: "Off",
-                help: "Only for servers on a network you trust.",
-              },
+              { value: "verify", label: "Encrypted and verified" },
+              { value: "require", label: "Encrypted, not verified" },
+              { value: "disable", label: "Off", help: "Only on a network you trust." },
             ],
             default: "require",
           },
@@ -128,19 +113,13 @@ export function serverForm(defaultPort: number, description?: string): FormSpec 
             kind: "secret",
             multiline: true,
             label: "CA certificate",
-            help: "The certificate of the authority that signed the server's certificate, in PEM format (it starts with -----BEGIN CERTIFICATE-----). Leave it empty to trust the usual public authorities.",
+            help: "In PEM form. Leave empty to trust the public authorities.",
             visibleWhen: { key: "tls", in: ["verify"] },
           },
-        ],
-      },
-      {
-        title: "Limits",
-        controls: [
           {
             key: "maxConnections",
             kind: "number",
-            label: "Connections at most",
-            help: "How many connections Novi may open to this database at once.",
+            label: "Connections at once",
             min: 1,
             max: 50,
             integer: true,

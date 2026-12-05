@@ -18,7 +18,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "host",
               kind: "text",
               label: "Host",
-              help: "The database server's name or address, as Novi's server reaches it.",
               placeholder: "db.example.com",
               required: true,
             },
@@ -41,7 +40,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "user",
               kind: "text",
               label: "User name",
-              help: "Use an account that can only read. Novi never writes, but an account that cannot makes sure.",
               required: true,
             },
             {
@@ -49,11 +47,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               kind: "secret",
               label: "Password",
             },
-          ],
-        },
-        {
-          title: "Security",
-          controls: [
             {
               key: "tls",
               kind: "choice",
@@ -62,17 +55,15 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
                 {
                   value: "verify",
                   label: "Encrypted and verified",
-                  help: "Checks that the server's certificate is valid for this host. The safest choice.",
                 },
                 {
                   value: "require",
-                  label: "Encrypted",
-                  help: "Encrypts the connection without checking the server's certificate.",
+                  label: "Encrypted, not verified",
                 },
                 {
                   value: "disable",
                   label: "Off",
-                  help: "Only for servers on a network you trust.",
+                  help: "Only on a network you trust.",
                 },
               ],
               default: "require",
@@ -82,22 +73,16 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               kind: "secret",
               multiline: true,
               label: "CA certificate",
-              help: "The certificate of the authority that signed the server's certificate, in PEM format (it starts with -----BEGIN CERTIFICATE-----). Leave it empty to trust the usual public authorities.",
+              help: "In PEM form. Leave empty to trust the public authorities.",
               visibleWhen: {
                 key: "tls",
                 in: ["verify"],
               },
             },
-          ],
-        },
-        {
-          title: "Limits",
-          controls: [
             {
               key: "maxConnections",
               kind: "number",
-              label: "Connections at most",
-              help: "How many connections Novi may open to this database at once.",
+              label: "Connections at once",
               min: 1,
               max: 50,
               integer: true,
@@ -124,13 +109,12 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
       sections: [
         {
           description:
-            "Experimental: this connection has not yet been tested against a MySQL or MariaDB server. It needs MySQL 5.7.8 or MariaDB 10.2.4, or later.",
+            "Experimental. Needs MySQL 8.0.17 or later, or MariaDB, with its time zone tables loaded.",
           controls: [
             {
               key: "host",
               kind: "text",
               label: "Host",
-              help: "The database server's name or address, as Novi's server reaches it.",
               placeholder: "db.example.com",
               required: true,
             },
@@ -153,7 +137,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "user",
               kind: "text",
               label: "User name",
-              help: "Use an account that can only read. Novi never writes, but an account that cannot makes sure.",
               required: true,
             },
             {
@@ -161,11 +144,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               kind: "secret",
               label: "Password",
             },
-          ],
-        },
-        {
-          title: "Security",
-          controls: [
             {
               key: "tls",
               kind: "choice",
@@ -174,17 +152,15 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
                 {
                   value: "verify",
                   label: "Encrypted and verified",
-                  help: "Checks that the server's certificate is valid for this host. The safest choice.",
                 },
                 {
                   value: "require",
-                  label: "Encrypted",
-                  help: "Encrypts the connection without checking the server's certificate.",
+                  label: "Encrypted, not verified",
                 },
                 {
                   value: "disable",
                   label: "Off",
-                  help: "Only for servers on a network you trust.",
+                  help: "Only on a network you trust.",
                 },
               ],
               default: "require",
@@ -194,22 +170,16 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               kind: "secret",
               multiline: true,
               label: "CA certificate",
-              help: "The certificate of the authority that signed the server's certificate, in PEM format (it starts with -----BEGIN CERTIFICATE-----). Leave it empty to trust the usual public authorities.",
+              help: "In PEM form. Leave empty to trust the public authorities.",
               visibleWhen: {
                 key: "tls",
                 in: ["verify"],
               },
             },
-          ],
-        },
-        {
-          title: "Limits",
-          controls: [
             {
               key: "maxConnections",
               kind: "number",
-              label: "Connections at most",
-              help: "How many connections Novi may open to this database at once.",
+              label: "Connections at once",
               min: 1,
               max: 50,
               integer: true,
@@ -240,7 +210,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "path",
               kind: "text",
               label: "Database file",
-              help: "The full path of the SQLite file on Novi's server, such as /data/shop.db. It must be in a folder the server's operator allows. Novi opens it read-only.",
               placeholder: "/data/shop.db",
               required: true,
             },
@@ -248,7 +217,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "maxConnections",
               kind: "number",
               label: "Queries at once",
-              help: "How many queries may read the file at the same time. Each runs in a background thread of its own.",
               min: 1,
               max: 16,
               integer: true,
@@ -274,14 +242,11 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
     form: {
       sections: [
         {
-          description:
-            "Give a DuckDB database file, data files, or both. Novi opens everything read-only, and queries cannot read any other file.",
           controls: [
             {
               key: "path",
               kind: "text",
               label: "Database file",
-              help: "The full path of a DuckDB database file on Novi's server, such as /data/analytics.duckdb. Leave it empty to query only the data files below.",
               placeholder: "/data/analytics.duckdb",
             },
             {
@@ -289,14 +254,13 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               kind: "text",
               multiline: true,
               label: "Data files",
-              help: "CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: /data/sales.csv becomes sales.",
+              help: "CSV, Parquet, or JSON, one path per line.",
               placeholder: "/data/sales.csv\n/data/events.parquet",
             },
             {
               key: "maxConnections",
               kind: "number",
               label: "Queries at once",
-              help: "How many queries may run at the same time.",
               min: 1,
               max: 16,
               integer: true,
@@ -307,7 +271,6 @@ export const ENGINES: Engine[] = engineSchema.array().parse([
               key: "memoryLimitMb",
               kind: "number",
               label: "Memory limit (MB)",
-              help: "The most memory this data source's queries may use together. A query that needs more fails instead of slowing the server.",
               min: 64,
               max: 1048576,
               integer: true,
