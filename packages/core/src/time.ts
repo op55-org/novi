@@ -40,48 +40,156 @@ export function zonedToEpoch(parts: WallClockReading, timeZone: string): number 
 
 const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;
 
-const daysInMonth = (year: number, month: number): number =>
-  new Date(Date.UTC(year, month, 0)).getUTCDate();
+/** A wall-clock reading moved by whole days, with the month and year carried. */
+function addDays(reading: WallClockReading, days: number): WallClockReading {
+  const date = new Date(0);
+  date.setUTCFullYear(reading.year, reading.month - 1, reading.day + days);
+  return {
+    ...reading,
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  };
+}
 
-/** The start of the `unit` that holds `epochMs`, on `timeZone`'s calendar. */
+/** A wall-clock reading moved by whole months, with the day kept or clamped to the month's last. */
+function addMonths(reading: WallClockReading, months: number): WallClockReading {
+  const index = reading.year * 12 + (reading.month - 1) + months;
+  const year = Math.floor(index / 12);
+  const month = positiveModulo(index, 12) + 1;
+  const last = addDays({ year, month: month + 1, day: 1 }, -1).day;
+  return { ...reading, year, month, day: Math.min(reading.day, last) };
+}
+
+/** A wall-clock reading moved by whole hours, with the day carried. */
+function addHours(reading: WallClockReading, hours: number): WallClockReading {
+  const total = (reading.hour ?? 0) + hours;
+  const days = Math.floor(total / 24);
+  return { ...addDays(reading, days), hour: positiveModulo(total, 24) };
+}
+
+/**
+ * The label of the clock bucket holding `epochMs`: the wall-clock reading
+ * its unit starts at (the hour, the day, the first day of the week, month,
+ * quarter, or year).
+ */
+function bucketLabel(
+  epochMs: number,
+  unit: Exclude<TimeUnit, "minute">,
+  timeZone: string,
+  weekStart: WeekStart,
+): WallClockReading {
+  const parts = zonedParts(epochMs, timeZone);
+  const day = { year: parts.year, month: parts.month, day: parts.day };
+  switch (unit) {
+    case "hour":
+      return { ...day, hour: parts.hour };
+    case "day":
+      return day;
+    case "week":
+      return addDays(day, -positiveModulo(parts.weekday - weekStart, 7));
+    case "month":
+      return { ...day, day: 1 };
+    case "quarter":
+      return { ...day, month: Math.floor((parts.month - 1) / 3) * 3 + 1, day: 1 };
+    case "year":
+      return { year: parts.year, month: 1, day: 1 };
+  }
+}
+
+/** A bucket's label moved by whole units of its own. */
+function moveLabel(
+  label: WallClockReading,
+  amount: number,
+  unit: Exclude<TimeUnit, "minute">,
+): WallClockReading {
+  switch (unit) {
+    case "hour":
+      return addHours(label, amount);
+    case "day":
+      return addDays(label, amount);
+    case "week":
+      return addDays(label, amount * 7);
+    case "month":
+      return addMonths(label, amount);
+    case "quarter":
+      return addMonths(label, amount * 3);
+    case "year":
+      return addMonths(label, amount * 12);
+  }
+}
+
+const MINUTE = 60_000;
+
+/**
+ * The start of the bucket of `unit` that holds `epochMs`, on `timeZone`'s
+ * clock. Buckets of an hour or longer are clock buckets: the bucket is
+ * named by the instant of its first moment (a reading the clock shows twice
+ * is its first occurrence; one it skips is the instant after the change),
+ * and it holds every instant up to the first moment of the next. So the two
+ * 01:00 hours of the day clocks go back are one bucket. Minutes are exact
+ * spans of sixty seconds.
+ */
 export function startOf(
   epochMs: number,
   unit: TimeUnit,
   timeZone: string,
   weekStart: WeekStart = 1,
 ): number {
-  const parts = zonedParts(epochMs, timeZone);
-  switch (unit) {
-    case "minute":
-      return epochMs - parts.second * 1000 - parts.millisecond;
-    case "hour":
-      return epochMs - parts.minute * 60_000 - parts.second * 1000 - parts.millisecond;
-    case "day":
-      return zonedToEpoch({ year: parts.year, month: parts.month, day: parts.day }, timeZone);
-    case "week": {
-      const back = positiveModulo(parts.weekday - weekStart, 7);
-      const day = new Date(Date.UTC(parts.year, parts.month - 1, parts.day - back));
-      return zonedToEpoch(
-        { year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate() },
-        timeZone,
-      );
-    }
-    case "month":
-      return zonedToEpoch({ year: parts.year, month: parts.month, day: 1 }, timeZone);
-    case "quarter":
-      return zonedToEpoch(
-        { year: parts.year, month: Math.floor((parts.month - 1) / 3) * 3 + 1, day: 1 },
-        timeZone,
-      );
-    case "year":
-      return zonedToEpoch({ year: parts.year, month: 1, day: 1 }, timeZone);
-  }
+  if (unit === "minute") return Math.floor(epochMs / MINUTE) * MINUTE;
+  return zonedToEpoch(bucketLabel(epochMs, unit, timeZone, weekStart), timeZone);
 }
 
 /**
- * `epochMs` moved by `amount` units on `timeZone`'s calendar. Minutes and
- * hours are exact spans; days and longer keep the wall-clock time, and a day
- * of the month that the target month lacks becomes its last day.
+ * The start of the bucket `amount` buckets after (or, negative, before) the
+ * one holding `epochMs`; with 1, where the bucket holding `epochMs` ends.
+ * Buckets are those of `startOf`, counted on the clock's face, so stepping
+ * through them never skips or repeats one, across clock changes too. A
+ * bucket the clock skips whole (02:00 the night New York springs forward)
+ * holds no instant: stepping forward onto it gives the start of the bucket
+ * after it, and stepping back onto it goes on to the bucket before it.
+ */
+export function shiftBucket(
+  epochMs: number,
+  amount: number,
+  unit: TimeUnit,
+  timeZone: string,
+  weekStart: WeekStart = 1,
+): number {
+  if (unit === "minute") return startOf(epochMs, unit, timeZone) + amount * MINUTE;
+  let label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
+  let start = zonedToEpoch(label, timeZone);
+  // A skipped bucket's label reads as the next bucket's start. A clock skips
+  // at most a day at once, so a couple of steps back always find a bucket.
+  for (let step = 0; amount < 0 && step < 3; step++) {
+    if (sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) break;
+    label = moveLabel(label, -1, unit);
+    start = zonedToEpoch(label, timeZone);
+  }
+  return start;
+}
+
+/**
+ * Where the bucket that starts at `bucketStart` ends: the next bucket's
+ * start, as `shiftBucket` steps. For a caller that holds bucket starts but
+ * not the week start they were made with: a week's bucket starts on its
+ * week's first day, which gives it.
+ */
+export function bucketEnd(bucketStart: number, unit: TimeUnit, timeZone: string): number {
+  const weekStart = zonedParts(bucketStart, timeZone).weekday as WeekStart;
+  return shiftBucket(bucketStart, 1, unit, timeZone, weekStart);
+}
+
+const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>
+  a.year === b.year && a.month === b.month && a.day === b.day && (a.hour ?? 0) === (b.hour ?? 0);
+
+/**
+ * `epochMs` moved by `amount` units on `timeZone`'s clock. Minutes are exact
+ * spans; hours and longer move the wall-clock reading and keep the rest of
+ * it (a day later is the same time of day; a day of the month the target
+ * month lacks becomes its last day), and the reading is then an instant as
+ * `zonedToEpoch` reads it. A bucket's start moved by whole units lands in
+ * the bucket that many later; `shiftBucket` gives that bucket's start.
  */
 export function addUnits(
   epochMs: number,
@@ -89,42 +197,49 @@ export function addUnits(
   unit: TimeUnit,
   timeZone: string,
 ): number {
-  if (unit === "minute") return epochMs + amount * 60_000;
-  if (unit === "hour") return epochMs + amount * 3_600_000;
+  if (unit === "minute") return epochMs + amount * MINUTE;
   const parts = zonedParts(epochMs, timeZone);
-  if (unit === "day" || unit === "week") {
-    const days = unit === "week" ? amount * 7 : amount;
-    const day = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
-    return zonedToEpoch(
-      {
-        ...parts,
-        year: day.getUTCFullYear(),
-        month: day.getUTCMonth() + 1,
-        day: day.getUTCDate(),
-      },
-      timeZone,
-    );
-  }
-  const months = unit === "month" ? amount : unit === "quarter" ? amount * 3 : amount * 12;
-  const index = parts.year * 12 + (parts.month - 1) + months;
-  const year = Math.floor(index / 12);
-  const month = positiveModulo(index, 12) + 1;
-  return zonedToEpoch(
-    { ...parts, year, month, day: Math.min(parts.day, daysInMonth(year, month)) },
-    timeZone,
-  );
+  const reading: WallClockReading = {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+    millisecond: parts.millisecond,
+  };
+  return zonedToEpoch(moveLabel(reading, amount, unit), timeZone);
 }
 
 /** Whether `text` is a calendar day, `YYYY-MM-DD`. */
 export const isDateOnly = (text: string): boolean => clock.isDateOnly(text);
 
 /**
- * The instant a piece of text names: a day (`YYYY-MM-DD`, its midnight in
- * `timeZone`), a date and time without a zone (read on `timeZone`'s clock),
- * or an ISO 8601 instant with `Z` or an offset. Null when it is none of these.
+ * The instant a piece of text names, or null when it names none:
+ *
+ * - a day, `YYYY-MM-DD`: its midnight on `timeZone`'s clock;
+ * - a date and time, `YYYY-MM-DDTHH:MM[:SS[.fraction]]` (or with a space for
+ *   `T`): a reading of `timeZone`'s clock;
+ * - the same followed by `Z` or an offset (`+05`, `+0530`, `+05:30`): that
+ *   instant, whatever the zone.
+ *
+ * Years have four to six digits and may be signed; space around the text
+ * is ignored. A day or time the calendar does not have (February 30th, 25
+ * o'clock) is no instant. A reading the clock shows twice is its first
+ * occurrence, and one it skips is read with the offset before the change.
  */
 export function parseTime(text: string, timeZone: string): number | null {
   return clock.parseTime(text, timeZone);
+}
+
+/**
+ * The instant a value of an `iso-text` column names: `parseTime`'s grammar,
+ * with four-digit years from 0001 and nothing before or after the text.
+ * Text with `Z` or an offset is that instant; text without one is a reading
+ * of `timeZone`'s clock (the data source's zone).
+ */
+export function parseIsoText(text: string, timeZone: string): number | null {
+  return clock.parseIsoText(text, timeZone);
 }
 
 const pad = (value: number, width = 2): string => String(value).padStart(width, "0");
@@ -160,24 +275,24 @@ export function resolveDateRange(
     if (range.to !== null) {
       const end = parseTime(range.to, timeZone);
       // A day named as the end is included whole; an instant is where the range stops.
-      to = end !== null && isDateOnly(range.to.trim()) ? addUnits(end, 1, "day", timeZone) : end;
+      to =
+        end !== null && isDateOnly(range.to.trim())
+          ? shiftBucket(end, 1, "day", timeZone, weekStart)
+          : end;
     }
     return { from, to };
   }
   const current = startOf(now, range.unit, timeZone, weekStart);
-  const next = addUnits(current, 1, range.unit, timeZone);
+  const step = (amount: number) => shiftBucket(current, amount, range.unit, timeZone, weekStart);
   switch (range.direction) {
     case "current":
-      return { from: current, to: next };
+      return { from: current, to: step(1) };
     case "last":
-      return {
-        from: addUnits(current, -range.amount, range.unit, timeZone),
-        to: range.includeCurrent ? next : current,
-      };
+      return { from: step(-range.amount), to: range.includeCurrent ? step(1) : current };
     case "next":
       return {
-        from: range.includeCurrent ? current : next,
-        to: addUnits(next, range.amount, range.unit, timeZone),
+        from: range.includeCurrent ? current : step(1),
+        to: step(range.amount + 1),
       };
   }
 }

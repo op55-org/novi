@@ -1,13 +1,14 @@
 /**
  * A zone's wall clock: the primitives `time.ts` builds its calendar
- * arithmetic on, and the two functions SQLite needs to compute in a zone.
+ * arithmetic on, which the functions SQLite needs to compute in a zone are
+ * made from (`sqlite-functions.ts`).
  *
  * They are made by one factory, `zoneClock`, whose code uses nothing from
  * outside its own body but JavaScript's built-ins (`Date`, `Intl`, `Map`).
  * That lets a SQLite driver run the very same code in a worker thread, which
- * cannot import modules: it sends `zoneClockSource()` as text and registers
- * the `sqlite` functions it evaluates to on each connection. Keep it so:
- * no imports, helpers, or module-level values inside the factory.
+ * cannot import modules: it sends the source text of the functions it
+ * registers on each connection, this factory's included. Keep it so: no
+ * imports, helpers, or module-level values inside the factory.
  */
 
 /** What a zone's wall clock reads at an instant. */
@@ -43,12 +44,8 @@ export interface ZoneClock {
   zonedToEpoch(parts: WallClockReading, timeZone: string): number;
   isDateOnly(text: string): boolean;
   parseTime(text: string, timeZone: string): number | null;
+  parseIsoText(text: string, timeZone: string): number | null;
   formatLocal(epochMs: number, timeZone: string): string;
-  /** The functions SQLite calls; see `SQLITE_ZONE_FUNCTIONS`. */
-  sqlite: {
-    novi_to_zone(epochMs: unknown, zone: unknown): string | null;
-    novi_from_zone(text: unknown, zone: unknown): number | null;
-  };
 }
 
 /** Makes a zone clock. Self-contained: see the module comment. */
@@ -108,21 +105,22 @@ export function zoneClock(): ZoneClock {
       minute: Number(fields.minute),
       second: Number(fields.second),
       millisecond: positiveModulo(epochMs, 1000),
-      weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+      weekday: new Date(wallClock({ year, month, day })).getUTCDay(),
     };
   };
 
-  /** The wall clock's reading as if it were UTC: an instant that many milliseconds from 1970. */
-  const wallClock = (parts: WallClockReading): number =>
-    Date.UTC(
-      parts.year,
-      parts.month - 1,
-      parts.day,
-      parts.hour ?? 0,
-      parts.minute ?? 0,
-      parts.second ?? 0,
-      parts.millisecond ?? 0,
-    );
+  /**
+   * The wall clock's reading as if it were UTC: an instant that many
+   * milliseconds from 1970. `setUTCFullYear` rather than `Date.UTC`, which
+   * reads years 0 to 99 as 1900 to 1999. Parts out of range carry over
+   * (a 13th month is January of the next year).
+   */
+  const wallClock = (parts: WallClockReading): number => {
+    const date = new Date(0);
+    date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+    date.setUTCHours(parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0, parts.millisecond ?? 0);
+    return date.getTime();
+  };
 
   const zoneOffset = (epochMs: number, timeZone: string): number => {
     if (timeZone === "UTC") return 0;
@@ -144,40 +142,78 @@ export function zoneClock(): ZoneClock {
     return late;
   };
 
-  const DATE_ONLY = /^(-?\d{4,6})-(\d{2})-(\d{2})$/;
-  const LOCAL_DATE_TIME =
-    /^(-?\d{4,6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?$/;
+  const DATE_ONLY = /^([+-]?\d{4,6})-(\d{2})-(\d{2})$/;
+  const DATE_TIME =
+    /^([+-]?\d{4,6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|[+-]\d{2}(?::?\d{2})?)?$/;
 
   const isDateOnly = (text: string): boolean => DATE_ONLY.test(text);
+
+  const daysIn = (year: number, month: number): number =>
+    month === 2
+      ? (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+        ? 29
+        : 28
+      : [4, 6, 9, 11].includes(month)
+        ? 30
+        : 31;
+
+  /** Milliseconds an offset (`Z`, `+05`, `-0430`, `+05:30`) is ahead of UTC; null when it is not one. */
+  const offsetOf = (text: string): number | null => {
+    if (text === "Z" || text === "z") return 0;
+    const digits = text.slice(1).replace(":", "");
+    const hours = Number(digits.slice(0, 2));
+    const minutes = digits.length > 2 ? Number(digits.slice(2, 4)) : 0;
+    if (hours > 14 || minutes > 59) return null;
+    return (text.startsWith("-") ? -1 : 1) * (hours * 60 + minutes) * 60_000;
+  };
+
+  /**
+   * The instant text in the grammar of `parseTime` names, or null when it is
+   * not in the grammar or names a day or time the calendar does not have.
+   */
+  const parseMatch = (match: RegExpExecArray, timeZone: string): number | null => {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) return null;
+    const hour = Number(match[4] ?? 0);
+    const minute = Number(match[5] ?? 0);
+    const second = Number(match[6] ?? 0);
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    const reading = {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      millisecond: Number((match[7] ?? "0").padEnd(3, "0").slice(0, 3)),
+    };
+    const zone = match[8];
+    let epoch: number;
+    if (zone === undefined) epoch = zonedToEpoch(reading, timeZone);
+    else {
+      const offset = offsetOf(zone);
+      if (offset === null) return null;
+      epoch = wallClock(reading) - offset;
+    }
+    return Number.isFinite(epoch) ? epoch : null;
+  };
 
   const parseTime = (text: string, timeZone: string): number | null => {
     const trimmed = text.trim();
     const day = DATE_ONLY.exec(trimmed);
-    if (day) {
-      const epoch = zonedToEpoch(
-        { year: Number(day[1]), month: Number(day[2]), day: Number(day[3]) },
-        timeZone,
-      );
-      return Number.isFinite(epoch) ? epoch : null;
-    }
-    const local = LOCAL_DATE_TIME.exec(trimmed);
-    if (local) {
-      const epoch = zonedToEpoch(
-        {
-          year: Number(local[1]),
-          month: Number(local[2]),
-          day: Number(local[3]),
-          hour: Number(local[4]),
-          minute: Number(local[5]),
-          second: Number(local[6] ?? 0),
-          millisecond: Number((local[7] ?? "0").padEnd(3, "0").slice(0, 3)),
-        },
-        timeZone,
-      );
-      return Number.isFinite(epoch) ? epoch : null;
-    }
-    const epoch = Date.parse(trimmed);
-    return Number.isFinite(epoch) ? epoch : null;
+    if (day) return parseMatch(day, timeZone);
+    const time = DATE_TIME.exec(trimmed);
+    return time ? parseMatch(time, timeZone) : null;
+  };
+
+  /** Text of an `iso-text` column: `parseTime`'s grammar with four-digit years from 0001, and nothing around it. */
+  const ISO_TEXT = /^[0-9]{4}-/;
+
+  const parseIsoText = (text: string, timeZone: string): number | null => {
+    if (!ISO_TEXT.test(text) || text.startsWith("0000") || text.trim() !== text) return null;
+    return parseTime(text, timeZone);
   };
 
   const pad = (value: number, width = 2): string => String(value).padStart(width, "0");
@@ -193,18 +229,8 @@ export function zoneClock(): ZoneClock {
     zonedToEpoch,
     isDateOnly,
     parseTime,
+    parseIsoText,
     formatLocal,
-    sqlite: {
-      novi_to_zone(epochMs: unknown, zone: unknown): string | null {
-        if (typeof epochMs !== "number" && typeof epochMs !== "bigint") return null;
-        if (typeof zone !== "string") return null;
-        return formatLocal(Number(epochMs), zone).replace("T", " ");
-      },
-      novi_from_zone(text: unknown, zone: unknown): number | null {
-        if (typeof text !== "string" || typeof zone !== "string") return null;
-        return parseTime(text, zone);
-      },
-    },
   };
 }
 
@@ -216,18 +242,3 @@ export function zoneClock(): ZoneClock {
 export function zoneClockSource(): string {
   return `(${zoneClock.toString()})()`;
 }
-
-/**
- * The functions a SQLite connection needs when a report or source zone is
- * not UTC; `@novi/sql`'s SQLite dialect calls them in such zones. A driver
- * registers each with `database.function(name, { deterministic: true }, fn)`.
- *
- * - `novi_to_zone(epochMs, zone)`: the wall-clock time in `zone` at an
- *   instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`).
- * - `novi_from_zone(text, zone)`: the instant (epoch milliseconds) at which
- *   `zone`'s clock reads `text`; text with an offset is read as that
- *   instant (`parseTime`).
- *
- * Arguments of the wrong kind give null.
- */
-export const SQLITE_ZONE_FUNCTIONS: ZoneClock["sqlite"] = zoneClock().sqlite;
