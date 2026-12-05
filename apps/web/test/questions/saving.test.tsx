@@ -122,3 +122,45 @@ describe("a question someone else saved since it was opened", () => {
     expect(api.questions.get(ID)).toMatchObject({ name: "Ten orders", revision: 3 });
   });
 });
+
+describe("renaming a question in place, by the keyboard", () => {
+  useBoxes(1200, 800);
+
+  it("drops the typed name on Escape and saves nothing", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Typo{Escape}");
+    expect(title.value).toBe("Order count");
+    await user.tab();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([]);
+  });
+
+  it("saves on Enter once, and on leaving", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Orders counted{Enter}");
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    await screen.findByText("Renamed");
+    await user.tab();
+    expect(api.updates).toEqual([{ revision: 1, name: "Orders counted" }]);
+
+    await user.click(title);
+    await user.keyboard(", weekly");
+    await user.tab();
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]).toEqual({ revision: 2, name: "Orders counted, weekly" });
+  });
+});

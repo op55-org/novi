@@ -1,16 +1,16 @@
 import { type Question, questionRoutes } from "@novi/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { useToast } from "../../ui/index.ts";
+import { InlineTextField, useToast } from "../../ui/index.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { saveFailure } from "./dialogs.tsx";
 
 /**
  * A saved question's name, renamed in place by someone who may edit it:
  * it reads as the page's title and is a text field underneath. Enter or
- * leaving the field saves; Escape puts the name back.
+ * leaving the field saves; Escape puts the name back and saves nothing.
  */
 export function TitleField({
   question,
@@ -48,35 +48,27 @@ export function TitleField({
     },
   });
 
-  const commit = () => {
-    const next = name.trim();
+  const commit = (text: string) => {
+    const next = text.trim();
     if (next === "" || next === question.name) {
       setName(question.name);
       return;
     }
     rename.mutate({ name: next, revision: question.revision });
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.currentTarget.blur();
-    } else if (event.key === "Escape") {
-      setName(question.name);
-      event.currentTarget.blur();
-    }
-  };
 
   return (
     <h1 className="question-title">
-      <input
+      <InlineTextField
         className="question-title__input"
         aria-label={t("Question name")}
         value={name}
         maxLength={255}
-        disabled={rename.isPending}
-        onChange={(event) => setName(event.target.value)}
-        onBlur={commit}
-        onKeyDown={onKeyDown}
+        readOnly={rename.isPending}
+        aria-busy={rename.isPending || undefined}
+        onChange={setName}
+        onSave={commit}
+        onDrop={() => setName(question.name)}
       />
     </h1>
   );

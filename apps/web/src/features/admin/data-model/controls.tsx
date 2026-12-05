@@ -1,7 +1,7 @@
 import { CircleAlert, RotateCcw } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, LinkButton, Spinner, TextArea, TextField } from "../../../ui/index.ts";
+import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
 
 /**
  * The controls of the data model screen: text edited in place, the mark of
@@ -28,8 +28,8 @@ export interface InlineTextProps {
 
 /**
  * Text that reads as text and is edited where it is: Enter or leaving it
- * saves, Escape puts it back. A save that fails keeps what was typed and
- * says why, under it.
+ * saves, Escape puts it back and saves nothing. A save that fails keeps
+ * what was typed and says why, under it.
  */
 export function InlineText({
   value,
@@ -53,9 +53,9 @@ export function InlineText({
     if (!editing && !busy && error === null) setDraft(value);
   }, [value, editing, busy, error]);
 
-  const save = async () => {
+  const save = async (typed: string) => {
     setEditing(false);
-    const text = draft.trim();
+    const text = typed.trim();
     if (text === value.trim()) {
       setError(null);
       setDraft(value);
@@ -78,55 +78,34 @@ export function InlineText({
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setDraft(value);
-      setError(null);
-      setEditing(false);
-      (event.target as HTMLElement).blur();
-    } else if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      void save();
-    }
-  };
-
-  const shared = {
-    value: draft,
-    "aria-label": label,
-    "aria-describedby":
-      [error ? errorId : null, describedBy].filter(Boolean).join(" ") || undefined,
-    invalid: error !== null,
-    "aria-busy": busy || undefined,
-    placeholder,
-    maxLength,
-    onFocus: () => setEditing(true),
-    onBlur: () => void save(),
-    onKeyDown,
-  };
   return (
     <div className="dm-inline" data-look={look}>
       <div className="dm-inline__control">
-        {multiline ? (
-          <TextArea
-            {...shared}
-            rows={2}
-            onChange={(event) => {
-              setEditing(true);
-              setDraft(event.target.value);
-            }}
-          />
-        ) : (
-          <TextField
-            {...shared}
-            autoComplete="off"
-            spellCheck={look === "text"}
-            onChange={(event) => {
-              setEditing(true);
-              setDraft(event.target.value);
-            }}
-          />
-        )}
+        <InlineTextField
+          value={draft}
+          aria-label={label}
+          aria-describedby={
+            [error ? errorId : null, describedBy].filter(Boolean).join(" ") || undefined
+          }
+          invalid={error !== null}
+          aria-busy={busy || undefined}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          multiline={multiline}
+          autoComplete={multiline ? undefined : "off"}
+          spellCheck={multiline ? undefined : look === "text"}
+          onFocus={() => setEditing(true)}
+          onChange={(text) => {
+            setEditing(true);
+            setDraft(text);
+          }}
+          onSave={(text) => void save(text)}
+          onDrop={() => {
+            setDraft(value);
+            setError(null);
+            setEditing(false);
+          }}
+        />
         {busy ? <Spinner className="dm-inline__busy" label={t("Saving")} /> : null}
       </div>
       {error ? (

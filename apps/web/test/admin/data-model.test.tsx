@@ -118,6 +118,36 @@ describe("the data model", () => {
     expect((name as HTMLInputElement).value).toBe("Orders");
   });
 
+  it("drops a name typed in place on Escape, and saves nothing as the field is left", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+
+    const name = (await screen.findByRole("textbox", {
+      name: "Display name of the field status",
+    })) as HTMLInputElement;
+    await user.click(name);
+    await user.clear(name);
+    await user.keyboard("Typo{Escape}");
+    expect(name.value).toBe("Status");
+    await user.tab();
+    const description = screen.getByRole("textbox", { name: "Description of Orders" });
+    await user.click(description);
+    await user.keyboard(" Kept.{Escape}");
+    expect((description as HTMLTextAreaElement).value).toBe("One row per checkout.");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.callsTo("PATCH", /fields\/|tables\//)).toEqual([]);
+
+    // Leaving after typing saves.
+    await user.click(name);
+    await user.keyboard(" of the order");
+    await user.tab();
+    await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+      displayName: "Status of the order",
+    });
+  });
+
   it("changes what a field means, and undoes it from the confirmation", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
