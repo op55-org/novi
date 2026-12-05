@@ -1,10 +1,10 @@
-import type { TimeUnit } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import type { Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
-  engineError,
-  errorField,
+  dateTrunc,
+  doubleDivide,
+  extractPart,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
@@ -14,33 +14,13 @@ import {
   plainOutput,
   quoted,
   quoteWith,
+  sqlstateError,
   translateFold,
 } from "./common.ts";
 
 /** PostgreSQL, and engines that speak its SQL. */
 
 const zone = (name: string): Sql => param(name, "zone");
-
-const PARTS: Record<ClockPart, string> = {
-  year: "YEAR",
-  quarter: "QUARTER",
-  month: "MONTH",
-  day: "DAY",
-  hour: "HOUR",
-  minute: "MINUTE",
-  second: "SECOND",
-  dow: "DOW",
-  doy: "DOY",
-};
-
-const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
-  minute: "'minute'",
-  hour: "'hour'",
-  day: "'day'",
-  month: "'month'",
-  quarter: "'quarter'",
-  year: "'year'",
-};
 
 /** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
 function fromLocal(local: Sql, name: string): Sql {
@@ -174,14 +154,11 @@ export const postgres: Dialect = {
     dateToLocal: (date) => sql`CAST(${date} AS timestamp)`,
     localToDate: (local) => sql`CAST(${local} AS date)`,
     truncate(local, unit, weekStart) {
-      if (unit !== "week") return sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
+      if (unit !== "week") return dateTrunc(unit, local);
       const back = sql`((CAST(EXTRACT(DOW FROM ${local}) AS integer) + 7 - ${weekStart}) % 7)`;
       return sql`(DATE_TRUNC('day', ${local}) - MAKE_INTERVAL(days => CAST(${back} AS integer)))`;
     },
-    part: (local, part) =>
-      part === "second"
-        ? sql`CAST(FLOOR(EXTRACT(SECOND FROM ${local})) AS integer)`
-        : sql`CAST(EXTRACT(${word(PARTS, part)} FROM ${local}) AS integer)`,
+    part: extractPart,
     addLocal: (local, amount, unit) =>
       sql`(${local} + MAKE_INTERVAL(${raw(unit === "hour" ? "hours" : unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
     addMinutes: (instant, minutes) =>
@@ -191,8 +168,7 @@ export const postgres: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
-  divide: (a, b) =>
-    sql`(CAST(${a} AS double precision) / NULLIF(CAST(${b} AS double precision), 0))`,
+  divide: doubleDivide,
   intDivide: (a, b) => sql`DIV(${a}, ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS integer)`,
@@ -201,27 +177,10 @@ export const postgres: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(postgres, value),
   limit: limitClause,
-  mapError(error) {
-    const state = String(errorField(error, "code") ?? "");
-    const message = String(errorField(error, "message") ?? "");
-    const details = state === "" ? undefined : { sqlstate: state };
-    if (state === "57014") {
-      return engineError(
-        /timeout/i.test(message) ? "query-timeout" : "query-cancelled",
-        error,
-        details,
-      );
-    }
-    if (
-      state.startsWith("08") ||
-      state.startsWith("28") ||
-      state === "57P01" ||
-      state === "57P03"
-    ) {
-      return engineError("datasource-unavailable", error, details);
-    }
-    return engineError("query-failed", error, details);
-  },
+  mapError: (error) =>
+    sqlstateError(error, (message) =>
+      /timeout/i.test(message) ? "query-timeout" : "query-cancelled",
+    ),
   syntax: {
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
