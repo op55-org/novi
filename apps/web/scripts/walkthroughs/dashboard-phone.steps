@@ -5,7 +5,7 @@
 #     --sizes phone --script scripts/walkthroughs/dashboard-phone.steps
 
 /
-  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=1")).json(); location.assign(`/dashboard/${found.items[0].id}`); })()
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
   expect=role=region[name="Orders" s]
   wait=3000
   click=role=button[name=/^Filters/]

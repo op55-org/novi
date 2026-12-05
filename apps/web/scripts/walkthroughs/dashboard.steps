@@ -48,6 +48,8 @@
   click=role=option[name="Revenue by channel" s]
   click=role=button[name="Add" s]
   click=role=menuitem[name="Heading"]
+  expect=role=textbox[name="Heading"]
+  wait=300
   type=Products and customers
   click=role=button[name="Add" s]
   click=role=menuitem[name="Saved question"]
