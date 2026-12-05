@@ -1,4 +1,5 @@
-import type { BaseType, TypeFamily } from "@novi/core";
+import type { BaseType } from "@novi/core";
+import { editorFor, type FilterEditor } from "./filters.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import type {
   FunctionCategory,
@@ -23,14 +24,24 @@ export interface ListingOptions {
 
 /** A filter operator offered for a column. */
 export interface OperatorChoice {
-  /** The function it calls. */
+  /** The function it calls: what `buildFilter` takes as the operator. */
   fn: string;
   /** The words between the column and its values, for this column's type. */
   label: string;
+  /** How many values follow the column. */
   values: OperatorInfo["values"];
+  /**
+   * The editor its values need for this column's type (see `FilterEditor`):
+   * a date picker for "is" on a date, a period for "is in", a list for
+   * "is one of". The input `buildFilter` takes is the one for this editor.
+   */
+  editor: FilterEditor;
 }
 
-/** The filter operators for a column of `type`, in the registry's order. */
+/**
+ * The filter operators for a column of `type`, in the registry's order. This
+ * is the one place the builder asks what it may offer.
+ */
 export function operatorsFor(type: BaseType, options: ListingOptions = {}): OperatorChoice[] {
   const family = familyOf(type);
   const functions = options.functions ?? builtinFunctions();
@@ -39,10 +50,11 @@ export function operatorsFor(type: BaseType, options: ListingOptions = {}): Oper
     const operator = def.operator;
     if (!operator) continue;
     if (options.supports && !options.supports.has(def.name)) continue;
-    if (family !== "any" && !operator.families.includes(family as TypeFamily)) continue;
+    const editor = editorFor(def, type);
+    if (editor === undefined) continue;
     const label =
       family === "temporal" ? (operator.temporalLabel ?? operator.label) : operator.label;
-    choices.push({ fn: def.name, label, values: operator.values });
+    choices.push({ fn: def.name, label, values: operator.values, editor });
   }
   return choices;
 }

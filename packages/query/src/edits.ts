@@ -2,6 +2,8 @@ import type {
   ColumnExpr,
   CustomExpr,
   Expr,
+  FieldOrigin,
+  FieldRef,
   Join,
   MetadataProvider,
   NamedExpr,
@@ -11,18 +13,42 @@ import type {
   Stage,
   StructuredQuery,
 } from "@novi/core";
+import {
+  columnExprSchema,
+  customExprSchema,
+  exprSchema,
+  joinSchema,
+  namedExprSchema,
+  orderBySchema,
+  sourceSchema,
+  structuredQuerySchema,
+} from "@novi/core";
+import { z } from "zod";
+import { foreignKeyOf } from "./columns.ts";
 import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
+import { sameExpr } from "./equal.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedQuery } from "./resolved.ts";
+import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
 
 /**
- * Edits: each takes a query and returns a new one, with names assigned to
- * the parts it adds. When an edit breaks parts that worked before (a filter
- * in a later stage on a removed summary, a sort by a removed grouping), those
- * parts are dropped and listed, so the UI can say what went. Parts that were
- * broken before the edit are left for the person to fix.
+ * Edits: each takes a query and returns an `EditResult` with a new query and
+ * the names it gave the parts it added. Edits are pure: the query given is
+ * never changed.
+ *
+ * - **Refused edits.** An edit that cannot be made returns the query it was
+ *   given, unchanged, with `refused` saying why in words for the person. An
+ *   edit never throws for a query the schema accepts.
+ * - **Indexes.** A stage index or a part index is in range when it is a whole
+ *   number from 0 to one less than the length of its list. An edit given one
+ *   out of range is refused ("That step is no longer in the question."); a
+ *   function that reads (`partAt`, `scope`) gives nothing.
+ * - **Dropped parts.** When an edit breaks parts that worked before (a filter
+ *   in a later stage on a removed summary, a sort by a removed grouping),
+ *   those parts are dropped and listed in `dropped`, so the UI can say what
+ *   went and offer undo. Parts that were broken before the edit, and the
+ *   part the edit made, are kept so their problem is shown.
  */
 
 /** The clauses of a stage that hold lists of parts. */
@@ -53,11 +79,17 @@ export interface DroppedPart {
 }
 
 export interface EditResult {
+  /** The edited query; the query given, unchanged, when the edit was refused. */
   query: StructuredQuery;
   /** Parts removed because the edit broke them. */
   dropped: DroppedPart[];
-  /** The name given to the part the edit added, for named parts. */
+  /** The name given to the part the edit added or replaced: a join's alias, or a named part's name. */
   name?: string | undefined;
+  /**
+   * Why the edit was not made, in words for the person ("A question needs at
+   * least one column."). Absent when it was made.
+   */
+  refused?: string | undefined;
 }
 
 /** What edits need to check their result. */
@@ -65,20 +97,60 @@ export interface EditContext extends ResolveOptions {
   metadata: MetadataProvider;
 }
 
+/** What a clause holds. */
 type PartValue = Join | NamedExpr | Expr | ColumnExpr | CustomExpr | OrderBy;
 
-const cloneStage = (stage: Stage): Stage => ({ ...stage });
+const CLAUSES: readonly Clause[] = [
+  "joins",
+  "custom",
+  "filters",
+  "breakouts",
+  "aggregations",
+  "fields",
+  "orderBy",
+];
 
-function withStage(
-  query: StructuredQuery,
-  index: number,
-  change: (stage: Stage) => Stage,
-): StructuredQuery {
-  const stage = query.stages[index];
-  if (!stage) throw new Error(`The query has no stage ${index}.`);
-  const stages = query.stages.slice();
-  stages[index] = change(cloneStage(stage));
-  return { ...query, stages };
+/** Each clause's own schema for one of its parts. */
+const PART_SCHEMAS: Record<Clause, z.ZodType> = {
+  joins: joinSchema,
+  custom: namedExprSchema,
+  filters: exprSchema,
+  breakouts: namedExprSchema,
+  aggregations: namedExprSchema,
+  fields: z.union([columnExprSchema, customExprSchema]),
+  orderBy: orderBySchema,
+};
+
+/** A part of each clause, in the words of a sentence ("cannot be used as a filter"). */
+const PART_WORDS: Record<Clause, { one: string; many: string }> = {
+  joins: { one: "a join", many: "joins" },
+  custom: { one: "a custom column", many: "custom columns" },
+  filters: { one: "a filter", many: "filters" },
+  breakouts: { one: "a grouping", many: "groupings" },
+  aggregations: { one: "a summary", many: "summaries" },
+  fields: { one: "a column", many: "columns" },
+  orderBy: { one: "a sort", many: "sorts" },
+};
+
+const NO_STAGE = "That step is no longer in the question.";
+const NO_PART = "That part is no longer in the question.";
+const NO_COLUMNS = "A question needs at least one column.";
+const SUMMARIZED =
+  "This step is summarized, so it returns its groupings and summaries. Remove them to choose columns.";
+
+const refuse = (query: StructuredQuery, reason: string): EditResult => ({
+  query,
+  dropped: [],
+  refused: reason,
+});
+
+/** Whether `index` is a position in a list of `length` items. */
+const inRange = (index: number, length: number): boolean =>
+  Number.isInteger(index) && index >= 0 && index < length;
+
+/** The stage at `index`, when it is in range. */
+function stageAt(query: StructuredQuery, index: number): Stage | undefined {
+  return inRange(index, query.stages.length) ? query.stages[index] : undefined;
 }
 
 function list<T>(stage: Stage, clause: Clause): T[] {
@@ -92,10 +164,59 @@ function setList(stage: Stage, clause: Clause, values: unknown[]): Stage {
   return next as Stage;
 }
 
-/** The part at `ref`, or undefined. */
+/** The query with stage `index` (which must exist) replaced by `change` of a copy of it. */
+function withStage(
+  query: StructuredQuery,
+  index: number,
+  change: (stage: Stage) => Stage,
+): StructuredQuery {
+  return {
+    ...query,
+    stages: query.stages.map((stage, i) => (i === index ? change({ ...stage }) : stage)),
+  };
+}
+
+/** The part at `ref`; undefined when the stage or the index is out of range. */
 export function partAt(query: StructuredQuery, ref: PartRef): PartValue | undefined {
-  const stage = query.stages[ref.stage];
-  return stage ? (list<PartValue>(stage, ref.clause)[ref.index] ?? undefined) : undefined;
+  const stage = stageAt(query, ref.stage);
+  if (!stage || !CLAUSES.includes(ref.clause)) return undefined;
+  const values = list<PartValue>(stage, ref.clause);
+  return inRange(ref.index, values.length) ? values[ref.index] : undefined;
+}
+
+/** Why `value` cannot be a part of `clause`, if it cannot. */
+function misfit(clause: Clause, value: unknown): string | undefined {
+  return PART_SCHEMAS[clause].safeParse(value).success
+    ? undefined
+    : `That cannot be used as ${PART_WORDS[clause].one}.`;
+}
+
+/**
+ * The result, or a refusal when the edited query would not match the schema
+ * (too many parts, a name too long). Every edit ends here, so a result always
+ * parses.
+ */
+function checked(original: StructuredQuery, result: EditResult): EditResult {
+  if (result.refused !== undefined || result.query === original) return result;
+  const parsed = structuredQuerySchema.safeParse(result.query);
+  if (parsed.success) return result;
+  const issue = parsed.error.issues[0];
+  const path = issue?.path ?? [];
+  if (issue?.code === "too_big" && issue.origin === "array") {
+    const clause = path[2];
+    if (path.length === 1)
+      return refuse(original, `A question can have at most ${issue.maximum} steps.`);
+    if (path.length === 3 && typeof clause === "string" && clause in PART_WORDS) {
+      return refuse(
+        original,
+        `A step can have at most ${issue.maximum} ${PART_WORDS[clause as Clause].many}.`,
+      );
+    }
+  }
+  if (path[path.length - 1] === "displayName") {
+    return refuse(original, "A name can be at most 255 characters.");
+  }
+  return refuse(original, "That change would make the question invalid.");
 }
 
 // ---------------------------------------------------------------------------
@@ -111,40 +232,64 @@ function insert(
   context: EditContext,
   name?: string,
 ): EditResult {
+  if (!stageAt(query, stage)) return refuse(query, NO_STAGE);
+  const problem = misfit(clause, value);
+  if (problem) return refuse(query, problem);
   const next = withStage(query, stage, (s) => setList(s, clause, [...list(s, clause), value]));
-  return { ...settle(query, next, context, new Set([value])), name };
+  return checked(query, { ...settle(query, next, context, new Set([value])), name });
 }
 
-/** Replaces the part at `ref`. Named parts keep their name, so later references stay bound. */
+/**
+ * Replaces the part at `ref` with a value of the kind its clause holds: an
+ * expression in `filters`; a `NamedExpr` in `custom`, `breakouts`, and
+ * `aggregations`; a `Join` in `joins`; an `OrderBy` in `orderBy`; a column or
+ * custom column reference in `fields`. Anything else is refused. Named parts
+ * and joins keep their name or alias whatever the value says, so later
+ * references stay bound; to change a part's expression only, pass
+ * `{ ...current, expr }`.
+ */
 export function replacePart(
   query: StructuredQuery,
   ref: PartRef,
-  value: Expr | Join | OrderBy | NamedExpr,
+  value: Expr | Join | OrderBy | NamedExpr | ColumnExpr | CustomExpr,
   context: EditContext,
 ): EditResult {
   const current = partAt(query, ref);
-  if (current === undefined) return { query, dropped: [] };
+  if (current === undefined) return refuse(query, NO_PART);
   let replacement: PartValue = value;
-  if (ref.clause === "breakouts" || ref.clause === "aggregations" || ref.clause === "custom") {
-    const named = current as NamedExpr;
-    replacement =
-      "expr" in value && "name" in value
-        ? { ...(value as NamedExpr), name: named.name }
-        : { ...named, expr: value as Expr };
-  } else if (ref.clause === "joins") {
-    replacement = { ...(value as Join), alias: (current as Join).alias };
+  if (isRecord(value)) {
+    if (ref.clause === "breakouts" || ref.clause === "aggregations" || ref.clause === "custom") {
+      replacement = { ...value, name: (current as NamedExpr).name } as NamedExpr;
+    } else if (ref.clause === "joins") {
+      replacement = { ...value, alias: (current as Join).alias } as Join;
+    }
   }
+  const problem = misfit(ref.clause, replacement);
+  if (problem) return refuse(query, problem);
   const next = withStage(query, ref.stage, (s) => {
     const values = list<PartValue>(s, ref.clause);
     values[ref.index] = replacement;
     return setList(s, ref.clause, values);
   });
-  return { ...settle(query, next, context, new Set([replacement])), name: nameOf(replacement) };
+  return checked(query, {
+    ...settle(query, next, context, new Set([replacement])),
+    name: nameOf(replacement),
+  });
 }
 
-/** Removes the part at `ref`, and whatever only worked because of it. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Removes the part at `ref`, and whatever only worked because of it. Removing
+ * the last listed column of a stage is refused: going back to the default
+ * columns is `useDefaultFields`.
+ */
 export function removePart(query: StructuredQuery, ref: PartRef, context: EditContext): EditResult {
-  if (partAt(query, ref) === undefined) return { query, dropped: [] };
+  if (partAt(query, ref) === undefined) return refuse(query, NO_PART);
+  if (ref.clause === "fields" && (query.stages[ref.stage]?.fields?.length ?? 0) <= 1) {
+    return refuse(query, NO_COLUMNS);
+  }
   const next = withStage(query, ref.stage, (s) =>
     setList(
       s,
@@ -152,27 +297,34 @@ export function removePart(query: StructuredQuery, ref: PartRef, context: EditCo
       list(s, ref.clause).filter((_, index) => index !== ref.index),
     ),
   );
-  return settle(query, next, context, new Set());
+  return checked(query, settle(query, next, context, new Set()));
 }
 
-/** Sets what people see for a named part or a join, without changing its name. */
+/**
+ * Sets what people see for a summary, grouping, or custom column, without
+ * changing its name. An empty or missing display name goes back to the words
+ * made from the expression.
+ */
 export function setDisplayName(
   query: StructuredQuery,
   ref: PartRef,
   displayName: string | undefined,
-): StructuredQuery {
+): EditResult {
+  const current = partAt(query, ref);
+  if (current === undefined) return refuse(query, NO_PART);
   if (ref.clause !== "breakouts" && ref.clause !== "aggregations" && ref.clause !== "custom") {
-    return query;
+    return refuse(query, "Only summaries, groupings, and custom columns have names to change.");
   }
-  const current = partAt(query, ref) as NamedExpr | undefined;
-  if (!current) return query;
-  const next: NamedExpr = { name: current.name, expr: current.expr };
-  if (displayName !== undefined && displayName.trim() !== "") next.displayName = displayName.trim();
-  return withStage(query, ref.stage, (s) => {
+  const named = current as NamedExpr;
+  const next: NamedExpr = { name: named.name, expr: named.expr };
+  const trimmed = displayName?.trim() ?? "";
+  if (trimmed !== "") next.displayName = trimmed;
+  const edited = withStage(query, ref.stage, (s) => {
     const values = list<NamedExpr>(s, ref.clause);
     values[ref.index] = next;
     return setList(s, ref.clause, values);
   });
+  return checked(query, { query: edited, dropped: [], name: named.name });
 }
 
 const nameOf = (value: PartValue): string | undefined =>
@@ -182,12 +334,15 @@ const nameOf = (value: PartValue): string | undefined =>
 // Parts by kind
 // ---------------------------------------------------------------------------
 
-export const addFilter = (
+/** Adds a filter to a stage. */
+export function addFilter(
   query: StructuredQuery,
   stage: number,
   filter: Expr,
   context: EditContext,
-) => insert(query, stage, "filters", filter, context);
+): EditResult {
+  return insert(query, stage, "filters", filter, context);
+}
 
 /** Adds a grouping, named after what it groups by (`created_at_month`). */
 export function addBreakout(
@@ -197,8 +352,8 @@ export function addBreakout(
   context: EditContext,
   displayName?: string,
 ): EditResult {
-  const target = query.stages[stage];
-  if (!target) return { query, dropped: [] };
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
   const name = uniqueName(suggestName(expr), outputNames(target));
   const part: NamedExpr = displayName ? { name, expr, displayName } : { name, expr };
   return insert(query, stage, "breakouts", part, context, name);
@@ -212,8 +367,8 @@ export function addAggregation(
   context: EditContext,
   displayName?: string,
 ): EditResult {
-  const target = query.stages[stage];
-  if (!target) return { query, dropped: [] };
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
   const name = uniqueName(suggestName(expr), outputNames(target));
   const part: NamedExpr = displayName ? { name, expr, displayName } : { name, expr };
   return insert(query, stage, "aggregations", part, context, name);
@@ -227,10 +382,9 @@ export function addCustomColumn(
   displayName: string,
   context: EditContext,
 ): EditResult {
-  const target = query.stages[stage];
-  if (!target) return { query, dropped: [] };
-  const resolved = resolve(query, context.metadata, context);
-  const reads = resolved.stages[stage];
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  const reads = resolve(query, context.metadata, context).stages[stage];
   const taken = customNames(target, [
     ...(reads?.inputColumns.map((column) => column.outputName) ?? []),
     ...(reads?.joins.flatMap((join) => join.columns.map((column) => column.outputName)) ?? []),
@@ -239,61 +393,251 @@ export function addCustomColumn(
   return insert(query, stage, "custom", { name, expr, displayName }, context, name);
 }
 
-/** Adds an explicit join, with an alias made from the joined table's name. */
+/** A join to add. Its alias is chosen by `addJoin`, which passes it to `on`. */
+export interface NewJoin {
+  source: Source;
+  strategy: Join["strategy"];
+  /**
+   * The condition, given the alias the join gets: joined columns are
+   * `col(name, { join: alias })`. Without it, the condition `joinCondition`
+   * suggests from foreign keys, and the edit is refused when there is none.
+   */
+  on?: ((alias: string) => Expr) | undefined;
+}
+
+/**
+ * Adds an explicit join, with an alias made from the joined table's or
+ * question's name. The result's `name` is that alias.
+ */
 export function addJoin(
   query: StructuredQuery,
   stage: number,
-  join: Omit<Join, "alias">,
+  join: NewJoin,
   context: EditContext,
 ): EditResult {
-  const target = query.stages[stage];
-  if (!target) return { query, dropped: [] };
-  const table =
-    join.source.type === "table"
-      ? context.metadata.table({ schema: join.source.schema, table: join.source.table })
-      : undefined;
-  const question =
-    join.source.type === "question" ? context.metadata.question(join.source.questionId) : undefined;
-  const alias = joinAlias(target, join.source, table?.name ?? question?.name);
-  return insert(query, stage, "joins", { ...join, alias }, context, alias);
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  const on = join.on ?? joinCondition(query, stage, join.source, context);
+  if (!on) {
+    return refuse(
+      query,
+      "Novi found no single key that links these. Choose the columns whose values must match.",
+    );
+  }
+  const alias = joinAlias(target, join.source, sourceName(join.source, context.metadata));
+  let condition: Expr;
+  try {
+    condition = on(alias);
+  } catch {
+    return refuse(query, "The join condition could not be made.");
+  }
+  const part: Join = { alias, source: join.source, strategy: join.strategy, on: condition };
+  return insert(query, stage, "joins", part, context, alias);
 }
 
-export const addOrderBy = (
+function sourceName(source: Source, metadata: MetadataProvider): string | undefined {
+  if (source.type === "table") {
+    return metadata.table({ schema: source.schema, table: source.table })?.name;
+  }
+  return metadata.question(source.questionId)?.name;
+}
+
+/**
+ * The condition that links a stage's input to a table or question through a
+ * foreign key, in either direction: a column of the input that refers to the
+ * joined table, or a column of the joined table that refers to the input's.
+ * Undefined when there is no such key, or more than one, so nothing is
+ * guessed. Pass it as `on` to `addJoin`, which calls it with the alias.
+ */
+export function joinCondition(
+  query: StructuredQuery,
+  stage: number,
+  source: Source,
+  context: EditContext,
+): ((alias: string) => Expr) | undefined {
+  const resolved = resolve(query, context.metadata, context).stages[stage];
+  if (!resolved || !stageAt(query, stage)) return undefined;
+  const metadata = context.metadata;
+  const joined = joinedColumns(source, metadata);
+  const input = resolved.inputColumns.filter((column) => column.visibility !== "hidden");
+  const pairs = new Map<string, { left: Expr; right: string }>();
+  const add = (left: ScopeColumn, right: JoinedColumn) =>
+    pairs.set(JSON.stringify([left.ref, right.name]), { left: left.ref, right: right.name });
+
+  // A column of the input that refers to a column of the joined table.
+  for (const column of input) {
+    const key = foreignKeyOf(column, metadata);
+    if (!key) continue;
+    const match = joined.find((candidate) => sameField(candidate.field, key));
+    if (match) add(column, match);
+  }
+  // A column of the joined table that refers to a column of the input.
+  for (const candidate of joined) {
+    if (!candidate.key) continue;
+    const key = candidate.key;
+    const match = input.find((column) => sameField(column.field, key));
+    if (match) add(match, candidate);
+  }
+  if (pairs.size !== 1) return undefined;
+  const [pair] = [...pairs.values()];
+  if (!pair) return undefined;
+  return (alias) => ({
+    type: "call",
+    fn: "=",
+    args: [pair.left, { type: "column", name: pair.right, join: alias }],
+  });
+}
+
+interface JoinedColumn {
+  name: string;
+  /** The field it is, when known. */
+  field: FieldOrigin | undefined;
+  /** The field it refers to, when it is a foreign key. */
+  key: FieldRef | undefined;
+}
+
+function joinedColumns(source: Source, metadata: MetadataProvider): JoinedColumn[] {
+  if (source.type === "table") {
+    const relation = metadata.table({ schema: source.schema, table: source.table });
+    return (relation?.columns ?? [])
+      .filter((info) => info.visibility !== "hidden")
+      .map((info) => ({
+        name: info.name,
+        field: { schema: relation?.schema ?? null, table: relation?.name ?? "", column: info.name },
+        key: info.foreignKey ?? undefined,
+      }));
+  }
+  const question = metadata.question(source.questionId);
+  return (question?.columns ?? []).map((column) => {
+    const field = column.field;
+    const info = field
+      ? metadata
+          .table({ schema: field.schema, table: field.table })
+          ?.columns.find((candidate) => candidate.name === field.column)
+      : undefined;
+    return {
+      name: column.name,
+      field,
+      key: field && !field.via ? (info?.foreignKey ?? undefined) : undefined,
+    };
+  });
+}
+
+/** Whether a column's field is the one a key refers to (read directly, not through other keys). */
+function sameField(field: FieldOrigin | undefined, key: FieldRef): boolean {
+  return (
+    field !== undefined &&
+    field.via === undefined &&
+    field.schema === key.schema &&
+    field.table === key.table &&
+    field.column === key.column
+  );
+}
+
+/** Adds a sort: by an output of a stage that groups, by any expression over the input otherwise. */
+export function addOrderBy(
   query: StructuredQuery,
   stage: number,
   by: OutputRef | Expr,
   direction: "asc" | "desc",
   context: EditContext,
-) => insert(query, stage, "orderBy", { by, direction }, context);
+): EditResult {
+  return insert(query, stage, "orderBy", { by, direction }, context);
+}
 
-/** Adds a column to an unaggregated stage's list; starting the list from the default columns. */
+// ---------------------------------------------------------------------------
+// Columns of an unsummarized stage
+// ---------------------------------------------------------------------------
+
+/**
+ * Adds a column to an unsummarized stage's list. A stage without a list
+ * returns its default columns, so the list starts from those.
+ */
 export function addField(
   query: StructuredQuery,
   stage: number,
   field: ColumnExpr | CustomExpr,
   context: EditContext,
 ): EditResult {
-  const target = query.stages[stage];
-  if (!target) return { query, dropped: [] };
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  if (summarized(target)) return refuse(query, SUMMARIZED);
+  const problem = misfit("fields", field);
+  if (problem) return refuse(query, problem);
   const current = target.fields ?? defaultFields(query, stage, context);
-  return setFields(query, stage, [...current, field], context);
+  return listFields(query, stage, [...current, field], context, new Set([field]));
 }
 
-/** Sets the columns an unaggregated stage returns; `undefined` returns the defaults. */
+/**
+ * Removes a column from an unsummarized stage's list (from its default
+ * columns when it has no list). Removing the last one is refused: a stage
+ * returns at least one column.
+ */
+export function removeField(
+  query: StructuredQuery,
+  stage: number,
+  field: ColumnExpr | CustomExpr,
+  context: EditContext,
+): EditResult {
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  if (summarized(target)) return refuse(query, SUMMARIZED);
+  const current = target.fields ?? defaultFields(query, stage, context);
+  const index = current.findIndex((candidate) => sameExpr(candidate, field));
+  if (index < 0) return refuse(query, "That column is not among the step's columns.");
+  if (current.length <= 1) return refuse(query, NO_COLUMNS);
+  return listFields(
+    query,
+    stage,
+    current.filter((_, i) => i !== index),
+    context,
+    new Set(),
+  );
+}
+
+/** Sets the columns an unsummarized stage returns, in order. An empty list is refused. */
 export function setFields(
   query: StructuredQuery,
   stage: number,
-  fields: (ColumnExpr | CustomExpr)[] | undefined,
+  fields: (ColumnExpr | CustomExpr)[],
   context: EditContext,
 ): EditResult {
-  if (!query.stages[stage]) return { query, dropped: [] };
-  const next = withStage(query, stage, (s) => {
-    const copy: Stage = { ...s };
-    if (fields === undefined) delete copy.fields;
-    else copy.fields = fields;
-    return copy;
-  });
-  return settle(query, next, context, new Set(fields ?? []));
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  if (summarized(target)) return refuse(query, SUMMARIZED);
+  if (fields.length === 0) return refuse(query, NO_COLUMNS);
+  for (const field of fields) {
+    const problem = misfit("fields", field);
+    if (problem) return refuse(query, problem);
+  }
+  return listFields(query, stage, fields, context, new Set(fields));
+}
+
+/** Goes back to a stage's default columns: every visible column of its input and joins. */
+export function useDefaultFields(
+  query: StructuredQuery,
+  stage: number,
+  context: EditContext,
+): EditResult {
+  const target = stageAt(query, stage);
+  if (!target) return refuse(query, NO_STAGE);
+  if (target.fields === undefined) return { query, dropped: [] };
+  const next = withStage(query, stage, (s) => setList(s, "fields", []));
+  return checked(query, settle(query, next, context, new Set()));
+}
+
+const summarized = (stage: Stage): boolean =>
+  (stage.breakouts?.length ?? 0) > 0 || (stage.aggregations?.length ?? 0) > 0;
+
+function listFields(
+  query: StructuredQuery,
+  stage: number,
+  fields: (ColumnExpr | CustomExpr)[],
+  context: EditContext,
+  kept: ReadonlySet<unknown>,
+): EditResult {
+  const next = withStage(query, stage, (s) => ({ ...s, fields }));
+  return checked(query, settle(query, next, context, kept));
 }
 
 /** The references of the columns a stage returns by default. */
@@ -306,19 +650,30 @@ function defaultFields(query: StructuredQuery, stage: number, context: EditConte
   );
 }
 
-/** Sets a stage's row limit; `undefined` removes it. */
+// ---------------------------------------------------------------------------
+// The limit, the source, and stages
+// ---------------------------------------------------------------------------
+
+/**
+ * Sets a stage's row limit, rounded down to a whole number from 1 to
+ * 1,000,000; `undefined` removes it.
+ */
 export function setLimit(
   query: StructuredQuery,
   stage: number,
   limit: number | undefined,
-): StructuredQuery {
-  if (!query.stages[stage]) return query;
-  return withStage(query, stage, (s) => {
+): EditResult {
+  if (!stageAt(query, stage)) return refuse(query, NO_STAGE);
+  if (limit !== undefined && !Number.isFinite(limit)) {
+    return refuse(query, "A limit must be a number of rows.");
+  }
+  const edited = withStage(query, stage, (s) => {
     const copy: Stage = { ...s };
     if (limit === undefined) delete copy.limit;
     else copy.limit = Math.max(1, Math.min(1_000_000, Math.floor(limit)));
     return copy;
   });
+  return checked(query, { query: edited, dropped: [] });
 }
 
 /** Reads another table or question; parts that no longer resolve are dropped. */
@@ -327,38 +682,35 @@ export function setSource(
   source: Source,
   context: EditContext,
 ): EditResult {
-  return settle(query, { ...query, source }, context, new Set());
+  if (!sourceSchema.safeParse(source).success) {
+    return refuse(query, "That cannot be used as the data a question reads.");
+  }
+  return checked(query, settle(query, { ...query, source }, context, new Set()));
 }
 
 /** Adds an empty stage at the end, which reads the output of the one before. */
-export function addStage(query: StructuredQuery): StructuredQuery {
-  return { ...query, stages: [...query.stages, {}] };
+export function addStage(query: StructuredQuery): EditResult {
+  return checked(query, { query: { ...query, stages: [...query.stages, {}] }, dropped: [] });
 }
 
-/** Removes a stage (not the first); later stages then read the one before it. */
+/**
+ * Removes a stage other than the first; the stage after it then reads the
+ * one before it. The first stage reads the data and cannot be removed.
+ */
 export function removeStage(
   query: StructuredQuery,
   index: number,
   context: EditContext,
 ): EditResult {
-  if (index <= 0 || index >= query.stages.length) return { query, dropped: [] };
+  if (!stageAt(query, index)) return refuse(query, NO_STAGE);
+  if (index === 0) return refuse(query, "The first step reads the data and cannot be removed.");
   const next = { ...query, stages: query.stages.filter((_, i) => i !== index) };
-  return settle(query, next, context, new Set());
+  return checked(query, settle(query, next, context, new Set()));
 }
 
 // ---------------------------------------------------------------------------
 // Settling: dropping what an edit broke
 // ---------------------------------------------------------------------------
-
-const CLAUSES: readonly Clause[] = [
-  "joins",
-  "custom",
-  "filters",
-  "breakouts",
-  "aggregations",
-  "fields",
-  "orderBy",
-];
 
 /** The parts an error diagnostic falls in. */
 function brokenParts(
@@ -390,6 +742,8 @@ function brokenParts(
  * not have errors in `before`, except those the edit itself made (`kept`),
  * which stay so their problem is shown. Dropping one part can break another
  * (a filter on a custom column that was dropped), so it repeats until stable.
+ * When every listed column of a stage is dropped, the stage returns its
+ * default columns, and `dropped` lists the ones that went.
  */
 function settle(
   before: StructuredQuery,
@@ -456,7 +810,7 @@ function partText(
   part: PartValue,
 ): string {
   const resolvedStage = resolved.stages[stage];
-  if (!resolvedStage) return clause;
+  if (!resolvedStage) return humanize(clause);
   switch (clause) {
     case "joins":
       return resolvedStage.joins[index]?.columns[0]?.prefix ?? humanize((part as Join).alias);

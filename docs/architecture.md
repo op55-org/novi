@@ -229,7 +229,11 @@ comments. Values are never written into the text.
 
 Parameters belong to dashboards (and native questions through their tags):
 a label, a type (text, number, boolean, date, date range), an operator, a
-default, and whether several values are allowed. A parameter is wired to
+default, and whether several values are allowed. A value must be what the
+type names: a `date` takes a day (`2026-01-15`), not an instant; a `date
+range` takes a range whose ends are days or instants; a parameter without
+`multiple` takes one value (a `between` takes its two ends). A value that
+does not fit is an error the person sees, never an empty result. A parameter is wired to
 each card by a *target*: a column in the input scope of one stage of a
 structured query (it becomes a filter in that stage, so a date filter on a
 question grouped by month goes where the date still exists), or a template
@@ -238,23 +242,39 @@ tag of a native one.
 ### The query library
 
 `@novi/query` is the one home of query semantics. Every function is total:
-for a query with a stale or wrong reference it returns diagnostics with
-paths, so a broken question opens with the broken part marked instead of
-failing whole.
+it returns a value for every query the schema accepts, whatever the
+metadata holds. For a query with a stale or wrong reference it returns
+diagnostics with paths, so a broken question opens with the broken part
+marked instead of failing whole. A property test runs every function and
+every edit on generated queries broken in each of these ways.
 
 | Function | Gives |
 | --- | --- |
 | `requiredMetadata(query)` | The tables and questions a query reads, so a caller can load them. |
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
-| `scope(query, stage, clause, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. |
-| `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. |
-| `displayName(part)`, `sentence(query)` | The words for a part and for the whole question. |
-| Edits (`addFilter`, `addBreakout`, `removePart`, ...) | A new query with names assigned and later references repaired or dropped. |
-| `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from. |
-| `applyParameters(query, wiring, values)` | The query with parameter filters added. |
+| `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. |
+| `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
+| `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
+| `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. |
+| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. |
+| Edits (`addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown. Edits never change the query given, and their result always parses. |
+| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
+| `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`; a value that does not fit is refused with a diagnostic, never dropped silently. |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative dates turned into half-open ranges of instants. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
+
+**Errors and warnings.** A diagnostic is an error (the query cannot run)
+or a warning (it runs, and the answer may surprise). One warning exists: a
+measure that a repeated row changes (sum, average, count of a column,
+median, percentile, standard deviation, variance; not minimum, maximum, or
+distinct count) reading rows that an explicit join of its stage may repeat.
+"Sum of Price from Products joined with Orders" adds each price once per
+matching order. A join matches at most one row when its condition equates
+the joined table's single-column primary key (or a saved question's one
+grouping) with something; joins through foreign keys always do. The answer
+is what SQL says; the warning sits on the measure.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata

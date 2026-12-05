@@ -8,7 +8,7 @@ import type {
   StructuredQuery,
   TemporalStorage,
 } from "@novi/core";
-import { metadataFrom } from "@novi/core";
+import { call, col, custom, lit, metadataFrom } from "@novi/core";
 
 /** Test metadata: orders → products → vendors, orders → people. */
 
@@ -147,3 +147,104 @@ export function ordersQuery(...stages: Stage[]): StructuredQuery {
     stages: stages.length > 0 ? stages : [{}],
   };
 }
+
+const ordersOf = (stages: Stage[], source?: StructuredQuery["source"]): StructuredQuery => ({
+  ...ordersQuery(...stages),
+  ...(source ? { source } : {}),
+});
+
+/** Questions as people build them, each with the sentence it reads as. */
+export const sampleQuestions: { name: string; query: StructuredQuery; text: string }[] = [
+  {
+    name: "revenue by month and category",
+    query: ordersOf([
+      {
+        filters: [call("=", [col("status"), lit("Paid")])],
+        breakouts: [
+          {
+            name: "created_at_month",
+            expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+          },
+          { name: "category", expr: col("category", { via: ["product_id"] }) },
+        ],
+        aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+        orderBy: [{ by: { type: "output", name: "sum_total" }, direction: "desc" }],
+      },
+    ]),
+    text: "Sum of Total from Orders by Created at: Month and Product → Category where Status is Paid , sorted by Sum of Total, largest first",
+  },
+  {
+    name: "recent orders",
+    query: ordersOf([
+      {
+        filters: [
+          call("time-relative", [col("created_at")], {
+            direction: "last",
+            amount: 30,
+            unit: "day",
+            includeCurrent: false,
+          }),
+        ],
+        orderBy: [{ by: col("created_at"), direction: "desc" }],
+        limit: 10,
+      },
+    ]),
+    text: "Orders where Created at is in the last 30 days , sorted by Created at, newest first , first 10 rows",
+  },
+  {
+    name: "busy statuses",
+    query: ordersOf([
+      {
+        breakouts: [{ name: "status", expr: col("status") }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      },
+      { filters: [call(">", [col("count"), lit(1000)])] },
+    ]),
+    text: "Count from Orders by Status , then where Count is more than 1,000",
+  },
+  {
+    name: "orders with buyers",
+    query: ordersOf([
+      {
+        joins: [
+          {
+            alias: "people",
+            source: { type: "table", schema: "public", table: "people" },
+            strategy: "left",
+            on: call("=", [col("user_id"), col("id", { join: "people" })]),
+          },
+        ],
+        custom: [
+          {
+            name: "with_tax",
+            expr: call("*", [col("total"), lit(1.2)]),
+            displayName: "With tax",
+          },
+        ],
+        fields: [col("id"), col("name", { join: "people" }), custom("with_tax")],
+        filters: [call("in", [col("status"), lit("paid"), lit("pending")])],
+      },
+    ]),
+    text: "Orders joined with People with With tax showing ID, People → Name and With tax where Status is paid or pending",
+  },
+  {
+    name: "a question on a question",
+    query: ordersOf(
+      [
+        {
+          aggregations: [{ name: "avg", expr: call("avg", [col("sum_total")]) }],
+          filters: [call("not-null", [col("category")])],
+        },
+      ],
+      { type: "question", questionId: QUESTION },
+    ),
+    text: "Average of Sum of Total from Revenue by category where Product → Category is not missing",
+  },
+  {
+    name: "distinct categories",
+    query: ordersOf([
+      { breakouts: [{ name: "category", expr: col("category", { via: ["product_id"] }) }] },
+    ]),
+    text: "Distinct values from Orders by Product → Category",
+  },
+];

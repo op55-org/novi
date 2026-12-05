@@ -77,7 +77,9 @@ export function zoneClock(): ZoneClock {
   const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;
 
   const zonedParts = (epochMs: number, timeZone: string): ZonedParts => {
-    if (timeZone === "UTC") {
+    // An instant outside the range a Date holds reads as NaN in every part
+    // (Intl refuses to format it), so arithmetic on it gives NaN.
+    if (timeZone === "UTC" || Number.isNaN(new Date(epochMs).getTime())) {
       const date = new Date(epochMs);
       return {
         year: date.getUTCFullYear(),

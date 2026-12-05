@@ -86,6 +86,7 @@ describe("renderNative", () => {
       name: "who",
       kind: "field-filter",
       type: "text",
+      multiple: true,
       field: { schema: "public", table: "people", column: "name" },
     },
   ];

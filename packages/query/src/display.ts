@@ -1,11 +1,15 @@
 import type { Json, TimeUnit } from "@novi/core";
 import { parseTime } from "@novi/core";
+import { arity } from "./functions/registry.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
 
 /**
  * Words for expressions: what the builder, the sentence, and result columns
  * show. English for now; the web app translates the words around these.
  */
+
+/** What stands for a missing piece of an expression, as people write a blank: "Sum of …". */
+export const PLACEHOLDER = "…";
 
 /** `created_at` as "Created at". */
 export function humanize(name: string): string {
@@ -133,6 +137,9 @@ function callText(call: ResolvedCall, options: TextOptions): string {
       ? `(${text})`
       : text;
   });
+  // A call missing arguments it needs reads with blanks where they go.
+  const { min } = arity(call.fn);
+  while (args.length < min) args.push(PLACEHOLDER);
   if (call.fn.format) return call.fn.format(args, call.options);
   return `${call.fn.displayName}(${args.join(", ")})`;
 }

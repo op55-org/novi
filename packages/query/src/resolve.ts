@@ -36,6 +36,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
+import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
   ResolvedCall,
@@ -157,7 +158,9 @@ class Resolver {
             ),
           )
         : this.relationColumns(source, { kind: "source" });
-      stages.push(this.stage(stage, index, input, columns, previous === undefined));
+      const resolved = this.stage(stage, index, input, columns, previous === undefined);
+      this.diagnostics.push(...repeatedRows(resolved, source));
+      stages.push(resolved);
     });
     return { query, source, stages, diagnostics: this.diagnostics, functions: this.functions };
   }

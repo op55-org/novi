@@ -157,6 +157,27 @@ describe("drills", () => {
     expect(result.map((drill) => drill.label)).toEqual(["Status is paid", "Status is not paid"]);
   });
 
+  it("offer what still applies on a partly broken question", () => {
+    // Before, any error in the question meant no drills at all.
+    const broken = ordersQuery({
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [{ name: "sum_gone", expr: call("sum", [col("gone")]) }],
+    });
+    const result = drills(broken, [{ column: "status", value: "paid" }], metadata);
+    expect(result.map((drill) => drill.kind)).toEqual(["underlying"]);
+    expect(result[0]?.query?.stages).toEqual([
+      { filters: [call("=", [col("status"), lit("paid")])] },
+    ]);
+  });
+
+  it("offer nothing for a time that is not on the calendar", () => {
+    expect(() =>
+      drills(summary, [{ column: "created_at_month", value: 1e20 }], metadata),
+    ).not.toThrow();
+    const result = drills(summary, [{ column: "created_at_month", value: 1e20 }], metadata);
+    expect(result).toEqual([]);
+  });
+
   it("offer nothing for a broken question or an unknown column", () => {
     expect(
       drills(

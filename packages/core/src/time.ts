@@ -14,7 +14,11 @@ import { type WallClockReading, type ZonedParts, zoneClock } from "./zone-clock.
 /** The primitives below come from the one implementation the SQLite driver also runs. */
 const clock = zoneClock();
 
-/** What `timeZone`'s wall clock reads at `epochMs`. */
+/**
+ * What `timeZone`'s wall clock reads at `epochMs`. An instant outside the
+ * range a Date holds reads as NaN in every part, so arithmetic on it gives
+ * NaN rather than throwing.
+ */
 export function zonedParts(epochMs: number, timeZone: string): ZonedParts {
   return clock.zonedParts(epochMs, timeZone);
 }
