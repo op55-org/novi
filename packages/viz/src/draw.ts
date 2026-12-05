@@ -1,0 +1,85 @@
+import { NoviError, type ResultSet } from "@novi/core";
+import { renderToSVG } from "herceg";
+import { autoVisualization } from "./auto.ts";
+import type { Drawing, SettingIssue, StoredSettings, VizContext } from "./contracts.ts";
+import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
+import type { VisualizationRegistry } from "./registry.ts";
+import { type ResultStats, resultStats } from "./stats.ts";
+import { toHercegTable } from "./table.ts";
+
+/** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
+export interface VisualizationChoice {
+  type: string;
+  settings: StoredSettings;
+}
+
+/** A drawing, with what it was drawn as and what of the stored settings was left out. */
+export interface Drawn {
+  /** The visualization drawn: the one chosen, or the automatic one. */
+  type: string;
+  /** The complete settings, for the panel to show. */
+  settings: unknown;
+  issues: SettingIssue[];
+  stats: ResultStats;
+  drawing: Drawing;
+}
+
+/**
+ * A result drawn as a question's visualization: the one-call path for the
+ * web app and exports. Chooses a visualization for "auto", resolves the
+ * stored settings against the result, makes the field rules and the Herceg
+ * table, and builds.
+ */
+export async function drawVisualization(
+  registry: VisualizationRegistry,
+  result: ResultSet,
+  choice: VisualizationChoice,
+  context: VizContext,
+): Promise<Drawn> {
+  const stats = resultStats(result);
+  const type = choice.type === "auto" ? autoVisualization(result.columns, stats) : choice.type;
+  const implementation = await registry.load(type);
+  const resolved = implementation.resolve(result.columns, stats, choice.settings);
+  const columnSettings = columnSettingsOf(resolved.settings);
+  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings);
+  const drawing = implementation.build({
+    result,
+    table: toHercegTable(result),
+    fields: rules,
+    stats,
+    settings: resolved.settings,
+    context,
+  });
+  return {
+    type,
+    settings: resolved.settings,
+    issues: [
+      ...resolved.issues,
+      ...issues.map((issue) => ({ key: "columns", column: issue.column, message: issue.message })),
+    ],
+    stats,
+    drawing,
+  };
+}
+
+/** The per-column settings resolved settings carry, if any. */
+function columnSettingsOf(settings: unknown): Record<string, ColumnSettings> | undefined {
+  if (settings === null || typeof settings !== "object" || !("columns" in settings))
+    return undefined;
+  const columns = settings.columns;
+  return columns !== null && typeof columns === "object"
+    ? (columns as Record<string, ColumnSettings>)
+    : undefined;
+}
+
+/**
+ * A chart drawing as a standalone SVG document, for exports and scheduled
+ * reports: Herceg's static rendering at a size. Only charts draw this way;
+ * tables, pivots, and tiles are HTML.
+ */
+export function chartToSVG(drawing: Drawing, size: { width: number; height: number }): string {
+  if (drawing.kind !== "chart") {
+    throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
+  }
+  return renderToSVG({ ...drawing.options, width: size.width, height: size.height });
+}

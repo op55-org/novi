@@ -1,0 +1,213 @@
+import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
+import { colorScale } from "../colors.ts";
+import type { VizColumn } from "../columns.ts";
+import { isMeasure, isNumber } from "../columns.ts";
+import type {
+  BuildInput,
+  ChartDrawing,
+  Resolved,
+  SeriesInfo,
+  StoredSettings,
+} from "../contracts.ts";
+import type { SettingsPanel } from "../panel.ts";
+import {
+  type CommonSettings,
+  columnsSection,
+  readCommon,
+  readSeriesSettings,
+  type SeriesSettings,
+  SettingsReader,
+  seriesSection,
+  titleSection,
+} from "../settings.ts";
+import type { ResultStats } from "../stats.ts";
+import { baseOptions, categoryValues, requireColumn, withSeriesTitles } from "./common.ts";
+import {
+  defaultMeasure,
+  drawableRows,
+  isNameGrouping,
+  leftOutNote,
+  nameGroupings,
+} from "./parts.ts";
+
+/**
+ * Funnels, treemaps, and sunbursts: groupings of names (one for a funnel,
+ * nested ones for trees) sized by a measure.
+ */
+export type HierarchyKind = "funnel" | "treemap" | "sunburst";
+
+export interface HierarchySettings extends CommonSettings {
+  /** The groupings, outermost first. */
+  path: string[];
+  value: string | null;
+  labels: boolean;
+  /** Funnel: stages in the results' order, or largest first. */
+  sort: "input" | "value";
+  seriesSettings: Record<string, SeriesSettings>;
+}
+
+const LEVELS: Record<HierarchyKind, { min: number; max: number }> = {
+  funnel: { min: 1, max: 1 },
+  treemap: { min: 1, max: 2 },
+  sunburst: { min: 1, max: 3 },
+};
+
+export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
+  const levels = LEVELS[kind];
+  return {
+    sections: [
+      {
+        title: "Data",
+        controls: [
+          {
+            kind: "column",
+            key: "path",
+            label: kind === "funnel" ? "Steps" : "Groups, outermost first",
+            accepts: { role: "dimension", families: ["string", "boolean"] },
+            min: levels.min,
+            max: levels.max,
+          },
+          {
+            kind: "column",
+            key: "value",
+            label: "Sized by",
+            accepts: { role: "measure", families: ["number"] },
+            min: 1,
+            max: 1,
+          },
+        ],
+      },
+      {
+        title: "Display",
+        controls: [
+          {
+            kind: "toggle",
+            key: "labels",
+            label: kind === "funnel" ? "Values and shares" : "Names",
+          },
+          ...(kind === "funnel"
+            ? [
+                {
+                  kind: "choice" as const,
+                  key: "sort",
+                  label: "Order",
+                  options: [
+                    { value: "input", label: "As in the results" },
+                    { value: "value", label: "Largest first" },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      ...(kind === "funnel" ? [] : [seriesSection()]),
+      titleSection(),
+      columnsSection(),
+    ],
+  };
+}
+
+export function resolveHierarchy(
+  kind: HierarchyKind,
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  stored: StoredSettings,
+): Resolved<HierarchySettings> {
+  const reader = new SettingsReader(columns, stored);
+  const levels = LEVELS[kind];
+  const path = reader.columnList(
+    "path",
+    isNameGrouping,
+    () => nameGroupings(columns, stats, levels.max),
+    levels.min,
+    levels.max,
+  );
+  const value = reader.column(
+    "value",
+    (column) => isNumber(column) && column.role === "measure",
+    () =>
+      defaultMeasure(columns.filter((column) => isMeasure(column) || column.role === "measure")),
+  );
+  return {
+    settings: {
+      ...readCommon(reader),
+      path,
+      value,
+      labels: reader.boolean("labels", true),
+      sort: reader.choice("sort", ["input", "value"] as const, "input"),
+      seriesSettings: readSeriesSettings(reader),
+    },
+    issues: reader.issues,
+  };
+}
+
+export function buildHierarchy(
+  kind: HierarchyKind,
+  input: BuildInput<HierarchySettings>,
+): ChartDrawing {
+  const { result, settings, context } = input;
+  const levels = settings.path.map((name) =>
+    requireColumn(result.columns, name, "a grouping of names"),
+  );
+  if (levels.length === 0) requireColumn(result.columns, null, "a grouping of names");
+  const measure = requireColumn(result.columns, settings.value, "a number to size the parts");
+  const names = levels.map((column) => column.name);
+  const { table: rows, left } = drawableRows(input.table, names, measure.name);
+  const top = names[0] ?? "";
+
+  // Colors follow the outermost grouping's values, as series do elsewhere.
+  const keys = categoryValues(rows, top);
+  const overrides: Record<string, string> = {};
+  const titles: Record<string, string> = {};
+  for (const key of keys) {
+    const own = settings.seriesSettings[key];
+    if (own?.color) overrides[key] = own.color;
+    if (own?.title) titles[key] = own.title;
+  }
+  const scale = colorScale(keys, context.theme, overrides);
+  const fields = withSeriesTitles(input.fields, top, titles);
+  const series: SeriesInfo[] =
+    kind === "funnel"
+      ? []
+      : keys.map((key) => ({ key, label: titles[key] ?? key, color: scale.map[key] ?? "" }));
+
+  let mark: ChartMark;
+  if (kind === "funnel") {
+    mark = funnel(rows, {
+      id: "funnel",
+      category: top,
+      value: measure.name,
+      labels: settings.labels,
+      sort: settings.sort,
+    });
+  } else if (kind === "treemap") {
+    mark = treemap(rows, {
+      id: "treemap",
+      path: names,
+      value: measure.name,
+      labels: settings.labels,
+    });
+  } else {
+    mark = sunburst(rows, {
+      id: "sunburst",
+      path: names,
+      value: measure.name,
+      labels: settings.labels,
+    });
+  }
+  const options: ChartConfig = {
+    ...baseOptions(input, settings, { notes: leftOutNote(left) }),
+    fields,
+    marks: [mark],
+    ...(kind === "funnel" ? {} : { scales: { color: scale } }),
+    // Funnels name their stages; trees name their groups in place.
+    legend: false,
+  };
+  return {
+    kind: "chart",
+    options,
+    series,
+    marks: { [kind]: { table: rows, dimensions: names, measures: [measure.name] } },
+    truncated: result.truncated,
+  };
+}

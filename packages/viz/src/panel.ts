@@ -1,0 +1,127 @@
+import type { FormControl, TypeFamily } from "@novi/core";
+
+/**
+ * The settings panel vocabulary: sections of controls, as `core`'s forms
+ * describe connection settings, with controls of the chart's own. A
+ * control's `key` is the setting it edits; what it stores is exactly the
+ * setting's value, so a panel saves only what a person changed.
+ */
+
+/** Which columns a column picker offers. */
+export interface ColumnFilter {
+  /** Dimensions (to group by), measures (to measure), or either. */
+  role?: "dimension" | "measure" | undefined;
+  /** Kinds of values it takes; any when left out. */
+  families?: readonly TypeFamily[] | undefined;
+  /** Semantic types it takes; any when left out. */
+  semanticTypes?: readonly string[] | undefined;
+}
+
+/** Choosing columns of the result: one (stores a name) or several (stores a list of names). */
+export interface ColumnControl {
+  kind: "column";
+  key: string;
+  label: string;
+  help?: string | undefined;
+  accepts: ColumnFilter;
+  /** How many may be chosen; with `max` 1 the setting is one name or null. */
+  min: number;
+  max: number;
+  visibleWhen?: FormControl["visibleWhen"];
+  advanced?: boolean | undefined;
+}
+
+/** A color: a hex value, or null for the automatic one. */
+export interface ColorControl {
+  kind: "color";
+  key: string;
+  label: string;
+  help?: string | undefined;
+  visibleWhen?: FormControl["visibleWhen"];
+  advanced?: boolean | undefined;
+}
+
+/**
+ * How a column's values are written and colored: a Herceg field display
+ * (format, missing text, mappings, thresholds). The editor offers what the
+ * column's kind takes.
+ */
+export interface FormatControl {
+  kind: "format";
+  key: string;
+  label: string;
+  help?: string | undefined;
+  visibleWhen?: FormControl["visibleWhen"];
+  advanced?: boolean | undefined;
+}
+
+/** A list of numbers with labels and colors: gauge bands, goal lines. */
+export interface BandsControl {
+  kind: "bands";
+  key: string;
+  label: string;
+  help?: string | undefined;
+  visibleWhen?: FormControl["visibleWhen"];
+  advanced?: boolean | undefined;
+}
+
+/**
+ * Settings repeated for each series the chart draws (`ChartDrawing.series`
+ * lists them), stored under `key` as an object by series key.
+ */
+export interface PerSeriesControl {
+  kind: "per-series";
+  key: string;
+  label: string;
+  controls: readonly PanelControl[];
+}
+
+/**
+ * Settings repeated for each column of the result, stored under `key` as
+ * an object by column name.
+ */
+export interface PerColumnControl {
+  kind: "per-column";
+  key: string;
+  label: string;
+  /** The columns it is offered for; every column when left out. */
+  accepts?: ColumnFilter | undefined;
+  controls: readonly PanelControl[];
+}
+
+/** One control of a settings panel. Secrets have no place in a chart. */
+export type PanelControl =
+  | Exclude<FormControl, { kind: "secret" }>
+  | ColumnControl
+  | ColorControl
+  | FormatControl
+  | BandsControl
+  | PerSeriesControl
+  | PerColumnControl;
+
+export interface PanelSection {
+  title: string;
+  description?: string | undefined;
+  controls: readonly PanelControl[];
+}
+
+/** A visualization's settings panel: its sections, in order. */
+export interface SettingsPanel {
+  sections: readonly PanelSection[];
+}
+
+/** Whether a column fits a picker's filter. */
+export function accepts(
+  filter: ColumnFilter,
+  column: { role: "dimension" | "measure"; family: TypeFamily; semanticType?: string | undefined },
+): boolean {
+  if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.families !== undefined && !filter.families.includes(column.family)) return false;
+  if (
+    filter.semanticTypes !== undefined &&
+    (column.semanticType === undefined || !filter.semanticTypes.includes(column.semanticType))
+  ) {
+    return false;
+  }
+  return true;
+}

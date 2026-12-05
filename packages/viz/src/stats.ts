@@ -1,0 +1,109 @@
+import type { ColumnData, ResultSet } from "@novi/core";
+
+/** Distinct values are counted up to this many; past it a column is "many-valued". */
+export const DISTINCT_CAP = 1000;
+
+/** What is known of one column's values. */
+export interface ColumnStats {
+  /** Distinct values other than missing, counted up to `DISTINCT_CAP`. */
+  distinct: number;
+  /** Whether there are more distinct values than `distinct` says. */
+  distinctCapped: boolean;
+  /** The share of rows whose value is missing, from 0 to 1. */
+  missing: number;
+  /**
+   * The smallest and largest value: numbers and times (epoch milliseconds)
+   * as numbers, text in code point order, booleans as `false` before
+   * `true`; null when every value is missing.
+   */
+  min: number | string | boolean | null;
+  max: number | string | boolean | null;
+}
+
+/** What suitability and settings read of a result, so they need not read its rows. */
+export interface ResultStats {
+  rowCount: number;
+  /** Whether a row or size limit cut the result short. */
+  truncated: boolean;
+  /** By column name. */
+  columns: Readonly<Record<string, ColumnStats>>;
+}
+
+/** The statistics of a result: one pass over each column. */
+export function resultStats(result: ResultSet): ResultStats {
+  const columns: Record<string, ColumnStats> = {};
+  result.columns.forEach((column, index) => {
+    const data = result.data[index];
+    columns[column.name] =
+      data === undefined ? emptyStats(result.rowCount) : columnStats(data, result.rowCount);
+  });
+  return { rowCount: result.rowCount, truncated: result.truncated, columns };
+}
+
+function emptyStats(rowCount: number): ColumnStats {
+  return {
+    distinct: 0,
+    distinctCapped: false,
+    missing: rowCount === 0 ? 0 : 1,
+    min: null,
+    max: null,
+  };
+}
+
+function columnStats(data: ColumnData, rowCount: number): ColumnStats {
+  if (rowCount === 0) return emptyStats(0);
+  if (!Array.isArray(data)) {
+    // Dictionary codes: distinct codes, and the extremes of the labels used.
+    const seen = new Set<number>();
+    let missing = 0;
+    for (let row = 0; row < rowCount; row++) {
+      const code = data.codes[row] ?? -1;
+      if (code < 0 || data.dictionary[code] === undefined) missing++;
+      else seen.add(code);
+    }
+    let min: string | null = null;
+    let max: string | null = null;
+    for (const code of seen) {
+      const label = data.dictionary[code] ?? "";
+      if (min === null || label < min) min = label;
+      if (max === null || label > max) max = label;
+    }
+    return {
+      distinct: Math.min(seen.size, DISTINCT_CAP),
+      distinctCapped: seen.size > DISTINCT_CAP,
+      missing: missing / rowCount,
+      min,
+      max,
+    };
+  }
+  const seen = new Set<unknown>();
+  let capped = false;
+  let missing = 0;
+  let min: number | string | boolean | null = null;
+  let max: number | string | boolean | null = null;
+  for (let row = 0; row < rowCount; row++) {
+    const value = data[row];
+    if (value === null || value === undefined || Number.isNaN(value)) {
+      missing++;
+      continue;
+    }
+    if (!capped) {
+      seen.add(value);
+      if (seen.size > DISTINCT_CAP) capped = true;
+    }
+    if (min === null || value < min) min = value;
+    if (max === null || value > max) max = value;
+  }
+  return {
+    distinct: Math.min(seen.size, DISTINCT_CAP),
+    distinctCapped: capped,
+    missing: missing / rowCount,
+    min,
+    max,
+  };
+}
+
+/** A column's statistics, or those of a column with no values when the result lacks it. */
+export function statsOf(stats: ResultStats, name: string): ColumnStats {
+  return stats.columns[name] ?? emptyStats(stats.rowCount);
+}
