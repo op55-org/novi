@@ -1,0 +1,586 @@
+import {
+  addUnits,
+  type BaseType,
+  type ColumnData,
+  type ColumnEncoding,
+  RESULT_VERSION,
+  type ResultColumn,
+  type ResultSet,
+  type TimeUnit,
+  zonedToEpoch,
+} from "@novi/core";
+
+/**
+ * Results of the kind Novi's sample database gives (three years of a small
+ * online shop), written by hand in the result format, with numbers from a
+ * seeded generator so every run draws the same charts.
+ */
+
+type Value = string | number | boolean | null;
+
+/** A column's description; the encoding follows from the base type unless given. */
+export type ColumnSpec = Partial<ResultColumn> & Pick<ResultColumn, "name" | "baseType">;
+
+const ENCODINGS: Partial<Record<BaseType, ColumnEncoding>> = {
+  integer: "f64",
+  float: "f64",
+  decimal: "f64",
+  date: "epoch-ms",
+  datetime: "epoch-ms",
+  boolean: "bool",
+};
+
+let runs = 0;
+
+/** A result from column descriptions and rows of values in column order. */
+export function makeResult(
+  specs: readonly ColumnSpec[],
+  rows: readonly (readonly Value[])[],
+  options: { timeZone?: string; truncated?: boolean; dictionary?: readonly string[] } = {},
+): ResultSet {
+  const columns: ResultColumn[] = specs.map((spec) => {
+    const role = spec.role ?? (spec.kind === "aggregation" ? "measure" : "dimension");
+    return {
+      displayName: spec.displayName ?? humanize(spec.name),
+      kind: spec.kind ?? "breakout",
+      role,
+      encoding: spec.encoding ?? ENCODINGS[spec.baseType] ?? "string",
+      ...spec,
+    } as ResultColumn;
+  });
+  const data: ColumnData[] = columns.map((column, index) => {
+    const values = rows.map((row) => row[index] ?? null);
+    if (column.encoding === "dict") {
+      const dictionary = [
+        ...new Set(values.filter((value): value is string => typeof value === "string")),
+      ];
+      return {
+        codes: values.map((value) => (typeof value === "string" ? dictionary.indexOf(value) : -1)),
+        dictionary,
+      };
+    }
+    if (column.encoding === "bool")
+      return values.map((value) => (typeof value === "boolean" ? value : null));
+    if (column.encoding === "f64" || column.encoding === "epoch-ms") {
+      return values.map((value) => (typeof value === "number" ? value : null));
+    }
+    return values.map((value) => (value === null ? null : String(value)));
+  });
+  runs += 1;
+  return {
+    version: RESULT_VERSION,
+    runId: `fixture-${runs}`,
+    timeZone: options.timeZone ?? "UTC",
+    columns,
+    data,
+    rowCount: rows.length,
+    truncated: options.truncated ?? false,
+    durationMs: 12,
+    cachedAt: null,
+  };
+}
+
+function humanize(name: string): string {
+  const text = name.replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A seeded generator (mulberry32), so fixtures are the same on every run. */
+export function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+/** The starts of `count` units from `from`, in a zone. */
+export function periods(
+  from: { year: number; month: number; day?: number },
+  count: number,
+  unit: TimeUnit,
+  timeZone = "UTC",
+): number[] {
+  const first = zonedToEpoch({ year: from.year, month: from.month, day: from.day ?? 1 }, timeZone);
+  return Array.from({ length: count }, (_, index) => addUnits(first, index, unit, timeZone));
+}
+
+export const CATEGORIES = ["Kitchen", "Outdoor", "Books", "Toys", "Garden"] as const;
+const SEASON = [0.82, 0.78, 0.9, 0.95, 1.02, 1.0, 0.97, 0.99, 1.04, 1.08, 1.32, 1.55];
+
+const MONTH: ColumnSpec = {
+  name: "created_at_month",
+  displayName: "Created at: Month",
+  baseType: "datetime",
+  unit: "month",
+  semanticType: "created-at",
+};
+const CATEGORY: ColumnSpec = {
+  name: "product__category",
+  displayName: "Product → Category",
+  baseType: "string",
+  encoding: "dict",
+  semanticType: "category",
+};
+const REVENUE: ColumnSpec = {
+  name: "sum_total",
+  displayName: "Sum of Total",
+  baseType: "float",
+  kind: "aggregation",
+  semanticType: "currency",
+  additive: true,
+};
+const ORDERS: ColumnSpec = {
+  name: "count",
+  displayName: "Count",
+  baseType: "integer",
+  kind: "aggregation",
+  additive: true,
+};
+
+/** Revenue by month and product category: 35 months of five categories. */
+export function revenueByMonthAndCategory(timeZone = "UTC"): ResultSet {
+  const next = random(7);
+  const months = periods({ year: 2024, month: 1 }, 35, "month", timeZone);
+  const base: Record<string, number> = {
+    Kitchen: 9200,
+    Outdoor: 6400,
+    Books: 3100,
+    Toys: 4800,
+    Garden: 5200,
+  };
+  const growth: Record<string, number> = {
+    Kitchen: 0.012,
+    Outdoor: 0.02,
+    Books: 0.004,
+    Toys: 0.015,
+    Garden: 0.018,
+  };
+  const rows: Value[][] = [];
+  months.forEach((month, index) => {
+    for (const category of CATEGORIES) {
+      const season = SEASON[index % 12] ?? 1;
+      const garden =
+        category === "Garden" ? 1 + 0.6 * Math.sin((((index % 12) - 2) / 12) * Math.PI * 2) : 1;
+      const value =
+        (base[category] ?? 0) *
+        (1 + (growth[category] ?? 0)) ** index *
+        season *
+        garden *
+        (0.92 + next() * 0.16);
+      rows.push([month, category, round(value)]);
+    }
+  });
+  return makeResult([MONTH, CATEGORY, REVENUE], rows, { timeZone });
+}
+
+/** Revenue, orders, and average order value by month. */
+export function revenueByMonth(timeZone = "UTC"): ResultSet {
+  const next = random(11);
+  const months = periods({ year: 2024, month: 1 }, 35, "month", timeZone);
+  const rows = months.map((month, index) => {
+    const orders = Math.round(
+      380 * 1.017 ** index * (SEASON[index % 12] ?? 1) * (0.93 + next() * 0.14),
+    );
+    const average = 61 + index * 0.35 + next() * 6;
+    return [month, round(orders * average), orders, round(average)];
+  });
+  return makeResult(
+    [
+      MONTH,
+      REVENUE,
+      ORDERS,
+      {
+        name: "avg_total",
+        displayName: "Average of Total",
+        baseType: "float",
+        kind: "aggregation",
+        semanticType: "currency",
+      },
+    ],
+    rows,
+    { timeZone },
+  );
+}
+
+/** Orders by status. */
+export function ordersByStatus(): ResultSet {
+  return makeResult(
+    [
+      {
+        name: "status",
+        displayName: "Status",
+        baseType: "string",
+        encoding: "dict",
+        semanticType: "category",
+      },
+      ORDERS,
+    ],
+    [
+      ["Delivered", 9412],
+      ["Shipped", 1186],
+      ["Paid", 742],
+      ["Pending", 318],
+      ["Cancelled", 441],
+      ["Refunded", 203],
+    ],
+  );
+}
+
+/** Revenue by product category (one grouping). */
+export function revenueByCategory(): ResultSet {
+  return makeResult(
+    [CATEGORY, REVENUE],
+    [
+      ["Kitchen", 412_870.4],
+      ["Outdoor", 318_402.15],
+      ["Garden", 287_115.9],
+      ["Toys", 231_660.05],
+      ["Books", 118_204.6],
+    ],
+  );
+}
+
+/** Revenue by product: many categories, for row charts and treemaps. */
+export function revenueByProduct(): ResultSet {
+  const next = random(23);
+  const products: [string, string][] = [
+    ["Kitchen", "Chef's knife"],
+    ["Kitchen", "Cast iron pan"],
+    ["Kitchen", "Espresso maker"],
+    ["Kitchen", "Cutting board"],
+    ["Kitchen", "Kettle"],
+    ["Outdoor", "Tent, 2 person"],
+    ["Outdoor", "Sleeping bag"],
+    ["Outdoor", "Headlamp"],
+    ["Outdoor", "Hiking poles"],
+    ["Books", "Field guide to birds"],
+    ["Books", "Bread baking"],
+    ["Books", "Atlas of islands"],
+    ["Toys", "Wooden train set"],
+    ["Toys", "Kite"],
+    ["Toys", "Puzzle, 1000 pieces"],
+    ["Garden", "Pruning shears"],
+    ["Garden", "Raised bed kit"],
+    ["Garden", "Watering can"],
+    ["Garden", "Seed starter tray"],
+  ];
+  return makeResult(
+    [
+      CATEGORY,
+      {
+        name: "product__title",
+        displayName: "Product → Title",
+        baseType: "string",
+        encoding: "string",
+        semanticType: "title",
+      },
+      REVENUE,
+    ],
+    products.map(([category, title]) => [category, title, round(8000 + next() * 90_000)]),
+  );
+}
+
+/** The checkout funnel: sessions reaching each step. */
+export function checkoutFunnel(): ResultSet {
+  return makeResult(
+    [
+      { name: "step", displayName: "Step", baseType: "string" },
+      { ...ORDERS, displayName: "Sessions" },
+    ],
+    [
+      ["Visited the shop", 48_210],
+      ["Viewed a product", 31_877],
+      ["Added to cart", 9_642],
+      ["Started checkout", 5_903],
+      ["Paid", 4_418],
+    ],
+  );
+}
+
+/** One number: revenue this year. */
+export function totalRevenue(): ResultSet {
+  return makeResult([REVENUE], [[1_368_253.1]]);
+}
+
+/** Orders by the order total, in bins $20 wide. */
+export function ordersByTotalBins(): ResultSet {
+  const counts = [412, 1650, 2380, 2104, 1588, 1102, 760, 498, 330, 214, 140, 88, 51, 30, 17, 9];
+  return makeResult(
+    [
+      {
+        name: "total_bins",
+        displayName: "Total: 20 bins",
+        baseType: "float",
+        semanticType: "currency",
+        binning: { width: 20, origin: 0 },
+      },
+      ORDERS,
+    ],
+    counts.map((count, index) => [index * 20, count]),
+  );
+}
+
+/** Raw orders, as an unsummarized question returns them. */
+export function rawOrders(count = 400, options: { truncated?: boolean } = {}): ResultSet {
+  const next = random(5);
+  const statuses = ["Delivered", "Delivered", "Delivered", "Shipped", "Paid", "Cancelled"];
+  const start = Date.UTC(2026, 9, 1);
+  const rows: Value[][] = [];
+  for (let id = 1; id <= count; id++) {
+    const category = CATEGORIES[Math.floor(next() * CATEGORIES.length)] ?? "Books";
+    const quantity = 1 + Math.floor(next() ** 2 * 5);
+    const unit = { Kitchen: 38, Outdoor: 64, Books: 18, Toys: 27, Garden: 31 }[category];
+    const total = round(quantity * unit * (0.7 + next() * 0.8));
+    rows.push([
+      1000 + id,
+      start + Math.floor(next() * 60 * 86_400_000),
+      statuses[Math.floor(next() * statuses.length)] ?? "Paid",
+      category,
+      quantity,
+      total,
+      round(total * (0.05 + next() * 0.1)),
+      next() < 0.18,
+    ]);
+  }
+  return makeResult(
+    [
+      {
+        name: "id",
+        displayName: "ID",
+        baseType: "integer",
+        kind: "raw",
+        role: "dimension",
+        semanticType: "key",
+      },
+      {
+        name: "created_at",
+        displayName: "Created at",
+        baseType: "datetime",
+        kind: "raw",
+        semanticType: "created-at",
+      },
+      {
+        name: "status",
+        displayName: "Status",
+        baseType: "string",
+        kind: "raw",
+        encoding: "dict",
+        semanticType: "category",
+      },
+      {
+        name: "product__category",
+        displayName: "Product → Category",
+        baseType: "string",
+        kind: "raw",
+        encoding: "dict",
+        semanticType: "category",
+      },
+      {
+        name: "quantity",
+        displayName: "Quantity",
+        baseType: "integer",
+        kind: "raw",
+        role: "measure",
+        semanticType: "quantity",
+      },
+      {
+        name: "total",
+        displayName: "Total",
+        baseType: "float",
+        kind: "raw",
+        role: "measure",
+        semanticType: "currency",
+      },
+      {
+        name: "discount",
+        displayName: "Discount",
+        baseType: "float",
+        kind: "raw",
+        role: "measure",
+        semanticType: "currency",
+      },
+      { name: "first_order", displayName: "First order", baseType: "boolean", kind: "raw" },
+    ],
+    rows,
+    options,
+  );
+}
+
+/** Customers by city, with each city's place: for a map of points. */
+export function customersByCity(): ResultSet {
+  const cities: [string, number, number, number, number, number?][] = [
+    ["Podgorica", 42.441, 19.263, 412, 31_240],
+    ["Budva", 42.291, 18.84, 168, 14_410],
+    ["Kotor", 42.425, 18.771, 133, 11_920],
+    ["Herceg Novi", 42.453, 18.531, 121, 9_870],
+    ["Bar", 42.093, 19.1, 140, 10_220],
+    ["Nikšić", 42.773, 18.944, 188, 12_660],
+    ["Ulcinj", 41.929, 19.224, 77, 5_130],
+    ["Cetinje", 42.39, 18.914, 64, 4_480],
+    ["Bijelo Polje", 43.038, 19.748, 58, 3_920],
+    ["Pljevlja", 43.357, 19.358, 41, 2_870],
+    ["Tivat", 42.436, 18.696, 96, 8_410],
+    ["Berane", 42.843, 19.873, 37, 2_390],
+  ];
+  return makeResult(
+    [
+      { name: "city", displayName: "City", baseType: "string", semanticType: "city" },
+      { name: "latitude", displayName: "Latitude", baseType: "float", semanticType: "latitude" },
+      { name: "longitude", displayName: "Longitude", baseType: "float", semanticType: "longitude" },
+      { ...ORDERS, name: "count", displayName: "Customers" },
+      { ...ORDERS, name: "count_2", displayName: "Orders" },
+      { ...REVENUE },
+    ],
+    cities.map(([city, lat, lon, customers, revenue]) => [
+      city,
+      lat,
+      lon,
+      customers,
+      Math.round(revenue / 68),
+      revenue,
+    ]),
+  );
+}
+
+/** Orders by weekday and hour of day: for a heatmap. */
+export function ordersByWeekdayAndHour(): ResultSet {
+  const next = random(31);
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const rows: Value[][] = [];
+  days.forEach((day, d) => {
+    for (let hour = 0; hour < 24; hour++) {
+      const daytime =
+        Math.exp(-(((hour - 20) / 4.5) ** 2)) + 0.6 * Math.exp(-(((hour - 12.5) / 2.5) ** 2));
+      const weekend = d >= 5 ? 1.35 : 1;
+      rows.push([day, hour, Math.round((6 + 120 * daytime * weekend) * (0.85 + next() * 0.3))]);
+    }
+  });
+  return makeResult(
+    [
+      {
+        name: "created_at_day_of_week",
+        displayName: "Created at: Day of week",
+        baseType: "string",
+      },
+      {
+        name: "created_at_hour_of_day",
+        displayName: "Created at: Hour of day",
+        baseType: "integer",
+      },
+      ORDERS,
+    ],
+    rows,
+  );
+}
+
+/** Orders from each marketing channel to each category: for a Sankey diagram. */
+export function ordersByChannelAndCategory(): ResultSet {
+  const flows: [string, string, number][] = [
+    ["Search", "Kitchen", 2140],
+    ["Search", "Outdoor", 1610],
+    ["Search", "Books", 520],
+    ["Social", "Toys", 1330],
+    ["Social", "Kitchen", 810],
+    ["Social", "Garden", 640],
+    ["Email", "Garden", 1210],
+    ["Email", "Kitchen", 930],
+    ["Email", "Books", 380],
+    ["Direct", "Outdoor", 990],
+    ["Direct", "Toys", 450],
+    ["Direct", "Garden", 700],
+  ];
+  return makeResult(
+    [{ name: "channel", displayName: "Channel", baseType: "string" }, { ...CATEGORY }, ORDERS],
+    flows,
+  );
+}
+
+/** Revenue by category and year: for a radar of each year's mix. */
+export function revenueByCategoryAndYear(): ResultSet {
+  const next = random(41);
+  const rows: Value[][] = [];
+  for (const year of [2024, 2025, 2026]) {
+    for (const category of CATEGORIES) {
+      rows.push([category, String(year), round(60_000 + next() * 90_000 + (year - 2024) * 15_000)]);
+    }
+  }
+  return makeResult(
+    [
+      CATEGORY,
+      { name: "created_at_year", displayName: "Created at: Year", baseType: "string" },
+      REVENUE,
+    ],
+    rows,
+  );
+}
+
+/** A week's open, high, low, and close of the shop's euro to dollar rate. */
+export function weeklyExchangeRate(): ResultSet {
+  const next = random(53);
+  const weeks = periods({ year: 2026, month: 3, day: 2 }, 30, "week");
+  let close = 1.082;
+  const rows = weeks.map((week) => {
+    const open = close;
+    close = round(open * (1 + (next() - 0.48) * 0.018), 4);
+    const high = round(Math.max(open, close) * (1 + next() * 0.006), 4);
+    const low = round(Math.min(open, close) * (1 - next() * 0.006), 4);
+    return [week, open, high, low, close];
+  });
+  const price = (name: string): ColumnSpec => ({
+    name,
+    displayName: humanize(name),
+    baseType: "float",
+    kind: "aggregation",
+  });
+  return makeResult(
+    [
+      { name: "week", displayName: "Week", baseType: "date", unit: "week" },
+      price("open"),
+      price("high"),
+      price("low"),
+      price("close"),
+    ],
+    rows,
+  );
+}
+
+/** Orders and revenue by category and status, for a pivot table. */
+export function revenueByCategoryAndStatus(): ResultSet {
+  const next = random(61);
+  const statuses = ["Delivered", "Shipped", "Paid", "Cancelled"];
+  const rows: Value[][] = [];
+  for (const category of CATEGORIES) {
+    for (const status of statuses) {
+      const share = { Delivered: 0.78, Shipped: 0.1, Paid: 0.07, Cancelled: 0.05 }[status] ?? 0.1;
+      const orders = Math.round(2400 * share * (0.6 + next() * 0.8));
+      rows.push([category, status, orders, round(orders * (40 + next() * 30))]);
+    }
+  }
+  return makeResult(
+    [
+      CATEGORY,
+      { name: "status", displayName: "Status", baseType: "string", encoding: "dict" },
+      ORDERS,
+      REVENUE,
+    ],
+    rows,
+  );
+}
+
+/** Revenue this month and last, by month: for a trend. */
+export function revenueTrend(): ResultSet {
+  const full = revenueByMonth();
+  return makeResult(
+    full.columns.slice(0, 2).map((column) => ({ ...column })),
+    Array.from({ length: full.rowCount }, (_, row) => [
+      (full.data[0] as number[])[row] ?? null,
+      (full.data[1] as number[])[row] ?? null,
+    ]),
+  );
+}
