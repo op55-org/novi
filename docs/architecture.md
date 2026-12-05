@@ -582,6 +582,10 @@ written in, registered with the server as one entry
   its person and its source: stopping and restarting a query cannot grow
   threads without bound, and a run stopped at its time limit can keep a
   place past that limit for as long as the step takes.
+- DuckDB uses no disk when a query outgrows its memory limit, unless its
+  form turns that on: queries may then write to the source's work folder
+  under Novi's data directory, within DuckDB's own cap on temporary space,
+  and the folder is emptied when the source opens and closes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
 

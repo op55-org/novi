@@ -1,4 +1,5 @@
-import { basename } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
   type DuckDBConnection,
   type DuckDBDataChunk,
@@ -82,6 +83,26 @@ const form: FormSpec = {
           default: 2048,
           advanced: true,
         },
+        {
+          key: "spill",
+          kind: "toggle",
+          label: "Use disk when memory runs out",
+          help: "Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact count of distinct values over a very large table) finish by writing its work to a folder Novi makes for this data source in its data directory. The data source's data is then written to the server's disk while the query runs. The folder is emptied when the data source is opened and closed.",
+          default: false,
+          advanced: true,
+        },
+        {
+          key: "spillLimitGb",
+          kind: "number",
+          label: "Disk at most (GB)",
+          help: "The most disk the data source's queries may use together; a query that needs more fails.",
+          min: 1,
+          max: 10_000,
+          integer: true,
+          default: 10,
+          advanced: true,
+          visibleWhen: { key: "spill", in: [true] },
+        },
       ],
     },
   ],
@@ -120,6 +141,8 @@ interface Settings {
   dataFiles: string[];
   size: number;
   memoryLimitMb: number;
+  /** The most disk queries may use when memory runs out, in gigabytes; null to use none. */
+  spillLimitGb: number | null;
 }
 
 function readSettings(config: FormValue): Settings {
@@ -144,7 +167,23 @@ function readSettings(config: FormValue): Settings {
       max: 1_048_576,
       label: "Memory limit",
     }),
+    spillLimitGb:
+      config.spill === true
+        ? integerSetting(config, "spillLimitGb", 10, {
+            min: 1,
+            max: 10_000,
+            label: "Disk at most",
+          })
+        : null,
   };
+}
+
+/** Removes everything inside `directory`, keeping the folder. */
+async function empty(directory: string): Promise<void> {
+  const entries = await readdir(directory).catch(() => []);
+  await Promise.all(
+    entries.map((entry) => rm(join(directory, entry), { recursive: true, force: true })),
+  );
 }
 
 /** A data file and the table it becomes. */
@@ -230,6 +269,8 @@ function openError(error: unknown): NoviError {
 interface Opened {
   instance: DuckDBInstance;
   dataFiles: DataFile[];
+  /** The folder queries spill to, emptied when the instance opens and closes; null for none. */
+  spill: string | null;
 }
 
 class DuckdbSource implements Connection {
@@ -291,6 +332,13 @@ class DuckdbSource implements Connection {
       const real = await this.#context.resolveFile(path);
       dataFiles.push({ path: real, reader, table: tableFor(path, taken) });
     }
+    // Spilling only to the folder Novi gives this data source, and only when
+    // asked: otherwise a query that outgrows the limit fails rather than
+    // writing beside the database or in the server's folder.
+    const workDirectory = this.#context.workDirectory;
+    const spill =
+      settings.spillLimitGb !== null && workDirectory !== undefined ? await workDirectory() : null;
+    if (spill !== null) await empty(spill);
     let instance: DuckDBInstance;
     try {
       instance = await DuckDBInstance.create(database ?? ":memory:", {
@@ -299,9 +347,8 @@ class DuckdbSource implements Connection {
         autoload_known_extensions: "false",
         allow_community_extensions: "false",
         allow_unsigned_extensions: "false",
-        // No spilling to disk: a query that outgrows the limit fails rather
-        // than writing beside the database or in the server's folder.
-        temp_directory: "",
+        temp_directory: spill ?? "",
+        ...(spill === null ? {} : { max_temp_directory_size: `${settings.spillLimitGb}GB` }),
         memory_limit: `${settings.memoryLimitMb}MB`,
       });
     } catch (error) {
@@ -339,7 +386,7 @@ class DuckdbSource implements Connection {
       instance.closeSync();
       throw unavailable("This data source was closed.");
     }
-    return { instance, dataFiles };
+    return { instance, dataFiles, spill };
   }
 
   async test(): Promise<{ version: string }> {
@@ -464,15 +511,19 @@ class DuckdbSource implements Connection {
     this.#opened = null;
     if (opened === null) return;
     let instance: DuckDBInstance;
+    let spill: string | null;
     try {
-      instance = (await opened).instance;
+      ({ instance, spill } = await opened);
     } catch {
       return; // It never opened; nothing to close.
     }
     // Runs that were stopped give their connections back as their queries
     // end. One whose caller never lets go keeps the instance open until it
     // is collected, rather than closing it under a running query.
-    if (await this.#pool.drained(5000)) instance.closeSync();
+    if (await this.#pool.drained(5000)) {
+      instance.closeSync();
+      if (spill !== null) await empty(spill);
+    }
   }
 }
 
