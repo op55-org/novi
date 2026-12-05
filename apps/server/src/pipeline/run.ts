@@ -401,11 +401,11 @@ export interface OpenDownload {
 export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
   const context = newContext(env, { ...spec, kind: "download" });
   const { services, subject } = env;
-  const { limits, gate } = services.pipeline;
+  const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
   const stopper = new AbortController();
   const signal = AbortSignal.any([env.signal, stopper.signal]);
-  const lingering: Promise<void>[] = [];
+  const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
   const giveBack = () => {
@@ -439,7 +439,13 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
         maxBytes: limits.downloadMaxBytes,
-        lingering: (stopped) => lingering.push(stopped),
+        lingering: (stopped) =>
+          lingering.push(
+            stops.track(stopped, services.logger, {
+              runId: context.runId,
+              datasourceId: source.id,
+            }),
+          ),
       });
     });
     const columns = handle.columns.map((column, index): DownloadColumn => {
@@ -861,7 +867,7 @@ async function executeStatement(
   control: ExecutionControl,
 ): Promise<Executed> {
   const { services, subject } = context.env;
-  const { limits, gate, cache, memory } = services.pipeline;
+  const { limits, gate, cache, memory, stops } = services.pipeline;
   const { signal } = control;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
@@ -875,7 +881,7 @@ async function executeStatement(
   context.deadline += Date.now() - waitStarted;
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
-  const lingering: Promise<void>[] = [];
+  const lingering: Promise<unknown>[] = [];
   let hold: MemoryHold | undefined;
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
@@ -893,7 +899,13 @@ async function executeStatement(
         // One more than kept, so a result cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
         maxBytes: limits.maxResultBytes,
-        lingering: (stopped) => lingering.push(stopped),
+        lingering: (stopped) =>
+          lingering.push(
+            stops.track(stopped, services.logger, {
+              runId: context.runId,
+              datasourceId: source.id,
+            }),
+          ),
       });
     });
     const collected = await collect(handle, {

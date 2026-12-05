@@ -18,9 +18,12 @@ import {
   type BatchSource,
   BatchStream,
   COMPLETE,
+  CONFIRMED,
   RunControl,
   runLabel,
+  unconfirmed,
   untilStopped,
+  waitedOut,
 } from "../../run-control.ts";
 import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -32,6 +35,7 @@ import type {
   RunOptions,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import { type ServerSettings, tlsOptions } from "../server-settings.ts";
 import { type OversizeRow, type RowGate, rowGate } from "./row-gate.ts";
@@ -145,12 +149,20 @@ interface Lease {
    * not say it ended, so it may run until `deadline`.
    */
   cut: boolean;
-  /** Settles once the client is given back and the statement has ended in the engine. */
-  ended: Promise<void>;
-  end: () => void;
+  /**
+   * Settles once the client is given back and the statement has ended in
+   * the engine: confirmed, or waited out to `deadline` where the connection
+   * was cut.
+   */
+  ended: Promise<StopOutcome>;
+  end: (outcome: StopOutcome) => void;
 }
 
 const ignore = () => undefined;
+
+/** Why a stop whose connection was cut is not confirmed. */
+const CUT =
+  "The database did not say the statement stopped before its connection was cut; Novi waited out the statement's own time limit.";
 
 /**
  * A client that gives up opening its connection, signing in included,
@@ -296,8 +308,8 @@ export class WirePool {
     }
     // A checked-out client reports socket errors as events; the run sees them as failures.
     client.on("error", ignore);
-    let end: () => void = ignore;
-    const ended = new Promise<void>((resolve) => {
+    let end: (outcome: StopOutcome) => void = ignore;
+    const ended = new Promise<StopOutcome>((resolve) => {
       end = resolve;
     });
     const lease: Lease = {
@@ -354,9 +366,13 @@ export class WirePool {
       client.release(true);
     } finally {
       this.#leases.delete(lease);
-      const left = lease.cut && lease.deadline !== null ? lease.deadline - Date.now() : 0;
-      if (left > 0) setTimeout(lease.end, left).unref();
-      else lease.end();
+      // A statement whose connection was cut is not known to have ended
+      // before the engine's own time limit for it has passed.
+      if (lease.cut && lease.deadline !== null) {
+        void waitedOut(lease.deadline, unconfirmed(CUT)).then(lease.end);
+      } else {
+        lease.end(CONFIRMED);
+      }
     }
   }
 

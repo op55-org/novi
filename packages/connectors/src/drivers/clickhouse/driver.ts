@@ -28,10 +28,13 @@ import {
   type BatchSource,
   BatchStream,
   COMPLETE,
+  CONFIRMED,
   cutBy,
   RunControl,
   runLabel,
+  unconfirmed,
   untilStopped,
+  waitedOut,
 } from "../../run-control.ts";
 import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -49,6 +52,7 @@ import type {
   RunRead,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
@@ -65,8 +69,13 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
 const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, a stop) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
-/** How long a run that stops may wait for the server to confirm its statement ended. */
+/** How long the server has to answer a request to stop a statement. */
 const KILL_GRACE_MS = 5000;
+/**
+ * The connections that carry requests to stop statements, besides the
+ * pool's: a stop never waits behind the statements it stops.
+ */
+const KILL_CONNECTIONS = 1;
 /** A pooled connection unused this long is closed: the server closes them after 30 s idle. */
 const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog. */
@@ -309,8 +318,12 @@ interface Lease {
   lines: LineReader | null;
   /** Whether every line was read. */
   complete: boolean;
-  /** The confirmation that the statement ended, once asked for. */
-  killing: Promise<void> | null;
+  /** When the server's own time limit ends the statement at the latest (epoch milliseconds). */
+  deadline: number;
+  /** Told how the statement ended once it was stopped (`RunOptions.lingering`). */
+  lingering: RunOptions["lingering"];
+  /** How the stop ended, once one was sent. */
+  stopped: Promise<StopOutcome> | null;
 }
 
 const ignore = () => undefined;
@@ -320,8 +333,13 @@ class ClickHouseConnection implements Connection {
   readonly #context: ConnectContext;
   readonly #client: ClickHouseClient;
   readonly #agent: http.Agent;
+  /** Sends the requests that stop statements, on connections of its own. */
+  readonly #killer: ClickHouseClient;
+  readonly #killAgent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
+  /** Requests to stop statements still waiting for the server's answer. */
+  readonly #kills = new Set<Promise<StopOutcome>>();
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
   #closed = false;
@@ -330,20 +348,10 @@ class ClickHouseConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
-    this.#agent = makeAgent(settings, context);
-    const scheme = settings.tls === "disable" ? "http" : "https";
-    this.#client = createClient({
-      url: `${scheme}://${settings.host}:${settings.port}`,
-      username: settings.user,
-      password: settings.password ?? "",
-      database: settings.database,
-      application: "Novi",
-      http_agent: this.#agent,
-      // Novi's own limits end requests; the client's would cut a slow statement short.
-      request_timeout: 2_147_483_647,
-      // Errors reach Novi through the run; the client logs nothing of its own.
-      log: { level: ClickHouseLogLevel.OFF },
-    });
+    this.#agent = makeAgent(settings, context, settings.size);
+    this.#client = makeClient(settings, this.#agent);
+    this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
+    this.#killer = makeClient(settings, this.#killAgent);
   }
 
   /** Maps a failure to a `NoviError` a person can act on, with secrets removed. */
@@ -450,6 +458,7 @@ class ClickHouseConnection implements Connection {
     text: string,
     params: readonly SqlParam[],
     settings: Record<string, string | number>,
+    client: ClickHouseClient = this.#client,
   ): Promise<LineReader> {
     await this.#check();
     const boundary = `----novi-${randomUUID()}`;
@@ -457,7 +466,7 @@ class ClickHouseConnection implements Connection {
     params.forEach((value, index) => {
       parts.push(part(boundary, `param_p${index + 1}`, paramText(value)));
     });
-    const result = await this.#client.exec({
+    const result = await client.exec({
       query: `${parts.join("")}--${boundary}--\r\n`,
       query_id: lease.queryId,
       abort_signal: lease.controller.signal,
@@ -470,33 +479,66 @@ class ClickHouseConnection implements Connection {
     return lines;
   }
 
-  #lease(queryId: string): Lease {
+  /**
+   * A run's hold on a request: `queryId` names its statement in the server,
+   * which ends it by `deadline` at the latest; `lingering` is told how a
+   * stop ended.
+   */
+  #lease(queryId: string, deadline: number, lingering?: RunOptions["lingering"]): Lease {
     const lease: Lease = {
       queryId,
       controller: new AbortController(),
       lines: null,
       complete: false,
-      killing: null,
+      deadline,
+      lingering,
+      stopped: null,
     };
     this.#leases.add(lease);
     return lease;
   }
 
   /**
-   * Stops a run's statement in the server: the request is aborted, and
-   * `KILL QUERY` by its id returns once the statement has ended.
+   * Stops a run's statement in the server, once: the request is aborted at
+   * once, which frees its connection, and `KILL QUERY` by the statement's id
+   * asks the server to confirm it ended. The caller is not held up; how the
+   * stop ended goes to the lease's `lingering`.
    */
-  #stop(lease: Lease): Promise<void> {
-    if (lease.killing === null) {
+  #stop(lease: Lease): Promise<StopOutcome> {
+    if (lease.stopped === null) {
       lease.controller.abort();
       lease.lines?.destroy();
-      lease.killing = this.#kill(lease.queryId);
+      const attempt = this.#kill(lease.queryId);
+      this.#kills.add(attempt);
+      void attempt.then(() => this.#kills.delete(attempt));
+      // A stop the server did not confirm counts until the statement's own time limit has passed.
+      lease.stopped = attempt.then((outcome) =>
+        outcome.confirmed ? outcome : waitedOut(lease.deadline, outcome),
+      );
+      lease.lingering?.(lease.stopped);
     }
-    return lease.killing;
+    return lease.stopped;
   }
 
-  async #kill(queryId: string): Promise<void> {
-    const killer = this.#lease(`novi-kill-${randomUUID()}`);
+  /**
+   * Asks the server to stop the statement `queryId` and says how that went.
+   * `KILL QUERY … SYNC` answers once the statements it stopped have ended,
+   * one row each, and fails with `NOTHING_TO_KILL` when none by that id is
+   * running: either way the statement has ended. A statement the server had
+   * received but not yet started when its request was aborted is not in
+   * its list yet; it starts and stops at its first check that the request
+   * is gone (`cancel_http_readonly_queries_on_client_close`).
+   */
+  async #kill(queryId: string): Promise<StopOutcome> {
+    const killer: Lease = {
+      queryId: `novi-kill-${randomUUID()}`,
+      controller: new AbortController(),
+      lines: null,
+      complete: false,
+      deadline: Date.now() + KILL_GRACE_MS,
+      lingering: undefined,
+      stopped: null,
+    };
     const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
     timer.unref();
     try {
@@ -505,32 +547,50 @@ class ClickHouseConnection implements Connection {
         "KILL QUERY WHERE query_id = {p1:String} SYNC",
         [queryId],
         { readonly: 2, default_format: "JSONCompactEachRowWithProgress" },
+        this.#killer,
       );
+      let status = -1;
+      const unfinished = new Set<string>();
       for (;;) {
-        // The answer lists the statements it stopped; it is enough that it came.
         const message = await lines.next(OWN_LINE_BYTES);
-        if (message === null || message === TOO_LONG) break;
+        if (message === null) break;
+        if (message === TOO_LONG) throw new Error("its answer was too long to read");
+        if (message.meta !== undefined) {
+          status = message.meta.findIndex((column) => column.name === "kill_status");
+        }
+        const value = message.row?.[status];
+        if (message.row !== undefined && value !== "finished") unfinished.add(String(value));
       }
-    } catch {
-      // The statement ends anyway when its request is gone (the server cancels it).
+      killer.complete = true;
+      if (unfinished.size === 0) return CONFIRMED;
+      return unconfirmed(
+        `ClickHouse answered the request to stop the statement with ${[...unfinished].join(", ")}; Novi waited out the statement's own time limit.`,
+      );
+    } catch (error) {
+      if (errorField(error, "code") === NOTHING_TO_KILL) return CONFIRMED;
+      const why = killer.controller.signal.aborted
+        ? `ClickHouse did not answer the request to stop the statement within ${KILL_GRACE_MS / 1000} seconds`
+        : `ClickHouse refused the request to stop the statement: ${messageOf(this.#translate(error))}`;
+      return unconfirmed(`${why}. Novi waited out the statement's own time limit.`);
     } finally {
       clearTimeout(timer);
-      this.#leases.delete(killer);
+      if (!killer.complete) killer.controller.abort();
     }
   }
 
-  /** Gives back what a run holds: its request read to the end, or stopped in the server. */
+  /**
+   * Gives back what a run holds: its request read to the end, or stopped.
+   * A stop frees the request at once; the statement's end is accounted for
+   * through `lingering`.
+   */
   async #release(lease: Lease): Promise<void> {
-    try {
-      if (!lease.complete) await this.#stop(lease);
-    } finally {
-      this.#leases.delete(lease);
-    }
+    if (!lease.complete) void this.#stop(lease);
+    this.#leases.delete(lease);
   }
 
   /** Every row of a statement of Novi's own (the catalog, the version). */
   async #rows(text: string, params: readonly SqlParam[] = []): Promise<unknown[][]> {
-    const lease = this.#lease(runLabel(randomUUID()));
+    const lease = this.#lease(runLabel(randomUUID()), Date.now() + INTROSPECT_TIMEOUT_MS);
     const timer = setTimeout(() => lease.controller.abort(), INTROSPECT_TIMEOUT_MS);
     timer.unref();
     try {
@@ -709,7 +769,8 @@ class ClickHouseConnection implements Connection {
     const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();
-    const lease = this.#lease(label);
+    const limit = RunControl.engineLimit(options, startedAt);
+    const lease = this.#lease(label, startedAt + limit, options.lingering);
     control.onStop(() => {
       void this.#stop(lease);
     });
@@ -732,7 +793,7 @@ class ClickHouseConnection implements Connection {
     // profile's own stays when the run sets none.
     const rowLimit = options.maxRows ?? 0;
     const settings = this.#statementSettings({
-      max_execution_time: RunControl.engineLimit(options, startedAt) / 1000,
+      max_execution_time: limit / 1000,
       max_result_rows: rowLimit,
       max_result_bytes: 0,
       result_overflow_mode: "break",
@@ -770,8 +831,7 @@ class ClickHouseConnection implements Connection {
       readers = meta.map((column) => valueReader(column.type));
     } catch (error) {
       control.dispose();
-      const releasing = this.#release(lease);
-      if (control.reason === null) await releasing;
+      await this.#release(lease);
       throw control.settle(this.#translate(error));
     }
     let rows = 0;
@@ -821,12 +881,16 @@ class ClickHouseConnection implements Connection {
 
   async close(): Promise<void> {
     // Runs in flight end at once: their requests are aborted, and their
-    // statements killed; nothing new starts.
-    const stopping = [...this.#leases].map((lease) => this.#stop(lease).catch(ignore));
+    // statements killed; nothing new starts. The requests that stop them
+    // are answered (or time out) before their connections close.
+    for (const lease of this.#leases) void this.#stop(lease);
+    this.#leases.clear();
     this.#closed = true;
-    await Promise.all(stopping);
+    await Promise.all(this.#kills);
     await this.#client.close().catch(ignore);
+    await this.#killer.close().catch(ignore);
     this.#agent.destroy();
+    this.#killAgent.destroy();
   }
 }
 
@@ -958,7 +1022,28 @@ function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
  * TLS the form asks for, and whose idle sockets close before the server's
  * do.
  */
-function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
+/** ClickHouse's error when no statement by an id is running. */
+const NOTHING_TO_KILL = "785";
+
+/** A client of the server that sends its requests through `agent`. */
+function makeClient(settings: Settings, agent: http.Agent): ClickHouseClient {
+  const scheme = settings.tls === "disable" ? "http" : "https";
+  return createClient({
+    url: `${scheme}://${settings.host}:${settings.port}`,
+    username: settings.user,
+    password: settings.password ?? "",
+    database: settings.database,
+    application: "Novi",
+    http_agent: agent,
+    // Novi's own limits end requests; the client's would cut a slow statement short.
+    request_timeout: 2_147_483_647,
+    // Errors reach Novi through the run; the client logs nothing of its own.
+    log: { level: ClickHouseLogLevel.OFF },
+  });
+}
+
+/** The connections to the server, at most `size` at once, each host checked as it connects. */
+function makeAgent(settings: Settings, context: ConnectContext, size: number): http.Agent {
   const lookup = (
     hostname: string,
     options: { all?: boolean },
@@ -974,8 +1059,8 @@ function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
   };
   const common = {
     keepAlive: true,
-    maxSockets: settings.size,
-    maxFreeSockets: settings.size,
+    maxSockets: size,
+    maxFreeSockets: size,
     lookup,
   };
   const agent =

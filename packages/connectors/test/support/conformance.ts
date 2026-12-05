@@ -19,6 +19,7 @@ import {
   type IntrospectedTable,
   type RunHandle,
   type RunOptions,
+  type StopOutcome,
 } from "../../src/index.ts";
 
 /**
@@ -91,6 +92,12 @@ export interface Engine {
   }[];
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
+  /**
+   * False where the engine the test runs cannot confirm a stop (PGlite
+   * ignores cancel requests): its stops are waited out to the engine's own
+   * time limit, which the suite does not wait for.
+   */
+  confirmsStops?: false;
   /**
    * The rows the engine says a statement of the run `runId` has read, while
    * it runs there; null once nothing of it runs. Read from the engine's own
@@ -210,6 +217,23 @@ async function peakHeld(work: () => Promise<void>): Promise<number> {
 
 /** What a measure of `peakHeld` may show beyond what a driver holds: the test's own allocations. */
 const MEASURE_NOISE = 2 * 1024 * 1024;
+
+/**
+ * What a run's driver says about the stops it sends the engine: give
+ * `lingering` to the run, then `settled` says how each ended.
+ */
+function stops(): {
+  lingering: (stopped: Promise<StopOutcome>) => void;
+  sent: () => number;
+  settled: () => Promise<StopOutcome[]>;
+} {
+  const outcomes: Promise<StopOutcome>[] = [];
+  return {
+    lingering: (stopped) => outcomes.push(stopped),
+    sent: () => outcomes.length,
+    settled: () => Promise.all(outcomes),
+  };
+}
 
 /** Waits until `check` holds, for at most `ms`; true if it did. */
 async function eventually(check: () => Promise<boolean>, ms: number): Promise<boolean> {
@@ -556,12 +580,23 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(at(count.columns[1]?.data, 0)).toBe("Ann Okafor");
     });
 
+    /** Every stop a run sent settled, and was confirmed where the driver says it confirms. */
+    const accounted = async (sent: ReturnType<typeof stops>, expected: number) => {
+      expect(sent.sent()).toBeGreaterThanOrEqual(expected);
+      if (engine.confirmsStops === false) return;
+      const outcomes = await sent.settled();
+      if (engine.driver.capabilities.cancellation === "confirmed") {
+        for (const outcome of outcomes) expect(outcome).toEqual({ confirmed: true });
+      }
+    };
+
     it("cancels a slow query before its columns arrive, and stays usable", async () => {
       const controller = new AbortController();
       const id = runId();
+      const sent = stops();
       const started = connection.run(
         { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
-        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
       );
       started.catch(() => undefined);
       // Stopped while it reads in the engine, where the test can see that.
@@ -571,9 +606,13 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       } else {
         await sleep(200);
       }
+      const aborted = Date.now();
       controller.abort();
       const outcome = await stopped(() => started);
       expect(outcome).toMatchObject({ code: "query-cancelled", before: true });
+      // The caller is answered at once; the engine's confirmation comes through `lingering`.
+      expect(Date.now() - aborted).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 1);
       if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
         expect(await engine.running(id)).toBeNull();
       }
@@ -583,9 +622,11 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("cancels a query while its rows arrive", async () => {
       const controller = new AbortController();
+      const id = runId();
+      const sent = stops();
       const handle = await connection.run(
         { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-        { runId: runId(), signal: controller.signal, timeoutMs: 60_000 },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
       );
       const started = Date.now();
       let code: string | undefined;
@@ -596,19 +637,25 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       }
       expect(code).toBe("query-cancelled");
       expect(Date.now() - started).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 1);
+      if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
+        expect(await engine.running(id)).toBeNull();
+      }
       const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
       expect(at(after.columns[0]?.data, 0)).toBe(1);
     });
 
     it("stops a slow query at its time limit", async () => {
+      const sent = stops();
       const outcome = await stopped(() =>
         connection.run(
           { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
-          options({ timeoutMs: 250 }),
+          options({ timeoutMs: 250, lingering: sent.lingering }),
         ),
       );
       expect(outcome.code).toBe("query-timeout");
       expect(outcome.ms).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 0);
       const after = await rowsOf(await run(connection, "SELECT 2 AS two"));
       expect(at(after.columns[0]?.data, 0)).toBe(2);
     });
@@ -676,19 +723,20 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     it("releases the connection, and stops the work, when reading stops early", async () => {
       for (let i = 0; i < 3; i++) {
         const id = runId();
+        const sent = stops();
         const handle = await connection.run(
           { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-          { runId: id, signal: signal(), timeoutMs: 60_000 },
+          { runId: id, signal: signal(), timeoutMs: 60_000, lingering: sent.lingering },
         );
         expect(handle.columns).toHaveLength(2);
         for await (const batch of handle.batches) {
           expect(batch.length).toBeGreaterThan(0);
           break;
         }
+        // Where stopping early sent the engine a stop, the stop is accounted for.
+        await accounted(sent, 0);
         if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
-          expect(await eventually(async () => (await engine.running?.(id)) === null, 2000)).toBe(
-            true,
-          );
+          expect(await engine.running(id)).toBeNull();
         }
       }
       // A handle never read at all is released by return() too.

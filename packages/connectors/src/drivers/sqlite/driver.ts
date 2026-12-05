@@ -2,7 +2,13 @@ import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
-import { type BatchSource, BatchStream, COMPLETE, RunControl } from "../../run-control.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  COMPLETE,
+  CONFIRMED,
+  RunControl,
+} from "../../run-control.ts";
 import type {
   ConnectContext,
   Connection,
@@ -236,7 +242,8 @@ class SqliteConnection implements Connection {
     // thread is stopped whether or not the caller asked to be told.
     control.onStop(() => {
       const exited = worker.stop();
-      options.lingering?.(exited);
+      // The thread's exit is the end of its work.
+      options.lingering?.(exited.then(() => CONFIRMED));
     });
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {

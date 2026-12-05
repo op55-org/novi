@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import type { DriverValue, RunEnd, RunOptions } from "./types.ts";
+import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";
 
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
 const ENGINE_MARGIN_MS = 2000;
@@ -146,6 +146,19 @@ export function untilStopped<T>(work: Promise<T>, control: RunControl): Promise<
       },
     );
   });
+}
+
+/** A stop the engine confirmed. */
+export const CONFIRMED: StopOutcome = Object.freeze({ confirmed: true });
+
+/** A stop the driver could not confirm, and why. */
+export const unconfirmed = (reason: string): StopOutcome => ({ confirmed: false, reason });
+
+/** Settles at `deadline` (epoch milliseconds) with `outcome`: a stop waited out to a bound. */
+export function waitedOut(deadline: number, outcome: StopOutcome): Promise<StopOutcome> {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(outcome);
+  return new Promise((resolve) => setTimeout(() => resolve(outcome), left).unref());
 }
 
 /** Rows that ended because the engine said there are no more. */

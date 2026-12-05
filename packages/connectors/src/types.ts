@@ -40,6 +40,13 @@ import type {
  *   caller stops reading early (`return()` on `batches`), which stops the
  *   rest of the work in the engine where the engine can be stopped.
  *   `capabilities.cancellation` says how firmly; nothing promises more.
+ * - **A stop is answered at once and accounted for until it is done.** The
+ *   caller is answered as soon as it cancels; every stop the driver sends
+ *   the engine is handed to `RunOptions.lingering`, which settles once the
+ *   engine confirmed the statement ended or a stated bound passed, and says
+ *   which (`StopOutcome`). The request that stops a statement has capacity
+ *   of its own, apart from the connections statements hold, and a fixed
+ *   size.
  * - **What a run may still read bounds what the driver holds.** A driver
  *   holds at most the batch it builds (`BATCH_BYTES`), plus what the run
  *   may still read (`RunOptions.maxBytes`), plus `READ_SLACK`, plus a
@@ -74,11 +81,20 @@ import type {
  *
  * | Value | Means |
  * | --- | --- |
- * | `confirmed` | The engine is told to stop the statement and confirms it stopped (the statement fails as cancelled, or the engine answers the request to stop it). |
+ * | `confirmed` | The engine is told to stop the statement and confirms it stopped (the statement fails as cancelled, or the engine answers the request to stop it). Every stop is confirmed, or reported as not (`StopOutcome`). |
  * | `disconnect` | The connection running it is destroyed, and the engine is expected to stop when it notices. |
  * | `abandon` | Novi stops waiting for the statement; the engine may run it to its end. |
  */
 export type Cancellation = "confirmed" | "disconnect" | "abandon";
+
+/**
+ * How a statement a run stopped ended in the engine, as the driver could
+ * tell: confirmed (the engine said it ended, or nothing of it was running),
+ * or not, with why in words for an administrator (the request to stop it
+ * failed, or went unanswered and the engine's own time limit for the
+ * statement was waited out).
+ */
+export type StopOutcome = { confirmed: true } | { confirmed: false; reason: string };
 
 /** The run limits an engine enforces itself, besides Novi's own on what arrives. */
 export interface EngineLimits {
@@ -332,12 +348,14 @@ export interface RunOptions {
    */
   maxReadBytes?: number | undefined;
   /**
-   * Called when a stopped run's work goes on in the engine after the run has
-   * ended for the caller (SQLite finishes the step it is in): `stopped`
-   * settles once that work has really ended. The caller counts the run
-   * against its limits until then.
+   * Called once for each stop the driver sends the engine (a cancel, the
+   * time limit, the caller stopping early, closing) with how it ended:
+   * `stopped` settles once the engine confirmed the statement ended, or a
+   * stated bound passed (the engine's own time limit for the statement),
+   * and never rejects. The caller is answered at once and counts the run
+   * against its limits until `stopped` settles.
    */
-  lingering?: ((stopped: Promise<void>) => void) | undefined;
+  lingering?: ((stopped: Promise<StopOutcome>) => void) | undefined;
 }
 
 /**

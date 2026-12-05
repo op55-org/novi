@@ -314,8 +314,14 @@ describe("with the server's own limits", () => {
       const gate = world.server.services.pipeline.gate;
       expect(gate.running(`user:${adminId}`)).toBe(1);
       expect(gate.running(`source:${world.ids.source}`)).toBe(1);
+      const stops = world.server.services.pipeline.stops;
+      expect(stops.open).toBeGreaterThan(0);
       await waitFor(async () => gate.running(`user:${adminId}`) === 0, 60_000);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
+      // The stop was counted until the thread exited, which confirms it.
+      expect(stops.open).toBe(0);
+      expect(stops.sent).toBeGreaterThan(0);
+      expect(stops.unconfirmed).toBe(0);
     }, 90_000);
   });
 

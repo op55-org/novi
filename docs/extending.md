@@ -408,14 +408,18 @@ In short:
   `RunEnd`: `COMPLETE` only when the engine said there are no more rows,
   `cutBy("rows")` or `cutBy("bytes")` otherwise. There is no silent early
   end: rows that end without a `RunEnd` are taken as cut.
-- **Cancelling works at every point**, and `capabilities.cancellation`
-  says how firmly: `confirmed` only when the engine is told to stop the
-  statement and answers. The request to stop goes on a connection of its
-  own, not one a statement holds, and a stopped run keeps its place until
-  the engine says the statement ended: hand that moment to
-  `RunOptions.lingering`. Where the driver had to cut the connection
-  instead, nothing says it ended; keep the place until the engine's own
-  time limit for the statement has passed.
+- **Cancelling works at every point, answers at once, and is accounted
+  for.** `capabilities.cancellation` says how firmly: `confirmed` only
+  when the engine is told to stop the statement and every stop is
+  confirmed or reported as not. The caller is answered as soon as it
+  cancels; the stop goes on to the engine. Hand every stop you send the
+  engine (a cancel, the time limit, the caller stopping early, `close`)
+  to `RunOptions.lingering`, once, as a promise that never rejects and
+  settles with a `StopOutcome`: `CONFIRMED` when the engine said the
+  statement ended, `unconfirmed(reason)` otherwise, waited out to the
+  engine's own time limit for the statement (`waitedOut`). The request to
+  stop goes on a connection of its own, not one a statement holds, and
+  of a fixed number the source's form or docs state.
 - **What a run may still read bounds what the driver holds.** At most the
   batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
   `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
@@ -518,7 +522,7 @@ with ClickHouse's answer and what Novi does about it.
 | How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
 | Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
 | Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
-| How is a statement stopped? | `KILL QUERY` by query id | Sent on cancel; the run's id is the query id |
+| How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the run's id is the query id |
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
 | Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |

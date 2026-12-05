@@ -604,12 +604,21 @@ written in, registered with the server as one entry
   up to the server's `max_allowed_packet`) before the driver can measure
   it; past that it reads ahead at most 64 KB. SQLite measures a value in
   its worker thread, so the server's thread never holds it.
-- A stopped run keeps its places until the engine says its statement has
-  ended. The PostgreSQL and Redshift drivers send the protocol's cancel
-  request on a connection of its own and wait for the statement to fail as
-  cancelled; PostgreSQL's connection is cut if that takes more than 1.5
-  seconds, and the run then keeps its places until the engine's own time
-  limit for the statement has passed.
+- A stopped run ends at once for its caller, and keeps its places until
+  the engine confirms its statement ended or a bound passes: the driver
+  hands each stop it sends to `RunOptions.lingering`, which settles with
+  a `StopOutcome` saying which. The request to stop goes on a connection
+  of its own, apart from those statements hold, of a fixed number.
+  PostgreSQL and Redshift send the protocol's cancel request and wait for
+  the statement to fail as cancelled (PostgreSQL's connection is cut if
+  that takes more than 1.5 seconds). ClickHouse sends `KILL QUERY … SYNC`,
+  which answers once the statement has ended. MySQL destroys the run's
+  connection, sends `KILL QUERY`, and reads the process list until the
+  thread is idle or gone. DuckDB interrupts the query in its own process.
+  A stop not confirmed within 5 seconds, or whose connection was cut,
+  keeps the places until the engine's own time limit for the statement
+  has passed; the pipeline counts stops (`Pipeline.stops`) and logs each
+  that was not confirmed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread

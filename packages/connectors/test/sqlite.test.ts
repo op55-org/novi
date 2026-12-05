@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SQLITE_FUNCTIONS, valueAt } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { collect, createConnectContext, sqliteDriver } from "../src/index.ts";
+import { collect, createConnectContext, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -260,7 +260,7 @@ describe("a stopped SQLite run", () => {
     const connection = await sqliteDriver().connect({ path, maxConnections: 1 }, context);
     try {
       const controller = new AbortController();
-      const lingering: Promise<void>[] = [];
+      const lingering: Promise<StopOutcome>[] = [];
       const running = connection.run(
         { kind: "sql", text: LONG_STEP, params: [] },
         {

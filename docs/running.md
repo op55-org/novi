@@ -127,6 +127,26 @@ starts with `-----BEGIN CERTIFICATE-----`). Leave it empty to trust the
 usual public authorities. Managed databases that sign with their own
 authority, such as Amazon RDS, need theirs here.
 
+### Stopping queries
+
+A question that is cancelled, or reaches its time limit, ends at once for
+the person who asked; Novi then asks the database to stop its statement,
+and the question keeps its place among the source's queries until the
+database says the statement has ended.
+
+| Engine | How Novi stops a statement |
+| --- | --- |
+| PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
+| MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". |
+| ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| DuckDB, SQLite | In Novi's own process. |
+
+A stop the database does not confirm within 5 seconds is logged as "A
+stopped statement was not confirmed to have ended in its data source.",
+with the run, the data source, why, and how many such stops there have
+been. The question then keeps its place until the statement's own time
+limit has passed, which Novi sets a little above the question's.
+
 ### SQLite
 
 | Setting | Default | Means |
@@ -191,6 +211,8 @@ MariaDB server. Its form is PostgreSQL's, with port 3306.
   GRANT SELECT ON analytics.* TO 'novi_reader'@'%';
   ```
 
+  It needs nothing more to [stop its own statements](#stopping-queries).
+
 ### ClickHouse
 
 ClickHouse 24.3 or later, over its HTTP interface: port 8443 with TLS,
@@ -247,7 +269,8 @@ UTC.
 **Finding Novi's statements.** Each runs with the query id
 `novi-run-<run id>`, so `system.processes` and `system.query_log` show
 which question it was. Cancelling a question kills its statement
-(`KILL QUERY`), which a user may do to its own.
+(`KILL QUERY`), which a user may do to its own; see
+[Stopping queries](#stopping-queries).
 
 ### Amazon Redshift
 
@@ -314,8 +337,8 @@ when asked to, whatever the collation.
 groups include `novi-run-*`, with wildcards on, takes all of Novi's
 statements. Cancelling a question sends Redshift a cancel request; the
 statement stops then, or at its `statement_timeout`, which Novi sets a
-little above the question's time limit, and the question keeps its place
-among the source's queries until it has. Rows are read a few at a time:
+little above the question's time limit (see
+[Stopping queries](#stopping-queries)). Rows are read a few at a time:
 each read asks for about 16 MB of rows by the columns' declared lengths,
 an expression's text without a length counted at 65,535 bytes, so a
 result of wide columns takes more round trips. What Novi holds while it

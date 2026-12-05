@@ -3,7 +3,13 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Connection, collect, createConnectContext, postgresDriver } from "../src/index.ts";
+import {
+  type Connection,
+  collect,
+  createConnectContext,
+  postgresDriver,
+  type StopOutcome,
+} from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -103,6 +109,8 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
     wideDecimals: true,
     createdAt: "local",
     stopWithinMs: 1500,
+    // PGlite ignores cancel requests (see "keeps a stopped run's place" below).
+    confirmsStops: false,
     failures: [
       {
         name: "a port nothing listens on",
@@ -231,7 +239,7 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
 
   it("keeps a stopped run's place until its statement has ended", async () => {
     const controller = new AbortController();
-    let stopped: Promise<void> | undefined;
+    let stopped: Promise<StopOutcome> | undefined;
     const started = Date.now();
     const work = connection.run(
       { kind: "sql", text: "SELECT pg_sleep(2)", params: [] },
@@ -259,7 +267,8 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     // 3 s and a margin of 2 s).
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(settled).toBe(false);
-    await stopped;
+    // Reported as what it is: not confirmed, and waited out.
+    expect(await stopped).toMatchObject({ confirmed: false, reason: /time limit/ });
     expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
     expect(await value("SELECT 1")).toBe(1);
   });
