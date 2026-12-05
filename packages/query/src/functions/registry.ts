@@ -101,6 +101,12 @@ export interface FunctionDef {
   /** Set for functions the builder offers as filter operators. */
   operator?: OperatorInfo | undefined;
   /**
+   * For an aggregate: whether its value over several groups together is the
+   * sum of their values (a sum or a count, not an average or a distinct
+   * count). Totals are drawn only for such measures.
+   */
+  additive?: boolean | undefined;
+  /**
    * The words for a call, given the words for its arguments: "Sum of Total",
    * "Created at: Month". Without it a call reads `Name(a, b)`.
    */

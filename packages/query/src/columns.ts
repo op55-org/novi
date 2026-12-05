@@ -144,8 +144,10 @@ function withOptional(
     field?: FieldOrigin | undefined;
     display?: FieldDisplay | null | undefined;
     databaseType?: string | undefined;
+    additive?: boolean | undefined;
   },
 ): QueryColumn {
+  if (extra.additive) column.additive = true;
   if (extra.semanticType) column.semanticType = extra.semanticType;
   if (extra.unit) column.unit = extra.unit;
   if (extra.binning) column.binning = extra.binning;
@@ -179,6 +181,18 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
   );
 }
 
+/**
+ * Whether a measure's value over several groups together is the sum of
+ * their values: an additive aggregate (a sum, a count), or such measures
+ * added to or subtracted from each other.
+ */
+function addsUp(expr: ResolvedExpr): boolean {
+  if (expr.kind === "custom") return addsUp(expr.definition);
+  if (expr.kind !== "call") return false;
+  if (expr.fn.kind === "aggregate") return expr.fn.additive === true;
+  return (expr.fn.name === "+" || expr.fn.name === "-") && expr.args.every(addsUp);
+}
+
 /** The description of an aggregation. */
 export function describeAggregation(named: ResolvedNamed): QueryColumn {
   const expr = named.expr;
@@ -205,7 +219,7 @@ export function describeAggregation(named: ResolvedNamed): QueryColumn {
       kind: "aggregation",
       role: "measure",
     },
-    { semanticType, display },
+    { semanticType, display, additive: addsUp(expr) },
   );
 }
 

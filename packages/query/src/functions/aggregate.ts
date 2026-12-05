@@ -14,6 +14,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],
     returns: "integer",
+    additive: true,
     format: ([a]) => (a === undefined ? "Count" : `Count of ${a}`),
   }),
   aggregate({
@@ -29,6 +30,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     displayName: "Sum",
     params: [param("value", "number")],
     returns: numericResult,
+    additive: true,
     format: ([a]) => `Sum of ${a}`,
   }),
   aggregate({
@@ -108,6 +110,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     expand: (call, build) =>
       build.call("count", [build.call("case", [argAt(call, 0), build.literal(1)])]),
     expandsTo: ["count", "case"],
+    additive: true,
     format: ([a]) => `Count where ${a}`,
   }),
   aggregate({
@@ -119,6 +122,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     expand: (call, build) =>
       build.call("sum", [build.call("case", [argAt(call, 1), argAt(call, 0)])]),
     expandsTo: ["sum", "case"],
+    additive: true,
     format: ([a, condition]) => `Sum of ${a} where ${condition}`,
   }),
   aggregate({

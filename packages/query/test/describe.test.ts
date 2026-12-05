@@ -78,6 +78,7 @@ group("describe", () => {
         role: "measure",
         semanticType: "currency",
         display: { format: { style: "currency", currency: "USD" } },
+        additive: true,
       },
       {
         name: "count",
@@ -85,6 +86,7 @@ group("describe", () => {
         baseType: "integer",
         kind: "aggregation",
         role: "measure",
+        additive: true,
       },
       {
         name: "avg_quantity",
@@ -94,6 +96,29 @@ group("describe", () => {
         role: "measure",
         semanticType: "quantity",
       },
+    ]);
+  });
+
+  it("marks the measures that add up across groups", () => {
+    const sumTotal = call("sum", [col("total")]);
+    const columns = describe(
+      ordersQuery({
+        aggregations: [
+          { name: "net", expr: call("-", [sumTotal, call("sum", [col("quantity")])]) },
+          { name: "paid", expr: call("count-if", [call("=", [col("status"), lit("Paid")])]) },
+          { name: "buyers", expr: call("count-distinct", [col("product_id")]) },
+          { name: "ratio", expr: call("/", [sumTotal, call("count", [])]) },
+          { name: "largest", expr: call("max", [col("total")]) },
+        ],
+      }),
+      metadata,
+    );
+    expect(columns.map((column) => [column.name, column.additive === true])).toEqual([
+      ["net", true],
+      ["paid", true],
+      ["buyers", false],
+      ["ratio", false],
+      ["largest", false],
     ]);
   });
 

@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ClickedValue,
   Expr,
   MetadataProvider,
   NamedExpr,
@@ -26,11 +27,6 @@ import { filterText } from "./sentence.ts";
  * behind a summary, a zoom into a time bucket or bin, and a breakdown of a
  * summary by another column.
  */
-
-/** What a click stands for in one column: its value (times as epoch milliseconds), or a range. */
-export type ClickedValue =
-  | { column: string; value: string | number | boolean | null }
-  | { column: string; from: string | number; to: string | number };
 
 export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
 
