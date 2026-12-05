@@ -1,0 +1,250 @@
+import {
+  errorBodySchema,
+  type Json,
+  NoviError,
+  type RouteContract,
+  type RouteInput,
+  type RouteResponse,
+  type RunEvent,
+  routeUrl,
+  runEventSchema,
+} from "@novi/core";
+import { t } from "../i18n/index.ts";
+
+/**
+ * The client of Novi's HTTP API. `call` sends one request described by a
+ * route contract from `@novi/core` and returns its typed, validated answer;
+ * `runStream` reads the stream of JSON lines a query run answers with.
+ *
+ * Every failure becomes a `NoviError`: the server's own error, or one that
+ * says the server could not be reached or answered something unexpected.
+ * Aborting a call's signal rejects with the signal's reason, untouched, so
+ * callers (and TanStack Query) can tell a cancellation from a failure.
+ */
+
+export interface CallOptions {
+  signal?: AbortSignal | undefined;
+}
+
+export interface RunStreamOptions {
+  signal?: AbortSignal | undefined;
+  /** Receives each event in order: `started`, `heartbeat`s, then `result`, `error`, or `done`. */
+  onEvent: (event: RunEvent) => void;
+}
+
+export interface ApiClientOptions {
+  /** The fetch to use; the browser's by default. Tests pass their own. */
+  fetch?: typeof fetch;
+  /**
+   * Called when a request that needs a session is answered `unauthenticated`
+   * (the session ended), before the call rejects. Public routes (sign-in,
+   * setup, links) never trigger it: their 401 is an answer, not a lost session.
+   */
+  onUnauthenticated?: (error: NoviError) => void;
+}
+
+/** A call's arguments: the input may be left out when nothing in it is required. */
+export type CallArgs<R extends RouteContract> =
+  // biome-ignore lint/complexity/noBannedTypes: `{}` is "an object with nothing required" here.
+  {} extends RouteInput<R>
+    ? [input?: RouteInput<R>, options?: CallOptions]
+    : [input: RouteInput<R>, options?: CallOptions];
+
+export interface ApiClient {
+  call<R extends RouteContract>(contract: R, ...args: CallArgs<R>): Promise<RouteResponse<R>>;
+  runStream(url: string, body: unknown, options: RunStreamOptions): Promise<void>;
+}
+
+/** Why a request did not reach the server, in `NoviError.details.reason`. */
+export const UNREACHABLE = "unreachable";
+
+/** Whether an error says that Novi's server could not be reached at all. */
+export function isUnreachable(error: unknown): boolean {
+  return error instanceof NoviError && error.details?.reason === UNREACHABLE;
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
+
+function unreachable(cause: unknown): NoviError {
+  return new NoviError(
+    "unavailable",
+    t("Novi's server could not be reached. Check your connection, then try again."),
+    { details: { reason: UNREACHABLE }, cause },
+  );
+}
+
+function unexpected(detail: string): NoviError {
+  return new NoviError(
+    "internal",
+    t(
+      "Novi's server sent an answer this page does not understand. Reload the page; if this keeps happening, the page and the server may be different versions.",
+    ),
+    { details: { detail } },
+  );
+}
+
+function aborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/** Turns a failed response into the error it carries, or one that says what came back. */
+async function errorFrom(response: Response): Promise<NoviError> {
+  const text = await response.text().catch(() => "");
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  const body = errorBodySchema.safeParse(json);
+  if (body.success) {
+    const { code, message, details } = body.data.error;
+    return new NoviError(code, message, details === undefined ? undefined : { details });
+  }
+  // Not an answer from Novi: a proxy in between could not reach the server.
+  if (response.status >= 500) {
+    return new NoviError(
+      "unavailable",
+      t("Novi's server is not reachable. It may be starting or stopped; try again in a moment."),
+      { details: { reason: UNREACHABLE, status: response.status } },
+    );
+  }
+  return unexpected(`HTTP ${response.status}`);
+}
+
+export function createApiClient(options: ApiClientOptions = {}): ApiClient {
+  const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+
+  async function send(
+    url: string,
+    method: string,
+    body: unknown,
+    accept: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { Accept: accept };
+    // The server refuses a state-changing request without this header, which
+    // a page on another site cannot add without a preflight Novi never allows.
+    if (!SAFE_METHODS.has(method)) headers["X-Novi-Request"] = "1";
+    const init: RequestInit = { method, headers, credentials: "same-origin" };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    if (signal) init.signal = signal;
+    try {
+      return await doFetch(url, init);
+    } catch (error) {
+      if (aborted(signal)) throw signal?.reason ?? error;
+      throw unreachable(error);
+    }
+  }
+
+  async function fail(response: Response, needsSession: boolean): Promise<never> {
+    const error = await errorFrom(response);
+    if (error.code === "unauthenticated" && needsSession) options.onUnauthenticated?.(error);
+    throw error;
+  }
+
+  return {
+    async call<R extends RouteContract>(
+      contract: R,
+      ...args: CallArgs<R>
+    ): Promise<RouteResponse<R>> {
+      const [input, callOptions] = args;
+      const signal = callOptions?.signal;
+      const url = routeUrl(
+        contract.path,
+        input?.params as Record<string, string | number> | undefined,
+        input?.query as Record<string, unknown> | undefined,
+      );
+      const response = await send(url, contract.method, input?.body, "application/json", signal);
+      if (!response.ok) return fail(response, contract.access !== "public");
+
+      let json: unknown;
+      try {
+        json = await response.json();
+      } catch (error) {
+        if (aborted(signal)) throw signal?.reason ?? error;
+        throw unexpected("The body is not JSON.");
+      }
+      const parsed = contract.response.safeParse(json);
+      if (!parsed.success) {
+        throw unexpected(
+          parsed.error.issues
+            .slice(0, 3)
+            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+            .join("; "),
+        );
+      }
+      return parsed.data as RouteResponse<R>;
+    },
+
+    async runStream(url, body, { signal, onEvent }) {
+      const response = await send(url, "POST", body, "application/x-ndjson", signal);
+      if (!response.ok) return fail(response, true);
+      if (!response.body) throw unexpected("The answer has no body.");
+
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      // Closing the reader closes the connection, which cancels the run on the server.
+      const cancel = () => {
+        reader.cancel(signal?.reason).catch(() => {});
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+
+      let buffer = "";
+      let finished = false;
+      const handle = (line: string) => {
+        // Blank lines are tolerated as keep-alives, like heartbeats.
+        if (line.trim() === "") return;
+        let json: unknown;
+        try {
+          json = JSON.parse(line);
+        } catch {
+          throw unexpected("A line of the run's answer is not JSON.");
+        }
+        const event = runEventSchema.safeParse(json);
+        if (!event.success) throw unexpected("A line of the run's answer is not a run event.");
+        // One run ends with its result or error; several (keyed by card) end with `done`.
+        const data = event.data;
+        if (data.type === "done") finished = true;
+        else if ((data.type === "result" || data.type === "error") && data.key === undefined) {
+          finished = true;
+        }
+        onEvent(data);
+      };
+
+      try {
+        for (;;) {
+          let chunk: ReadableStreamReadResult<string>;
+          try {
+            chunk = await reader.read();
+          } catch (error) {
+            if (aborted(signal)) throw signal?.reason ?? error;
+            throw unreachable(error);
+          }
+          if (aborted(signal)) throw signal?.reason;
+          if (chunk.done) break;
+          buffer += chunk.value;
+          // A chunk may end inside a line: keep the unfinished end for the next one.
+          let newline = buffer.indexOf("\n");
+          while (newline !== -1) {
+            handle(buffer.slice(0, newline));
+            buffer = buffer.slice(newline + 1);
+            newline = buffer.indexOf("\n");
+          }
+        }
+        handle(buffer);
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+      }
+      if (!finished) {
+        throw new NoviError(
+          "unavailable",
+          t("The connection to Novi's server closed before the answer arrived. Try again."),
+          { details: { reason: UNREACHABLE } satisfies Record<string, Json> },
+        );
+      }
+    },
+  };
+}
