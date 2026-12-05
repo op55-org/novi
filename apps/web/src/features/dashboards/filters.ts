@@ -7,7 +7,7 @@ import {
   type ParameterValues,
   TIME_UNITS,
 } from "@novi/core";
-import { hasValue } from "@novi/query";
+import { hasValue, numberLiteral } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 
 /**
@@ -20,6 +20,10 @@ import { t } from "../../i18n/index.ts";
  * | absent | The filter's default (none: not filtered) |
  * | empty text | Cleared, though it has a default |
  * | a value | That value: text, a number, a list of either, true or false, a day, or a range (below) |
+ *
+ * A number is kept as the text it was written as wherever a double would
+ * change it (`9007199254740993`, `0.12345678901234567891`), from the address
+ * and the controls to the server, which reads such text exactly.
  *
  * A range of dates is written `last-30-day` (relative: direction, amount,
  * unit, and `-incl` when the current one counts) or `2026-01-01~2026-01-31`
@@ -62,12 +66,32 @@ export function decodeRange(text: string): DateRange | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * A number given as a number, or as text that is one: the number, or the
+ * text as written (trimmed); undefined for anything else. Text is never
+ * read through a double, so no digit is lost.
+ */
+export function numberValue(item: unknown): string | number | undefined {
+  if (typeof item === "number") return Number.isFinite(item) ? item : undefined;
+  if (typeof item !== "string") return undefined;
+  const text = item.trim();
+  return numberLiteral(text) === undefined ? undefined : text;
+}
+
 /** A value as the address holds it; undefined when the filter is at its default. */
 export function encodeValue(parameter: Parameter, value: ParameterValue): unknown {
   if (!hasValue(value)) return "";
   if (parameter.type === "date-range") {
     const range = dateRangeSchema.safeParse(value);
     return range.success ? encodeRange(range.data) : "";
+  }
+  if (parameter.type === "number") {
+    // A number a double holds exactly is written as one; any other stays its text.
+    const plain = (item: unknown) => {
+      const literal = typeof item === "string" ? numberLiteral(item.trim()) : undefined;
+      return literal !== undefined && literal.as === undefined ? literal.value : item;
+    };
+    return Array.isArray(value) ? value.map(plain) : plain(value);
   }
   return value;
 }
@@ -86,15 +110,10 @@ export function decodeValue(parameter: Parameter, raw: unknown): ParameterValue 
       return Array.isArray(raw) ? values : values[0];
     }
     case "number": {
-      const numbers = list.map((item) =>
-        typeof item === "number"
-          ? item
-          : typeof item === "string" && item.trim() !== ""
-            ? Number(item)
-            : Number.NaN,
-      );
-      if (numbers.some((item) => !Number.isFinite(item))) return undefined;
-      return Array.isArray(raw) ? numbers : numbers[0];
+      const numbers = list.map(numberValue);
+      if (numbers.some((item) => item === undefined)) return undefined;
+      const kept = numbers as (string | number)[];
+      return Array.isArray(raw) ? kept : kept[0];
     }
     case "boolean":
       if (raw === true || raw === "true") return true;

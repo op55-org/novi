@@ -216,7 +216,7 @@ describe("filtering a dashboard", () => {
 
     // A number.
     await user.click(chip("Total"));
-    await user.type(within(popover()).getByRole("spinbutton", { name: "Total" }), "100");
+    await user.type(within(popover()).getByRole("textbox", { name: "Total" }), "100");
     await user.click(within(popover()).getByRole("button", { name: "Apply" }));
     run = await nextRun(api, 2);
     expect(run?.cardIds).toEqual([ORDERS]);

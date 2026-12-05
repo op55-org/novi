@@ -11,6 +11,7 @@ import type {
 import { filterTargets, sameExpr } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
+import { numberValue } from "./filters.ts";
 
 /**
  * What a filter can be wired to on each card, read from the query library
@@ -225,14 +226,15 @@ export function clickFilters(
       }
       const value = entry.value;
       if (value === null) continue;
+      // A number clicked keeps the digits the result holds: text for one a double would change.
+      const number = parameter.type === "number" ? numberValue(value) : undefined;
       const fits =
         (parameter.type === "text" && typeof value === "string") ||
-        (parameter.type === "number" && (typeof value === "number" || numeric(value))) ||
+        (parameter.type === "number" && number !== undefined) ||
         (parameter.type === "boolean" && typeof value === "boolean");
       const operator = parameter.operator ?? "equals";
       if (!fits || operator !== "equals") continue;
-      const typed =
-        parameter.type === "number" && typeof value === "string" ? Number(value) : value;
+      const typed = number ?? value;
       found.push({
         parameter,
         value: parameter.multiple && typeof typed !== "boolean" ? [typed] : typed,
@@ -242,9 +244,6 @@ export function clickFilters(
   }
   return found;
 }
-
-const numeric = (value: unknown) =>
-  typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value));
 
 /** An instant as the API writes it, from a click's epoch milliseconds or text. */
 function instant(value: string | number): string | null {

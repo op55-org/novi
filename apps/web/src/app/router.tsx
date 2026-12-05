@@ -5,6 +5,7 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  parseSearchWith,
   type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
@@ -21,6 +22,7 @@ import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placehold
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
+import { parseExactJson } from "./search.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
 import { Shell, ShellPending } from "./shell/Shell.tsx";
 
@@ -342,6 +344,7 @@ export function createAppRouter(
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: RouteError,
     scrollRestoration: true,
+    parseSearch: parseSearchWith(parseExactJson),
   });
 }
 

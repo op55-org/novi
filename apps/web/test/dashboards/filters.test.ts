@@ -1,5 +1,6 @@
 import type { Parameter, ParameterValue, Question, ResultColumn } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import { parseExactJson } from "../../src/app/search.ts";
 import {
   decodeValue,
   encodeValue,
@@ -69,9 +70,28 @@ describe("filters in the address", () => {
   });
 
   it("reads numbers and yes or no from the text an address holds", () => {
-    expect(decodeValue(total, "12.5")).toBe(12.5);
+    expect(decodeValue(total, 12.5)).toBe(12.5);
+    expect(decodeValue(total, " 12.50 ")).toBe("12.50");
     expect(decodeValue(gift, "true")).toBe(true);
     expect(decodeValue(status, ["Paid", 3])).toEqual(["Paid", "3"]);
+  });
+
+  it("keeps every digit of a number a double would change, through the address and back", () => {
+    const large = "9007199254740993";
+    const long = "0.12345678901234567891";
+    expect(decodeValue(total, large)).toBe(large);
+    expect(decodeValue(total, [long, 3])).toEqual([long, 3]);
+    for (const value of [large, long, [large, long]] as ParameterValue[]) {
+      expect(readValues([total], writeValue({}, total, value))).toEqual({ [total.id]: value });
+    }
+    // One a double holds is written as a number, so the address stays plain.
+    expect(writeValue({}, total, "250")).toEqual({ total: 250 });
+    // The address itself: a bare number keeps its digits; one a double holds is a number.
+    expect(parseExactJson(large)).toBe(large);
+    expect(parseExactJson(`[${large}, 2, "${long}"]`)).toEqual([large, 2, long]);
+    expect(parseExactJson(long)).toBe(long);
+    expect(parseExactJson("12.5")).toBe(12.5);
+    expect(parseExactJson('"9007199254740993"')).toBe(large);
   });
 
   it("leaves out a value that does not fit its filter, so the default holds", () => {
@@ -242,6 +262,24 @@ describe("what a click filters", () => {
       { parameter: one, value: "Paid", label: "Status is Paid" },
       { parameter: several, value: ["Paid"], label: "State is Paid" },
     ]);
+  });
+
+  it("sets a number filter to the digits clicked, never through a double", () => {
+    const id = parameter("Customer", "number");
+    const customerColumn = {
+      name: "customer_id",
+      displayName: "Customer ID",
+      baseType: "integer",
+      field: { schema: null, table: "orders", column: "customer_id" },
+    } as ResultColumn;
+    const found = clickFilters(
+      [{ column: "customer_id", value: "9007199254740993" }],
+      [customerColumn],
+      [{ parameter: id, field: customerColumn.field }],
+      format,
+      formatRange,
+    );
+    expect(found.map((each) => each.value)).toEqual(["9007199254740993"]);
   });
 
   it("sets a date range from a brushed range, and nothing from a value it cannot take", () => {

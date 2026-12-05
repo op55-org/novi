@@ -1416,7 +1416,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
   `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
-  `refresh`, `add`) are never a filter's slug.
+  `refresh`, `add`) are never a filter's slug. A number a double would
+  change (`9007199254740993`) is kept as the text it was written as, from
+  the address (which reads such a number as its digits), the controls,
+  and clicks, to the server.
 - A question runs one run at a time: a change cancels the run before, and
   after 200 ms the page says whether the run waits for other questions or
   is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
