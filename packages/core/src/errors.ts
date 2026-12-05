@@ -28,6 +28,8 @@ export const ERROR_CODES = [
   "datasource-unavailable",
   /** The data source or this installation does not support what was asked. */
   "unsupported",
+  /** The server is starting, or cannot reach its own database. */
+  "unavailable",
   "internal",
 ] as const;
 export const errorCodeSchema = z.enum(ERROR_CODES);
@@ -46,6 +48,7 @@ const STATUS: Record<ErrorCode, number> = {
   "query-cancelled": 499,
   "datasource-unavailable": 502,
   unsupported: 501,
+  unavailable: 503,
   internal: 500,
 };
 
