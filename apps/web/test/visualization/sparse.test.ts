@@ -1,0 +1,57 @@
+import type { StoredSettings } from "@novi/viz";
+import { describe, expect, it } from "vitest";
+import { isChanged, removeAt, setAt, storedAt } from "../../src/features/visualization/index.ts";
+
+const stored: StoredSettings = {
+  markers: true,
+  seriesSettings: { Books: { color: "#e0464f", title: "Reading" }, Toys: { color: "#109e7f" } },
+};
+
+describe("stored settings stay sparse", () => {
+  it("reads what is stored, and nothing where nothing is", () => {
+    expect(storedAt(stored, ["markers"])).toBe(true);
+    expect(storedAt(stored, ["seriesSettings", "Books", "color"])).toBe("#e0464f");
+    expect(storedAt(stored, ["seriesSettings", "Garden", "color"])).toBeUndefined();
+    expect(storedAt(stored, ["markers", "deeper"])).toBeUndefined();
+    expect(isChanged(stored, ["seriesSettings", "Toys"])).toBe(true);
+    expect(isChanged(stored, ["legend"])).toBe(false);
+  });
+
+  it("stores a value at a path, making the objects on the way and leaving the rest", () => {
+    const next = setAt(stored, ["seriesSettings", "Garden", "color"], "#3060d0");
+    expect(next).toEqual({
+      markers: true,
+      seriesSettings: {
+        Books: { color: "#e0464f", title: "Reading" },
+        Toys: { color: "#109e7f" },
+        Garden: { color: "#3060d0" },
+      },
+    });
+    expect(setAt({}, ["goal"], 100)).toEqual({ goal: 100 });
+    // The settings given are not changed: a page can compare old and new.
+    expect(stored.seriesSettings).toEqual({
+      Books: { color: "#e0464f", title: "Reading" },
+      Toys: { color: "#109e7f" },
+    });
+  });
+
+  it("removes a value, and the objects it leaves empty, so nothing empty is stored", () => {
+    expect(removeAt(stored, ["seriesSettings", "Books", "color"])).toEqual({
+      markers: true,
+      seriesSettings: { Books: { title: "Reading" }, Toys: { color: "#109e7f" } },
+    });
+    const withoutToys = removeAt(stored, ["seriesSettings", "Toys", "color"]);
+    expect(withoutToys).toEqual({
+      markers: true,
+      seriesSettings: { Books: { color: "#e0464f", title: "Reading" } },
+    });
+    const bare = removeAt(removeAt(withoutToys, ["seriesSettings", "Books"]), ["markers"]);
+    expect(bare).toEqual({});
+  });
+
+  it("gives the same settings back where there is nothing to remove", () => {
+    expect(removeAt(stored, ["legend"])).toBe(stored);
+    expect(removeAt(stored, ["seriesSettings", "Garden", "color"])).toBe(stored);
+    expect(removeAt(stored, ["markers", "deeper"])).toBe(stored);
+  });
+});

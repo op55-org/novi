@@ -1,0 +1,166 @@
+import { fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { sample } from "../../src/features/dev/visualizationSamples.ts";
+import {
+  Visualization,
+  type VisualizationClickEvent,
+} from "../../src/features/visualization/index.ts";
+import { renderWithRegistry, useBoxes } from "./harness.tsx";
+
+/** A sample drawn as `type`, with every click it reports collected. */
+async function drawn(key: string, type: string) {
+  const result = sample(key)?.result();
+  if (result === undefined) throw new Error(`No sample ${key}.`);
+  const onClick = vi.fn<(event: VisualizationClickEvent) => void>();
+  const onRender = vi.fn();
+  const view = renderWithRegistry(
+    <Visualization
+      run={{ status: "done", result }}
+      type={type}
+      settings={{}}
+      label="Sample"
+      onClick={onClick}
+      onRender={onRender}
+    />,
+  );
+  await waitFor(() => expect(onRender).toHaveBeenCalled());
+  const clicks = () => onClick.mock.calls.map(([event]) => event);
+  return { container: view.container, clicks };
+}
+
+/** A pointer's click on an element at a place in the window. */
+function clickAt(element: Element, x: number, y: number) {
+  fireEvent.pointerDown(element, { clientX: x, clientY: y, button: 0 });
+  fireEvent.pointerUp(element, { clientX: x, clientY: y, button: 0 });
+  fireEvent.click(element, { clientX: x, clientY: y });
+}
+
+const figureOf = (container: HTMLElement) => {
+  const figure = container.querySelector<HTMLElement>("[role=figure]");
+  if (figure === null) throw new Error("No chart was drawn.");
+  return figure;
+};
+
+/**
+ * Every kind of drawing reports clicks through the one callback, as values
+ * of the result's columns and a place on screen to anchor a menu to.
+ */
+describe("the click contract", () => {
+  useBoxes();
+
+  it("a chart's item: its grouping's value and the measure, from the keyboard too", async () => {
+    const { container, clicks } = await drawn("orders-by-status", "bar");
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Enter}");
+    expect(clicks()).toEqual([
+      {
+        kind: "item",
+        values: [
+          { column: "status", value: "Delivered" },
+          { column: "count", value: 9412 },
+        ],
+        anchor: expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }),
+        cause: "keyboard",
+      },
+    ]);
+  });
+
+  it("a brush across a time axis: one range, once the keys let go", async () => {
+    const { container, clicks } = await drawn("revenue-by-month", "line");
+    figureOf(container).focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Shift>}{ArrowRight}{ArrowRight}");
+    expect(clicks()).toEqual([]);
+    await user.keyboard("{ArrowRight}{/Shift}");
+    expect(clicks()).toHaveLength(1);
+    const [range] = clicks();
+    expect(range?.kind).toBe("range");
+    expect(range?.cause).toBe("keyboard");
+    // January 2024 to the start of April 2024: three months, as a half-open range.
+    expect(range?.values).toEqual([
+      {
+        column: "created_at_month",
+        from: Date.UTC(2024, 0, 1),
+        to: Date.UTC(2024, 3, 1),
+      },
+    ]);
+    expect(range?.anchor.width).toBeGreaterThan(0);
+    expect(range?.anchor.height).toBeGreaterThan(0);
+  });
+
+  it("a table's cell: its value, anchored where the pointer was", async () => {
+    const { container, clicks } = await drawn("orders", "table");
+    const cell = [...container.querySelectorAll("[role=gridcell]")].find(
+      (element) => element.textContent === "Toys",
+    );
+    if (cell === undefined) throw new Error("No cell reads Toys.");
+    clickAt(cell, 120, 48);
+    expect(clicks()).toEqual([
+      {
+        kind: "cell",
+        values: [{ column: "product__category", value: "Toys" }],
+        anchor: { x: 120, y: 48, width: 0, height: 0 },
+        cause: "pointer",
+      },
+    ]);
+  });
+
+  it("a pivot's cell: its row's value, its column's, and the measure", async () => {
+    const { container, clicks } = await drawn("category-status", "pivot");
+    const cells = [...container.querySelectorAll("[role=gridcell]")];
+    // The first row: Kitchen, then Delivered's count and revenue.
+    expect(cells.slice(0, 3).map((cell) => cell.textContent)).toEqual([
+      "Kitchen",
+      "1,944",
+      "119,067.50",
+    ]);
+    const revenue = cells[2];
+    if (revenue === undefined) throw new Error("No pivot cell.");
+    clickAt(revenue, 300, 60);
+    expect(clicks()).toEqual([
+      {
+        kind: "cell",
+        values: [
+          { column: "product__category", value: "Kitchen" },
+          { column: "status", value: "Delivered" },
+          { column: "sum_total", value: 119067.5 },
+        ],
+        anchor: { x: 300, y: 60, width: 0, height: 0 },
+        cause: "pointer",
+      },
+    ]);
+  });
+
+  it("a tile: the value it shows, by pointer and by Enter", async () => {
+    const { container, clicks } = await drawn("total-revenue", "number");
+    const tile = container.querySelector<HTMLElement>(".viz-tile[role=button]");
+    if (tile === null) throw new Error("The tile is not a button.");
+    expect(tile.getAttribute("aria-label")).toBe("Sample: Sum of Total 1,368,253.10");
+    const user = userEvent.setup();
+    await user.click(tile);
+    tile.focus();
+    await user.keyboard("{Enter}");
+    const values = [{ column: "sum_total", value: 1368253.1 }];
+    expect(clicks()).toEqual([
+      { kind: "tile", values, anchor: expect.any(Object), cause: "pointer" },
+      { kind: "tile", values, anchor: { x: 0, y: 0, width: 640, height: 400 }, cause: "keyboard" },
+    ]);
+  });
+
+  it("nothing is clickable without a callback", async () => {
+    const result = sample("total-revenue")?.result();
+    if (result === undefined) throw new Error("No sample.");
+    const onRender = vi.fn();
+    const view = renderWithRegistry(
+      <Visualization
+        run={{ status: "done", result }}
+        type="number"
+        settings={{}}
+        onRender={onRender}
+      />,
+    );
+    await waitFor(() => expect(onRender).toHaveBeenCalled());
+    expect(view.container.querySelector("[role=button]")).toBeNull();
+  });
+});
