@@ -55,3 +55,23 @@ export interface VisualizationRendered {
   type: string;
   kind: "chart" | "grid" | "pivot" | "tile" | "element";
 }
+
+/** A sort of a result's rows by one of its columns, as a table's header shows it. */
+export interface ColumnSort {
+  /** The result column's name. */
+  column: string;
+  direction: "asc" | "desc";
+}
+
+/**
+ * How a table's headers sort, when the page has a say. `sorted` is the
+ * order the rows arrived in, shown on the headers. With `onSort`, a
+ * header click asks the page for an order instead of sorting the rows on
+ * screen: a result cut short must be sorted by the database, since the
+ * rows it left out may come first. Without it the table sorts the rows it
+ * shows, at once.
+ */
+export interface HeaderSort {
+  sorted: readonly ColumnSort[];
+  onSort?: ((sorted: ColumnSort[]) => void) | undefined;
+}

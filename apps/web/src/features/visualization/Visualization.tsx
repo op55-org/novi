@@ -15,6 +15,7 @@ import {
 import { locale, t } from "../../i18n/index.ts";
 import { Button, cx, EmptyState, ErrorState, LinkButton } from "../../ui/index.ts";
 import type {
+  HeaderSort,
   VisualizationClickEvent,
   VisualizationRendered,
   VisualizationRun,
@@ -51,6 +52,12 @@ export interface VisualizationProps {
   onTypeChange?: (type: string) => void;
   /** Downloads every row, offered where the result was cut short. */
   onDownload?: () => void;
+  /**
+   * How a table's headers sort: the order shown, and whether a click asks
+   * the page (see `HeaderSort`). Without it a table sorts what it shows.
+   * Give one object per change.
+   */
+  headerSort?: HeaderSort | undefined;
   /** What the "No rows match" state says under its title: the filters that caused it. */
   emptyDescription?: ReactNode;
   /** The drawing is on screen: each frame Herceg draws, and each tile drawn. */
@@ -80,6 +87,7 @@ export const Visualization = memo(function Visualization({
   onRetry,
   onTypeChange,
   onDownload,
+  headerSort,
   emptyDescription,
   onRender,
   className,
@@ -247,6 +255,7 @@ export const Visualization = memo(function Visualization({
             label={label}
             size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
+            headerSort={headerSort}
             onRender={rendered}
           />
         );
