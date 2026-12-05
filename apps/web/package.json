@@ -19,6 +19,7 @@
     "@novi/viz": "workspace:*",
     "@tanstack/react-query": "5.108.0",
     "@tanstack/react-router": "1.170.46",
+    "get-nonce": "1.0.1",
     "herceg": "catalog:",
     "lucide-react": "1.75.0",
     "radix-ui": "1.8.1",

@@ -8,31 +8,59 @@ import type { AppEnv } from "./router.ts";
  * Security headers and the cross-site request check.
  *
  * The content security policy allows scripts and styles from the site
- * itself only. Herceg sets a few inline `style` attributes, which
- * `style-src-attr 'unsafe-inline'` allows; inline scripts stay forbidden.
+ * itself only, with two exceptions for styles:
+ *
+ * - A page Novi serves names a nonce made for that response alone
+ *   (`styleNonce` in the context, set by the page's handler). Libraries the
+ *   app uses add `<style>` elements as it runs (the scroll lock of dialogs
+ *   and menus, a select's list); the app gives them the nonce, and the
+ *   policy admits only `<style>` elements that carry it.
+ * - Herceg and the app set inline `style` attributes, which
+ *   `style-src-attr 'unsafe-inline'` allows.
+ *
+ * Inline scripts stay forbidden, and scripts take no nonce.
  */
+const POLICY: readonly (readonly [string, readonly string[]])[] = [
+  ["default-src", ["'self'"]],
+  ["base-uri", ["'self'"]],
+  ["connect-src", ["'self'"]],
+  ["font-src", ["'self'", "data:"]],
+  ["form-action", ["'self'"]],
+  ["frame-ancestors", ["'none'"]],
+  ["img-src", ["'self'", "data:", "blob:"]],
+  ["object-src", ["'none'"]],
+  ["script-src", ["'self'"]],
+  ["script-src-attr", ["'none'"]],
+  ["style-src", ["'self'"]],
+  ["style-src-attr", ["'unsafe-inline'"]],
+  ["worker-src", ["'self'", "blob:"]],
+];
+
+/**
+ * The content security policy of a response; a page's `styleNonce`, which
+ * must be base64 text, is added to `style-src`.
+ */
+export function contentSecurityPolicy(styleNonce?: string): string {
+  return POLICY.map(([directive, sources]) => {
+    const all =
+      directive === "style-src" && styleNonce ? [...sources, `'nonce-${styleNonce}'`] : sources;
+    return `${directive} ${all.join(" ")}`;
+  }).join("; ");
+}
+
+/** The security headers of every response, the content security policy among them. */
 export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
-  return secureHeaders({
-    contentSecurityPolicy: {
-      defaultSrc: ["'self'"],
-      baseUri: ["'self'"],
-      connectSrc: ["'self'"],
-      fontSrc: ["'self'", "data:"],
-      formAction: ["'self'"],
-      frameAncestors: ["'none'"],
-      imgSrc: ["'self'", "data:", "blob:"],
-      objectSrc: ["'none'"],
-      scriptSrc: ["'self'"],
-      scriptSrcAttr: ["'none'"],
-      styleSrc: ["'self'"],
-      styleSrcAttr: ["'unsafe-inline'"],
-      workerSrc: ["'self'", "blob:"],
-    },
+  const others = secureHeaders({
     strictTransportSecurity: config.site.secure ? "max-age=31536000; includeSubDomains" : false,
     xFrameOptions: "DENY",
     referrerPolicy: "same-origin",
     crossOriginEmbedderPolicy: false,
   });
+  return async (c, next) => {
+    await others(c, next);
+    // Written after the handler, which is what makes a page's nonce.
+    c.res.headers.set("Content-Security-Policy", contentSecurityPolicy(c.get("styleNonce")));
+  };
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

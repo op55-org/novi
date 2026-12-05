@@ -8,6 +8,19 @@ import { auditEvents } from "../src/db/schema.ts";
 import { PUBLIC_BODY_LIMIT_BYTES } from "../src/http/router.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
+/** The policy of every response that is not a page. */
+const API_POLICY =
+  "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self' data:; form-action 'self'; frame-ancestors 'none'; img-src 'self' data: blob:; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; worker-src 'self' blob:";
+
+/** A built page as Vite writes it with `html.cspNonce` set to a placeholder. */
+const BUILT_PAGE = [
+  "<!doctype html><html><head>",
+  '<script type="module" crossorigin src="/assets/app-1a2b3c.js" nonce="NONCE_PLACEHOLDER"></script>',
+  '<link rel="stylesheet" crossorigin href="/assets/app-4d5e6f.css" nonce="NONCE_PLACEHOLDER">',
+  '<meta property="csp-nonce" nonce="NONCE_PLACEHOLDER">',
+  "<title>Novi</title></head><body><div id=app></div></body></html>",
+].join("\n");
+
 describe("serving the web app", () => {
   let server: TestServer;
   let dist: string;
@@ -15,10 +28,7 @@ describe("serving the web app", () => {
   beforeAll(async () => {
     dist = await mkdtemp(join(tmpdir(), "novi-web-"));
     await mkdir(join(dist, "assets"));
-    await writeFile(
-      join(dist, "index.html"),
-      "<!doctype html><title>Novi</title><div id=app></div>",
-    );
+    await writeFile(join(dist, "index.html"), BUILT_PAGE);
     await writeFile(join(dist, "assets", "app-1a2b3c.js"), "console.log('novi')");
     server = await createTestServer({ webDist: dist });
   });
@@ -32,24 +42,50 @@ describe("serving the web app", () => {
     expect(asset.status).toBe(200);
     expect(await asset.text()).toBe("console.log('novi')");
     expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-    expect(asset.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(asset.headers.get("content-security-policy")).toBe(API_POLICY);
   });
 
-  it("answers the app's own paths with index.html, not cached", async () => {
-    for (const path of ["/", "/collection/0193", "/question/new", "/admin/people"]) {
+  it("answers the app's own paths with the page, never stored", async () => {
+    for (const path of ["/", "/index.html", "/collection/0193", "/question/new", "/admin/people"]) {
       const response = await server.app.request(path);
       expect(response.status, path).toBe(200);
-      expect(await response.text()).toContain("<div id=app>");
-      if (path !== "/") expect(response.headers.get("cache-control")).toBe("no-cache");
+      expect(await response.text(), path).toContain("<div id=app>");
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
     }
   });
 
-  it("never answers API paths with the app", async () => {
+  it("gives each page a style nonce of its own, which its policy names", async () => {
+    const nonces = [];
+    for (const path of ["/", "/question/new"]) {
+      const response = await server.app.request(path);
+      const page = await response.text();
+      const policy = response.headers.get("content-security-policy") ?? "";
+      const named = /style-src 'self' 'nonce-([A-Za-z0-9+/]{22}==)';/.exec(policy)?.[1];
+      expect(named, path).toBeDefined();
+      expect(page).not.toContain("NONCE_PLACEHOLDER");
+      // On the meta tag the app reads it from, and on the page's own tags.
+      expect(page.split(`nonce="${named}"`)).toHaveLength(4);
+      // Only styles take it: scripts and everything else are as for any response.
+      expect(policy.replace(` 'nonce-${named}'`, "")).toBe(API_POLICY);
+      nonces.push(named);
+    }
+    expect(nonces[0]).not.toBe(nonces[1]);
+  });
+
+  it("answers the API with the same policy as before, naming no nonce", async () => {
+    const live = await server.client().call(healthRoutes.live, {});
+    expect(live.headers.get("content-security-policy")).toBe(API_POLICY);
+    const missing = await server.app.request("/api/v1/unknown");
+    expect(missing.headers.get("content-security-policy")).toBe(API_POLICY);
+  });
+
+  it("never answers API paths with the app, nor stores the page for a missing asset", async () => {
     const response = await server.app.request("/api/v1/unknown");
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: { code: "not-found" } });
     const missing = await server.app.request("/assets/missing.js");
     expect(await missing.text()).toContain("<div id=app>");
+    expect(missing.headers.get("cache-control")).toBe("no-store");
   });
 
   it("refuses paths that climb out of the build", async () => {

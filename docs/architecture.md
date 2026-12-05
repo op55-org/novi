@@ -1331,11 +1331,35 @@ Rules for every agent, whatever it runs on:
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
-| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
+| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
 | Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+
+### Content security policy
+
+Every response carries one (`apps/server/src/http/security.ts`).
+
+| Directive | Allows | Why |
+| --- | --- | --- |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
+| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
+| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
+| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+
+- **The nonce.** The server makes 128 random bits for each response of
+  the page and writes them where the build left a placeholder (Vite's
+  `html.cspNonce`, on the page's tags and in
+  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
+  no-store`. Other responses name no nonce; scripts never take one.
+- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to the scroll lock (`get-nonce`) and to each Radix part that
+  takes a `nonce`. A part that adds a `<style>` element takes it from there.
+- **Herceg's grid** adds `<style>` elements and takes no nonce yet (on
+  Herceg's roadmap). The policy refuses them, so tables are drawn without
+  the grid's stylesheet on a served build.
 
 ## Web app
 
