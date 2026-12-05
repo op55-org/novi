@@ -114,6 +114,36 @@ These hold everywhere; a change that breaks one is wrong even if tests pass.
 - Text from a database or a user is rendered as text. Links are limited to
   `http`, `https`, and `mailto`.
 
+## Web app rules
+
+These hold on every screen; each was a real defect found in review.
+
+- **A draft carries the revision it was started from.** When the page
+  reads the thing again in the background, a draft with unsaved changes
+  keeps its own revision, so saving meets the server's conflict instead of
+  overwriting someone else's change.
+- **What is on screen is the answer to what the page says.** An answer is
+  kept with the request that produced it; one that is out of date is shown
+  as out of date and takes no clicks; a request nobody is waiting for is
+  stopped and its answer disowned.
+- **What was confirmed is what is done.** A request acts on what was sent,
+  not on what a form holds when the answer comes; leaving a screen ends
+  what was pending.
+- **One save at a time for one thing**, each owning its own progress and
+  error, so a late answer cannot undo a newer change or leave Retry dead.
+  An edit that failed to save survives closing its row.
+- **Escape drops an edit and never saves it.** A button that shows it is
+  working does nothing when activated again.
+- **Values travel exactly.** A number is text unless it is known to fit a
+  JavaScript number; text keeps its blanks; a range of instants keeps its
+  ends; editing one property of a thing keeps the others.
+- **Query knowledge is not rewritten in the web app**: which columns a
+  person may choose, when two columns are the same, time arithmetic, and
+  what an engine supports come from `packages/query` and `packages/core`.
+- **Fakes are as strict as the server.** A fake API in a test refuses what
+  the server refuses (a stale revision, a missing permission) and can
+  answer late, fail, and answer out of order.
+
 ## Tests
 
 - Tests live in each package's `test/` directory, named `*.test.ts`, and
