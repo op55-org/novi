@@ -7,7 +7,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { ensureSampleDatasource } from "../src/datasources/sample.ts";
-import { openEmbeddedDatabase } from "../src/db/database.ts";
+import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
+import { settings } from "../src/db/schema.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
@@ -15,9 +16,9 @@ import { createSecretBox } from "../src/platform/secret-box.ts";
 import { ORIGIN, TEST_KEY, TestClient } from "./support/server.ts";
 
 /** A server with the real drivers and the real file rules, over a data directory of its own. */
-async function realServer(dataDir: string) {
-  const database = await openEmbeddedDatabase(null);
-  await database.migrate();
+async function realServer(dataDir: string, shared?: DatabaseHandle) {
+  const database = shared ?? (await openEmbeddedDatabase(null));
+  if (!shared) await database.migrate();
   const config = loadConfig({
     NOVI_SITE_URL: ORIGIN,
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
@@ -58,7 +59,7 @@ async function realServer(dataDir: string) {
     },
     async stop() {
       await novi.close();
-      await database.close();
+      if (!shared) await database.close();
     },
   };
 }
@@ -102,6 +103,40 @@ describe("the sample data source", () => {
       expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(0);
     } finally {
       await server.stop();
+    }
+  });
+
+  it("is added once when servers sharing a database start at the same moment", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "novi-sample-shared-"));
+    const database = await openEmbeddedDatabase(null);
+    await database.migrate();
+    const first = await realServer(shared, database);
+    const second = await realServer(shared, database);
+    try {
+      await Promise.all([
+        ensureSampleDatasource(first.novi.services),
+        ensureSampleDatasource(second.novi.services),
+      ]);
+      const admin = await first.admin();
+      const sources = (await admin.ok(datasourceRoutes.list, {})).datasources;
+      expect(sources.map((source) => source.name)).toEqual(["Sample data"]);
+
+      // The server that added it stopped before recording the offer: the next start records it.
+      await database.db.delete(settings);
+      await ensureSampleDatasource(second.novi.services);
+      expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(1);
+      const offers = await database.db.select().from(settings);
+      expect(offers.map((offer) => offer.value)).toEqual([{ datasourceId: sources[0]?.id }]);
+
+      // Then a deleted sample stays deleted.
+      await admin.ok(datasourceRoutes.delete, { params: { id: sources[0]!.id } });
+      await ensureSampleDatasource(first.novi.services);
+      expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(0);
+    } finally {
+      await first.stop();
+      await second.stop();
+      await database.close();
+      rmSync(shared, { recursive: true, force: true });
     }
   });
 });

@@ -1,7 +1,8 @@
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createSampleDatabase } from "@novi/connectors";
-import { eq } from "drizzle-orm";
+import { isNoviError } from "@novi/core";
+import { and, eq, isNull } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
 import { dataSources, settings } from "../db/schema.ts";
 import { systemSubject } from "../identity/subject.ts";
@@ -32,12 +33,22 @@ const exists = (path: string): Promise<boolean> =>
  * Adds the sample data source on an installation's first start, and writes
  * its file again if the source is still there but the file is not (a
  * container started without the volume it was made on).
+ *
+ * Servers that start at the same moment on an empty installation all get
+ * here. The data source's unique name lets one of them add it; the others
+ * find it added, and each makes sure its own disk holds the file.
  */
 export async function ensureSampleDatasource(services: Services): Promise<void> {
   const { config, db, logger } = services;
   if (!services.drivers.get("sqlite")) return;
   const path = join(config.filesDir, SAMPLE_FILE);
   await mkdir(config.filesDir, { recursive: true });
+
+  const writeIfMissing = async () => {
+    if (await exists(path)) return;
+    await createSampleDatabase(path);
+    logger.info("Wrote the sample database; its file was missing.", { path });
+  };
 
   const [offer] = await db.select().from(settings).where(eq(settings.key, SAMPLE_SETTING));
   if (offer) {
@@ -47,10 +58,7 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
       .select({ id: dataSources.id })
       .from(dataSources)
       .where(eq(dataSources.id, id));
-    if (source && !(await exists(path))) {
-      await createSampleDatabase(path);
-      logger.info("Wrote the sample database again; its file was missing.", { path });
-    }
+    if (source) await writeIfMissing();
     return;
   }
 
@@ -60,27 +68,53 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
       .values({ key: SAMPLE_SETTING, value: { datasourceId }, updatedAt: services.clock.now() })
       .onConflictDoNothing();
 
+  // The sample another server added a moment ago, or one whose offer was
+  // never recorded because that server stopped in between: the source of
+  // that name which no person made.
+  const added = async (): Promise<{ id: string; path: unknown } | undefined> => {
+    const [row] = await db
+      .select({ id: dataSources.id, settings: dataSources.settings })
+      .from(dataSources)
+      .where(
+        and(
+          eq(dataSources.name, SAMPLE_NAME),
+          eq(dataSources.engine, "sqlite"),
+          isNull(dataSources.createdBy),
+        ),
+      );
+    return row && { id: row.id, path: row.settings.path };
+  };
+
   const [existing] = await db.select({ id: dataSources.id }).from(dataSources).limit(1);
   if (existing) {
-    await record(null);
+    const sample = await added();
+    if (sample?.path === path) await writeIfMissing();
+    await record(sample?.id ?? null);
     return;
   }
 
   await createSampleDatabase(path);
   const subject = systemSubject("sample-data");
-  const source = await createDatasource(
-    services,
-    accessFor(services, subject),
-    { subject, request: null },
-    {
-      name: SAMPLE_NAME,
-      description:
-        "Three years of a small online shop: customers, products, orders, reviews, and page views. Made up, and safe to explore.",
-      engine: "sqlite",
-      settings: { path },
-      access: "query",
-    },
-  );
-  await record(source.id);
-  logger.info("Added the sample data source.", { path });
+  try {
+    const source = await createDatasource(
+      services,
+      accessFor(services, subject),
+      { subject, request: null },
+      {
+        name: SAMPLE_NAME,
+        description:
+          "Three years of a small online shop: customers, products, orders, reviews, and page views. Made up, and safe to explore.",
+        engine: "sqlite",
+        settings: { path },
+        access: "query",
+      },
+    );
+    await record(source.id);
+    logger.info("Added the sample data source.", { path });
+  } catch (error) {
+    // Another server added it first. The file this one wrote is the same data.
+    if (!isNoviError(error) || error.code !== "conflict" || (await added()) === undefined) {
+      throw error;
+    }
+  }
 }

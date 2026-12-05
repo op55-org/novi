@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -115,7 +116,8 @@ export async function createSampleDatabase(
   options: SampleDatabaseOptions = {},
 ): Promise<SampleDatabaseSummary> {
   await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  // Servers sharing a folder may write it at the same moment: each to a file of its own.
+  const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const rows = writeSample(temporary, options.seed ?? 7, options.now ?? Date.now());
     await rename(temporary, path);

@@ -52,7 +52,12 @@ async function runServer(config: Config, logger: Logger): Promise<void> {
     secrets: createSecretBox(runtime.secretKeys),
     webDist: DEFAULT_WEB_DIST,
   });
-  await ensureSampleDatasource(novi.services);
+  try {
+    await ensureSampleDatasource(novi.services);
+  } catch (error) {
+    // The sample is a welcome, not a need: a server that cannot add it still serves.
+    logger.warn("Novi could not add the sample data source.", { error });
+  }
   novi.services.jobs.start();
 
   const setupUrl = await ensureSetupLink(novi.services);
