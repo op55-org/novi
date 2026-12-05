@@ -156,6 +156,22 @@ const entries: Entry[] = [
   },
   { type: "pie", title: "Revenue by category", result: fixtures.revenueByCategory() },
   {
+    type: "bar",
+    title: "Revenue by category, the largest group with no category",
+    result: fixtures.revenueByUncategorized(),
+  },
+  {
+    type: "pie",
+    title: "Revenue by category, the largest group with no category",
+    result: fixtures.revenueByUncategorized(),
+  },
+  {
+    type: "line",
+    title: "Revenue by month, two rows with no month",
+    result: fixtures.revenueByMonthUndated(),
+    settings: { y: ["sum_total"] },
+  },
+  {
     type: "pie",
     title: "Orders by status, as a pie",
     result: fixtures.ordersByStatus(),
@@ -295,7 +311,10 @@ for (const [index, entry] of entries.entries()) {
         { type: entry.type, settings: entry.settings ?? {} },
         { timeZone: entry.result.timeZone, locale: "en-US", ...size, mode: "static", theme: mode },
       );
-      if (mode === "light") notes.push(...drawn.issues.map((issue) => issue.message));
+      if (mode === "light") {
+        notes.push(...drawn.issues.map((issue) => issue.message));
+        notes.push(...(drawn.drawing.issues ?? []).map((issue) => issue.message));
+      }
       const { drawing } = drawn;
       let html: string;
       if (drawing.kind === "chart") {

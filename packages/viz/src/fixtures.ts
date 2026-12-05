@@ -249,6 +249,35 @@ export function revenueByCategory(): ResultSet {
   );
 }
 
+/**
+ * Revenue by product category where products without a category make the
+ * largest group: a database returns that group, with no category, for
+ * every grouping of a column with missing values.
+ */
+export function revenueByUncategorized(): ResultSet {
+  return makeResult(
+    [CATEGORY, REVENUE],
+    [
+      ["Kitchen", 412_870.4],
+      [null, 498_115.75],
+      ["Outdoor", 318_402.15],
+      ["Garden", 287_115.9],
+      ["Books", 118_204.6],
+    ],
+  );
+}
+
+/** Revenue by month where two rows have no month: rows a time axis cannot place. */
+export function revenueByMonthUndated(): ResultSet {
+  const result = revenueByMonth();
+  const months = result.data[0];
+  if (Array.isArray(months)) {
+    months[5] = null;
+    months[17] = null;
+  }
+  return result;
+}
+
 /** Revenue by product: many categories, for row charts and treemaps. */
 export function revenueByProduct(): ResultSet {
   const next = random(23);
