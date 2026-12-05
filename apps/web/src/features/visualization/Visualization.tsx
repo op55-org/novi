@@ -155,6 +155,10 @@ export const Visualization = memo(function Visualization({
     }
   }, [drawnKind, drawnType]);
 
+  // Too small a box for a failure's full state: its title and Retry on a line, why on demand.
+  const small = size !== null && (size.height < SMALL.height || size.width < SMALL.width);
+  const errorSize = small ? "small" : "compact";
+
   const skeletonOf = (drawn: string | null) =>
     (drawn === null ? undefined : registry.get(drawn)?.skeleton) ?? "bars";
 
@@ -174,8 +178,9 @@ export const Visualization = memo(function Visualization({
       content = (
         <div className="viz-state">
           <ErrorState
-            size="compact"
-            title={t("This question could not run")}
+            size={errorSize}
+            align={small ? "center" : undefined}
+            title={small ? t("Could not run") : t("This question could not run")}
             error={state.error}
             onRetry={onRetry}
           />
@@ -211,8 +216,9 @@ export const Visualization = memo(function Visualization({
         content = (
           <div className="viz-state">
             <ErrorState
-              size="compact"
-              title={t("Novi could not load this visualization")}
+              size={errorSize}
+              align={small ? "center" : undefined}
+              title={small ? t("Could not load") : t("Novi could not load this visualization")}
               error={failed.error}
               onRetry={failed.retry}
             />
@@ -235,8 +241,9 @@ export const Visualization = memo(function Visualization({
         content = (
           <div className="viz-state">
             <ErrorState
-              size="compact"
-              title={t("Novi could not draw this visualization")}
+              size={errorSize}
+              align={small ? "center" : undefined}
+              title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
               error={outcome.error}
             />
           </div>
@@ -277,6 +284,9 @@ export const Visualization = memo(function Visualization({
     </div>
   );
 });
+
+/** Below this size, in CSS pixels, a failure shows its small form. */
+const SMALL = { width: 240, height: 150 };
 
 /** The settings a table view of any visualization keeps: its columns' titles and formats. */
 function tableSettings(settings: StoredSettings): StoredSettings {

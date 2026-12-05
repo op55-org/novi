@@ -22,13 +22,9 @@
   gap: var(--space-1);
 }
 
-/* A heading under the page's title; the page's own title when the state is the page. */
+/* A heading under the page's title. */
 .ui-state__title {
   font: var(--text-heading);
-}
-
-.ui-state[data-level="1"]:not([data-size="compact"]) .ui-state__title {
-  font: var(--text-title);
 }
 
 .ui-state__description {
@@ -41,6 +37,40 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2);
+}
+
+/* Too small a box for the rest: the title and its buttons on one line. */
+.ui-state[data-size="small"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+}
+
+.ui-state[data-size="small"][data-align="center"] {
+  justify-content: center;
+}
+
+.ui-state[data-size="small"] .ui-state__title {
+  font: var(--text-body);
+  font-weight: 600;
+}
+
+.ui-state[data-size="small"] .ui-state__actions {
+  gap: 0;
+  margin-top: 0;
+}
+
+/* The page's own title, when the state is the page. */
+.ui-state[data-level="1"]:not([data-size="compact"]) .ui-state__title {
+  font: var(--text-title);
+}
+
+/* Why it failed, behind "Why?". */
+.ui-state__why {
+  display: grid;
+  gap: var(--space-2);
+  max-width: min(360px, calc(100vw - var(--space-4)));
 }
 
 .ui-state__details {

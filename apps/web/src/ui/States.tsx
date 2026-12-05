@@ -5,6 +5,8 @@ import { type ReactNode, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
+import { IconButton } from "./IconButton.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
 
 interface StateLayoutProps {
   title: ReactNode;
@@ -87,7 +89,11 @@ export interface ErrorStateProps {
   /** Tries again. Leave it out when trying again cannot help. */
   onRetry?: () => void;
   retrying?: boolean;
-  size?: "page" | "compact";
+  /**
+   * `small` fits a box too small for the rest (a small dashboard card): the
+   * title and Retry on one line, and why behind "Why?".
+   */
+  size?: "page" | "compact" | "small";
   align?: "start" | "center";
   headingLevel?: 1 | 2 | 3;
   /** More actions beside Retry. */
@@ -128,7 +134,42 @@ export function ErrorState({
   actions,
   className,
 }: ErrorStateProps) {
-  const [open, setOpen] = useState(false);
+  if (size === "small") {
+    const Heading = `h${headingLevel ?? 2}` as const;
+    return (
+      <div
+        className={cx("ui-state", className)}
+        data-size="small"
+        data-align={align ?? "start"}
+        role="alert"
+      >
+        <Heading className="ui-state__title">{title}</Heading>
+        <div className="ui-state__actions">
+          {onRetry ? (
+            <IconButton
+              size="compact"
+              label={t("Retry")}
+              icon={<RotateCw />}
+              loading={retrying}
+              onClick={onRetry}
+            />
+          ) : null}
+          {actions}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="compact" variant="quiet">
+                {t("Why?")}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent aria-label={t("Why")} className="ui-state__why">
+              <p>{description ?? errorMessage(error)}</p>
+              <ErrorDetails error={error} />
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+    );
+  }
   return (
     <StateLayout
       title={title}
@@ -151,17 +192,22 @@ export function ErrorState({
         ) : undefined
       }
     >
-      <details
-        className="ui-state__details"
-        onToggle={(event) => setOpen(event.currentTarget.open)}
-      >
-        <summary>
-          <ChevronRight aria-hidden />
-          {open ? t("Hide details") : t("Show details")}
-        </summary>
-        <pre>{technicalDetail(error)}</pre>
-      </details>
+      <ErrorDetails error={error} />
     </StateLayout>
+  );
+}
+
+/** "Show details": an error's code and details, closed until asked for. */
+function ErrorDetails({ error }: { error: unknown }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="ui-state__details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <ChevronRight aria-hidden />
+        {open ? t("Hide details") : t("Show details")}
+      </summary>
+      <pre>{technicalDetail(error)}</pre>
+    </details>
   );
 }
 
