@@ -1,0 +1,116 @@
+import type { ColumnDecoding, Json, QueryColumn, WeekStart } from "@novi/core";
+import { NoviError } from "@novi/core";
+import { type Diagnostic, hasErrors, outputColumns, type ResolvedQuery } from "@novi/query";
+import type { Dialect } from "../dialect.ts";
+import { join, paramCount, render, type SqlParam, sql } from "../sql.ts";
+import { Statement } from "./expr.ts";
+import { QueryCompiler, type StatementOptions } from "./query.ts";
+
+export interface CompileOptions extends StatementOptions {
+  /** The zone times are truncated and compared in (the query's, else the source's, else the instance's). */
+  reportTimeZone: string;
+  /** The zone the data source's dates and times without a zone are read in. `UTC` when absent. */
+  sourceTimeZone?: string | undefined;
+  /** The day weeks start on, 0 for Sunday. */
+  weekStart: WeekStart;
+  /** At most this many rows; written as a checked whole number. */
+  maxRows?: number | undefined;
+}
+
+/** A statement ready for a driver, and how to read what it returns. */
+export interface CompiledQuery {
+  request: { kind: "sql"; text: string; params: SqlParam[] };
+  /** The columns, as `describe()` gives them; results match them by position. */
+  columns: QueryColumn[];
+  /** How each column's driver values are to be read. */
+  decoding: ColumnDecoding[];
+}
+
+export type CompileResult =
+  | ({ ok: true } & CompiledQuery)
+  | { ok: false; diagnostics: Diagnostic[] };
+
+/**
+ * A resolved structured query as SQL for a dialect. Problems (a query with
+ * errors, a function the dialect cannot run, too many values) are
+ * diagnostics, never wrong SQL.
+ */
+export function tryCompile(
+  resolved: ResolvedQuery,
+  dialect: Dialect,
+  options: CompileOptions,
+): CompileResult {
+  if (hasErrors(resolved.diagnostics)) {
+    return { ok: false, diagnostics: resolved.diagnostics.filter((d) => d.severity === "error") };
+  }
+  const statement = new Statement(
+    dialect,
+    {
+      reportTimeZone: options.reportTimeZone,
+      sourceTimeZone: options.sourceTimeZone ?? "UTC",
+      weekStart: options.weekStart,
+    },
+    resolved.functions,
+  );
+  const compiler = new QueryCompiler(statement, options);
+  const maxRows = options.maxRows;
+  if (maxRows !== undefined && (!Number.isSafeInteger(maxRows) || maxRows < 0)) {
+    throw new Error(`maxRows must be a whole number, not ${maxRows}.`);
+  }
+  const select = compiler.query(resolved, true, maxRows);
+  if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
+
+  const body =
+    compiler.ctes.length > 0 ? sql`WITH ${join(compiler.ctes, ",\n")}\n${select.sql}` : select.sql;
+  const count = paramCount(body);
+  if (count > dialect.maxParams) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          path: "",
+          code: "invalid-clause",
+          message: `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+          severity: "error",
+        },
+      ],
+    };
+  }
+  const rendered = render(body, dialect);
+  const columns = outputColumns(resolved);
+  const decoding: ColumnDecoding[] = columns.map((column, index) => {
+    const time = select.columns[index]?.time;
+    return time === undefined ? { baseType: column.baseType } : { baseType: column.baseType, time };
+  });
+  return {
+    ok: true,
+    request: { kind: "sql", text: rendered.text, params: rendered.params },
+    columns,
+    decoding,
+  };
+}
+
+/**
+ * `tryCompile`, throwing a `NoviError` (`invalid-query`, or `unsupported`
+ * when the dialect cannot run a function) whose details list the diagnostics.
+ */
+export function compile(
+  resolved: ResolvedQuery,
+  dialect: Dialect,
+  options: CompileOptions,
+): CompiledQuery {
+  const result = tryCompile(resolved, dialect, options);
+  if (result.ok)
+    return { request: result.request, columns: result.columns, decoding: result.decoding };
+  const first = result.diagnostics[0];
+  const unsupported = result.diagnostics.every(
+    (diagnostic) => diagnostic.code === "unsupported-function",
+  );
+  throw new NoviError(
+    unsupported ? "unsupported" : "invalid-query",
+    first?.message ?? "The query is not valid.",
+    {
+      details: { diagnostics: result.diagnostics as unknown as Json },
+    },
+  );
+}
