@@ -1,0 +1,179 @@
+import { DatabaseSync } from "node:sqlite";
+import { call, col, datasourceRoutes, metadataRoutes, runRoutes } from "@novi/core";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { queueSync } from "../src/datasources/sync.ts";
+import { dataSources, fields, tables } from "../src/db/schema.ts";
+import { profileDatasource } from "../src/pipeline/profile.ts";
+import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+
+/**
+ * Field profiles: what a sample says it covers, which sources are sampled
+ * and how much at a time, and who is given profiles.
+ */
+
+let world: SampleWorld;
+beforeAll(async () => {
+  world = await buildSampleWorld();
+}, 120_000);
+afterAll(() => world?.stop());
+
+type Row = Record<string, string | number | null>;
+const sql = (text: string) => world.sample.prepare(text).all() as Row[];
+
+const fingerprintOf = async (table: string, field: string) => {
+  const [row] = await world.server.services.db
+    .select({ fingerprint: fields.fingerprint })
+    .from(fields)
+    .innerJoin(tables, eq(tables.id, fields.tableId))
+    .where(
+      and(
+        eq(tables.datasourceId, world.ids.source),
+        eq(tables.name, table),
+        eq(fields.name, field),
+      ),
+    );
+  return row?.fingerprint ?? null;
+};
+
+const unprofile = async () => {
+  await world.server.services.db.update(tables).set({ profiledAt: null });
+  await world.server.services.db.update(fields).set({ fingerprint: null });
+};
+
+describe("a profile", () => {
+  it("says how many rows it read, whether that was the whole table, and lists few values", async () => {
+    const category = await fingerprintOf("products", "category");
+    const products = Number(sql("SELECT count(*) AS n FROM products")[0]?.n);
+    expect(products).toBeLessThan(10_000);
+    expect(category).toMatchObject({ sampleRows: products, complete: true });
+    expect(category?.values).toEqual(
+      sql("SELECT DISTINCT category FROM products ORDER BY category").map((row) => row.category),
+    );
+    const orders = Number(sql("SELECT count(*) AS n FROM orders")[0]?.n);
+    expect(orders).toBeGreaterThan(10_000);
+    const status = await fingerprintOf("orders", "status");
+    // A sample of the first rows describes the table only as a hint, and lists nothing.
+    expect(status).toMatchObject({ sampleRows: 10_000, complete: false });
+    expect(status?.values).toBeUndefined();
+  });
+
+  it("leaves out extremes a double cannot hold, and keeps when a cached sample was computed", async () => {
+    const writer = new DatabaseSync(world.samplePath);
+    try {
+      writer.exec(
+        "CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount INTEGER); INSERT INTO ledger VALUES (1, 9007199254740993), (2, 9007199254740995), (3, 5)",
+      );
+    } finally {
+      writer.close();
+    }
+    await queueSync(world.server.services, world.server.services.db, world.ids.source);
+    await world.server.services.jobs.runDue();
+    const amount = await fingerprintOf("ledger", "amount");
+    // 5 is held exactly; 9007199254740995 is not, so it is left out rather than rounded.
+    expect(amount).toMatchObject({ min: 5, max: null, complete: true, sampleRows: 3 });
+    expect(await fingerprintOf("ledger", "id")).toMatchObject({ min: 1, max: 3 });
+
+    await world.server.services.db
+      .update(dataSources)
+      .set({ cacheTtlSeconds: 3600 })
+      .where(eq(dataSources.id, world.ids.source));
+    await unprofile();
+    await profileDatasource(world.server.services, world.ids.source);
+    const first = await fingerprintOf("ledger", "id");
+    world.server.clock.advance(60_000);
+    await unprofile();
+    await profileDatasource(world.server.services, world.ids.source);
+    // The second pass read the cache: the profile says when it was computed.
+    expect((await fingerprintOf("ledger", "id"))?.sampledAt).toBe(first?.sampledAt);
+    await world.server.services.db
+      .update(dataSources)
+      .set({ cacheTtlSeconds: null })
+      .where(eq(dataSources.id, world.ids.source));
+  });
+});
+
+describe("profiling", () => {
+  it("is skipped for a source that turned it off", async () => {
+    const source = await world.clients.admin.ok(datasourceRoutes.update, {
+      params: { id: world.ids.source },
+      body: { profiling: false },
+    });
+    expect(source.profiling).toBe(false);
+    await unprofile();
+    await profileDatasource(world.server.services, world.ids.source);
+    expect(await fingerprintOf("products", "category")).toBeNull();
+    await world.clients.admin.ok(datasourceRoutes.update, {
+      params: { id: world.ids.source },
+      body: { profiling: true },
+    });
+  });
+
+  it("takes a number of tables per pass, each pass continuing where the last stopped", async () => {
+    await unprofile();
+    const profiledTables = async () =>
+      (
+        await world.server.services.db
+          .select({ id: tables.id })
+          .from(tables)
+          .where(and(eq(tables.datasourceId, world.ids.source), isNotNull(tables.profiledAt)))
+      ).length;
+    const pass = { tables: 2, budgetMs: 60_000 };
+    await profileDatasource(world.server.services, world.ids.source, pass);
+    expect(await profiledTables()).toBe(2);
+    world.server.clock.advance(1_000);
+    await profileDatasource(world.server.services, world.ids.source, pass);
+    expect(await profiledTables()).toBe(4);
+    // A pass out of time stops between tables.
+    await profileDatasource(world.server.services, world.ids.source, { tables: 100, budgetMs: 0 });
+    expect(await profiledTables()).toBe(4);
+    await profileDatasource(world.server.services, world.ids.source);
+  });
+});
+
+describe("profiles and row policies", () => {
+  it("are not given to someone whose rows of the table are limited", async () => {
+    const tablesOf = async (who: "regional" | "builder") =>
+      (await world.clients[who].ok(metadataRoutes.tables, { params: { id: world.ids.source } }))
+        .tables;
+    const regional = (await tablesOf("regional")).find((table) => table.name === "customers");
+    expect(regional?.fields.every((field) => field.fingerprint === null)).toBe(true);
+    const builder = (await tablesOf("builder")).find((table) => table.name === "customers");
+    expect(builder?.fields.some((field) => field.fingerprint !== null)).toBe(true);
+  });
+
+  it("do not set automatic bins for them", async () => {
+    const query = {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [{ name: "total", expr: call("bin", [col("total")], { count: 10 }) }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const builder = await runResult(world.clients.builder, runRoutes.adHoc, { body: { query } });
+    expect(builder.rowCount).toBeGreaterThan(0);
+    const regional = await runError(world.clients.regional, runRoutes.adHoc, { body: { query } });
+    expect(regional).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/range of this column is not known/),
+    });
+  });
+
+  it("leave out foreign keys to tables the person may not see", async () => {
+    const { tables: listed } = await world.clients.ordersOnly.ok(metadataRoutes.tables, {
+      params: { id: world.ids.source },
+    });
+    const orders = listed.find((table) => table.name === "orders");
+    expect(listed.map((table) => table.name)).toEqual(["orders"]);
+    expect(orders?.fields.find((field) => field.name === "customer_id")?.foreignKey).toBeNull();
+    const { tables: all } = await world.clients.builder.ok(metadataRoutes.tables, {
+      params: { id: world.ids.source },
+    });
+    expect(
+      all.find((table) => table.name === "orders")?.fields.find((f) => f.name === "customer_id")
+        ?.foreignKey,
+    ).toMatchObject({ table: "customers" });
+  });
+});

@@ -9,6 +9,7 @@ import { RunGate } from "../src/pipeline/limits.ts";
 const limits = {
   perUser: 1,
   perSource: 4,
+  backgroundPerSource: 1,
   queueWaitMs: 5_000,
   queueLength: 3,
   userQueueLength: 5,
@@ -106,5 +107,23 @@ describe("the run gate", () => {
     });
     held();
     expect(gate.waiting("user:ana")).toBe(0);
+  });
+});
+
+describe("runs of the system", () => {
+  it("have places of their own, and never take one a person's run needs", async () => {
+    const gate = new RunGate({ ...limits, perSource: 1, queueWaitMs: 50 });
+    const profiling = await gate.enter(null, "shop", { signal: signal() });
+    expect(gate.running("background:shop")).toBe(1);
+    expect(gate.running("source:shop")).toBe(0);
+    // A person's run goes ahead though the system is working on the source.
+    const person = await gate.enter("ana", "shop", { signal: signal() });
+    // A second run of the system waits for the system's one place.
+    await expect(gate.enter(null, "shop", { signal: signal() })).rejects.toMatchObject({
+      code: "rate-limited",
+    });
+    person();
+    profiling();
+    expect(gate.running("background:shop")).toBe(0);
   });
 });

@@ -114,6 +114,7 @@ function detail(
     ),
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
+    profiling: row.profiling,
     capabilities: driver?.capabilities ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -174,6 +175,7 @@ export async function createDatasource(
     settings: FormValue;
     timeZone?: string | null;
     syncIntervalMinutes?: number;
+    profiling?: boolean;
     access: "query" | "view" | "none";
   },
 ): Promise<DatasourceDetail> {
@@ -193,6 +195,7 @@ export async function createDatasource(
         secrets: sealSecrets(services, id, {}, secrets),
         timeZone: input.timeZone ?? null,
         syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
+        profiling: input.profiling ?? true,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
@@ -224,6 +227,7 @@ export async function updateDatasource(
     settings?: FormValue;
     timeZone?: string | null;
     syncIntervalMinutes?: number;
+    profiling?: boolean;
   },
 ): Promise<DatasourceDetail> {
   const current = await loadSource(services, id);
@@ -249,6 +253,7 @@ export async function updateDatasource(
           ...(changes.syncIntervalMinutes !== undefined
             ? { syncIntervalMinutes: changes.syncIntervalMinutes }
             : {}),
+          ...(changes.profiling !== undefined ? { profiling: changes.profiling } : {}),
           settings,
           secrets,
           ...(connectionChanged

@@ -115,7 +115,32 @@ export async function sourceMetadata(
     services.db,
     visible.map((entry) => entry.row.id),
   );
-  return visible.map(({ row, access }) => describeTable(row, byTable.get(row.id) ?? [], access));
+  const seen = new Set(visible.map(({ row }) => JSON.stringify([row.schema, row.name])));
+  return visible.map(({ row, access }) =>
+    shownTo(describeTable(row, byTable.get(row.id) ?? [], access), seen),
+  );
+}
+
+/**
+ * A table as a person may see it. Its fields' profiles are made from all
+ * rows, so someone whose rows of it are limited gets none (no smallest,
+ * largest, or distinct values); a foreign key to a table they may not see
+ * is left out, so it does not name that table.
+ */
+function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetadata {
+  return {
+    ...table,
+    fields: table.fields.map((field) => {
+      const reference = field.foreignKey;
+      const hidden =
+        reference !== null && !visible.has(JSON.stringify([reference.schema, reference.table]));
+      return {
+        ...field,
+        ...(table.access.rowsLimited ? { fingerprint: null } : {}),
+        ...(hidden ? { foreignKey: null } : {}),
+      };
+    }),
+  };
 }
 
 /** Raises a source's metadata generation: what its tables and fields are has changed. */

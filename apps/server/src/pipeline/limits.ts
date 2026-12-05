@@ -23,6 +23,8 @@ export interface RunLimits {
   perUser: number;
   /** Runs one data source may have at once, everyone's together. */
   perSource: number;
+  /** Runs of the system (profiling) one data source may have at once, apart from people's. */
+  backgroundPerSource: number;
   /** How long a run waits for a free place before it is refused with `rate-limited`, in milliseconds. */
   queueWaitMs: number;
   /** How many runs may wait for one data source's place; more are refused at once. */
@@ -52,6 +54,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   timeoutMs: 5 * 60_000,
   perUser: 4,
   perSource: 16,
+  backgroundPerSource: 1,
   queueWaitMs: 15_000,
   queueLength: 50,
   userQueueLength: 20,
@@ -107,7 +110,9 @@ interface Waiter {
  * has at most `perUser` runs there: someone who fills their own queue costs
  * nobody else a place. A run waits `queueWaitMs` in all, then is refused
  * with `rate-limited` and a message saying which limit it met. Runs of the
- * system (profiling) take a source's place only.
+ * system (profiling) are a class of their own: `backgroundPerSource` places
+ * per source (`background:<id>`), apart from people's, so they never take a
+ * place a question needs.
  *
  * The places are this server's: replicas each keep their own.
  */
@@ -144,7 +149,7 @@ export class RunGate {
     const { signal } = options;
     if (signal.aborted) throw cancelled();
     const user = userId === null ? null : `user:${userId}`;
-    const source = `source:${datasourceId}`;
+    const source = `${userId === null ? "background" : "source"}:${datasourceId}`;
     let holdsUser = false;
     if (user !== null) {
       if (this.#userFree(user)) {
@@ -200,9 +205,16 @@ export class RunGate {
 
   #sourceFree(source: string): boolean {
     return (
-      this.running(source) < this.#limits.perSource &&
+      this.running(source) < this.#placesOf(source) &&
       queueOf(this.#sourceQueues, source).length === 0
     );
+  }
+
+  /** How many runs a source key holds at once: people's, or the system's. */
+  #placesOf(source: string): number {
+    return source.startsWith("background:")
+      ? this.#limits.backgroundPerSource
+      : this.#limits.perSource;
   }
 
   #take(key: string): void {
@@ -251,7 +263,7 @@ export class RunGate {
   /** Admits a source's waiting runs, oldest first, while it has places. */
   #pumpSource(source: string): void {
     const queue = queueOf(this.#sourceQueues, source);
-    while (queue.length > 0 && this.running(source) < this.#limits.perSource) {
+    while (queue.length > 0 && this.running(source) < this.#placesOf(source)) {
       const waiter = queue.shift() as Waiter;
       this.#take(source);
       this.#admit(waiter);
@@ -303,7 +315,12 @@ export class RunGate {
 
 type GateLimits = Pick<
   RunLimits,
-  "perUser" | "perSource" | "queueWaitMs" | "queueLength" | "userQueueLength"
+  | "perUser"
+  | "perSource"
+  | "backgroundPerSource"
+  | "queueWaitMs"
+  | "queueLength"
+  | "userQueueLength"
 >;
 
 function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {

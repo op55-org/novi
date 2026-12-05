@@ -26,6 +26,7 @@ import {
 import {
   applyParameters,
   type ParameterWiring,
+  type ResolvedQuery,
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
@@ -123,6 +124,12 @@ export interface RunSpec {
   replaces?: string | undefined;
   /** Skip the cache: execute (or join an identical execution) and replace the cached entry. */
   fresh?: boolean | undefined;
+  /**
+   * Leave the rows in whatever order the engine gives them, so a limit can
+   * stop it early (value lists): the last step's sort, its own or the one
+   * a grouping gets by default, is not written.
+   */
+  unordered?: boolean | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -608,7 +615,10 @@ async function compileStatement(context: RunContext): Promise<void> {
     }
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
-  const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
+  const resolved = withoutLastSort(
+    await graph.metadata.resolve(prepared.root, columns, scope, options),
+    context.spec.unordered === true,
+  );
   const compiled = compile(resolved, dialect, {
     ...times,
     // One more than kept, so a result cut by the limit is known to be.
@@ -632,6 +642,13 @@ async function compileStatement(context: RunContext): Promise<void> {
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
   };
+}
+
+/** The resolved query without its last step's sort, when the run asked for no order. */
+function withoutLastSort(resolved: ResolvedQuery, unordered: boolean): ResolvedQuery {
+  const last = resolved.stages.at(-1);
+  if (!unordered || last === undefined || last.orderBy.length === 0) return resolved;
+  return { ...resolved, stages: [...resolved.stages.slice(0, -1), { ...last, orderBy: [] }] };
 }
 
 async function lookUpCache(context: RunContext): Promise<void> {

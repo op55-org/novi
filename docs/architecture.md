@@ -433,10 +433,28 @@ After a source is added, and on a schedule, Novi:
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
-   category. Profiling is a `profile` job queued after each sync. Its
-   samples are runs through the [pipeline](#running-a-query) as the
-   system: the first 10,000 rows of each table, at most 200 fields, 30
-   seconds per query.
+   category. Profiling is a `profile` job queued after each sync, unless
+   the source turns it off (`profiling`, on by default; engines that bill
+   by data read default it to off). Its samples are runs through the
+   [pipeline](#running-a-query) as the system, in places of their own at
+   the source (one at a time), apart from people's: the first 10,000 rows
+   of each table, at most 200 fields, 30 seconds per query.
+   - A profile says how many rows its sample read and whether that was the
+     whole table (`complete`). Only a complete profile describes the
+     table; otherwise its counts and range are a hint. A complete profile
+     of a field with at most 200 distinct values also keeps them all
+     (`values`), sorted.
+   - Smallest and largest are exact or left out: a number a double cannot
+     hold is not rounded. A profile is stamped with when its sample was
+     computed (for a cached sample, when it was cached).
+   - Each pass profiles at most 200 tables within 10 minutes, the least
+     recently profiled first, so the next pass continues where one
+     stopped. A table that fails or runs out of time is skipped.
+   - Someone whose rows of a table are limited by a row policy is given no
+     profile of its fields (the metadata API leaves them out, and
+     automatic bins for them are made without one: they give a bin
+     width). The metadata API also leaves out a foreign key to a table the
+     person may not see.
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not

@@ -3,22 +3,17 @@ import {
   baseTypeSchema,
   call,
   col,
-  type Expr,
   type FilterValue,
   type FilterValues,
   type Json,
-  lit,
   NoviError,
   newId,
   type Parameter,
   type ParameterTarget,
   type ParameterValues,
   type Query,
-  type ResultSet,
   type Stage,
   type StructuredQuery,
-  typeFamily,
-  valueAt,
 } from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
@@ -27,6 +22,7 @@ import { contentAllows, dataAllows } from "../access/checker.ts";
 import { dashboardCards, dashboards, fields, tables } from "../db/schema.ts";
 import { compileOnly, type RunEnvironment, type RunSpec, runHeld, runQuery } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
+import { compareValues, searchFilter, valuesOf } from "./values.ts";
 
 /**
  * The operations that run queries, each with its own rules, all through
@@ -236,31 +232,6 @@ export function statementOf(
 // Values for filter widgets
 // ---------------------------------------------------------------------------
 
-/** The condition that a column's values hold `search`, for types that can be searched; null otherwise. */
-function searchFilter(
-  column: Expr,
-  type: BaseType | null,
-  search: string | undefined,
-): Expr | null {
-  if (search === undefined || search === "") return null;
-  const family = type === null ? "string" : typeFamily(type);
-  if (family === "string") return call("contains", [column, lit(search)]);
-  if (family === "number") return call("contains", [call("to-text", [column]), lit(search)]);
-  return null;
-}
-
-/** The values in a result's first column, without missing ones. */
-function valuesOf(result: ResultSet): FilterValue[] {
-  const data = result.data[0];
-  if (data === undefined) return [];
-  const out: FilterValue[] = [];
-  for (let row = 0; row < result.rowCount; row++) {
-    const value = valueAt(data, row);
-    if (value !== null) out.push({ value });
-  }
-  return out;
-}
-
 /**
  * A field's distinct values, for filter widgets while building: a run the
  * client composed (it chose the field), so it needs `query` on the field's
@@ -342,15 +313,6 @@ function valuesQuery(
   if (stage.joins) values.joins = stage.joins;
   if (stage.custom) values.custom = stage.custom;
   return { ...query, stages: [...query.stages.slice(0, target.stage), values] };
-}
-
-/** Orders filter values: booleans, then numbers, then text, each in its own order. */
-function compareValues(a: FilterValue["value"], b: FilterValue["value"]): number {
-  const rank = (value: FilterValue["value"]) =>
-    typeof value === "boolean" ? 0 : typeof value === "number" ? 1 : 2;
-  if (rank(a) !== rank(b)) return rank(a) - rank(b);
-  if (typeof a === "string" && typeof b === "string") return a.localeCompare(b);
-  return Number(a) - Number(b);
 }
 
 /**

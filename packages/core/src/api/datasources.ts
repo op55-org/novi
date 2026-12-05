@@ -93,6 +93,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   timeZone: z.string().nullable(),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),
+  /** Whether its tables are sampled for field profiles after each sync. */
+  profiling: z.boolean(),
   capabilities: engineCapabilitiesSchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
@@ -139,6 +141,8 @@ export const datasourceRoutes = {
       settings: formValueSchema,
       timeZone: timeZoneSchema.nullable().optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
+      /** Whether its tables are sampled for field profiles after each sync; on when absent. */
+      profiling: z.boolean().optional(),
       access: initialAccessSchema,
     }),
     response: datasourceDetailSchema,
@@ -160,6 +164,8 @@ export const datasourceRoutes = {
       settings: formValueSchema.optional(),
       timeZone: timeZoneSchema.nullable().optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
+      /** Whether its tables are sampled for field profiles after each sync. */
+      profiling: z.boolean().optional(),
     }),
     response: datasourceDetailSchema,
     summary: "Changes a data source. Changing its connection reopens its pool.",

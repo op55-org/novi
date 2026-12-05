@@ -60,11 +60,24 @@ export const fingerprintSchema = z.object({
   distinctCount: z.number().int().nullable(),
   /** The share of sampled values that were missing, 0 to 1. */
   nullShare: z.number().min(0).max(1).nullable(),
-  /** The smallest and largest value: numbers, or epoch milliseconds for times. */
+  /**
+   * The smallest and largest value: numbers, or epoch milliseconds for
+   * times. Null when not exact: a number a double cannot hold (large
+   * integers, wide decimals) is left out rather than rounded.
+   */
   min: z.number().nullable(),
   max: z.number().nullable(),
-  /** When the sample was taken (an ISO 8601 instant). */
+  /** When the sample was computed (an ISO 8601 instant). */
   sampledAt: z.string(),
+  /** How many rows the sample read; absent in profiles from before it was kept. */
+  sampleRows: z.number().int().min(0).nullable().optional(),
+  /**
+   * Whether the sample read the whole table. Only then do the counts, the
+   * range, and `values` describe the table; otherwise they are a hint.
+   */
+  complete: z.boolean().optional(),
+  /** Every distinct value, sorted, when the sample read the whole table and they are few. */
+  values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional(),
 });
 export type Fingerprint = z.infer<typeof fingerprintSchema>;
 
