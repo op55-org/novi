@@ -147,6 +147,22 @@ describe("floats and decimals", () => {
   });
 });
 
+describe("long text in a number column", () => {
+  it("is read in time in proportion to its length, and not as a number when too long", async () => {
+    const digits = "9".repeat(30_000);
+    const started = performance.now();
+    const floats = await one("float", [`${digits}x`, `1${"0".repeat(30_000)}1`, digits]);
+    const decimals = await one("decimal", [`0.${"0".repeat(300)}1${"0".repeat(60)}`]);
+    const integers = await one("integer", [`${digits}x`, digits]);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(floats.data).toEqual([null, null, null]);
+    expect(floats.lossy).toBe(true);
+    expect(integers.data).toEqual([null, null]);
+    expect(decimals.data).toEqual([1e-301]);
+    expect(decimals.lossy).toBeUndefined();
+  });
+});
+
 describe("booleans", () => {
   it("reads booleans, numbers, and the usual words", async () => {
     const result = await one("boolean", [true, false, 1, 0, 1n, "t", "f", "TRUE", "no", null]);
