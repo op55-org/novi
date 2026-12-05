@@ -1,0 +1,49 @@
+.account {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.account__form {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 420px;
+}
+
+.account__form-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.account__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-4);
+}
+
+.account__facts dt {
+  color: var(--ink-2);
+}
+
+.account__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account__groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.account__sessions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.account__note {
+  max-width: 75ch;
+  margin-bottom: var(--space-4);
+  color: var(--ink-2);
+}

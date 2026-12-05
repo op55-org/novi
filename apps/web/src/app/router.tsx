@@ -1,0 +1,271 @@
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  Outlet,
+  type SearchSchemaInput,
+} from "@tanstack/react-router";
+import { AccountPage } from "../features/account/AccountPage.tsx";
+import { AuthLayout } from "../features/auth/AuthLayout.tsx";
+import { LinkPage } from "../features/auth/LinkPage.tsx";
+import { safeNext } from "../features/auth/next.ts";
+import { SetupPage } from "../features/auth/SetupPage.tsx";
+import { SignInPage } from "../features/auth/SignInPage.tsx";
+import { CollectionPage } from "../features/collections/CollectionPage.tsx";
+import { TrashPage } from "../features/collections/TrashPage.tsx";
+import { HomePage } from "../features/home/HomePage.tsx";
+import {
+  AdminAreaPage,
+  AdminHomePage,
+  BrowsePage,
+  DashboardPage,
+  NewQuestionPage,
+  QuestionPage,
+} from "../features/placeholders/Placeholders.tsx";
+import { guardSignedIn, guardSignedOut } from "./guard.ts";
+import { NotFoundPage } from "./NotFound.tsx";
+import { RootError, RouteError } from "./RouteError.tsx";
+import { AdminLayout } from "./shell/AdminLayout.tsx";
+import { Shell, ShellPending } from "./shell/Shell.tsx";
+
+/**
+ * The app's pages (docs/architecture.md, "Web app"). Pages that need a
+ * signed-in person are under `app`, whose guard sends everyone else to
+ * setup or sign-in and back.
+ */
+
+export interface RouterContext {
+  queryClient: QueryClient;
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: Outlet,
+  errorComponent: RootError,
+  notFoundComponent: () => <NotFoundPage standalone />,
+});
+
+// -- Signing in --------------------------------------------------------------
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "setup",
+  component: SetupPage,
+});
+
+const authRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "auth",
+  component: AuthLayout,
+});
+
+const signInRoute = createRoute({
+  getParentRoute: () => authRoute,
+  path: "sign-in",
+  validateSearch: (search: { next?: string } & SearchSchemaInput) => ({
+    next: safeNext(search.next),
+  }),
+  beforeLoad: ({ context, search }) => guardSignedOut(context.queryClient, search.next),
+  component: SignInPage,
+});
+
+const invitationRoute = createRoute({
+  getParentRoute: () => authRoute,
+  path: "invitation",
+  component: () => <LinkPage kind="invitation" />,
+});
+
+const resetRoute = createRoute({
+  getParentRoute: () => authRoute,
+  path: "reset-password",
+  component: () => <LinkPage kind="password-reset" />,
+});
+
+// -- The app -----------------------------------------------------------------
+
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  beforeLoad: ({ context, location }) => guardSignedIn(context.queryClient, location.href),
+  component: Shell,
+  errorComponent: RootError,
+  pendingComponent: ShellPending,
+  pendingMs: 200,
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/",
+  component: HomePage,
+});
+
+const browseRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "browse",
+  component: BrowsePage,
+});
+
+const collectionRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "collection/$id",
+  component: CollectionPage,
+});
+
+const trashRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "trash",
+  component: TrashPage,
+});
+
+const newQuestionRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "question/new",
+  validateSearch: (search: { mode?: "sql" } & SearchSchemaInput) => ({
+    mode: search.mode === "sql" ? ("sql" as const) : undefined,
+  }),
+  component: NewQuestionPage,
+});
+
+const questionRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "question/$id",
+  component: QuestionPage,
+});
+
+const dashboardRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "dashboard/$id",
+  component: DashboardPage,
+});
+
+const accountRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "account",
+  component: AccountPage,
+});
+
+const adminRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "admin",
+  component: AdminLayout,
+});
+
+const adminHomeRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "/",
+  component: AdminHomePage,
+});
+
+const adminDatasourcesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "datasources",
+  component: () => <AdminAreaPage area="datasources" />,
+});
+
+const adminDataModelRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "data-model",
+  component: () => <AdminAreaPage area="data-model" />,
+});
+
+const adminPeopleRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "people",
+  component: () => <AdminAreaPage area="people" />,
+});
+
+const adminGroupsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "groups",
+  component: () => <AdminAreaPage area="groups" />,
+});
+
+const adminPermissionsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "permissions",
+  component: () => <AdminAreaPage area="permissions" />,
+});
+
+const adminSignInRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "sign-in",
+  component: () => <AdminAreaPage area="sign-in" />,
+});
+
+const adminSettingsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "settings",
+  component: () => <AdminAreaPage area="settings" />,
+});
+
+/** Any other path, shown inside the app so the way back is at hand. */
+const appNotFoundRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "$",
+  component: () => <NotFoundPage />,
+});
+
+// -- Development --------------------------------------------------------------
+
+/**
+ * Every component in every state, at `/dev/ui`. Only in development builds:
+ * in a production build the condition is false and the bundler leaves the
+ * gallery out entirely.
+ */
+const devRoutes = import.meta.env.DEV
+  ? [
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "dev/ui",
+        component: lazyRouteComponent(
+          () => import("../features/dev/GalleryPage.tsx"),
+          "GalleryPage",
+        ),
+      }),
+    ]
+  : [];
+
+const routeTree = rootRoute.addChildren([
+  setupRoute,
+  authRoute.addChildren([signInRoute, invitationRoute, resetRoute]),
+  appRoute.addChildren([
+    homeRoute,
+    browseRoute,
+    collectionRoute,
+    trashRoute,
+    newQuestionRoute,
+    questionRoute,
+    dashboardRoute,
+    accountRoute,
+    adminRoute.addChildren([
+      adminHomeRoute,
+      adminDatasourcesRoute,
+      adminDataModelRoute,
+      adminPeopleRoute,
+      adminGroupsRoute,
+      adminPermissionsRoute,
+      adminSignInRoute,
+      adminSettingsRoute,
+    ]),
+    appNotFoundRoute,
+  ]),
+  ...devRoutes,
+]);
+
+export function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    // TanStack Query decides when data is fresh; the router keeps no cache of its own.
+    defaultPreloadStaleTime: 0,
+    defaultErrorComponent: RouteError,
+    scrollRestoration: true,
+  });
+}
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+}

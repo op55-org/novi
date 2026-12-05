@@ -1,0 +1,38 @@
+/* A page shown without the app around it: the server cannot be reached, nothing matches. */
+.app-standalone {
+  display: grid;
+  min-height: 100dvh;
+  padding: var(--space-5) var(--space-4);
+  place-items: center;
+}
+
+.app-standalone__inner {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 560px;
+}
+
+.app-standalone__inner > .ui-logo {
+  margin-bottom: var(--space-2);
+}
+
+.app-standalone .ui-state {
+  padding: 0;
+}
+
+.app-standalone__hint {
+  max-width: 60ch;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-align: center;
+}
+
+.app-standalone__hint code {
+  padding: 1px 4px;
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  font: var(--text-code);
+  font-size: 12px;
+}

@@ -1,0 +1,184 @@
+/* The component gallery at /dev/ui: every component in every state, in development builds only. */
+
+.gallery {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-7);
+}
+
+.gallery__top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 calc(var(--space-6) * -1) var(--space-6);
+  padding: var(--space-3) var(--space-6);
+  background: color-mix(in srgb, var(--stone-0) 92%, transparent);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+}
+
+.gallery__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font: var(--text-title);
+}
+
+.gallery__toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-bottom: var(--space-6);
+  font: var(--text-small);
+}
+
+.gallery__section {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 72px;
+}
+
+.gallery__section > h2 {
+  font: var(--text-title);
+}
+
+.gallery__section > p {
+  max-width: 75ch;
+  color: var(--ink-2);
+}
+
+.gallery__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.gallery__label {
+  min-width: 96px;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.gallery__grid--wide {
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+}
+
+.gallery__swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.gallery__swatch {
+  overflow: hidden;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.gallery__swatch > span:first-child {
+  display: block;
+  height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gallery__swatch > span:last-child {
+  display: block;
+  padding: var(--space-2);
+  font: var(--text-small);
+}
+
+.gallery__type {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.gallery__type > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+/* A floating component drawn in place, to show its look without opening it. */
+.gallery__static {
+  position: static !important;
+  transform: none !important;
+  animation: none !important;
+  width: auto;
+}
+
+.gallery__frame {
+  overflow: hidden;
+  background: var(--stone-0);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-card);
+}
+
+.gallery__frame .app-standalone {
+  min-height: 0;
+  padding: var(--space-6) var(--space-4);
+}
+
+.gallery__frame-label {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px dashed var(--line);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.gallery__value {
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  background: var(--stone-2);
+  border-radius: var(--radius-control);
+  font: var(--text-code);
+}
+
+.gallery__sentence {
+  padding: var(--space-5);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.gallery__sentence + .gallery__sentence {
+  margin-top: var(--space-3);
+}
+
+.gallery__context {
+  display: grid;
+  place-items: center;
+  height: 96px;
+  background: var(--stone-1);
+  border: 1px dashed var(--ink-3);
+  border-radius: var(--radius-card);
+  color: var(--ink-2);
+}
+
+@media (max-width: 639px) {
+  .gallery {
+    padding: var(--space-4) var(--space-4) var(--space-7);
+  }
+
+  .gallery__top {
+    margin: 0 calc(var(--space-4) * -1) var(--space-5);
+    padding: var(--space-3) var(--space-4);
+  }
+}
