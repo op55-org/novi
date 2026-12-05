@@ -48,8 +48,18 @@ export interface JobQueue {
 /** A job running longer than this is taken to be abandoned (its server died) and queued again. */
 const LEASE_MS = 30 * 60_000;
 
-export function createJobQueue(deps: { db: Database; clock: Clock; logger: Logger }): JobQueue {
+export function createJobQueue(deps: {
+  db: Database;
+  clock: Clock;
+  logger: Logger;
+  /**
+   * Whether the database has the schema this release expects. While it does
+   * not (a newer release has upgraded it), nothing is scheduled or claimed.
+   */
+  ready?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+}): JobQueue {
   const { db, clock, logger } = deps;
+  let paused = false;
   const worker = `${hostname()}:${process.pid}:${newId().slice(-8)}`;
   const handlers = new Map<string, JobHandler>();
   const schedules: { name: string; everyMs: number; task: () => Promise<void>; nextAt: number }[] =
@@ -147,6 +157,16 @@ export function createJobQueue(deps: { db: Database; clock: Clock; logger: Logge
   }
 
   async function runDue(): Promise<number> {
+    if (deps.ready) {
+      const schema = await deps.ready();
+      if (!schema.ok) {
+        if (!paused) logger.error("Background work is paused.", { reason: schema.reason });
+        paused = true;
+        return 0;
+      }
+      if (paused) logger.info("Background work resumes.");
+      paused = false;
+    }
     const now = clock.now().getTime();
     for (const schedule of schedules) {
       if (now < schedule.nextAt) continue;

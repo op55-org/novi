@@ -89,7 +89,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       logger: deps.logger,
       workRoot: join(deps.config.dataDir, "work"),
     }),
-    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger }),
+    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
     ready: deps.ready,
     validateResponses: deps.validateResponses ?? false,

@@ -26,11 +26,24 @@ export type Executor = Database | Parameters<Parameters<Database["transaction"]>
 export interface DatabaseHandle {
   db: Database;
   mode: "embedded" | "postgres";
-  /** Applies the migrations this release has that the database lacks. */
+  /**
+   * Applies the migrations this release has that the database lacks, and
+   * records this release as the one that brought the schema to where it
+   * is. Refuses (`SchemaError`) a database a newer release has upgraded,
+   * having changed nothing.
+   */
   migrate(): Promise<void>;
   /** Whether the database answers and has the schema this release expects. */
   ready(): Promise<{ ok: true } | { ok: false; reason: string }>;
   close(): Promise<void>;
+}
+
+/** Thrown when the database's schema is not one this release may use; the message says what to do. */
+export class SchemaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SchemaError";
+  }
 }
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));
@@ -41,13 +54,27 @@ const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url
  */
 const MIGRATION_LOCK = 7_366_840_111;
 
-/** The tag of the newest migration this release ships. */
-function expectedMigration(): { count: number; when: number } {
+/** This server's release, from its package. */
+export const RELEASE: string = (() => {
+  const text = readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8");
+  const version = (JSON.parse(text) as { version?: unknown }).version;
+  return typeof version === "string" ? version : "unknown";
+})();
+
+/**
+ * The `settings` key naming the release that last migrated the database and
+ * its newest migration, so a server of an older release can say which
+ * release the database needs.
+ */
+const SCHEMA_RELEASE_KEY = "schema-release";
+
+/** The newest migration this release ships: its tag, and its time, which the database records. */
+function expectedMigration(): { tag: string; when: number } {
   const journal = JSON.parse(readFileSync(`${MIGRATIONS_FOLDER}/meta/_journal.json`, "utf8")) as {
-    entries: { when: number }[];
+    entries: { tag: string; when: number }[];
   };
   const last = journal.entries.at(-1);
-  return { count: journal.entries.length, when: last?.when ?? 0 };
+  return { tag: last?.tag ?? "none", when: last?.when ?? 0 };
 }
 
 /** Rows of a raw statement's result, whichever driver ran it. */
@@ -59,29 +86,88 @@ export function rowsOf(result: unknown): Record<string, unknown>[] {
   return [];
 }
 
-async function schemaState(db: Database): Promise<{ ok: true } | { ok: false; reason: string }> {
+/** Where a database's schema stands against this release. */
+type SchemaState =
+  | { state: "current" }
+  | { state: "older" }
+  | { state: "missing" }
+  /** A newer release migrated it; who, when the database says. */
+  | { state: "newer"; upgradedBy: { release: string; migration: string } | null };
+
+async function inspectSchema(db: Executor): Promise<SchemaState> {
   const expected = expectedMigration();
+  let latest: number;
   try {
     const result = await db.execute(
       sql`select max(created_at)::text as latest from drizzle.__drizzle_migrations`,
     );
-    const latest = Number(rowsOf(result)[0]?.latest ?? 0);
-    if (latest < expected.when) {
+    latest = Number(rowsOf(result)[0]?.latest ?? 0);
+  } catch {
+    return { state: "missing" };
+  }
+  if (latest < expected.when) return { state: "older" };
+  if (latest === expected.when) return { state: "current" };
+  let upgradedBy: { release: string; migration: string } | null = null;
+  try {
+    const result = await db.execute(
+      sql`select value from settings where key = ${SCHEMA_RELEASE_KEY}`,
+    );
+    const value = rowsOf(result)[0]?.value;
+    if (typeof value === "object" && value !== null) {
+      const { release, migration } = value as Record<string, unknown>;
+      if (typeof release === "string" && typeof migration === "string") {
+        upgradedBy = { release, migration };
+      }
+    }
+  } catch {
+    // A newer schema need not keep this record where this release looks for it.
+  }
+  return { state: "newer", upgradedBy };
+}
+
+/** What to tell the operator of a server whose database a newer release has upgraded. */
+function newerSchemaMessage(upgradedBy: { release: string; migration: string } | null): string {
+  const ours = `Novi ${RELEASE}, whose newest database schema is ${expectedMigration().tag}`;
+  const theirs =
+    upgradedBy === null
+      ? "a newer release of Novi"
+      : `Novi ${upgradedBy.release} (schema ${upgradedBy.migration})`;
+  const need = upgradedBy === null ? "the release that upgraded it" : `Novi ${upgradedBy.release}`;
+  return `The database was upgraded by ${theirs}; this server is ${ours}. Start ${need} or a later one. To go back to this release, restore the backup taken before the upgrade.`;
+}
+
+async function schemaState(db: Database): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const found = await inspectSchema(db);
+  switch (found.state) {
+    case "current":
+      return { ok: true };
+    case "older":
       return {
         ok: false,
         reason: "The database schema is older than this release: run migrations.",
       };
-    }
-    if (latest > expected.when) {
-      return {
-        ok: false,
-        reason: "The database schema is newer than this release: run the newer release.",
-      };
-    }
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: "The database has no Novi schema yet: run migrations." };
+    case "missing":
+      return { ok: false, reason: "The database has no Novi schema yet: run migrations." };
+    case "newer":
+      return { ok: false, reason: newerSchemaMessage(found.upgradedBy) };
   }
+}
+
+/**
+ * Migrates through `run` unless a newer release has upgraded the database,
+ * then records this release as the one the schema is at. `executor` is
+ * where the check and the record are made: the connection holding the
+ * migration lock, in PostgreSQL mode.
+ */
+async function migrateChecked(executor: Executor, run: () => Promise<void>): Promise<void> {
+  const before = await inspectSchema(executor);
+  if (before.state === "newer") throw new SchemaError(newerSchemaMessage(before.upgradedBy));
+  await run();
+  const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
+  await executor.execute(
+    sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())
+        on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+  );
 }
 
 /**
@@ -96,7 +182,9 @@ export async function openEmbeddedDatabase(dataDir: string | null): Promise<Data
     mode: "embedded",
     // PGlite serves one process, which holds the data directory's lock: no advisory lock needed.
     migrate: () =>
-      migratePglite(drizzlePglite({ client, schema }), { migrationsFolder: MIGRATIONS_FOLDER }),
+      migrateChecked(db, () =>
+        migratePglite(drizzlePglite({ client, schema }), { migrationsFolder: MIGRATIONS_FOLDER }),
+      ),
     ready: () => schemaState(db),
     close: () => client.close(),
   };
@@ -125,9 +213,10 @@ export async function openPostgresDatabase(
       try {
         await connection.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
         try {
-          await migrateNodePg(drizzleNodePg({ client: connection, schema }), {
-            migrationsFolder: MIGRATIONS_FOLDER,
-          });
+          const locked = drizzleNodePg({ client: connection, schema });
+          await migrateChecked(locked as unknown as Database, () =>
+            migrateNodePg(locked, { migrationsFolder: MIGRATIONS_FOLDER }),
+          );
         } finally {
           await connection.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]);
         }

@@ -1408,8 +1408,12 @@ startup.
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step; a server is ready only when the schema is exactly the
   one it expects, so servers of an older release stop serving once the
-  database moves ahead of them. The server's commands are `serve` (the
-  default), `migrate`, and `recovery-link <email>`.
+  database moves ahead of them, and their background work pauses. Each
+  migration records the release that made it, and a server of an older
+  release refuses to start on (or migrate) a newer database, naming the
+  release it needs, before it runs a job or accepts a request. The
+  server's commands are `serve` (the default), `migrate`, and
+  `recovery-link <email>`.
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`

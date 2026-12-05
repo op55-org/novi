@@ -5,6 +5,7 @@ import { createApp } from "./app.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
+import { SchemaError } from "./db/database.ts";
 import type { EngineDefinition } from "./engines.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
@@ -60,7 +61,15 @@ async function runServer(
 ): Promise<void> {
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
-  await runtime.database.migrate();
+  try {
+    // Before any job or request: a database this release does not match is never written to.
+    await runtime.database.migrate();
+    const schema = await runtime.database.ready();
+    if (!schema.ok) throw new SchemaError(schema.reason);
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
 
   const novi = createApp({
     config,
@@ -178,7 +187,11 @@ export async function startNovi(options: StartOptions): Promise<void> {
       process.exit(2);
     }
   } catch (error) {
-    if (error instanceof DataDirectoryError || error instanceof NoviError) {
+    if (
+      error instanceof DataDirectoryError ||
+      error instanceof SchemaError ||
+      error instanceof NoviError
+    ) {
       logger.error(error.message);
     } else {
       logger.error("Novi could not start.", { error });
