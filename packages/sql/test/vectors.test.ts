@@ -39,9 +39,14 @@ const VECTORS: Vector[] = [
   v("=", call("=", [c("count"), lit(4)]), true),
   v("=", call("=", [c("label"), lit("100% Off_Sale")]), true),
   v("=", call("=", [c("amount"), lit(2.5)]), true),
-  v("=", call("=", [c("count"), lit(null)]), null),
-  v("=", call("=", [c("amount"), lit(1)]), null, 4),
+  // A missing value equals nothing; `= null` asks whether it is missing.
+  v("=", call("=", [c("count"), lit(null)]), false),
+  v("=", call("=", [c("amount"), lit(null)]), true, 4),
+  v("=", call("=", [c("amount"), lit(1)]), false, 4),
   v("!=", call("!=", [c("count"), lit(5)]), true),
+  v("!=", call("!=", [c("amount"), lit(1)]), true, 4),
+  v("!=", call("!=", [c("amount"), lit(null)]), false, 4),
+  v("<", call("<", [c("amount"), lit(1)]), false, 4),
   v("<", call("<", [c("amount"), lit(3)]), true),
   v("<=", call("<=", [c("count"), lit(4)]), true),
   v(">", call(">", [c("count"), lit(4)]), false),
@@ -51,6 +56,11 @@ const VECTORS: Vector[] = [
   v("in", call("in", [c("count"), lit(1), lit(4)]), true),
   v("in", call("in", [c("count")]), false),
   v("in", call("in", [c("label"), lit("a"), lit("b")]), false),
+  v("in", call("in", [c("amount"), lit(1)]), false, 4),
+  v("in", call("in", [c("amount"), lit(1), lit(null)]), true, 4),
+  v("not-in", call("not-in", [c("amount"), lit(1)]), true, 4),
+  v("not-in", call("not-in", [c("amount"), lit(1), lit(null)]), false, 4),
+  v("not-in", call("not-in", [c("count"), lit(1), lit(null)]), true),
   v("not-in", call("not-in", [c("count"), lit(1), lit(2)]), true),
   v("not-in", call("not-in", [c("count")]), true),
   v("is-null", call("is-null", [c("amount")]), true, 4),
@@ -68,6 +78,9 @@ const VECTORS: Vector[] = [
   ),
   v("or", call("or", [call("=", [c("count"), lit(5)]), call("=", [c("count"), lit(4)])]), true),
   v("not", call("not", [call("=", [c("count"), lit(4)])]), false),
+  v("not", call("not", [call("=", [c("amount"), lit(1)])]), true, 4),
+  v("and", call("and", [call("=", [c("amount"), lit(1)]), lit(true)]), false, 4),
+  v("or", call("or", [call("=", [c("amount"), lit(1)]), lit(true)]), true, 4),
 
   v("contains", call("contains", [c("label"), lit("% off")]), true),
   v("contains", call("contains", [c("label"), lit("0%")]), true),
@@ -111,6 +124,16 @@ const VECTORS: Vector[] = [
   v("round", call("round", [c("amount")]), 3),
   v("round", call("round", [c("amount")]), -3, 2),
   v("round", call("round", [lit(1.23456), lit(2)]), 1.23),
+  // Halves round away from zero, as the number is written.
+  v("round", call("round", [lit(0.5)]), 1),
+  v("round", call("round", [lit(-0.5)]), -1),
+  v("round", call("round", [lit(1.005), lit(2)]), 1.01),
+  v("round", call("round", [lit(-1.005), lit(2)]), -1.01),
+  v("round", call("round", [lit(1250), lit(-2)]), 1300),
+  v("round", call("round", [lit(-1250), lit(-2)]), -1300),
+  v("round", call("round", [lit(1234.5678), lit(-1)]), 1230),
+  v("round", call("round", [c("count"), lit(-1)]), 0),
+  v("round", call("round", [c("amount"), lit(1)]), null, 4),
   v("floor", call("floor", [c("amount")]), -3, 2),
   v("ceil", call("ceil", [c("amount")]), -2, 2),
   v("power", call("power", [lit(2), lit(10)]), 1024),
@@ -131,6 +154,17 @@ const VECTORS: Vector[] = [
   v("to-number", call("to-number", [lit("12.5")]), 12.5),
   v("to-number", call("to-number", [lit(" 7 ")]), 7),
   v("to-number", call("to-number", [lit("abc")]), null),
+  v("to-number", call("to-number", [lit("+1")]), 1),
+  v("to-number", call("to-number", [lit("-.5")]), -0.5),
+  v("to-number", call("to-number", [lit("5.")]), 5),
+  v("to-number", call("to-number", [lit("1.5e3")]), 1500),
+  v("to-number", call("to-number", [lit("1_000")]), null),
+  v("to-number", call("to-number", [lit("0x10")]), null),
+  v("to-number", call("to-number", [lit("1,5")]), null),
+  v("to-number", call("to-number", [lit("")]), null),
+  v("to-number", call("to-number", [lit("Infinity")]), null),
+  v("to-number", call("to-number", [lit("1e400")]), null),
+  v("to-number", call("to-number", [c("count")]), 4),
   v("to-text", call("to-text", [c("count")]), "4"),
 
   v("bin", call("bin", [c("amount")], { width: 2 }), 2),
@@ -173,6 +207,7 @@ const VECTORS: Vector[] = [
   agg("percentile", call("percentile", [c("amount")], { p: 0.9 }), 7.05),
   agg("stddev", call("stddev", [c("amount")]), Math.sqrt(73.25 / 3)),
   agg("variance", call("variance", [c("amount")]), 73.25 / 3),
+  agg("approx-distinct", call("approx-distinct", [c("day")]), 4),
   agg("count-if", call("count-if", [call(">", [c("count"), lit(0)])]), 2),
   agg("sum-if", call("sum-if", [c("amount"), call(">", [c("count"), lit(0)])]), 11.5),
   agg("share", call("share", [call(">", [c("count"), lit(0)])]), 0.4),
@@ -222,8 +257,9 @@ describe("support", () => {
     const sqlite = engines.find((engine) => engine.id === "sqlite") as Engine;
     expect(supports(sqlite, "median")).toBe(false);
     expect(supports(sqlite, "percentile")).toBe(false);
-    // Written through its expansion.
+    // Computed by a function Novi registers on every SQLite connection.
     expect(supports(sqlite, "stddev")).toBe(true);
+    expect(supports(sqlite, "approx-distinct")).toBe(false);
     for (const engine of engines.filter((e) => e.id !== "sqlite")) {
       expect(supports(engine, "median")).toBe(true);
     }

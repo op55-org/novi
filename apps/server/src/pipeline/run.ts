@@ -23,6 +23,7 @@ import {
   type ResultSet,
   type RunState,
   type StructuredQuery,
+  type TemplateTag,
   type WeekStart,
 } from "@novi/core";
 import {
@@ -669,6 +670,13 @@ async function compileStatement(context: RunContext): Promise<void> {
     weekStart: zones.weekStart,
   };
 
+  // What a native question's field filter reads, the same whether it runs
+  // alone or is built on.
+  const field = (field: NonNullable<TemplateTag["field"]>) =>
+    graph.metadata
+      .get({ schema: field.schema, table: field.table })
+      ?.relation.columns.find((column) => column.name === field.column);
+
   if (prepared.root.type === "native") {
     const root = prepared.root;
     const rendered = (() => {
@@ -677,10 +685,7 @@ async function compileStatement(context: RunContext): Promise<void> {
           ...times,
           now,
           functions: options.functions,
-          field: (field) =>
-            graph.metadata
-              .get({ schema: field.schema, table: field.table })
-              ?.relation.columns.find((column) => column.name === field.column),
+          field,
         });
       } catch (error) {
         throw namingTag(error, context.spec.wiring);
@@ -719,6 +724,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     // One more than kept, so a result cut by the limit is known to be.
     maxRows: prepared.maxRows + 1,
     now,
+    field,
     questions: nested,
     rowPolicy: (table) => {
       const key = tableKey(table);

@@ -2,7 +2,15 @@ import type { ColumnDecoding, Json, QueryColumn, WeekStart } from "@novi/core";
 import { NoviError } from "@novi/core";
 import { type Diagnostic, hasErrors, outputColumns, type ResolvedQuery } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
-import { join, paramCount, render, type SqlParam, sql } from "../sql.ts";
+import {
+  isStatementTooLarge,
+  join,
+  paramCount,
+  render,
+  type SqlParam,
+  STATEMENT_TOO_LARGE,
+  sql,
+} from "../sql.ts";
 import { Statement } from "./expr.ts";
 import { QueryCompiler, type StatementOptions } from "./query.ts";
 
@@ -32,10 +40,28 @@ export type CompileResult =
 
 /**
  * A resolved structured query as SQL for a dialect. Problems (a query with
- * errors, a function the dialect cannot run, too many values) are
- * diagnostics, never wrong SQL.
+ * errors, a function the dialect cannot run, too many values, a statement
+ * past the size it may have) are diagnostics, never wrong SQL.
  */
 export function tryCompile(
+  resolved: ResolvedQuery,
+  dialect: Dialect,
+  options: CompileOptions,
+): CompileResult {
+  try {
+    return compileStatement(resolved, dialect, options);
+  } catch (error) {
+    if (!isStatementTooLarge(error)) throw error;
+    return {
+      ok: false,
+      diagnostics: [
+        { path: "", code: "too-large", message: STATEMENT_TOO_LARGE, severity: "error" },
+      ],
+    };
+  }
+}
+
+function compileStatement(
   resolved: ResolvedQuery,
   dialect: Dialect,
   options: CompileOptions,

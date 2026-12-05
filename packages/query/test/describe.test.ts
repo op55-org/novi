@@ -277,7 +277,7 @@ group("sentence", () => {
           limit: 10,
         }),
       ),
-    ).toBe("Orders where Created at is in the last 30 days , first 10 rows");
+    ).toBe("Orders where Created at is in the previous 30 days , first 10 rows");
     expect(
       text(
         ordersQuery(

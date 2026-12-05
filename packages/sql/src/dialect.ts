@@ -1,5 +1,6 @@
 import type { BaseType, Join, NoviError, TemporalStorage, TimeUnit } from "@novi/core";
 import type { FunctionRegistry, ResolvedCall } from "@novi/query";
+import { writerFor } from "./functions.ts";
 import type { LexerSyntax } from "./native/lexer.ts";
 import type { ParamKind, RenderTarget, Sql } from "./sql.ts";
 
@@ -39,8 +40,20 @@ export interface Compiled {
   stored?: { storage: TemporalStorage; column: Sql } | undefined;
   /** For a constant: its value, so writers can work on it before binding (a `LIKE` pattern). */
   literal?:
-    | { value: string | number | boolean | null; as?: "date" | "datetime" | undefined }
+    | {
+        value: string | number | boolean | null;
+        as?: "date" | "datetime" | "number" | undefined;
+      }
     | undefined;
+  /**
+   * For a time truncated to a unit (`time-bucket`): the unit and the time
+   * truncated, so a comparison with a constant can be a range of that time.
+   */
+  bucket?: { unit: TimeUnit; of: Compiled } | undefined;
+  /** For a number put in bins (`bin`): the bins and the number, for the same reason. */
+  binned?: { width: number; origin: number; of: Compiled } | undefined;
+  /** For a condition: set when its SQL is never missing (true or false for every row). */
+  definite?: boolean | undefined;
 }
 
 /** Where and how a statement runs: what the time functions are computed against. */
@@ -71,8 +84,8 @@ export type FunctionWriter = (context: CallContext) => Compiled;
 /** Where a needle must be found in text. */
 export type TextMatch = "contains" | "starts" | "ends";
 
-/** Comparison operators, as the compiler writes them. */
-export type Comparison = "=" | "<>" | "<" | "<=" | ">" | ">=";
+/** Comparison operators, as the compiler writes them. "Is not" is the negation of `=`. */
+export type Comparison = "=" | "<" | "<=" | ">" | ">=";
 
 /** Conversions and comparisons of times, shared by every dialect. */
 export interface TimeOps {
@@ -80,7 +93,12 @@ export interface TimeOps {
   toInstant(value: Compiled): Sql;
   /** The value as wall-clock time in the report zone. */
   toReportLocal(value: Compiled): Sql;
-  /** Two times compared, converting as little as possible (a stored column against a constant not at all). */
+  /**
+   * Two times compared: a date and time with a date by its day in the
+   * report zone, a bucket by the range of times it holds. A stored column
+   * compared with a constant is compared as it is stored where its storage
+   * is ordered (`TimeDialect.ordered`). Missing when either is missing.
+   */
   compare(operator: Comparison, left: Compiled, right: Compiled): Sql;
 }
 
@@ -96,17 +114,45 @@ export type ClockPart =
   | "dow"
   | "doy";
 
+/** What `TimeDialect.read` needs to know of a column besides how it stores times. */
+export interface ReadContext {
+  /** The zone a date and time without a zone is read in. */
+  sourceZone: string;
+  /** Whether the column holds days or dates and times. */
+  type: "date" | "datetime";
+}
+
 /**
  * The time primitives a dialect implements. Everything else about time
  * (buckets in the report zone, parts, differences, comparisons) is built on
  * these by the compiler.
+ *
+ * Every primitive gives missing for a missing input. Wall-clock times read
+ * as instants follow one rule (`fromLocal`): a reading the zone shows twice
+ * is its first occurrence, and one it skips is read with the offset before
+ * the change (02:30 on a night clocks go from 02:00 to 03:00 is 03:30).
  */
 export interface TimeDialect {
-  /** A column as it is stored, as a time value. */
-  read(column: Sql, storage: TemporalStorage): { sql: Sql; time: TimeRep };
+  /**
+   * A column as it is stored, as a time value. `iso-text` is read value by
+   * value: for dates and times, text with `Z` or an offset is that instant
+   * and text without one a reading of `context.sourceZone`'s clock, so the
+   * result is an instant; for dates, the day the text starts with. Text out
+   * of the grammar (see `ISO_LOCAL` and `ISO_ZONED`) is missing.
+   */
+  read(column: Sql, storage: TemporalStorage, context: ReadContext): { sql: Sql; time: TimeRep };
+  /**
+   * The storage kinds whose columns, compared as stored with a constant of
+   * their own kind (a `timestamptz`, a `timestamp`, a `date`, a number of
+   * seconds), compare in time order. A filter comparing such a column with
+   * constants is a comparison of the column itself, which an index, a
+   * partition, or a sort key can serve. Others are converted to instants
+   * before they are compared.
+   */
+  ordered: ReadonlySet<TemporalStorage>;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
-  /** Wall-clock time in `zone` as an instant. */
+  /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
   fromLocal(local: Sql, zone: string): Sql;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
@@ -116,9 +162,13 @@ export interface TimeDialect {
   truncate(local: Sql, unit: TimeUnit, weekStart: Sql): Sql;
   /** A part of a wall-clock time as a whole number; `dow` counts from 0 for Sunday. */
   part(local: Sql, part: ClockPart): Sql;
-  /** Wall-clock time moved by whole days or months (the day clamped to the month's last). */
-  addLocal(local: Sql, amount: Sql, unit: "day" | "month"): Sql;
-  /** An instant moved by whole minutes. */
+  /**
+   * Wall-clock time moved by whole hours, days, or months: the reading moves
+   * and the rest of it is kept (a month on, the day is clamped to the
+   * month's last). Missing when `amount` is missing.
+   */
+  addLocal(local: Sql, amount: Sql, unit: "hour" | "day" | "month"): Sql;
+  /** An instant moved by whole minutes. Missing when `minutes` is missing. */
   addMinutes(instant: Sql, minutes: Sql): Sql;
   /** Seconds since 1970: of an instant, or of a wall-clock time read as if on UTC. */
   epochSeconds(value: Sql, kind: "instant" | "local"): Sql;
@@ -135,6 +185,15 @@ export interface Dialect extends RenderTarget {
   displayName: string;
   /** The most parameters one statement may bind. More is refused with a clear error. */
   maxParams: number;
+  /**
+   * Text after a subquery's last clause that keeps the engine's planner from
+   * merging it into the query around it, such as PostgreSQL's `OFFSET 0`.
+   * Custom columns built on each other are computed one level per subquery;
+   * merged back, a planner copies each definition into every use and its
+   * work doubles at each level. Leave it out when the engine computes a
+   * subquery's columns once without one.
+   */
+  fence?: string | undefined;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
   /** The join strategies it can write. */
@@ -153,9 +212,11 @@ export interface Dialect extends RenderTarget {
   /** A number as a whole number of the type the engine's functions take for counts and positions. */
   toInteger(value: Sql): Sql;
   /**
-   * Whether text contains, starts with, or ends with other text, ignoring case
-   * unless `caseSensitive`. `%` and `_` in the needle are matched as
-   * themselves (see `likePattern`).
+   * Whether text contains, starts with, or ends with other text. Ignoring
+   * case (unless `caseSensitive`) means comparing both after Unicode simple
+   * case folding (see `FOLD_FROM` and `FOLD_TO`), whatever the database's
+   * collation. `%` and `_` in the needle are matched as themselves (see
+   * `likePattern`).
    */
   textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql;
   /** Text joined, missing when any part is missing. */
@@ -170,6 +231,12 @@ export interface Dialect extends RenderTarget {
   syntax: LexerSyntax;
   /** How a field filter's column is assumed to store times when its metadata is unknown. */
   defaultTemporalStorage: TemporalStorage;
+  /**
+   * Functions the engine does not have that the dialect's SQL calls, which a
+   * driver must register on every connection (SQLite's, listed in
+   * `SQLITE_FUNCTIONS` of `@novi/core`). Absent when it needs none.
+   */
+  connectionFunctions?: readonly string[] | undefined;
 }
 
 /** The dialects a server offers. An instance, so tests and plugins can make their own. */
@@ -196,10 +263,10 @@ export function createDialectRegistry(dialects: readonly Dialect[] = []): Dialec
 }
 
 /**
- * The registry functions a dialect can run: those it writes itself, and
- * those whose expansion uses only functions it can run. This is the
- * `supports` list the builder reads (pass it to `resolve` and the listings
- * of `@novi/query`).
+ * The registry functions a dialect can run: those it writes itself or was
+ * given a writer for (`registerFunction`), and those whose expansion uses
+ * only functions it can run. This is the `supports` list the builder reads
+ * (pass it to `resolve` and the listings of `@novi/query`).
  */
 export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry): Set<string> {
   const known = new Map<string, boolean>();
@@ -211,7 +278,7 @@ export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry
     visiting.add(name);
     const def = functions.get(name);
     let result = false;
-    if (def && Object.hasOwn(dialect.functions, name)) result = true;
+    if (def && writerFor(def, dialect)) result = true;
     else if (def?.expand && def.expandsTo) result = def.expandsTo.every(supported);
     visiting.delete(name);
     known.set(name, result);

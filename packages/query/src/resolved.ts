@@ -96,7 +96,7 @@ export interface ResolvedCustom extends Typed {
 export interface ResolvedLiteral extends Typed {
   kind: "literal";
   value: string | number | boolean | null;
-  as?: "date" | "datetime" | undefined;
+  as?: "date" | "datetime" | "number" | undefined;
 }
 
 /** How a `bin` call puts numbers in bins: each value becomes its bin's lower edge. */

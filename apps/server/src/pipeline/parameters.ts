@@ -131,15 +131,20 @@ function bindWiring(
     if (!fits) throw staleWire(parameter);
   }
   const applied = applyParameters(query, wiring, values);
-  const first = applied.diagnostics[0];
+  // A value the run lacks is the request's to supply, refused once the run is
+  // authorized (`missing`, above); every other problem is the wiring's.
+  const problems = applied.diagnostics.filter(
+    (diagnostic) => diagnostic.code !== "parameter-required",
+  );
+  const first = problems[0];
   if (first) {
     const id = /^parameters\.(.+)$/.exec(first.path)?.[1];
     const parameter = wiring.find((wire) => wire.parameter.id === id)?.parameter;
     if (parameter) {
-      throw aboutFilter("invalid-query", first.message, parameter, applied.diagnostics);
+      throw aboutFilter("invalid-query", first.message, parameter, problems);
     }
     throw new NoviError("invalid-query", first.message, {
-      details: { diagnostics: applied.diagnostics as unknown as Json },
+      details: { diagnostics: problems as unknown as Json },
     });
   }
   // `applyParameters` adds each filter's condition after the step's own, in the wiring's order.

@@ -34,7 +34,7 @@ export function checkStatement(text: string, rules: GateRules): Statement {
   if (lexed.executableComment) {
     throw new NoviError(
       "invalid-query",
-      "Comments that start with /*! hold SQL the server runs. Remove them, or write the SQL itself.",
+      "Comments that start with /*! or /*M! hold SQL the server runs. Remove them, or write the SQL itself.",
     );
   }
   const [statement, ...rest] = lexed.statements;

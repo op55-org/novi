@@ -42,8 +42,12 @@ export const DIAGNOSTIC_CODES = [
   "unresolved-relative-time",
   /** Something the query library does not support yet, or a clause that does not fit the stage. */
   "invalid-clause",
-  /** A parameter's value that does not fit its type or target. */
+  /** A parameter's value that does not fit its type, or a wiring whose target the query does not have. */
   "invalid-parameter",
+  /** A required parameter without a value. */
+  "parameter-required",
+  /** A question whose statement would pass the compiler's limits on its size. */
+  "too-large",
   /**
    * A warning: a measure reads rows that a join of its stage may repeat, so
    * it counts some of them more than once.

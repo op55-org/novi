@@ -79,7 +79,7 @@ export interface Lexed {
   statements: Statement[];
   /** A string, quoted name, or comment that never ends. */
   unterminated: boolean;
-  /** A MySQL comment whose text the server runs (`/*! ... *\/`). */
+  /** A comment whose text the server runs: MySQL's `/*! ... *\/` and MariaDB's `/*M! ... *\/`. */
   executableComment: boolean;
 }
 
@@ -140,7 +140,12 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
     }
     // Block comments.
     if (char === "/" && next === "*") {
-      if (dialect.mysqlComments && text[i + 2] === "!") executableComment = true;
+      if (
+        dialect.mysqlComments &&
+        (text[i + 2] === "!" || (text[i + 2] === "M" && text[i + 3] === "!"))
+      ) {
+        executableComment = true;
+      }
       let level = 1;
       let j = i + 2;
       while (j < n && level > 0) {

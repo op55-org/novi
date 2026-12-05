@@ -26,6 +26,9 @@ export function columnType(column: Pick<ColumnInfo, "baseType" | "temporalStorag
 export function literalType(literal: LiteralExpr): BaseType {
   if (literal.as === "date") return "date";
   if (literal.as === "datetime") return "datetime";
+  if (literal.as === "number") {
+    return typeof literal.value === "string" && literal.value.includes(".") ? "decimal" : "integer";
+  }
   const value = literal.value;
   if (value === null) return "unknown";
   if (typeof value === "boolean") return "boolean";
@@ -41,6 +44,12 @@ export function literalProblem(literal: LiteralExpr): string | undefined {
     }
     return undefined;
   }
+  if (literal.as === "number") {
+    if (literal.value === null) return undefined;
+    return typeof literal.value === "string" && EXACT_NUMBER.test(literal.value.trim())
+      ? undefined
+      : "An exact number is digits with an optional sign and point, at most 38 of them.";
+  }
   if (typeof literal.value !== "string") {
     return literal.value === null ? undefined : "A date or time must be written as text.";
   }
@@ -53,6 +62,9 @@ export function literalProblem(literal: LiteralExpr): string | undefined {
     ? undefined
     : `"${literal.value}" is not a date and time.`;
 }
+
+/** An exact number: an optional sign, digits, and an optional point and digits; at most 38 digits in all. */
+const EXACT_NUMBER = /^[-+]?(?=(?:\d\.?){1,38}$)\d+(?:\.\d+)?$/;
 
 const CALENDAR = /^\s*(-?\d{4,6})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
 
@@ -106,4 +118,48 @@ export function commonType(a: BaseType, b: BaseType): BaseType | undefined {
 export function ordered(type: BaseType): boolean {
   const family = familyOf(type);
   return family === "any" || family === "number" || family === "string" || family === "temporal";
+}
+
+const DECIMAL = /^\s*([-+]?)(\d*)(?:\.(\d*))?\s*$/;
+const SCIENTIFIC = /^\s*[-+]?(\d+\.?\d*|\.\d+)[eE][-+]?\d+\s*$/;
+
+/** Decimal digits without a sign, leading zeros, or trailing zeros after the point. */
+function canonicalDecimal(whole: string, fraction: string): string {
+  const integer = whole.replace(/^0+/, "") || "0";
+  const decimals = fraction.replace(/0+$/, "");
+  return decimals === "" ? integer : `${integer}.${decimals}`;
+}
+
+/**
+ * Text of a number as the value of a literal: a number when a double holds
+ * it as written (`12`, `-0.5`, `1.50`, `1e3`), else its exact decimal digits
+ * (`9007199254740993`, `0.12345678901234567890`) with `as: "number"`, so no
+ * digit is lost on the way to the database. Whole numbers past 2^53 are
+ * always exact digits, even those a double happens to hold, so they compare
+ * with a database's integers as integers. Undefined when it is not a number,
+ * or is exact digits past what databases hold (38).
+ */
+export function numberLiteral(
+  text: string,
+): { value: number; as?: undefined } | { value: string; as: "number" } | undefined {
+  if (SCIENTIFIC.test(text)) {
+    const value = Number(text.trim());
+    return Number.isFinite(value) ? { value } : undefined;
+  }
+  const match = DECIMAL.exec(text);
+  if (!match) return undefined;
+  const [, sign = "", whole = "", fraction = ""] = match;
+  if (whole === "" && fraction === "") return undefined;
+  const value = Number(text.trim());
+  if (!Number.isFinite(value)) return undefined;
+  const written = canonicalDecimal(whole, fraction);
+  const shown = String(Math.abs(value));
+  const integral = Number.isInteger(value);
+  if (!shown.includes("e") && shown === written && (!integral || Number.isSafeInteger(value))) {
+    return { value };
+  }
+  const exact = `${sign === "-" && written !== "0" ? "-" : ""}${written}`;
+  return literalProblem({ type: "literal", value: exact, as: "number" }) === undefined
+    ? { value: exact, as: "number" }
+    : undefined;
 }

@@ -1,0 +1,230 @@
+import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
+
+/**
+ * The functions a SQLite connection must have for `@novi/sql`'s SQLite
+ * dialect to mean what the other dialects mean: SQLite has no time zones,
+ * folds only ASCII letters, reads numbers loosely, ignores negative rounding
+ * digits, and has no stable variance. This list is the one place they are
+ * declared: the dialect calls exactly these names (its `connectionFunctions`),
+ * and a SQLite driver registers exactly this list on every connection.
+ *
+ * Like the zone clock, the functions are made by a factory whose code uses
+ * nothing from outside its own body but JavaScript's built-ins and the zone
+ * clock it is given, so a driver can run the very same code in a worker
+ * thread from source text (`sqliteFunctionsSource`). Keep it so: no imports,
+ * helpers, or module-level values inside the factory.
+ *
+ * | Function | Gives |
+ * | --- | --- |
+ * | `novi_to_zone(epochMs, zone)` | The wall-clock time in `zone` at an instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`). |
+ * | `novi_from_zone(text, zone)` | The instant at which `zone`'s clock reads `text` (`parseTime`); text with an offset is that instant. |
+ * | `novi_iso_instant(text, zone)` | The instant ISO text names: with an offset, that instant; without one, a reading of `zone`'s clock (`parseIsoText`). |
+ * | `novi_iso_day(text)` | The day ISO text starts with, as `YYYY-MM-DD`, when the text is in `parseIsoText`'s grammar. |
+ * | `novi_fold(text)` | Text with Unicode simple case folding applied, for matching that ignores case. |
+ * | `novi_lower(text)`, `novi_upper(text)` | Text in lowercase or uppercase, one character for one, as PostgreSQL and DuckDB write it. |
+ * | `novi_to_number(value)` | A number, or text in the grammar of `to-number`, as a number; otherwise missing. |
+ * | `novi_round(value, digits)` | `value` rounded to `digits` decimal places (negative for tens, hundreds…), halves away from zero. |
+ * | `novi_var_samp(value)`, `novi_stddev_samp(value)` | Aggregates: the sample variance and standard deviation, computed stably. |
+ *
+ * Arguments of the wrong kind give null, as SQLite's own functions do.
+ */
+
+/** An aggregate as `DatabaseSync.aggregate` takes it. */
+export interface SqliteAggregate {
+  start: () => unknown;
+  step: (state: never, value: unknown) => unknown;
+  result: (state: never) => unknown;
+}
+
+export interface SqliteFunctions {
+  /** Scalar functions, registered with `database.function(name, options, fn)`. */
+  scalar: Record<string, (...args: never[]) => unknown>;
+  /** Aggregates, registered with `database.aggregate(name, { ...options, ...aggregate })`. */
+  aggregate: Record<string, SqliteAggregate>;
+}
+
+/** Makes the functions. Self-contained apart from `clock`: see the module comment. */
+export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
+  // Where Unicode simple case folding differs from the simple lowercase
+  // mapping: these fold to another letter's lowercase. `İ` folds to itself,
+  // so it is kept apart from `i` with a noncharacter.
+  const FOLDS: Record<string, string> = {
+    "\u017f": "\u0073",
+    "\u00b5": "\u03bc",
+    "\u0345": "\u03b9",
+    "\u1fbe": "\u03b9",
+    "\u03d0": "\u03b2",
+    "\u03f5": "\u03b5",
+    "\u03d1": "\u03b8",
+    "\u03f0": "\u03ba",
+    "\u03d6": "\u03c0",
+    "\u03f1": "\u03c1",
+    "\u03c2": "\u03c3",
+    "\u03d5": "\u03c6",
+    "\u1c80": "\u0432",
+    "\u1c81": "\u0434",
+    "\u1c82": "\u043e",
+    "\u1c83": "\u0441",
+    "\u1c84": "\u0442",
+    "\u1c85": "\u0442",
+    "\u1c86": "\u044a",
+    "\u1c87": "\u0463",
+    "\u1c88": "\ua64b",
+    "\u1e9b": "\u1e61",
+    "\u0130": "\ufdd0",
+  };
+  const NUMBER = /^[ \t\r\n]*[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]{1,3})?[ \t\r\n]*$/;
+
+  const fold = (text: string): string => {
+    let folded = "";
+    for (const char of text) {
+      const special = FOLDS[char];
+      if (special !== undefined) {
+        folded += special;
+        continue;
+      }
+      const lower = char.toLowerCase();
+      folded += [...lower].length === 1 ? lower : char;
+    }
+    return folded;
+  };
+
+  /** `value` rounded at `digits` decimal places, halves away from zero, read as the shortest decimal that is it. */
+  const roundNumber = (value: number, digits: number): number => {
+    if (!Number.isFinite(value) || value === 0) return value;
+    const [mantissa = "0", power = "0"] = Math.abs(value).toExponential().split("e");
+    const figures = mantissa.replace(".", "");
+    // The value is 0.figures × 10^(exponent + 1); keep this many figures.
+    const keep = Number(power) + 1 + digits;
+    if (keep < 0) return 0;
+    const kept = keep === 0 ? "0" : figures.slice(0, keep).padEnd(keep, "0");
+    const up = (figures[keep] ?? "0") >= "5";
+    const whole = BigInt(kept) + (up ? 1n : 0n);
+    if (whole === 0n) return 0;
+    const result = Number(`${whole}e${-digits}`);
+    return value < 0 ? -result : result;
+  };
+
+  const roundInteger = (value: bigint, digits: number): bigint => {
+    if (digits >= 0) return value;
+    const step = 10n ** BigInt(-digits);
+    const quotient = value / step;
+    const rest = value % step;
+    const away = (rest < 0n ? -rest : rest) * 2n >= step;
+    return (quotient + (away ? (value < 0n ? -1n : 1n) : 0n)) * step;
+  };
+
+  type Moments = { count: number; mean: number; squares: number };
+  const moments = (): SqliteAggregate => ({
+    start: () => ({ count: 0, mean: 0, squares: 0 }),
+    step: (state: Moments, value: unknown) => {
+      const x = typeof value === "bigint" ? Number(value) : value;
+      if (typeof x !== "number" || !Number.isFinite(x)) return state;
+      // Welford's running mean and sum of squared differences from it.
+      const count = state.count + 1;
+      const delta = x - state.mean;
+      const mean = state.mean + delta / count;
+      return { count, mean, squares: state.squares + delta * (x - mean) };
+    },
+    result: (state: Moments) => (state.count < 2 ? null : state.squares / (state.count - 1)),
+  });
+  // Each character's own lowercase or uppercase, one for one, as PostgreSQL
+  // and DuckDB map them. Where JavaScript's mapping is several characters
+  // (`ß` to `SS`), theirs is the one below, or the character itself.
+  const LOWER: Record<string, string> = { "\u0130": "i" };
+  const UPPER: Record<string, string> = {
+    "\u00df": "\u1e9e",
+    "\u1fb3": "\u1fbc",
+    "\u1fc3": "\u1fcc",
+    "\u1ff3": "\u1ffc",
+  };
+  for (const start of [0x1f80, 0x1f90, 0x1fa0]) {
+    for (let offset = 0; offset < 8; offset++) {
+      UPPER[String.fromCodePoint(start + offset)] = String.fromCodePoint(start + offset + 8);
+    }
+  }
+  const mapCase = (text: string, special: Record<string, string>, upper: boolean): string => {
+    let mapped = "";
+    for (const char of text) {
+      const fixed = special[char];
+      if (fixed !== undefined) {
+        mapped += fixed;
+        continue;
+      }
+      const changed = upper ? char.toUpperCase() : char.toLowerCase();
+      mapped += [...changed].length === 1 ? changed : char;
+    }
+    return mapped;
+  };
+
+  const variance = moments();
+  const deviation = moments();
+
+  return {
+    scalar: {
+      novi_to_zone(epochMs: unknown, zone: unknown): string | null {
+        if (typeof epochMs !== "number" && typeof epochMs !== "bigint") return null;
+        if (typeof zone !== "string") return null;
+        return clock.formatLocal(Number(epochMs), zone).replace("T", " ");
+      },
+      novi_from_zone(text: unknown, zone: unknown): number | null {
+        if (typeof text !== "string" || typeof zone !== "string") return null;
+        return clock.parseTime(text, zone);
+      },
+      novi_iso_instant(text: unknown, zone: unknown): number | null {
+        if (typeof text !== "string" || typeof zone !== "string") return null;
+        return clock.parseIsoText(text, zone);
+      },
+      novi_iso_day(text: unknown): string | null {
+        if (typeof text !== "string" || clock.parseIsoText(text, "UTC") === null) return null;
+        return text.slice(0, 10);
+      },
+      novi_fold(text: unknown): string | null {
+        return typeof text === "string" ? fold(text) : null;
+      },
+      novi_lower(text: unknown): string | null {
+        return typeof text === "string" ? mapCase(text, LOWER, false) : null;
+      },
+      novi_upper(text: unknown): string | null {
+        return typeof text === "string" ? mapCase(text, UPPER, true) : null;
+      },
+      novi_to_number(value: unknown): number | null {
+        if (typeof value === "number") return Number.isFinite(value) ? value : null;
+        if (typeof value === "bigint") return Number(value);
+        if (typeof value !== "string" || !NUMBER.test(value)) return null;
+        const number = Number(value.trim());
+        return Number.isFinite(number) ? number : null;
+      },
+      novi_round(value: unknown, digits: unknown): number | bigint | null {
+        const places = typeof digits === "bigint" ? Number(digits) : digits;
+        if (typeof places !== "number" || !Number.isInteger(places)) return null;
+        if (typeof value === "bigint") return roundInteger(value, places);
+        if (typeof value !== "number") return null;
+        return roundNumber(value, places);
+      },
+    },
+    aggregate: {
+      novi_var_samp: variance,
+      novi_stddev_samp: {
+        start: deviation.start,
+        step: deviation.step,
+        result: (state: never) => {
+          const value = deviation.result(state);
+          return typeof value === "number" ? Math.sqrt(value) : null;
+        },
+      },
+    },
+  };
+}
+
+/**
+ * The source text of an expression whose value is `sqliteFunctions` made
+ * with a new zone clock, for code that must run them where modules cannot be
+ * imported (a worker thread made from source text).
+ */
+export function sqliteFunctionsSource(): string {
+  return `(${sqliteFunctions.toString()})(${zoneClockSource()})`;
+}
+
+/** The functions a SQLite connection needs, made in this thread. */
+export const SQLITE_FUNCTIONS: SqliteFunctions = sqliteFunctions(zoneClock());

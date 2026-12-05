@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { valueAt } from "@novi/core";
+import { SQLITE_FUNCTIONS, valueAt } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { collect, createConnectContext, sqliteDriver } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
@@ -141,6 +141,30 @@ describe("SQLite specifics", () => {
     ]);
   });
 
+  it("has every function the SQLite dialect declares, and no other", async () => {
+    const names = [
+      ...Object.keys(SQLITE_FUNCTIONS.scalar),
+      ...Object.keys(SQLITE_FUNCTIONS.aggregate),
+    ];
+    const listed = await run(
+      `SELECT name FROM pragma_function_list WHERE name LIKE 'novi\\_%' ESCAPE '\\' ORDER BY name`,
+    );
+    const found = new Set(
+      Array.from({ length: listed.rowCount }, (_, index) =>
+        valueAt(listed.columns[0]?.data ?? [], index),
+      ),
+    );
+    expect([...found].sort()).toEqual([...names].sort());
+    const result = await run(
+      "SELECT novi_round(1234.56, -2) AS rounded, novi_fold('École') AS folded, novi_var_samp(x) AS v FROM (SELECT 1000000002.5 AS x UNION ALL SELECT 999999997.5 UNION ALL SELECT 1000000000 UNION ALL SELECT 1000000009)",
+    );
+    expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([
+      1200,
+      "école",
+      expect.closeTo(24.416666666666668, 6),
+    ]);
+  });
+
   it("binds booleans as 1 and 0", async () => {
     const result = await run("SELECT ? AS yes, ? AS no", [true, false]);
     expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([1, 0]);
@@ -235,5 +259,6 @@ describe("a stopped SQLite run", () => {
     } finally {
       await connection.close();
     }
-  });
+    // The long step cannot be interrupted and takes seconds on a busy machine.
+  }, 30_000);
 });

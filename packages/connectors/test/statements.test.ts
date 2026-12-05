@@ -42,6 +42,14 @@ describe("lex", () => {
       "1",
     ]);
     expect(lex("SELECT /*! 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+    expect(lex("SELECT /*!80000 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+    expect(lex("SELECT /*M! 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+    expect(lex("SELECT /*M!100100 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+    // An optimizer hint and a plain comment run nothing.
+    expect(lex("SELECT /*+ MAX_EXECUTION_TIME(1) */ 2", MYSQL_LEXER).executableComment).toBe(false);
+    expect(lex("SELECT /* M! */ 2", MYSQL_LEXER).executableComment).toBe(false);
+    // Elsewhere `/*!` is an ordinary comment.
+    expect(lex("SELECT /*! 1 */ 2", POSTGRES_LEXER).executableComment).toBe(false);
   });
 
   it("reports unterminated strings and comments", () => {
@@ -161,6 +169,8 @@ describe("the MySQL rules", () => {
     "SELECT * FROM t INTO OUTFILE '/tmp/x'",
     "SELECT 1 INTO @x",
     "SELECT /*! 1; DROP TABLE t */ 2",
+    "SELECT /*M! 1; DROP TABLE t */ 2",
+    "SELECT /*M!100000 INTO OUTFILE '/tmp/x' */ 1",
     "SET @x = 1",
     "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
     "HANDLER t OPEN",

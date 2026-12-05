@@ -15,13 +15,24 @@ import {
   type Diagnostic,
   type FunctionRegistry,
   hasValue,
+  numberLiteral,
   parameterFilter,
   resolveRelativeTimesIn,
   resolveTableExpression,
 } from "@novi/query";
 import { ExprCompiler, Statement } from "../compile/expr.ts";
 import type { Dialect } from "../dialect.ts";
-import { ident, join, param, raw, render, type Sql, type SqlParam, sql } from "../sql.ts";
+import {
+  ident,
+  join,
+  numberParam,
+  param,
+  raw,
+  render,
+  type Sql,
+  type SqlParam,
+  sql,
+} from "../sql.ts";
 import { lex, type Token } from "./lexer.ts";
 
 /**
@@ -30,6 +41,10 @@ import { lex, type Token } from "./lexer.ts";
  * values); a field filter becomes a whole condition on its field, or one that
  * is always true without a value; `[[ … ]]` is kept only when every tag in it
  * has a value. No value is ever written into the text.
+ *
+ * A tag whose name is absent from the values takes its default; one given
+ * as missing (or empty) has no value, so its filter is dropped even when it
+ * has a default. A `required` tag without a value is refused.
  */
 
 export interface NativeOptions {
@@ -41,6 +56,12 @@ export interface NativeOptions {
   /** What the metadata says of a field filter's column; the dialect's defaults when unknown. */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
   functions?: FunctionRegistry | undefined;
+  /**
+   * Set when the text is embedded in another statement (a question built on
+   * this one): one statement separator at its end is dropped, and text that
+   * holds more than one statement is refused.
+   */
+  nested?: boolean | undefined;
 }
 
 /** A tag's use in the text. */
@@ -116,12 +137,16 @@ export function nativeFragment(
   fail(diagnostics);
   const { tokens } = lex(query.text, dialect.syntax);
   const tags = new Map(query.tags.map((tag) => [tag.name, tag]));
-  const tagValue = (tag: TemplateTag): ParameterValue => {
-    const given = values[tag.name];
-    return hasValue(given) ? (given as ParameterValue) : (tag.default ?? null);
-  };
+  const tagValue = (tag: TemplateTag): ParameterValue =>
+    Object.hasOwn(values, tag.name) ? (values[tag.name] ?? null) : (tag.default ?? null);
 
   const problems: Diagnostic[] = [];
+  for (const tag of query.tags) {
+    if (tag.required && !hasValue(tagValue(tag))) {
+      problems.push(tagProblem(tag.name, `${tag.displayName ?? tag.name} needs a value.`));
+    }
+  }
+  if (options.nested) checkOneStatement(tokens);
   const tagSql = (token: Extract<Token, { kind: "tag" }>): Sql => {
     const tag = tags.get(token.name);
     if (!tag) {
@@ -133,7 +158,10 @@ export function nativeFragment(
     const value = tagValue(tag);
     if (tag.kind === "field-filter") return fieldFilter(tag, value, dialect, options, problems);
     if (!hasValue(value)) {
-      problems.push(tagProblem(tag.name, `${tag.displayName ?? tag.name} needs a value.`));
+      // A required tag without a value was reported once already.
+      if (!tag.required) {
+        problems.push(tagProblem(tag.name, `${tag.displayName ?? tag.name} needs a value.`));
+      }
       return raw("NULL");
     }
     return valueSql(tag, value, problems);
@@ -165,12 +193,36 @@ export function nativeFragment(
         (clause ?? parts).push(tagSql(token));
         break;
       }
+      case "separator":
+        // Embedded, the one statement's separator is dropped (`checkOneStatement`).
+        if (!options.nested) (clause ?? parts).push(raw(";"));
+        break;
       case "placeholder":
         break;
     }
   }
   fail(problems);
   return join(parts, "");
+}
+
+/**
+ * Refuses text that holds more than one statement: a separator anywhere but
+ * at the end, after which only space and comments may follow.
+ */
+function checkOneStatement(tokens: readonly Token[]): void {
+  const separators = tokens.filter((token) => token.kind === "separator");
+  const last = separators[separators.length - 1];
+  if (last === undefined) return;
+  const after = tokens.filter((token) => token.start > last.start);
+  const trailing = after.every((token) => token.kind === "text" && token.blank);
+  if (separators.length > 1 || !trailing) {
+    fail([
+      textProblem(
+        last.start,
+        "A question built on this SQL must hold one statement. Remove the other statements, or the `;` between them.",
+      ),
+    ]);
+  }
 }
 
 const tagProblem = (name: string, message: string): Diagnostic => ({
@@ -189,6 +241,20 @@ function fail(diagnostics: readonly Diagnostic[]): void {
   }
 }
 
+/**
+ * Text of a number as a parameter: a number when a double holds it exactly
+ * as written, else an exact number (`as: "number"`), so an identifier beyond
+ * 2^53 or a decimal of many digits is never rounded. Undefined when it is not
+ * a number.
+ */
+function exactNumber(text: string): Sql | undefined {
+  const literal = numberLiteral(text);
+  if (literal === undefined) return undefined;
+  return literal.as === "number"
+    ? param(String(literal.value), "exact")
+    : numberParam(literal.value as number);
+}
+
 /** One value as a parameter of the tag's type. */
 function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
   const label = tag.displayName ?? tag.name;
@@ -198,14 +264,11 @@ function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
         return param(String(value), "text");
       break;
     case "number": {
-      const number =
-        typeof value === "number"
-          ? value
-          : typeof value === "string"
-            ? Number(value.trim())
-            : Number.NaN;
-      if (Number.isFinite(number))
-        return param(number, Number.isSafeInteger(number) ? "integer" : "number");
+      if (typeof value === "string") {
+        const exact = exactNumber(value);
+        if (exact !== undefined) return exact;
+      }
+      if (typeof value === "number" && Number.isFinite(value)) return numberParam(value);
       break;
     }
     case "boolean":
@@ -319,7 +382,10 @@ function fieldFilter(
     column: (column) => {
       const storage = info.temporalStorage;
       if (storage && (column.baseType === "date" || column.baseType === "datetime")) {
-        const read = dialect.time.read(reference, storage);
+        const read = dialect.time.read(reference, storage, {
+          sourceZone: settings.sourceTimeZone,
+          type: column.baseType,
+        });
         return {
           sql: read.sql,
           type: column.baseType,
@@ -331,7 +397,7 @@ function fieldFilter(
     },
     output: () => ({ sql: raw("NULL"), type: "unknown" }),
   });
-  const condition = compiler.compile(resolved.expr);
+  const condition = compiler.compile(resolved.expr, "condition");
   problems.push(...statement.diagnostics);
   return condition.sql;
 }

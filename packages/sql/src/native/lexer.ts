@@ -33,8 +33,13 @@ export interface LexerSyntax {
 }
 
 export type Token =
-  /** SQL text, strings, identifiers, and comments, kept as written. */
-  | { kind: "text"; text: string; start: number }
+  /**
+   * SQL text, strings, identifiers, and comments, kept as written; `blank`
+   * when it is only space and comments.
+   */
+  | { kind: "text"; text: string; start: number; blank: boolean }
+  /** `;` outside strings and comments: the end of a statement. */
+  | { kind: "separator"; start: number }
   | { kind: "tag"; name: string; start: number; end: number }
   /** `[[` */
   | { kind: "open"; start: number }
@@ -54,7 +59,7 @@ const DOLLAR_NUMBER = /\$\d+/y;
 const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
 const QUESTION = /\?\d*/y;
 
-/** Splits native text into SQL text, tags, optional-clause markers, and placeholders. */
+/** Splits native text into SQL text, statement separators, tags, optional-clause markers, and placeholders. */
 export function lex(
   text: string,
   syntax: LexerSyntax,
@@ -63,13 +68,18 @@ export function lex(
   const problems: LexProblem[] = [];
   let buffer = "";
   let bufferStart = 0;
+  let bufferBlank = true;
   const flush = () => {
-    if (buffer !== "") tokens.push({ kind: "text", text: buffer, start: bufferStart });
+    if (buffer !== "")
+      tokens.push({ kind: "text", text: buffer, start: bufferStart, blank: bufferBlank });
     buffer = "";
+    bufferBlank = true;
   };
-  const keep = (from: number, to: number) => {
+  /** Keeps text as written; `blank` when it is space or a comment. */
+  const keep = (from: number, to: number, blank = false) => {
     if (buffer === "") bufferStart = from;
     buffer += text.slice(from, to);
+    if (!blank) bufferBlank = false;
   };
   const matchAt = (pattern: RegExp, at: number): RegExpExecArray | null => {
     pattern.lastIndex = at;
@@ -87,20 +97,20 @@ export function lex(
       const after = text[i + 2];
       if (!syntax.dashCommentNeedsSpace || after === undefined || /\s/.test(after)) {
         const end = lineEnd(text, i);
-        keep(i, end);
+        keep(i, end, true);
         i = end;
         continue;
       }
     }
     if (char === "#" && syntax.hashComments) {
       const end = lineEnd(text, i);
-      keep(i, end);
+      keep(i, end, true);
       i = end;
       continue;
     }
     if (char === "/" && next === "*") {
       const end = blockCommentEnd(text, i, syntax.nestedBlockComments);
-      keep(i, end);
+      keep(i, end, true);
       i = end;
       continue;
     }
@@ -189,7 +199,14 @@ export function lex(
       continue;
     }
 
-    keep(i, i + 1);
+    if (char === ";") {
+      flush();
+      tokens.push({ kind: "separator", start: i });
+      i += 1;
+      continue;
+    }
+
+    keep(i, i + 1, /\s/.test(char));
     i += 1;
   }
   flush();

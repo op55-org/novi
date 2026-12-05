@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   addUnits,
+  bucketEnd,
   formatDay,
   formatLocal,
   parseTime,
   resolveDateRange,
+  shiftBucket,
   startOf,
   zonedParts,
   zonedToEpoch,
@@ -96,7 +98,10 @@ describe("startOf and addUnits", () => {
     const beforeChange = zonedToEpoch({ year: 2026, month: 3, day: 7, hour: 9 }, NY);
     expect(formatLocal(addUnits(beforeChange, 1, "day", NY), NY)).toBe("2026-03-08T09:00:00.000");
     expect(addUnits(beforeChange, 1, "day", NY) - beforeChange).toBe(23 * 3_600_000);
-    expect(addUnits(beforeChange, 24, "hour", NY) - beforeChange).toBe(24 * 3_600_000);
+    // Hours move the clock too: 24 hours on from 09:00 is 09:00 the next day.
+    expect(addUnits(beforeChange, 24, "hour", NY) - beforeChange).toBe(23 * 3_600_000);
+    // Minutes are exact spans.
+    expect(addUnits(beforeChange, 24 * 60, "minute", NY) - beforeChange).toBe(24 * 3_600_000);
     expect(formatLocal(addUnits(beforeChange, -2, "week", NY), NY)).toBe("2026-02-21T09:00:00.000");
   });
 
@@ -110,13 +115,116 @@ describe("startOf and addUnits", () => {
   });
 });
 
+describe("clock buckets", () => {
+  it("hold both 01:00 hours of the day New York's clocks go back in one bucket", () => {
+    for (const at of ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"]) {
+      expect(startOf(utc(at), "hour", NY)).toBe(utc("2026-11-01T05:00:00Z"));
+      expect(shiftBucket(utc(at), 1, "hour", NY)).toBe(utc("2026-11-01T07:00:00Z"));
+    }
+    expect(shiftBucket(utc("2026-11-01T07:00:00Z"), -1, "hour", NY)).toBe(
+      utc("2026-11-01T05:00:00Z"),
+    );
+    // Minutes are exact spans: the two 01:30 minutes are two buckets.
+    expect(startOf(utc("2026-11-01T06:30:20Z"), "minute", NY)).toBe(utc("2026-11-01T06:30:00Z"));
+  });
+
+  it("start a day whose midnight the clock skips at the instant after the change", () => {
+    // Havana goes from 00:00 to 01:00 on 8 March 2026.
+    const havana = "America/Havana";
+    const start = startOf(utc("2026-03-08T12:00:00Z"), "day", havana);
+    expect(start).toBe(utc("2026-03-08T05:00:00Z"));
+    expect(formatLocal(start, havana)).toBe("2026-03-08T01:00:00.000");
+    expect(shiftBucket(start, 1, "day", havana)).toBe(utc("2026-03-09T04:00:00Z"));
+    expect(shiftBucket(start, -1, "day", havana)).toBe(utc("2026-03-07T05:00:00Z"));
+  });
+
+  it("step through buckets without skipping or repeating one", () => {
+    for (const zone of [NY, KOLKATA, "Asia/Tokyo", "Australia/Lord_Howe"]) {
+      for (const unit of ["hour", "day", "week", "month"] as const) {
+        let at = startOf(utc("2026-01-01T00:00:00Z"), unit, zone);
+        for (let step = 0; step < 400; step++) {
+          const next = shiftBucket(at, 1, unit, zone);
+          expect(next).toBeGreaterThan(at);
+          expect(startOf(next - 1, unit, zone)).toBe(at);
+          expect(startOf(next, unit, zone)).toBe(next);
+          // And back again: a bucket the clock skips is stepped over both ways.
+          expect(shiftBucket(next, -1, unit, zone)).toBe(at);
+          at = next;
+        }
+      }
+    }
+  });
+
+  it("end a bucket at the next one's start, whatever day its weeks start on", () => {
+    // From 01:00 EST the next hour starts at 03:00 EDT.
+    expect(bucketEnd(utc("2026-03-08T06:00:00Z"), "hour", NY)).toBe(utc("2026-03-08T07:00:00Z"));
+    // Havana's 8 March starts at 01:00 (midnight is skipped); the 9th starts at midnight.
+    expect(bucketEnd(utc("2026-03-08T05:00:00Z"), "day", "America/Havana")).toBe(
+      utc("2026-03-09T04:00:00Z"),
+    );
+    // Weeks starting on Sunday 1 March and on Monday 2 March 2026, in New York.
+    expect(bucketEnd(utc("2026-03-01T05:00:00Z"), "week", NY)).toBe(utc("2026-03-08T05:00:00Z"));
+    expect(bucketEnd(utc("2026-03-02T05:00:00Z"), "week", NY)).toBe(utc("2026-03-09T04:00:00Z"));
+    expect(bucketEnd(utc("2026-03-01T05:00:00Z"), "month", NY)).toBe(utc("2026-04-01T04:00:00Z"));
+  });
+
+  it("step back over the hour New York skips", () => {
+    // 01:00 EST is followed by 03:00 EDT; stepping back from 03:00 lands on 02:00, which holds nothing.
+    expect(shiftBucket(utc("2026-03-08T07:00:00Z"), -1, "hour", NY)).toBe(
+      utc("2026-03-08T06:00:00Z"),
+    );
+    expect(shiftBucket(utc("2026-03-08T06:00:00Z"), 1, "hour", NY)).toBe(
+      utc("2026-03-08T07:00:00Z"),
+    );
+    // "The previous hour" at 03:30 EDT is the 01:00 EST hour.
+    expect(
+      resolveDateRange(
+        { type: "relative", direction: "last", amount: 1, unit: "hour", includeCurrent: false },
+        utc("2026-03-08T07:30:00Z"),
+        NY,
+      ),
+    ).toEqual({ from: utc("2026-03-08T06:00:00Z"), to: utc("2026-03-08T07:00:00Z") });
+  });
+});
+
 describe("parseTime", () => {
+  it("refuses days and times the calendar does not have", () => {
+    for (const text of [
+      "2026-02-29",
+      "2026-02-30",
+      "2026-04-31",
+      "2026-13-01",
+      "2026-00-10",
+      "2026-01-01T24:00",
+      "2026-01-01T10:60",
+      "2026-01-01T10:00:60",
+      "2026-01-01T10:00+15:00",
+      "March 1, 2026",
+      "2026-03-01T09:15:00 GMT",
+    ]) {
+      expect({ text, epoch: parseTime(text, NY) }).toEqual({ text, epoch: null });
+    }
+    expect(parseTime("2028-02-29", "UTC")).toBe(utc("2028-02-29T00:00:00Z"));
+  });
+
+  it("reads years 0 to 99 as themselves", () => {
+    expect(new Date(parseTime("0050-06-01", "UTC") as number).toISOString()).toBe(
+      "0050-06-01T00:00:00.000Z",
+    );
+    expect(zonedToEpoch({ year: 99, month: 12, day: 31 }, "UTC")).toBe(utc("0099-12-31T00:00:00Z"));
+    expect(formatDay(zonedToEpoch({ year: 5, month: 3, day: 1 }, KOLKATA), KOLKATA)).toBe(
+      "0005-03-01",
+    );
+  });
+
   it("reads days, local date-times, and instants", () => {
     expect(parseTime("2026-03-01", KOLKATA)).toBe(utc("2026-02-28T18:30:00Z"));
     expect(parseTime("2026-03-01T09:15", NY)).toBe(utc("2026-03-01T14:15:00Z"));
     expect(parseTime("2026-03-01 09:15:30.5", NY)).toBe(utc("2026-03-01T14:15:30.500Z"));
     expect(parseTime("2026-03-01T09:15:00Z", NY)).toBe(utc("2026-03-01T09:15:00Z"));
     expect(parseTime("2026-03-01T09:15:00+05:30", NY)).toBe(utc("2026-03-01T03:45:00Z"));
+    expect(parseTime("2026-03-01T09:15:00+0530", NY)).toBe(utc("2026-03-01T03:45:00Z"));
+    expect(parseTime("2026-03-01T09:15:00-05", NY)).toBe(utc("2026-03-01T14:15:00Z"));
     expect(parseTime("not a date", NY)).toBeNull();
   });
 });

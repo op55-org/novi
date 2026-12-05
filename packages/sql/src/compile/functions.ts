@@ -8,7 +8,7 @@ import type {
   TextMatch,
 } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
-import { TIME_WRITERS } from "./time.ts";
+import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
  * The SQL of registry functions that is the same on every engine, or differs
@@ -18,39 +18,105 @@ import { TIME_WRITERS } from "./time.ts";
  */
 
 const bool = (value: Sql): Compiled => ({ sql: value, type: "boolean" });
+/** A condition that is true or false for every row, never missing. */
+const definite = (value: Sql): Compiled => ({ sql: value, type: "boolean", definite: true });
 const typed = (value: Sql, type: BaseType): Compiled => ({ sql: value, type });
 const args = (context: CallContext): Sql[] => context.args.map((arg) => arg.sql);
 
-function comparison(operator: Comparison): FunctionWriter {
-  return (context) => {
-    const [left, right] = context.args as [Compiled, Compiled];
-    if (left.time !== undefined && right.time !== undefined) {
-      return bool(context.time.compare(operator, left, right));
-    }
-    return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
-  };
+const isNull = (value: Compiled): boolean =>
+  value.literal !== undefined && value.literal.value === null;
+
+/**
+ * True where a condition does not hold, missing included: the negation of
+ * `=`, `in`, and every other condition, never missing itself.
+ */
+export const negation = (condition: Sql): Sql => sql`(${condition} IS NOT TRUE)`;
+
+/**
+ * Two values compared. A missing value is not anything, so a comparison with
+ * one is false (as in SQL, where it is missing and a filter drops the row);
+ * `=` with the missing constant asks whether the value is missing. Times are
+ * compared through `TimeOps.compare`, numbers in bins as ranges.
+ */
+function compareValues(context: CallContext, operator: Comparison): Compiled {
+  const [left, right] = context.args as [Compiled, Compiled];
+  if (operator === "=" && (isNull(left) || isNull(right))) {
+    if (isNull(left) && isNull(right)) return definite(raw("(1 = 1)"));
+    return definite(sql`(${(isNull(left) ? right : left).sql} IS NULL)`);
+  }
+  if (left.time !== undefined && right.time !== undefined) {
+    return bool(context.time.compare(operator, left, right));
+  }
+  const constant = (value: Compiled) =>
+    typeof value.literal?.value === "number" ? value.literal.value : undefined;
+  const leftNumber = constant(left);
+  const rightNumber = constant(right);
+  if (left.binned && rightNumber !== undefined) {
+    const range = compareBinned(operator, left, rightNumber);
+    if (range) return bool(range);
+  }
+  if (right.binned && leftNumber !== undefined) {
+    const range = compareBinned(FLIPPED[operator], right, leftNumber);
+    if (range) return bool(range);
+  }
+  return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
 }
 
-/** `value IN (…)`, split into several joined by `OR` past the dialect's longest list. */
-const inList: FunctionWriter = (context) => {
-  const [subject, ...values] = context.args as [Compiled, ...Compiled[]];
-  if (values.length === 0) return bool(raw("(1 = 0)"));
-  if (subject.time !== undefined) {
-    return bool(
-      sql`(${join(
-        values.map((value) => context.time.compare("=", subject, value)),
-        " OR ",
-      )})`,
-    );
-  }
-  const size = Math.max(1, context.dialect.maxInList);
-  const lists: Sql[] = [];
-  for (let start = 0; start < values.length; start += size) {
-    const chunk = values.slice(start, start + size).map((value) => value.sql);
-    lists.push(sql`${subject.sql} IN (${join(chunk, ", ")})`);
-  }
-  return bool(lists.length === 1 ? sql`(${lists[0] as Sql})` : sql`(${join(lists, " OR ")})`);
+const FLIPPED: Record<Comparison, Comparison> = {
+  "=": "=",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
 };
+
+function comparison(operator: Comparison): FunctionWriter {
+  return (context) => compareValues(context, operator);
+}
+
+/** "Is not": true where the values are not equal, or either is missing. */
+const notEqual: FunctionWriter = (context) => {
+  const [left, right] = context.args as [Compiled, Compiled];
+  if (isNull(left) || isNull(right)) {
+    if (isNull(left) && isNull(right)) return definite(raw("(1 = 0)"));
+    return definite(sql`(${(isNull(left) ? right : left).sql} IS NOT NULL)`);
+  }
+  return definite(negation(compareValues(context, "=").sql));
+};
+
+/**
+ * `value IN (…)`, split into several joined by `OR` past the dialect's
+ * longest list. The missing constant in the list matches a missing value.
+ */
+const inList: FunctionWriter = (context) => {
+  const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
+  const missing = all.some(isNull);
+  const values = all.filter((value) => !isNull(value));
+  const parts: Sql[] = [];
+  if (subject.time !== undefined) {
+    for (const value of values) parts.push(context.time.compare("=", subject, value));
+  } else {
+    const size = Math.max(1, context.dialect.maxInList);
+    for (let start = 0; start < values.length; start += size) {
+      const chunk = values.slice(start, start + size).map((value) => value.sql);
+      parts.push(sql`${subject.sql} IN (${join(chunk, ", ")})`);
+    }
+  }
+  if (missing) parts.push(sql`${subject.sql} IS NULL`);
+  if (parts.length === 0) return definite(raw("(1 = 0)"));
+  return bool(parts.length === 1 ? sql`(${parts[0] as Sql})` : sql`(${join(parts, " OR ")})`);
+};
+
+/** The digits a `round` call rounds to: its constant second argument, or none. */
+export function roundDigits(context: CallContext): number {
+  const digits = context.call.args[1];
+  if (digits === undefined) return 0;
+  const value = digits.kind === "literal" ? digits.value : undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || Math.abs(value) > 10) {
+    throw new Error("round's digits must be a whole number from -10 to 10.");
+  }
+  return value;
+}
 
 /**
  * A `LIKE` pattern matching `needle` where asked, with `!` as the escape
@@ -159,17 +225,17 @@ const aggregate =
 /** The functions written the same way on every engine (through the dialect's hooks). */
 export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   "=": comparison("="),
-  "!=": comparison("<>"),
+  "!=": notEqual,
   "<": comparison("<"),
   "<=": comparison("<="),
   ">": comparison(">"),
   ">=": comparison(">="),
   in: inList,
-  "is-null": (context) => bool(sql`(${(context.args[0] as Compiled).sql} IS NULL)`),
-  "not-null": (context) => bool(sql`(${(context.args[0] as Compiled).sql} IS NOT NULL)`),
+  "is-null": (context) => definite(sql`(${(context.args[0] as Compiled).sql} IS NULL)`),
+  "not-null": (context) => definite(sql`(${(context.args[0] as Compiled).sql} IS NOT NULL)`),
   and: (context) => bool(sql`(${join(args(context), " AND ")})`),
   or: (context) => bool(sql`(${join(args(context), " OR ")})`),
-  not: (context) => bool(sql`(NOT ${(context.args[0] as Compiled).sql})`),
+  not: (context) => definite(negation((context.args[0] as Compiled).sql)),
 
   contains: textMatch("contains"),
   "starts-with": textMatch("starts"),
@@ -204,15 +270,6 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   abs: simple("ABS"),
   floor: simple("FLOOR"),
   ceil: simple("CEIL"),
-  round: (context) => {
-    const [value, digits] = context.args as [Compiled, Compiled | undefined];
-    return typed(
-      digits
-        ? sql`ROUND(${value.sql}, ${context.dialect.toInteger(digits.sql)})`
-        : sql`ROUND(${value.sql})`,
-      context.call.type,
-    );
-  },
   // Out-of-domain arguments become missing before the function sees them, so
   // no engine raises an error (PostgreSQL would, even inside a CASE branch it
   // folds while planning).
@@ -245,7 +302,11 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
     const width = number(binning.width);
     const origin = number(binning.origin);
     const steps = sql`FLOOR(${context.dialect.divide(sql`(${value.sql} - ${origin})`, width)})`;
-    return typed(sql`(${steps} * ${width} + ${origin})`, context.call.type);
+    return {
+      sql: sql`(${steps} * ${width} + ${origin})`,
+      type: context.call.type,
+      binned: { width: binning.width, origin: binning.origin, of: value },
+    };
   },
 
   count: (context) => {

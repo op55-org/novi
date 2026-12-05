@@ -9,7 +9,8 @@ import {
   type ScopeColumn,
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
-import { param, raw } from "../sql.ts";
+import { writerFor } from "../functions.ts";
+import { numberParam, param, raw, sql } from "../sql.ts";
 import { timeOps } from "./time.ts";
 
 /**
@@ -50,6 +51,35 @@ export interface ColumnReader {
   column(column: ScopeColumn): Compiled;
   /** An output of the stage being compiled, for `orderBy` in a stage that groups. */
   output(index: number): Compiled;
+  /**
+   * A custom column computed once where the statement computes it (see
+   * `QueryCompiler`); undefined to write its definition where it is used.
+   */
+  custom?: ((index: number) => Compiled | undefined) | undefined;
+}
+
+/**
+ * How an expression's value is used. A `condition` decides whether a row is
+ * kept (a filter, a join's `ON`, a `CASE`'s `WHEN`), where missing and false
+ * mean the same; a `value` is seen, compared, or negated, where a condition
+ * that is never missing (`missing: "never"`) must be true or false.
+ */
+export type Use = "value" | "condition";
+
+/** How a function's arguments are used, by position. */
+function argumentUse(call: ResolvedCall, index: number): Use {
+  switch (call.fn.name) {
+    case "and":
+    case "or":
+    case "not":
+      return "condition";
+    case "case": {
+      const otherwise = call.args.length % 2 === 1 && index === call.args.length - 1;
+      return index % 2 === 0 && !otherwise ? "condition" : "value";
+    }
+    default:
+      return "value";
+  }
 }
 
 /** Compiles expressions of one scope. */
@@ -62,18 +92,18 @@ export class ExprCompiler {
     this.reader = reader;
   }
 
-  compile(expr: ResolvedExpr): Compiled {
+  compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
     switch (expr.kind) {
       case "column":
         return this.reader.column(expr.column);
       case "custom":
-        return this.compile(expr.definition);
+        return this.reader.custom?.(expr.index) ?? this.compile(expr.definition, use);
       case "output":
         return this.reader.output(expr.index);
       case "literal":
         return this.literal(expr);
       case "call":
-        return this.call(expr);
+        return this.call(expr, use);
       case "attribute":
         this.statement.report(
           expr.path,
@@ -106,27 +136,25 @@ export class ExprCompiler {
       }
       return { sql: param(epoch, "instant"), type: "datetime", time: "instant", literal };
     }
+    if (expr.as === "number" && typeof value === "string") {
+      return { sql: param(value.trim(), "exact"), type: expr.type, literal };
+    }
     if (typeof value === "boolean")
       return { sql: param(value, "boolean"), type: "boolean", literal };
     if (typeof value === "number") {
-      return {
-        sql: param(value, Number.isSafeInteger(value) ? "integer" : "number"),
-        type: expr.type,
-        literal,
-      };
+      return { sql: numberParam(value), type: expr.type, literal };
     }
     return { sql: param(value, "text"), type: "string", literal };
   }
 
-  private call(call: ResolvedCall): Compiled {
+  private call(call: ResolvedCall, use: Use): Compiled {
     const { dialect } = this.statement;
-    const writer = Object.hasOwn(dialect.functions, call.fn.name)
-      ? dialect.functions[call.fn.name]
-      : undefined;
+    const writer = writerFor(call.fn, dialect);
+    let compiled: Compiled;
     if (writer) {
       const context: CallContext = {
         call,
-        args: call.args.map((arg) => this.compile(arg)),
+        args: call.args.map((arg, index) => this.compile(arg, argumentUse(call, index))),
         dialect,
         settings: this.statement.settings,
         time: this.statement.time,
@@ -135,15 +163,28 @@ export class ExprCompiler {
           return { sql: raw("NULL"), type: call.type };
         },
       };
-      return writer(context);
+      compiled = writer(context);
+    } else {
+      const expansion = expandCall(call, this.statement.functions);
+      if (!expansion) {
+        this.statement.report(
+          call.path,
+          "unsupported-function",
+          `${dialect.displayName} cannot compute ${call.fn.displayName}.`,
+        );
+        return { sql: raw("NULL"), type: call.type };
+      }
+      compiled = this.compile(expansion, use);
     }
-    const expansion = expandCall(call, this.statement.functions);
-    if (expansion) return this.compile(expansion);
-    this.statement.report(
-      call.path,
-      "unsupported-function",
-      `${dialect.displayName} cannot compute ${call.fn.displayName}.`,
-    );
-    return { sql: raw("NULL"), type: call.type };
+    // A condition that is never missing is made so where its value is used.
+    if (
+      use === "value" &&
+      call.fn.missing === "never" &&
+      compiled.type === "boolean" &&
+      !compiled.definite
+    ) {
+      return { ...compiled, sql: sql`(${compiled.sql} IS TRUE)`, definite: true };
+    }
+    return compiled;
   }
 }

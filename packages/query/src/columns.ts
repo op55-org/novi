@@ -186,11 +186,20 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
  * their values: an additive aggregate (a sum, a count), or such measures
  * added to or subtracted from each other.
  */
-function addsUp(expr: ResolvedExpr): boolean {
-  if (expr.kind === "custom") return addsUp(expr.definition);
+function addsUp(expr: ResolvedExpr, known: Map<ResolvedExpr, boolean> = new Map()): boolean {
+  if (expr.kind === "custom") {
+    // Each custom column is decided once, however often it is used.
+    const decided = known.get(expr.definition);
+    if (decided !== undefined) return decided;
+    const answer = addsUp(expr.definition, known);
+    known.set(expr.definition, answer);
+    return answer;
+  }
   if (expr.kind !== "call") return false;
   if (expr.fn.kind === "aggregate") return expr.fn.additive === true;
-  return (expr.fn.name === "+" || expr.fn.name === "-") && expr.args.every(addsUp);
+  return (
+    (expr.fn.name === "+" || expr.fn.name === "-") && expr.args.every((arg) => addsUp(arg, known))
+  );
 }
 
 /** The description of an aggregation. */

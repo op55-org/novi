@@ -7,14 +7,18 @@ import type { CallInfo, FunctionDef, ParamDef } from "./registry.ts";
 
 /** Helpers for writing function definitions. */
 
-/** A definition with the defaults most functions share. */
+/**
+ * A definition with the defaults most functions share: a scalar function,
+ * described by its name, missing when any argument is missing.
+ */
 export function define(
-  def: Omit<FunctionDef, "kind" | "description"> & {
+  def: Omit<FunctionDef, "kind" | "description" | "missing"> & {
     kind?: FunctionDef["kind"];
     description?: string;
+    missing?: FunctionDef["missing"];
   },
 ): FunctionDef {
-  return { kind: "scalar", description: def.displayName, ...def };
+  return { kind: "scalar", description: def.displayName, missing: "any", ...def };
 }
 
 export const param = (

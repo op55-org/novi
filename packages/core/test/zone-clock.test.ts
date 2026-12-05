@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   formatLocal,
   parseTime,
-  SQLITE_ZONE_FUNCTIONS,
+  SQLITE_FUNCTIONS,
+  type SqliteFunctions,
+  sqliteFunctionsSource,
   type ZoneClock,
   zoneClockSource,
 } from "../src/index.ts";
@@ -13,6 +15,15 @@ function clockFromSource(): ZoneClock {
     `var __name = (target) => target; return ${zoneClockSource()};`,
   )() as ZoneClock;
 }
+
+/** The SQLite functions as a worker thread gets them. */
+function functionsFromSource(): SqliteFunctions {
+  return new Function(
+    `var __name = (target) => target; return ${sqliteFunctionsSource()};`,
+  )() as SqliteFunctions;
+}
+
+const { scalar } = SQLITE_FUNCTIONS;
 
 const INSTANTS = [
   Date.UTC(2026, 2, 29, 0, 59, 59, 999), // Europe: the hour before clocks go forward
@@ -38,24 +49,90 @@ describe("the zone clock", () => {
 
   it("gives SQLite wall-clock text and instants, and null for arguments of the wrong kind", () => {
     const instant = Date.UTC(2026, 6, 1, 22, 15, 30, 250);
-    expect(SQLITE_ZONE_FUNCTIONS.novi_to_zone(instant, "Europe/Podgorica")).toBe(
+    expect(scalar.novi_to_zone?.(instant as never, "Europe/Podgorica" as never)).toBe(
       "2026-07-02 00:15:30.250",
     );
-    expect(SQLITE_ZONE_FUNCTIONS.novi_to_zone(BigInt(instant), "UTC")).toBe(
+    expect(scalar.novi_to_zone?.(BigInt(instant) as never, "UTC" as never)).toBe(
       "2026-07-01 22:15:30.250",
     );
     expect(
-      SQLITE_ZONE_FUNCTIONS.novi_from_zone("2026-07-02 00:15:30.250", "Europe/Podgorica"),
+      scalar.novi_from_zone?.("2026-07-02 00:15:30.250" as never, "Europe/Podgorica" as never),
     ).toBe(instant);
     // Text with an offset is that instant, whatever the zone.
-    expect(SQLITE_ZONE_FUNCTIONS.novi_from_zone("2026-07-01T22:15:30.250Z", "Asia/Tokyo")).toBe(
-      instant,
+    expect(
+      scalar.novi_from_zone?.("2026-07-01T22:15:30.250Z" as never, "Asia/Tokyo" as never),
+    ).toBe(instant);
+    expect(scalar.novi_to_zone?.("soon" as never, "UTC" as never)).toBeNull();
+    expect(scalar.novi_from_zone?.(12 as never, "UTC" as never)).toBeNull();
+    const fromSource = functionsFromSource();
+    expect(Object.keys(fromSource.scalar)).toEqual(Object.keys(scalar));
+    expect(Object.keys(fromSource.aggregate)).toEqual(Object.keys(SQLITE_FUNCTIONS.aggregate));
+    expect(fromSource.scalar.novi_to_zone?.(instant as never, "America/New_York" as never)).toBe(
+      scalar.novi_to_zone?.(instant as never, "America/New_York" as never),
     );
-    expect(SQLITE_ZONE_FUNCTIONS.novi_to_zone("soon", "UTC")).toBeNull();
-    expect(SQLITE_ZONE_FUNCTIONS.novi_from_zone(12, "UTC")).toBeNull();
-    const fromSource = clockFromSource().sqlite;
-    expect(fromSource.novi_to_zone(instant, "America/New_York")).toBe(
-      SQLITE_ZONE_FUNCTIONS.novi_to_zone(instant, "America/New_York"),
+  });
+});
+
+describe("the other SQLite functions", () => {
+  const call = (name: string, ...args: unknown[]) =>
+    (scalar[name] as (...values: unknown[]) => unknown)(...args);
+
+  it("read ISO text value by value: an offset is an instant, its absence a reading of the zone", () => {
+    const ny = "America/New_York";
+    expect(call("novi_iso_instant", "2026-03-08T07:30:00Z", ny)).toBe(Date.UTC(2026, 2, 8, 7, 30));
+    expect(call("novi_iso_instant", "2026-03-08T03:30:00-04:00", ny)).toBe(
+      Date.UTC(2026, 2, 8, 7, 30),
     );
+    expect(call("novi_iso_instant", "2026-03-08 01:30", ny)).toBe(Date.UTC(2026, 2, 8, 6, 30));
+    expect(call("novi_iso_instant", " 2026-03-08", ny)).toBeNull();
+    expect(call("novi_iso_instant", "2026-02-30", ny)).toBeNull();
+    expect(call("novi_iso_instant", "now", ny)).toBeNull();
+  });
+
+  it("fold case as Unicode simple case folding does", () => {
+    const same = (a: string, b: string) => call("novi_fold", a) === call("novi_fold", b);
+    expect(same("École", "éCOLE")).toBe(true);
+    expect(same("ſ", "S")).toBe(true);
+    expect(same("ς", "Σ")).toBe(true);
+    expect(same("µ", "Μ")).toBe(true);
+    expect(same("ẞ", "ß")).toBe(true);
+    expect(same("İ", "i")).toBe(false);
+    expect(same("ß", "ss")).toBe(false);
+  });
+
+  it("read numbers in the grammar of to-number only", () => {
+    expect(call("novi_to_number", "+1")).toBe(1);
+    expect(call("novi_to_number", " -2.5e3 ")).toBe(-2500);
+    expect(call("novi_to_number", ".5")).toBe(0.5);
+    for (const text of ["1_000", "0x10", "inf", "1e400", "", "1e1000", "1,5"]) {
+      expect({ text, value: call("novi_to_number", text) }).toEqual({ text, value: null });
+    }
+    expect(call("novi_to_number", 7)).toBe(7);
+  });
+
+  it("round halves away from zero, with negative digits", () => {
+    expect(call("novi_round", 2.5, 0)).toBe(3);
+    expect(call("novi_round", -2.5, 0)).toBe(-3);
+    expect(call("novi_round", 0.125, 2)).toBe(0.13);
+    expect(call("novi_round", 2.675, 2)).toBe(2.68);
+    expect(call("novi_round", 1234.56, -2)).toBe(1200);
+    expect(call("novi_round", -1250, -2)).toBe(-1300);
+    expect(call("novi_round", 1250n, -2)).toBe(1300n);
+    expect(call("novi_round", -0.001, 2)).toBe(0);
+    expect(call("novi_round", 9007199254740993n, -1)).toBe(9007199254740990n);
+  });
+
+  it("compute the sample variance without cancelling", () => {
+    const run = (name: string, values: unknown[]) => {
+      const aggregate = SQLITE_FUNCTIONS.aggregate[name];
+      if (!aggregate) throw new Error(name);
+      let state = aggregate.start();
+      for (const value of values) state = aggregate.step(state as never, value);
+      return aggregate.result(state as never);
+    };
+    const shifted = [2.5, -2.5, 0, null, 9].map((value) => (value === null ? null : value + 1e9));
+    expect(run("novi_var_samp", shifted)).toBeCloseTo(24.416666666666668, 9);
+    expect(run("novi_stddev_samp", shifted)).toBeCloseTo(Math.sqrt(24.416666666666668), 9);
+    expect(run("novi_var_samp", [1])).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
-import { compatible } from "../types.ts";
-import { commonOf, define, firstType, isLiteralArg, options, param } from "./define.ts";
+import type { BaseType } from "@novi/core";
+import { commonType, familyOf } from "../types.ts";
+import { commonOf, define, firstType, options, param } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
 
 /** Text, arithmetic, conditional, and cast functions. */
@@ -9,10 +10,11 @@ function textMatch(name: string, displayName: string, label: string): FunctionDe
     name,
     category: "text",
     displayName,
-    description: `Whether text ${label} the given text. Case does not matter unless \`caseSensitive\` is set.`,
+    description: `Whether text ${label} the given text; false when either is missing. Case does not matter (Unicode simple case folding) unless \`caseSensitive\` is set.`,
     params: [param("text", "string"), param("pattern", "string")],
     options: options.textMatch,
     returns: "boolean",
+    missing: "never",
     operator: { families: ["string"], label, values: "one" },
     format: ([a, b]) => `${a} ${label} ${b}`,
   });
@@ -29,6 +31,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     description: "Joins values as text. A missing value counts as empty text.",
     params: [param("values", "any", { variadic: true, minRepeat: 1 })],
     returns: "string",
+    missing: "never",
     format: (args) => args.join(" + "),
   }),
   define({
@@ -227,13 +230,11 @@ function checkCase(call: CallInfo): string | undefined {
       return `Argument ${index * 2 + 1} of a case must be a condition.`;
     }
   }
-  const values = caseValues(call);
-  for (const index of values) {
-    const first = call.args[values[0] ?? 0];
-    const arg = call.args[index];
-    if (first && arg && !compatible(first.type, arg.type)) {
-      return "Every value of a case must be of one type.";
-    }
+  let type: BaseType = "unknown";
+  for (const index of caseValues(call)) {
+    const next = commonType(type, call.args[index]?.type ?? "unknown");
+    if (next === undefined) return "Every value of a case must be of one type.";
+    type = next;
   }
   return undefined;
 }
@@ -254,6 +255,7 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
       "The value after the first condition that holds; the last argument, when there is an odd number, is the value when none does.",
     params: [param("conditionsAndValues", "any", { variadic: true, minRepeat: 2 })],
     returns: (call) => commonOf(call, caseValues(call)),
+    missing: "described",
     check: checkCase,
     format: (args) => {
       const parts: string[] = [];
@@ -268,8 +270,9 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
     name: "coalesce",
     category: "conditional",
     displayName: "First present",
-    description: "The first value that is not missing.",
-    params: [param("values", "same", { variadic: true, minRepeat: 1 })],
+    description: "The first value that is not missing; missing when all are.",
+    params: [param("values", "same", { variadic: true, minRepeat: 2 })],
+    missing: "all",
     returns: (call) =>
       commonOf(
         call,
@@ -284,13 +287,16 @@ export const CAST_FUNCTIONS: FunctionDef[] = [
     name: "to-number",
     category: "cast",
     displayName: "As a number",
-    description: "Text read as a number; missing when it is not one.",
+    description:
+      "A number, or text read as a number; missing when the text is not one. Text is read when it is digits with an optional point (or a point and digits), an optional sign before them, an optional exponent of at most three digits after (`e-5`), and spaces, tabs, or line breaks around; a number beyond the range of a double is missing.",
     params: [param("value", "any")],
     returns: "float",
-    check: (call) =>
-      isLiteralArg(call, 0) && typeof (call.args[0] as { value?: unknown }).value === "boolean"
-        ? "True and false are not numbers."
-        : undefined,
+    check: (call) => {
+      const family = familyOf(call.args[0]?.type ?? "unknown");
+      return family === "any" || family === "string" || family === "number"
+        ? undefined
+        : "As a number reads text or numbers only.";
+    },
     format: ([a]) => `${a} as a number`,
   }),
   define({

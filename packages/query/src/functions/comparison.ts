@@ -29,9 +29,10 @@ function comparison(
     name,
     category: "comparison",
     displayName,
-    description: `Whether the first value ${label} the second.`,
+    description: `Whether the first value ${label} the second; false when either is missing.`,
     params: [param("value", "ordered"), param("other", "same")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ORDERED_FAMILIES, label, temporalLabel, values: "one" },
     format: ([a, b]) => `${a} ${symbol} ${b}`,
   });
@@ -42,9 +43,11 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     name: "=",
     category: "comparison",
     displayName: "Is",
-    description: "Whether two values are equal.",
+    description:
+      "Whether two values are equal; false when either is missing. Equal to the missing value means is missing.",
     params: [param("value", "any"), param("other", "same")],
     returns: "boolean",
+    missing: "never",
     check: comparable,
     operator: { families: ALL_FAMILIES, label: "is", temporalLabel: "is on", values: "one" },
     format: ([a, b]) => `${a} = ${b}`,
@@ -53,9 +56,11 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     name: "!=",
     category: "comparison",
     displayName: "Is not",
-    description: "Whether two values differ. Rows where either is missing do not match.",
+    description:
+      "Whether two values differ; true when either is missing. Not equal to the missing value means is not missing.",
     params: [param("value", "any"), param("other", "same")],
     returns: "boolean",
+    missing: "never",
     check: comparable,
     operator: {
       families: ALL_FAMILIES,
@@ -73,9 +78,11 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     name: "between",
     category: "comparison",
     displayName: "Between",
-    description: "Whether a value lies between two others, both included.",
+    description:
+      "Whether a value lies between two others, both included; false when any is missing.",
     params: [param("value", "ordered"), param("low", "same"), param("high", "same")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ORDERED_FAMILIES, label: "is between", values: "two" },
     expand: (call, build) => {
       const [value, low, high] = [argAt(call, 0), argAt(call, 1), argAt(call, 2)];
@@ -88,9 +95,11 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     name: "in",
     category: "comparison",
     displayName: "Is one of",
-    description: "Whether a value equals one of a list. With an empty list, no row matches.",
+    description:
+      "Whether a value equals one of a list; a missing value matches only the missing value in the list. With an empty list, no row matches.",
     params: [param("value", "any"), param("values", "same", { variadic: true })],
     returns: "boolean",
+    missing: "never",
     check: comparable,
     operator: { families: ALL_FAMILIES, label: "is one of", values: "list" },
     format: ([a, ...values]) => `${a} in (${values.join(", ")})`,
@@ -99,9 +108,11 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     name: "not-in",
     category: "comparison",
     displayName: "Is none of",
-    description: "Whether a value equals none of a list. With an empty list, every row matches.",
+    description:
+      "Whether a value equals none of a list; a missing value does, unless the list holds the missing value. With an empty list, every row matches.",
     params: [param("value", "any"), param("values", "same", { variadic: true })],
     returns: "boolean",
+    missing: "never",
     check: comparable,
     operator: { families: ALL_FAMILIES, label: "is none of", values: "list" },
     expand: (call, build) => build.call("not", [build.call("in", call.args)]),
@@ -115,6 +126,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether a value is missing.",
     params: [param("value", "any")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ALL_FAMILIES, label: "is missing", values: "none" },
     format: ([a]) => `${a} is missing`,
   }),
@@ -125,6 +137,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether a value is present.",
     params: [param("value", "any")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ALL_FAMILIES, label: "is not missing", values: "none" },
     format: ([a]) => `${a} is not missing`,
   }),
@@ -135,6 +148,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether text is missing or has no characters.",
     params: [param("value", "string")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ["string"], label: "is empty", values: "none" },
     expand: (call, build) => {
       const value = argAt(call, 0);
@@ -153,6 +167,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
     description: "Whether text is present and has at least one character.",
     params: [param("value", "string")],
     returns: "boolean",
+    missing: "never",
     operator: { families: ["string"], label: "is not empty", values: "none" },
     expand: (call, build) => {
       const value = argAt(call, 0);
@@ -174,6 +189,7 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     description: "Whether every condition holds.",
     params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
     returns: "boolean",
+    missing: "never",
     format: (args) => args.join(" and "),
   }),
   define({
@@ -183,15 +199,17 @@ export const LOGIC_FUNCTIONS: FunctionDef[] = [
     description: "Whether any condition holds.",
     params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
     returns: "boolean",
+    missing: "never",
     format: (args) => args.join(" or "),
   }),
   define({
     name: "not",
     category: "logic",
     displayName: "Not",
-    description: "Whether a condition does not hold.",
+    description: "Whether a condition does not hold: true where it is false or missing.",
     params: [param("condition", "boolean")],
     returns: "boolean",
+    missing: "never",
     format: ([a]) => `not ${a}`,
   }),
 ];

@@ -51,7 +51,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { commonType, compatible, familyOf, literalProblem, literalType, ordered } from "./types.ts";
+import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
   /** The functions expressions may call; the built-in set when absent. */
@@ -694,9 +694,6 @@ class Resolver {
       this.report(path, "unknown-function", `There is no function named ${expr.fn}.`);
       return { kind: "invalid", type: "unknown", path: at, expr };
     }
-    if (fn.kind === "window") {
-      this.report(path, "invalid-clause", `${fn.displayName} cannot be used yet.`);
-    }
     if (isAggregate && aggregates === "forbidden") {
       this.report(
         path,
@@ -777,7 +774,8 @@ class Resolver {
       );
       return;
     }
-    const first = args[0];
+    // The first argument and those of `same` parameters must have one type.
+    let same: ResolvedExpr["type"] = args[0]?.type ?? "unknown";
     args.forEach((arg, index) => {
       const param = paramAt(fn, index);
       if (!param) return;
@@ -789,7 +787,16 @@ class Resolver {
           `The ${param.name} of ${fn.displayName} must be a constant.`,
         );
       }
-      const problem = typeProblem(param.type, arg, first);
+      if (param.type === "same") {
+        const common = commonType(same, arg.type);
+        if (common === undefined) {
+          this.report(argPath, "type-mismatch", `${fn.displayName} needs values of one type.`);
+          return;
+        }
+        same = common;
+        return;
+      }
+      const problem = typeProblem(param.type, arg);
       if (problem) {
         this.report(argPath, "type-mismatch", `${fn.displayName} needs ${problem}.`);
       }
@@ -889,11 +896,7 @@ function returnType(fn: FunctionDef, call: CallInfo): ResolvedExpr["type"] {
 }
 
 /** What an argument of the given type needs, or undefined when it fits. */
-function typeProblem(
-  type: string,
-  arg: ResolvedExpr,
-  first: ResolvedExpr | undefined,
-): string | undefined {
+function typeProblem(type: string, arg: ResolvedExpr): string | undefined {
   const family = familyOf(arg.type);
   if (family === "any") return undefined;
   switch (type) {
@@ -907,10 +910,6 @@ function typeProblem(
       return family === "temporal" ? undefined : "a date or time";
     case "ordered":
       return ordered(arg.type) ? undefined : "a number, text, or a time";
-    case "same":
-      return first === undefined || compatible(first.type, arg.type)
-        ? undefined
-        : "values of one type";
     default:
       return undefined;
   }

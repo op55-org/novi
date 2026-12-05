@@ -1,16 +1,22 @@
 import type { TimeUnit } from "@novi/core";
-import { STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
+  ISO_LOCAL,
+  ISO_ZONED,
   likeMatch,
   limitClause,
+  NUMBER_GRAMMAR,
   nullsLast,
   plainOutput,
+  quoted,
   quoteWith,
+  scaleOf,
   spaced,
+  translateFold,
 } from "./common.ts";
 
 /** DuckDB, with its ICU time zones. */
@@ -38,6 +44,18 @@ const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
   year: "'year'",
 };
 
+/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+function fromLocal(local: Sql, name: string): Sql {
+  if (name === "UTC") return sql`TIMEZONE('UTC', ${local})`;
+  // ICU reads a reading the zone shows twice (when clocks go back) as the
+  // second instant; an hour earlier is unambiguous, and an hour after that
+  // is the first.
+  return sql`LEAST(TIMEZONE(${zone(name)}, ${local}), TIMEZONE(${zone(name)}, ${local} - INTERVAL 1 HOUR) + INTERVAL 1 HOUR)`;
+}
+
+const matches = (text: Sql, pattern: string): Sql =>
+  sql`REGEXP_FULL_MATCH(${text}, ${quoted(pattern)})`;
+
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
   concat: (context) => ({
@@ -52,9 +70,33 @@ const functions: Record<string, FunctionWriter> = {
     sql: sql`QUANTILE_CONT(${(context.args[0] as Compiled).sql}, ${param(Number(context.call.options.p), "number")})`,
     type: "float",
   }),
-  "to-number": (context) => ({
-    sql: sql`TRY_CAST(${(context.args[0] as Compiled).sql} AS DOUBLE)`,
-    type: "float",
+  "to-number": (context) => {
+    const value = context.args[0] as Compiled;
+    if (value.type !== "string") return { sql: sql`CAST(${value.sql} AS DOUBLE)`, type: "float" };
+    // Beyond the range of a double, TRY_CAST gives missing.
+    return {
+      sql: sql`(CASE WHEN ${matches(value.sql, NUMBER_GRAMMAR)} THEN TRY_CAST(${value.sql} AS DOUBLE) END)`,
+      type: "float",
+    };
+  },
+  round: (context) => {
+    // Exact numbers round halves away from zero. A double is first written
+    // as the shortest decimal that reads back as it, which is how it shows,
+    // and rounded as that decimal (as long as it fits DECIMAL(38, 18)).
+    const [value] = context.args as [Compiled];
+    const digits = raw(String(roundDigits(context)));
+    if (value.type !== "float") {
+      return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
+    }
+    const decimal = sql`CAST(CAST(${value.sql} AS VARCHAR) AS DECIMAL(38, 18))`;
+    return {
+      sql: sql`(CASE WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(${decimal}, ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
+      type: context.call.type,
+    };
+  },
+  "approx-distinct": (context) => ({
+    sql: sql`APPROX_COUNT_DISTINCT(${(context.args[0] as Compiled).sql})`,
+    type: "integer",
   }),
   "to-text": (context) => ({
     sql: sql`CAST(${(context.args[0] as Compiled).sql} AS VARCHAR)`,
@@ -80,6 +122,8 @@ export const duckdb: Dialect = {
         return { text: `CAST(${placeholder} AS BIGINT)`, value };
       case "number":
         return { text: `CAST(${placeholder} AS DOUBLE)`, value };
+      case "exact":
+        return { text: `CAST(${placeholder} AS DECIMAL(38, ${scaleOf(value)}))`, value };
       case "boolean":
         return { text: `CAST(${placeholder} AS BOOLEAN)`, value };
       case "date":
@@ -94,7 +138,7 @@ export const duckdb: Dialect = {
     }
   },
   time: {
-    read(column, storage) {
+    read(column, storage, context) {
       switch (storage) {
         case "instant":
           return { sql: column, time: "instant" };
@@ -102,20 +146,30 @@ export const duckdb: Dialect = {
           return { sql: column, time: "source-local" };
         case "date":
           return { sql: column, time: "date" };
-        case "iso-text":
-          return { sql: sql`TRY_CAST(${column} AS TIMESTAMP)`, time: "source-local" };
+        case "iso-text": {
+          const local = matches(column, ISO_LOCAL);
+          const zoned = matches(column, ISO_ZONED);
+          if (context.type === "date") {
+            return {
+              sql: sql`(CASE WHEN ${local} OR ${zoned} THEN CAST(SUBSTR(${column}, 1, 10) AS DATE) END)`,
+              time: "date",
+            };
+          }
+          const reading = fromLocal(sql`CAST(${column} AS TIMESTAMP)`, context.sourceZone);
+          return {
+            sql: sql`(CASE WHEN ${zoned} THEN CAST(${column} AS TIMESTAMPTZ) WHEN ${local} THEN ${reading} END)`,
+            time: "instant",
+          };
+        }
         case "epoch-seconds":
           return { sql: sql`TO_TIMESTAMP(${column})`, time: "instant" };
         case "epoch-ms":
           return { sql: sql`TO_TIMESTAMP(${column} / 1000.0)`, time: "instant" };
       }
     },
+    ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
-    // A wall-clock time the zone shows twice (when clocks go back) is the
-    // first of the two instants, as in `zonedToEpoch`: ICU picks the second,
-    // but an hour earlier is unambiguous, and an hour after that is the first.
-    fromLocal: (local, name) =>
-      sql`LEAST(TIMEZONE(${zone(name)}, ${local}), TIMEZONE(${zone(name)}, ${local} - INTERVAL 1 HOUR) + INTERVAL 1 HOUR)`,
+    fromLocal,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
@@ -125,7 +179,7 @@ export const duckdb: Dialect = {
     },
     part: (local, part) => sql`CAST(${word(PARTS, part)}(${local}) AS INTEGER)`,
     addLocal: (local, amount, unit) =>
-      sql`(${local} + ${raw(unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
+      sql`(${local} + ${raw(unit === "hour" ? "TO_HOURS" : unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
     addMinutes: (instant, minutes) => sql`(${instant} + TO_MINUTES(CAST(${minutes} AS INTEGER)))`,
     epochSeconds: (value) => sql`EPOCH(${value})`,
     now: () => raw("GET_CURRENT_TIMESTAMP()"),
@@ -137,7 +191,7 @@ export const duckdb: Dialect = {
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch: (text, needle, where, caseSensitive) =>
-    likeMatch(duckdb, true, text, needle, where, caseSensitive),
+    likeMatch(duckdb, translateFold, text, needle, where, caseSensitive),
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(duckdb, value),
   limit: limitClause,

@@ -1,4 +1,4 @@
-import { zoneClockSource } from "@novi/core";
+import { type SqliteFunctions, sqliteFunctionsSource } from "@novi/core";
 import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
 
 /**
@@ -9,10 +9,10 @@ import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
  * (`sqliteWorkerSource`) so that it works the same from source, under the
  * test runner, and in the bundled server. It must therefore use nothing from
  * outside its own body except Node's built-in modules, which it loads with
- * `process.getBuiltinModule`, and what it is called with: the zone clock of
- * `@novi/core`, also sent as source text, whose `sqlite` functions it
- * registers on the database so the SQLite dialect can work in any zone; and
- * `valueBytes`, which measures what it hands over.
+ * `process.getBuiltinModule`, and what it is called with: the functions the
+ * SQLite dialect needs on every connection (`SQLITE_FUNCTIONS` of
+ * `@novi/core`), also sent as source text, which it registers on the database
+ * exactly as listed; and `valueBytes`, which measures what it hands over.
  *
  * The thread serves one request at a time and holds at most one open cursor.
  * Rows leave it in batches that end at a row count or at `BATCH_BYTES`; a
@@ -20,11 +20,6 @@ import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
  * the run may still read leaves as `{ oversize }`, so the server's thread
  * never holds either.
  */
-
-/** The functions the thread registers on each database, by their SQL names. */
-export interface WorkerFunctions {
-  sqlite: Record<string, (...args: never[]) => unknown>;
-}
 
 /** A value as the thread hands it over: binary as its length, an oversized value as its size. */
 export type WorkerValue =
@@ -89,7 +84,7 @@ export type WorkerReply =
 
 /** The thread's code. Self-contained: see the module comment. */
 export function sqliteWorkerMain(
-  zone: WorkerFunctions,
+  functions: SqliteFunctions,
   measure: (value: WorkerValue) => number,
   batchBytes: number,
 ): void {
@@ -231,9 +226,14 @@ export function sqliteWorkerMain(
         // file's own views and triggers.
         db.exec("PRAGMA query_only = ON");
         db.exec("PRAGMA trusted_schema = OFF");
-        // Called by statements only, never from the file's own views or triggers.
-        for (const [name, fn] of Object.entries(zone.sqlite)) {
-          db.function(name, { deterministic: true, directOnly: true }, fn as never);
+        // Called by statements only, never from the file's own views or
+        // triggers. Integers arrive as BigInts, so none loses digits.
+        const options = { deterministic: true, directOnly: true, useBigIntArguments: true };
+        for (const [name, fn] of Object.entries(functions.scalar)) {
+          db.function(name, options, fn as never);
+        }
+        for (const [name, aggregate] of Object.entries(functions.aggregate)) {
+          db.aggregate(name, { ...options, ...aggregate } as never);
         }
         // Reading the schema fails at once for a file that is not a database.
         all("SELECT count(*) FROM sqlite_schema");
@@ -295,4 +295,4 @@ export function sqliteWorkerMain(
  * The thread's source. The first line stands in for a helper some compilers
  * wrap named functions in (`__name`), which would not exist in the thread.
  */
-export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${zoneClockSource()}, ${valueBytes.toString()}, ${BATCH_BYTES});\n`;
+export const sqliteWorkerSource = `var __name = (target) => target;\n(${sqliteWorkerMain.toString()})(${sqliteFunctionsSource()}, ${valueBytes.toString()}, ${BATCH_BYTES});\n`;

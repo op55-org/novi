@@ -1,4 +1,4 @@
-import { call, col, lit } from "@novi/core";
+import { call, col, lit, type TimeUnit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   builtinFunctions,
@@ -76,12 +76,34 @@ describe("words", () => {
     expect(formatTimeText("2026-04-01", "quarter")).toBe("Q2 2026");
     expect(formatTimeText("2026-03-02", "week")).toBe("the week of March 2, 2026");
     expect(formatTimeText("soon")).toBe("soon");
-    expect(relativeText({ direction: "last", amount: 1, unit: "day", includeCurrent: true })).toBe(
-      "the last day, including today",
-    );
-    expect(
-      relativeText({ direction: "current", amount: 1, unit: "quarter", includeCurrent: false }),
-    ).toBe("this quarter");
+  });
+
+  it("says what a relative period covers, for every unit, in words that cannot be misread", () => {
+    const words = (
+      direction: "last" | "next" | "current",
+      amount: number,
+      unit: TimeUnit,
+      includeCurrent: boolean,
+    ) => relativeText({ direction, amount, unit, includeCurrent });
+    const units: [TimeUnit, string, string, string][] = [
+      ["minute", "minute", "minutes", "this minute"],
+      ["hour", "hour", "hours", "this hour"],
+      ["day", "day", "days", "today"],
+      ["week", "week", "weeks", "this week"],
+      ["month", "month", "months", "this month"],
+      ["quarter", "quarter", "quarters", "this quarter"],
+      ["year", "year", "years", "this year"],
+    ];
+    for (const [unit, one, many, current] of units) {
+      expect(words("current", 1, unit, false)).toBe(current);
+      expect(words("last", 1, unit, false)).toBe(`the previous ${one}`);
+      expect(words("last", 7, unit, false)).toBe(`the previous 7 ${many}`);
+      expect(words("last", 1, unit, true)).toBe(`the previous ${one} and ${current}`);
+      expect(words("last", 7, unit, true)).toBe(`the previous 7 ${many} and ${current}`);
+      expect(words("next", 1, unit, false)).toBe(`the next ${one}`);
+      expect(words("next", 7, unit, false)).toBe(`the next 7 ${many}`);
+      expect(words("next", 2, unit, true)).toBe(`${current} and the next 2 ${many}`);
+    }
   });
 
   it("writes expressions with their functions' words", () => {

@@ -22,10 +22,14 @@ export function quoteWith(quote: string): (name: string) => string {
   };
 }
 
-/** `LIKE` with `!` as the escape character, through `ILIKE` where the engine has it. */
+/**
+ * `LIKE` with `!` as the escape character; ignoring case, both sides are
+ * folded first (`fold`), so the match does not depend on the database's
+ * collation or on what its `ILIKE` folds.
+ */
 export function likeMatch(
   dialect: Dialect,
-  ilike: boolean,
+  fold: (text: Sql) => Sql,
   text: Sql,
   needle: Compiled,
   where: TextMatch,
@@ -33,14 +37,66 @@ export function likeMatch(
 ): Sql {
   const pattern = likePattern(needle, where, dialect);
   if (caseSensitive) return sql`(${text} LIKE ${pattern} ESCAPE '!')`;
-  return ilike
-    ? sql`(${text} ILIKE ${pattern} ESCAPE '!')`
-    : sql`(LOWER(${text}) LIKE LOWER(${pattern}) ESCAPE '!')`;
+  return sql`(${fold(text)} LIKE ${fold(pattern)} ESCAPE '!')`;
 }
+
+/**
+ * Unicode simple case folding from an engine's `LOWER`, which applies the
+ * simple lowercase mapping: the two differ only for these letters, which
+ * fold to another letter's lowercase. They are mapped after lowering
+ * (`FOLD_FROM` to `FOLD_TO`, letter by letter). `İ` folds to itself, not to
+ * `i`, so before lowering it becomes `FOLD_KEEP`, a noncharacter no text
+ * holds. The SQLite dialect's `novi_fold` (in `@novi/core`) does the same.
+ */
+export const FOLD_FROM =
+  "\u017f\u00b5\u0345\u1fbe\u03d0\u03f5\u03d1\u03f0\u03d6\u03f1\u03c2\u03d5\u1c80\u1c81\u1c82\u1c83\u1c84\u1c85\u1c86\u1c87\u1c88\u1e9b";
+export const FOLD_TO =
+  "\u0073\u03bc\u03b9\u03b9\u03b2\u03b5\u03b8\u03ba\u03c0\u03c1\u03c3\u03c6\u0432\u0434\u043e\u0441\u0442\u0442\u044a\u0463\ua64b\u1e61";
+export const FOLD_KEEP = { from: "İ", to: "\ufdd0" } as const;
+
+/**
+ * The grammar of `to-number`: space, tab, or line breaks around; an optional
+ * sign; digits with an optional point, or a point and digits; an optional
+ * exponent of at most three digits.
+ */
+export const NUMBER_GRAMMAR =
+  "^[ \t\r\n]*[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]{1,3})?[ \t\r\n]*$";
+
+/** A string constant of Novi's own as SQL text, quotes doubled. */
+export const quoted = (text: string): Sql => raw(`'${text.replaceAll("'", "''")}'`);
+
+/** Folding through `TRANSLATE` and `LOWER`, for engines that have both. */
+export const translateFold = (text: Sql): Sql =>
+  sql`TRANSLATE(LOWER(TRANSLATE(${text}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)})), ${quoted(FOLD_FROM)}, ${quoted(FOLD_TO)})`;
+
+/**
+ * The grammar of `iso-text` values, as regular expressions every engine reads
+ * the same way (no backslashes, no lookaround): `parseIsoText` of
+ * `@novi/core` in SQL. Years have four digits from 0001; days and times must
+ * exist on the calendar.
+ */
+const YEAR = "(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})";
+const LEAP_YEAR = "([0-9]{2}(0[48]|[2468][048]|[13579][26])|([2468][048]|[13579][26]|0[48])00)";
+const MONTH_DAY =
+  "((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])|(0[13-9]|1[0-2])-(29|30)|(0[13578]|1[02])-31)";
+const DATE = `(${YEAR}-${MONTH_DAY}|${LEAP_YEAR}-02-29)`;
+const TIME = "[T ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]{1,9})?)?";
+const OFFSET = "(Z|z|[+-](0[0-9]|1[0-4])(:?[0-5][0-9])?)";
+/** ISO text without an offset: a day, or a day and a time. */
+export const ISO_LOCAL = `^${DATE}(${TIME})?$`;
+/** ISO text with `Z` or an offset after the time. */
+export const ISO_ZONED = `^${DATE}${TIME}${OFFSET}$`;
 
 /** A sort key with `NULLS LAST`, for engines that have it. */
 export const nullsLast = (value: Sql, direction: "asc" | "desc"): Sql =>
   sql`${value} ${raw(direction === "asc" ? "ASC" : "DESC")} NULLS LAST`;
+
+/** The digits after the point of an exact number bound as text (`-12.50` has 2). */
+export function scaleOf(value: string | number | boolean | null): number {
+  const text = String(value);
+  const point = text.indexOf(".");
+  return point < 0 ? 0 : text.length - point - 1;
+}
 
 /** A checked `LIMIT`. */
 export function limitClause(rows: number): Sql {

@@ -1,4 +1,4 @@
-import { addUnits, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
+import { bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
 import type { ItemTarget, ProvenanceGroup } from "herceg";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
@@ -219,7 +219,7 @@ export function fromValue(
 ): ClickedValue {
   const value = typeof raw === "boolean" ? raw : resultValue(column, raw);
   if (typeof value === "number" && column.unit !== undefined) {
-    return { column: column.name, from: value, to: addUnits(value, 1, column.unit, timeZone) };
+    return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
   if (typeof value === "number" && column.binning !== undefined) {
     return { column: column.name, from: value, to: value + column.binning.width };
@@ -289,14 +289,12 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
   for (let row = 0; row < result.rowCount; row++) {
     const start = valueAt(data, row);
     if (typeof start !== "number") continue;
-    if (start >= to || addUnits(start, 1, column.unit, result.timeZone) <= from) continue;
+    if (start >= to || bucketEnd(start, column.unit, result.timeZone) <= from) continue;
     first = Math.min(first, start);
     last = Math.max(last, start);
   }
   if (!Number.isFinite(first)) return [];
-  return [
-    { column: column.name, from: first, to: addUnits(last, 1, column.unit, result.timeZone) },
-  ];
+  return [{ column: column.name, from: first, to: bucketEnd(last, column.unit, result.timeZone) }];
 }
 
 /**

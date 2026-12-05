@@ -1,5 +1,6 @@
 import type { TimeUnit } from "@novi/core";
-import { likePattern, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
+import { SQLITE_FUNCTIONS } from "@novi/core";
+import { likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
@@ -9,15 +10,18 @@ import {
   nullsLast,
   plainOutput,
   quoteWith,
+  scaleOf,
   spaced,
 } from "./common.ts";
 
 /**
  * SQLite. It has no time zones, so instants are epoch milliseconds and
- * wall-clock times are text (`YYYY-MM-DD HH:MM:SS.sss`). In UTC everything is
- * done with SQLite's own date functions; in another zone two functions
- * converting between instants and wall-clock times must be registered on the
- * connection (`SQLITE_ZONE_FUNCTIONS` in `@novi/core`; the SQLite driver does).
+ * wall-clock times are text (`YYYY-MM-DD HH:MM:SS.sss`). In UTC time is done
+ * with SQLite's own date functions; in another zone, and wherever SQLite's
+ * own functions mean something else than other engines' (case folding,
+ * reading numbers and ISO text, rounding, variance), the dialect calls
+ * functions registered on the connection: `SQLITE_FUNCTIONS` of
+ * `@novi/core`, which the SQLite driver registers.
  */
 
 /** The text form of wall-clock times, which sorts as it reads. */
@@ -51,7 +55,7 @@ const TRUNC_FORMATS: Record<Exclude<TimeUnit, "week" | "quarter">, string> = {
 const milliseconds = (seconds: Sql): Sql => sql`CAST(ROUND(${seconds} * 1000) AS INTEGER)`;
 
 const functions: Record<string, FunctionWriter> = {
-  ...without(STANDARD_FUNCTIONS, "stddev", "variance"),
+  ...STANDARD_FUNCTIONS,
   concat: (context) => ({
     sql: sql`(${join(
       context.args.map((arg) => sql`COALESCE(${arg.sql}, '')`),
@@ -59,23 +63,52 @@ const functions: Record<string, FunctionWriter> = {
     )})`,
     type: "string",
   }),
-  "to-number": (context) => {
-    const value = (context.args[0] as Compiled).sql;
-    const trimmed = sql`TRIM(${value})`;
+  "to-number": (context) => ({
+    sql: sql`NOVI_TO_NUMBER(${(context.args[0] as Compiled).sql})`,
+    type: "float",
+  }),
+  // SQLite's own LOWER and UPPER change ASCII letters only.
+  lower: (context) => ({
+    sql: sql`NOVI_LOWER(${(context.args[0] as Compiled).sql})`,
+    type: "string",
+  }),
+  upper: (context) => ({
+    sql: sql`NOVI_UPPER(${(context.args[0] as Compiled).sql})`,
+    type: "string",
+  }),
+  round: (context) => {
+    const [value] = context.args as [Compiled];
     return {
-      sql: sql`(CASE WHEN TYPEOF(${value}) IN ('integer', 'real') THEN ${value} WHEN JSON_VALID(${trimmed}) THEN (CASE WHEN JSON_TYPE(${trimmed}) IN ('integer', 'real') THEN CAST(${trimmed} AS REAL) END) END)`,
-      type: "float",
+      sql: sql`NOVI_ROUND(${value.sql}, ${raw(String(roundDigits(context)))})`,
+      type: context.call.type,
     };
   },
+  variance: (context) => ({
+    sql: sql`NOVI_VAR_SAMP(${(context.args[0] as Compiled).sql})`,
+    type: "float",
+  }),
+  stddev: (context) => ({
+    sql: sql`NOVI_STDDEV_SAMP(${(context.args[0] as Compiled).sql})`,
+    type: "float",
+  }),
 };
+
+/** Text with the connection's case folding, for matching that ignores case. */
+const fold = (text: Sql): Sql => sql`NOVI_FOLD(${text})`;
 
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
   maxParams: 32_766,
+  // The query flattener leaves a subquery with an OFFSET alone.
+  fence: "LIMIT -1 OFFSET 0",
   maxInList: 32_766,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
+  connectionFunctions: [
+    ...Object.keys(SQLITE_FUNCTIONS.scalar),
+    ...Object.keys(SQLITE_FUNCTIONS.aggregate),
+  ],
   quoteIdentifier: quoteWith('"'),
   bind(_index, value, type) {
     switch (type) {
@@ -83,18 +116,30 @@ export const sqlite: Dialect = {
         return { text: "?", value: value === true ? 1 : value === false ? 0 : value };
       case "local":
         return { text: "?", value: spaced(String(value)) };
+      case "exact":
+        // SQLite's integers hold 64 bits; its other numbers are doubles.
+        return {
+          text: scaleOf(value) === 0 ? "CAST(? AS INTEGER)" : "CAST(? AS REAL)",
+          value,
+        };
       default:
         return { text: "?", value };
     }
   },
   time: {
-    read(column, storage) {
+    read(column, storage, context) {
       switch (storage) {
         case "instant":
           return { sql: milliseconds(sql`UNIXEPOCH(${column}, 'subsec')`), time: "instant" };
         case "local":
-        case "iso-text":
           return { sql: clock(column), time: "source-local" };
+        case "iso-text":
+          return context.type === "date"
+            ? { sql: sql`NOVI_ISO_DAY(${column})`, time: "date" }
+            : {
+                sql: sql`NOVI_ISO_INSTANT(${column}, ${param(context.sourceZone, "zone")})`,
+                time: "instant",
+              };
         case "date":
           return { sql: column, time: "date" };
         case "epoch-seconds":
@@ -103,6 +148,9 @@ export const sqlite: Dialect = {
           return { sql: column, time: "instant" };
       }
     },
+    // Instants and wall-clock times are text in SQLite, which sorts as its
+    // time only when every value is written alike; they are converted.
+    ordered: new Set(["date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, zone) =>
       zone === "UTC"
         ? clock(sql`${instant} / 1000.0`, raw("'unixepoch'"))
@@ -115,12 +163,13 @@ export const sqlite: Dialect = {
     localToDate: (local) => sql`DATE(${local})`,
     truncate(local, unit, weekStart) {
       if (unit === "quarter") {
-        const month = integer(sql`STRFTIME('%m', ${local})`);
-        return sql`PRINTF('%04d-%02d-01 00:00:00.000', ${integer(sql`STRFTIME('%Y', ${local})`)}, ((${month} - 1) / 3) * 3 + 1)`;
+        // Back to the quarter's first month from the first of the month, so no day overflows.
+        const back = sql`((${integer(sql`STRFTIME('%m', ${local})`)} - 1) % 3)`;
+        return sql`STRFTIME('%Y-%m-%d 00:00:00.000', ${local}, 'start of month', (CAST(-${back} AS TEXT) || ' months'))`;
       }
       if (unit === "week") {
         const back = sql`((${integer(sql`STRFTIME('%w', ${local})`)} + 7 - ${weekStart}) % 7)`;
-        return sql`STRFTIME('%Y-%m-%d 00:00:00.000', ${local}, PRINTF('-%d days', ${back}))`;
+        return sql`STRFTIME('%Y-%m-%d 00:00:00.000', ${local}, (CAST(-${back} AS TEXT) || ' days'))`;
       }
       return sql`STRFTIME(${word(TRUNC_FORMATS, unit)}, ${local})`;
     },
@@ -128,10 +177,14 @@ export const sqlite: Dialect = {
       const value = integer(sql`STRFTIME(${word(PARTS, part)}, ${local})`);
       return part === "quarter" ? sql`((${value} + 2) / 3)` : value;
     },
+    // A missing amount makes the modifier, and so the result, missing.
     addLocal: (local, amount, unit) =>
-      unit === "day"
-        ? clock(local, sql`PRINTF('%+d days', ${amount})`)
-        : clock(local, sql`PRINTF('%+d months', ${amount})`, raw("'floor'")),
+      unit === "month"
+        ? clock(local, sql`(CAST(${amount} AS TEXT) || ' months')`, raw("'floor'"))
+        : clock(
+            local,
+            sql`(CAST(${amount} AS TEXT) || ${raw(unit === "day" ? "' days'" : "' hours'")})`,
+          ),
     addMinutes: (instant, minutes) => sql`(${instant} + ${minutes} * 60000)`,
     epochSeconds: (value, kind) =>
       kind === "instant" ? sql`(${value} / 1000.0)` : sql`UNIXEPOCH(${value}, 'subsec')`,
@@ -144,8 +197,10 @@ export const sqlite: Dialect = {
   truncate: (value) => sql`CAST(${value} AS INTEGER)`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch(text, needle, where, caseSensitive) {
-    if (!caseSensitive) return sql`(${text} LIKE ${likePattern(needle, where, sqlite)} ESCAPE '!')`;
-    // LIKE ignores case in SQLite; match exact text instead.
+    if (!caseSensitive) {
+      return sql`(${fold(text)} LIKE ${fold(likePattern(needle, where, sqlite))} ESCAPE '!')`;
+    }
+    // LIKE ignores ASCII case in SQLite; match exact text instead.
     const value = needle.sql;
     switch (where) {
       case "contains":

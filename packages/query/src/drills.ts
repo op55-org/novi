@@ -19,6 +19,7 @@ import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
 import { filterText } from "./sentence.ts";
+import { numberLiteral } from "./types.ts";
 
 /**
  * Drills: the questions a click on a result can lead to. A click gives the
@@ -170,10 +171,16 @@ function groupingStage(clicks: readonly Click[]): number | undefined {
 
 /**
  * A clicked value as a constant of the column's type: times arrive as epoch
- * milliseconds. Undefined for a time that is not on the calendar.
+ * milliseconds, and numbers a double would change (an id past 2^53) as text
+ * of their digits, which stays an exact number. Undefined for a time that is
+ * not on the calendar or a number that is not one.
  */
 function constant(value: string | number | boolean | null, type: BaseType): Expr | undefined {
   if (value === null) return lit(null);
+  if (typeFamily(type) === "number" && typeof value === "string") {
+    const number = numberLiteral(value);
+    return number ? lit(number.value, number.as) : undefined;
+  }
   if (isTemporal(type) && typeof value === "number") {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? undefined : lit(date.toISOString(), "datetime");

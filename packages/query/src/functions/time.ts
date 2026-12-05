@@ -41,16 +41,23 @@ export const relativeOptionsSchema = z.strictObject({
 });
 export type RelativeOptions = z.infer<typeof relativeOptionsSchema>;
 
-/** "the last 12 months", "this quarter", "the next 7 days, including today". */
+/**
+ * A relative period in words that cannot be misread: "the previous 7 days"
+ * (the seven whole days before today), "the previous 7 days and today",
+ * "this month", "the previous month", "today and the next 2 weeks".
+ */
 export function relativeText(options: Record<string, Json>): string {
   const parsed = relativeOptionsSchema.safeParse(options);
   if (!parsed.success) return "a relative period";
   const { direction, amount, unit, includeCurrent } = parsed.data;
   const words = UNIT_WORDS[unit];
-  if (direction === "current") return `this ${words.one}`;
-  const span = amount === 1 ? words.one : `${amount} ${words.many}`;
   const current = unit === "day" ? "today" : `this ${words.one}`;
-  return `the ${direction} ${span}${includeCurrent ? `, including ${current}` : ""}`;
+  if (direction === "current") return current;
+  const span = amount === 1 ? words.one : `${amount} ${words.many}`;
+  if (direction === "last") {
+    return `the previous ${span}${includeCurrent ? ` and ${current}` : ""}`;
+  }
+  return `${includeCurrent ? `${current} and ` : ""}the next ${span}`;
 }
 
 function temporalRange(call: CallInfo): string | undefined {
@@ -82,7 +89,8 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     name: "time-bucket",
     category: "time",
     displayName: "Truncate",
-    description: "The start of the minute, hour, day, week, month, quarter, or year a time is in.",
+    description:
+      "The start of the minute, hour, day, week, month, quarter, or year a time is in. Hours and longer are read on the report time zone's clock (both 01:00 hours of a night the clocks go back are one hour); minutes are exact spans.",
     params: [param("time", "temporal")],
     options: options.unit,
     returns: temporalResult,
@@ -104,10 +112,11 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     category: "time",
     displayName: "Relative period",
     description:
-      "Whether a time is in a period relative to now, counted in whole units of the report time zone.",
+      "Whether a time is in a period relative to now: the whole units of the report time zone's calendar before or after the current one, with the current one or without it. False when the time is missing.",
     params: [param("time", "temporal")],
     options: relativeOptionsSchema,
     returns: "boolean",
+    missing: "never",
     operator: { families: ["temporal"], label: "is in", values: "none" },
     format: ([a], opts) => `${a} is in ${relativeText(opts)}`,
   }),
@@ -116,9 +125,10 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     category: "time",
     displayName: "Time range",
     description:
-      "Whether a time is in a half-open range: from the first time (included) to the second (not included). Either end may be missing.",
+      "Whether a time is in a half-open range: from the first time (included) to the second (not included). Either end may be missing, leaving it open. A day stands for its first moment in the report time zone. False when the time is missing.",
     params: [param("time", "temporal"), param("from", "any"), param("to", "any")],
     returns: "boolean",
+    missing: "never",
     check: temporalRange,
     operator: { families: ["temporal"], label: "is within", values: "two" },
     format: ([a, from, to]) => `${a} from ${from} up to ${to}`,
@@ -128,7 +138,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     category: "time",
     displayName: "Time between",
     description:
-      "The whole units from the first time to the second on the report time zone's clock, negative when the second is earlier.",
+      "The whole units from the first time to the second, negative when the second is earlier: minutes and hours exactly, days and longer on the report time zone's clock.",
     params: [param("from", "temporal"), param("to", "temporal")],
     options: options.unit,
     returns: "integer",
@@ -140,7 +150,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     category: "time",
     displayName: "Move a time",
     description:
-      "A time moved by whole units on the report time zone's calendar; the last day of a month stays in range.",
+      "A time moved by whole units: minutes exactly, hours and longer on the report time zone's clock (a day later is the same time of day); the last day of a month stays in range.",
     params: [param("time", "temporal"), param("amount", "number")],
     options: options.unit,
     returns: temporalResult,
@@ -155,6 +165,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     description: "The current time.",
     params: [],
     returns: "datetime",
+    missing: "never",
     format: () => "now",
   }),
 ];

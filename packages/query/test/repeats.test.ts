@@ -124,3 +124,44 @@ describe("joins that repeat rows", () => {
     expect(resolve(query, metadata).diagnostics).toEqual([]);
   });
 });
+
+describe("custom columns built on each other", () => {
+  it("are walked once each, so a 40-step chain resolves and describes in milliseconds", () => {
+    // Each custom column adds the one before to itself: walked at each use, 2^40 visits.
+    const custom = Array.from({ length: 40 }, (_, step) => ({
+      name: `c${step}`,
+      expr:
+        step === 0
+          ? col("price")
+          : call("+", [
+              { type: "custom" as const, name: `c${step - 1}` },
+              { type: "custom" as const, name: `c${step - 1}` },
+            ]),
+    }));
+    const query = productsQuery({
+      joins: [ordersJoin],
+      custom,
+      aggregations: [
+        { name: "sum", expr: call("sum", [{ type: "custom", name: "c39" }]) },
+        {
+          name: "both",
+          expr: call("+", [call("sum", [{ type: "custom", name: "c39" }]), call("count", [])]),
+        },
+      ],
+    });
+    const started = performance.now();
+    const resolved = resolve(query, metadata);
+    const parts = sentence(query, metadata);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(resolved.diagnostics.map((d) => d.code)).toEqual([
+      "join-repeats-rows",
+      "join-repeats-rows",
+    ]);
+    expect(parts.length).toBeGreaterThan(0);
+    // Totals are drawn for a sum of a chain, and for sums added together.
+    expect(resolved.stages[0]?.outputs.map((output) => output.column.additive)).toEqual([
+      true,
+      true,
+    ]);
+  });
+});
