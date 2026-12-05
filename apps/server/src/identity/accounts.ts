@@ -6,7 +6,7 @@ import {
   newId,
   type UserAttributes,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createPersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
@@ -14,14 +14,13 @@ import { groups, MANUAL_ORIGIN, memberships, users, userTokens } from "../db/sch
 import { audit } from "../services/audit.ts";
 import { writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
-import { consumeLink, findPersonLink, issueLink } from "./links.ts";
+import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { passwordProvider } from "./providers.ts";
 import {
-  checkRateLimit,
-  clearRateLimit,
-  hitRateLimit,
+  SETUP_PER_ADDRESS,
   SIGN_IN_PER_ACCOUNT,
   SIGN_IN_PER_ADDRESS,
+  takeAttempt,
 } from "./rate-limit.ts";
 import { createSession, endUserSessions, type SessionInfo } from "./sessions.ts";
 import type { UserSubject } from "./subject.ts";
@@ -138,14 +137,17 @@ export async function completeSetup(
   input: { token: string; email: string; name: string; password: string; siteName?: string },
   request: RequestInfo,
 ): Promise<SignedIn> {
-  // Check the link before the (deliberately slow) hashing, so a stranger cannot make the server hash for free.
-  const [live] = await services.db
-    .select({ id: userTokens.id })
-    .from(userTokens)
-    .where(sql`${userTokens.kind} = 'setup' and ${userTokens.expiresAt} > ${services.clock.now()}`)
-    .limit(1);
-  if (!live) {
+  // Counted, and the link itself checked, before the (deliberately slow) hashing,
+  // so a stranger cannot make the server hash for free.
+  await takeAttempt(services, SETUP_PER_ADDRESS, request.ipAddress ?? "unknown");
+  if (await hasUsers(services.db)) {
     throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
+  }
+  if (!(await isLiveLink(services, input.token, ["setup"]))) {
+    throw new NoviError(
+      "not-found",
+      "This setup link is not valid. Use the newest link the server printed.",
+    );
   }
   const passwordHash = await services.passwords.hash(input.password);
   return services.db.transaction(async (tx) => {
@@ -195,32 +197,39 @@ export async function signInWithPassword(
   }
   const account = input.email.trim().toLowerCase();
   const address = request.ipAddress ?? "unknown";
-  await checkRateLimit(services, SIGN_IN_PER_ACCOUNT, account);
-  await checkRateLimit(services, SIGN_IN_PER_ADDRESS, address);
+  // Each attempt is counted before the password is hashed, so attempts made at once cannot
+  // get past the limit together; a success gives back its own attempt and no other.
+  const perAccount = await takeAttempt(services, SIGN_IN_PER_ACCOUNT, account);
+  const perAddress = await takeAttempt(services, SIGN_IN_PER_ADDRESS, address);
   const result = await provider.authenticate(services, {
     identifier: account,
     secret: input.password,
   });
-  if (!result) {
-    await hitRateLimit(services, SIGN_IN_PER_ACCOUNT, account);
-    await hitRateLimit(services, SIGN_IN_PER_ADDRESS, address);
+  // The session starts only if the password checked is still the person's, under their row's lock.
+  const signedIn =
+    result === null
+      ? null
+      : await services.db.transaction(async (tx) => {
+          if (!(await result.confirm(tx))) return null;
+          const started = await createSession(services, tx, result.userId, provider.id, request);
+          await audit(services, tx, userActor(result.userId, request), {
+            action: "session.sign-in",
+            entityType: "user",
+            entityId: result.userId,
+            details: { method: provider.id },
+          });
+          return { userId: result.userId, ...started };
+        });
+  if (signedIn === null) {
     services.logger.info("A sign-in failed.", { requestId: request.requestId, ip: address });
     throw new NoviError(
       "unauthenticated",
       "That email and password do not match an active account. Check them and try again.",
     );
   }
-  await clearRateLimit(services, SIGN_IN_PER_ACCOUNT, account);
-  return services.db.transaction(async (tx) => {
-    const started = await createSession(services, tx, result.userId, provider.id, request);
-    await audit(services, tx, userActor(result.userId, request), {
-      action: "session.sign-in",
-      entityType: "user",
-      entityId: result.userId,
-      details: { method: provider.id },
-    });
-    return { userId: result.userId, ...started };
-  });
+  await perAccount.giveBack();
+  await perAddress.giveBack();
+  return signedIn;
 }
 
 /**
@@ -242,9 +251,22 @@ export async function completePersonLink(
   const passwordHash = await services.passwords.hash(input.password);
   return services.db.transaction(async (tx) => {
     const used = await consumeLink(services, tx, input.token, ["invitation", "password-reset"]);
-    const userId = used.userId!;
+    const userId = used.userId;
+    if (userId === null) throw new NoviError("not-found", "This link has no person.");
+    const [person] = await tx
+      .select({ active: users.active })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("update");
+    if (!person?.active) {
+      throw new NoviError(
+        "forbidden",
+        "This account is deactivated. Ask an administrator to reactivate it.",
+      );
+    }
     const now = services.clock.now();
     await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
+    await revokePersonLinks(tx, userId);
     await endUserSessions(tx, userId);
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {
@@ -279,12 +301,24 @@ export async function changePassword(
       details: { field: "currentPassword" },
     });
   }
+  const verified = user.passwordHash;
   const passwordHash = await services.passwords.hash(input.newPassword);
   return services.db.transaction(async (tx) => {
-    await tx
+    // Written only over the password that was checked, under the row's lock.
+    const changed = await tx
       .update(users)
       .set({ passwordHash, updatedAt: services.clock.now() })
-      .where(eq(users.id, subject.userId));
+      .where(
+        and(eq(users.id, subject.userId), eq(users.passwordHash, verified), eq(users.active, true)),
+      )
+      .returning({ id: users.id });
+    if (changed.length === 0) {
+      throw new NoviError(
+        "conflict",
+        "Your password was changed while you were changing it. Sign in with the new one and try again.",
+      );
+    }
+    await revokePersonLinks(tx, subject.userId);
     await endUserSessions(tx, subject.userId);
     const started = await createSession(services, tx, subject.userId, passwordProvider.id, request);
     await audit(

@@ -133,6 +133,44 @@ export async function consumeLink(
   return row;
 }
 
+/**
+ * Whether `token` is a live link of one of `kinds`, without using it: for
+ * checking a link before slow work (hashing a password) is done for it.
+ */
+export async function isLiveLink(
+  services: Pick<Services, "clock" | "db">,
+  token: string,
+  kinds: readonly UserTokenKind[],
+): Promise<boolean> {
+  const [row] = await services.db
+    .select({ id: userTokens.id })
+    .from(userTokens)
+    .where(
+      and(
+        eq(userTokens.tokenHash, hashToken(token)),
+        inArray(userTokens.kind, [...kinds]),
+        gt(userTokens.expiresAt, services.clock.now()),
+      ),
+    );
+  return row !== undefined;
+}
+
+/**
+ * Deletes every invitation and password reset link a person has: run in
+ * the transaction that sets their password, so no other link can set it
+ * again afterwards.
+ */
+export async function revokePersonLinks(executor: Executor, userId: string): Promise<void> {
+  await executor
+    .delete(userTokens)
+    .where(
+      and(
+        eq(userTokens.userId, userId),
+        inArray(userTokens.kind, ["invitation", "password-reset"]),
+      ),
+    );
+}
+
 /** Deletes links that have expired. Run by the pruning job. */
 export async function pruneLinks(services: Pick<Services, "clock" | "db">): Promise<void> {
   await services.db.delete(userTokens).where(lt(userTokens.expiresAt, services.clock.now()));

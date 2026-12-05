@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import { eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 import { rateLimits } from "../db/schema.ts";
 import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
@@ -17,72 +17,83 @@ export interface RateLimit {
   windowMs: number;
 }
 
-/** Failed sign-ins per account: 10 in 15 minutes. */
+/** Sign-in attempts per account that did not succeed: 10 in 15 minutes. */
 export const SIGN_IN_PER_ACCOUNT: RateLimit = {
   name: "sign-in-account",
   max: 10,
   windowMs: 15 * 60_000,
 };
 
-/** Failed sign-ins per client address: 50 in 15 minutes. */
+/** Sign-in attempts per client address that did not succeed: 50 in 15 minutes. */
 export const SIGN_IN_PER_ADDRESS: RateLimit = {
   name: "sign-in-address",
   max: 50,
   windowMs: 15 * 60_000,
 };
 
+/** Attempts at setup per client address: 20 in 15 minutes. */
+export const SETUP_PER_ADDRESS: RateLimit = {
+  name: "setup-address",
+  max: 20,
+  windowMs: 15 * 60_000,
+};
+
 const keyOf = (limit: RateLimit, subject: string) => `${limit.name}:${hashToken(subject)}`;
 
-/** Refuses with `rate-limited` when `subject` has used up `limit` in the current window. */
-export async function checkRateLimit(
-  services: Pick<Services, "clock" | "db">,
-  limit: RateLimit,
-  subject: string,
-): Promise<void> {
-  const now = services.clock.now().getTime();
-  const [row] = await services.db
-    .select()
-    .from(rateLimits)
-    .where(eq(rateLimits.key, keyOf(limit, subject)));
-  if (!row) return;
-  const ends = row.windowStart.getTime() + limit.windowMs;
-  if (now < ends && row.count >= limit.max) {
-    const minutes = Math.ceil((ends - now) / 60_000);
-    throw new NoviError(
-      "rate-limited",
-      `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
-      { details: { retryAfterSeconds: Math.ceil((ends - now) / 1000) } },
-    );
-  }
+/** An attempt that was counted; a success gives it back. */
+export interface Attempt {
+  /** Uncounts this attempt alone (never others in flight). Safe to call more than once. */
+  giveBack(): Promise<void>;
 }
 
-/** Counts one event against `limit` for `subject`, starting a new window when the last has ended. */
-export async function hitRateLimit(
+/**
+ * Counts one attempt against `limit` for `subject`, before the work it
+ * limits (hashing a password), and refuses with `rate-limited` when that
+ * makes more than `limit.max` in the window. Counting and reading the count
+ * are one statement, so attempts made at once cannot each see room for one
+ * more. Attempts that fail stay counted; one that succeeds is given back,
+ * so successes alone never lock anyone out.
+ */
+export async function takeAttempt(
   services: Pick<Services, "clock" | "db">,
   limit: RateLimit,
   subject: string,
-): Promise<void> {
+): Promise<Attempt> {
   const now = services.clock.now();
-  const windowEnd = new Date(now.getTime() - limit.windowMs);
-  await services.db
+  const ended = new Date(now.getTime() - limit.windowMs);
+  const key = keyOf(limit, subject);
+  const [row] = await services.db
     .insert(rateLimits)
-    .values({ key: keyOf(limit, subject), windowStart: now, count: 1 })
+    .values({ key, windowStart: now, count: 1 })
     .onConflictDoUpdate({
       target: rateLimits.key,
       set: {
-        count: sql`case when ${rateLimits.windowStart} <= ${windowEnd} then 1 else ${rateLimits.count} + 1 end`,
-        windowStart: sql`case when ${rateLimits.windowStart} <= ${windowEnd} then ${now} else ${rateLimits.windowStart} end`,
+        count: sql`case when ${rateLimits.windowStart} <= ${ended} then 1 else ${rateLimits.count} + 1 end`,
+        windowStart: sql`case when ${rateLimits.windowStart} <= ${ended} then ${now} else ${rateLimits.windowStart} end`,
       },
-    });
-}
-
-/** Forgets the events counted for `subject` (after a successful sign-in). */
-export async function clearRateLimit(
-  services: Pick<Services, "db">,
-  limit: RateLimit,
-  subject: string,
-): Promise<void> {
-  await services.db.delete(rateLimits).where(eq(rateLimits.key, keyOf(limit, subject)));
+    })
+    .returning({ count: rateLimits.count, windowStart: rateLimits.windowStart });
+  if (!row) throw new Error("Counting an attempt returned nothing.");
+  if (row.count > limit.max) {
+    const ends = row.windowStart.getTime() + limit.windowMs;
+    const minutes = Math.max(1, Math.ceil((ends - now.getTime()) / 60_000));
+    throw new NoviError(
+      "rate-limited",
+      `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      { details: { retryAfterSeconds: Math.max(1, Math.ceil((ends - now.getTime()) / 1000)) } },
+    );
+  }
+  let given = false;
+  return {
+    async giveBack() {
+      if (given) return;
+      given = true;
+      await services.db
+        .update(rateLimits)
+        .set({ count: sql`greatest(${rateLimits.count} - 1, 0)` })
+        .where(and(eq(rateLimits.key, key), eq(rateLimits.windowStart, row.windowStart)));
+    },
+  };
 }
 
 /** Deletes counters whose windows have long ended. Run by the pruning job. */

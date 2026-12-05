@@ -1189,12 +1189,19 @@ scheduled reports use.
 ## Sign-in
 
 - **Setup.** A new installation prints a one-time setup link. Creating the
-  first administrator needs its token and closes setup in the same
-  transaction.
+  first administrator needs its token, which is checked before any
+  password is hashed (attempts are limited per address), and closes setup
+  in the same transaction.
 - **Passwords.** scrypt hashes with their parameters stored beside them,
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - A sign-in starts its session, and writes a rehash, only if the password
+    it checked is still the person's and they are still active, read under
+    a lock on their row; a password change is written only over the one it
+    checked. A reset in the middle of either wins.
+  - Setting a password (accepting an invitation, a reset, a change) ends
+    every other invitation and reset link the person has.
 - **OpenID Connect** (authorization code with PKCE): any conforming
   provider. Each attempt is a short-lived, single-use transaction holding
   its state, nonce, verifier, and return path, bound to the browser. An
@@ -1319,13 +1326,13 @@ Rules for every agent, whatever it runs on:
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
-| Claiming a new installation | A one-time setup token; setup closes atomically. |
+| Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
-| Password guessing | Limits by account and by address, kept in the database so replicas share them; forwarded addresses trusted only from configured proxies. |
+| Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
