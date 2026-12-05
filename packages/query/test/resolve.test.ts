@@ -270,6 +270,33 @@ describe("diagnostics", () => {
     ]);
   });
 
+  it("types arguments as the engines will run them", () => {
+    const at = (expr: Parameters<typeof call>[1][number]) =>
+      codes(ordersQuery({ custom: [{ name: "v", expr }] }));
+    // Values of a `same` parameter unify to one type; a missing value fits any.
+    expect(at(call("coalesce", [lit(null), lit(1), lit("x")]))).toEqual([
+      ["stages[0].custom[0].expr.args[2]", "type-mismatch"],
+    ]);
+    expect(at(call("coalesce", [lit(null), col("quantity"), lit(2.5)]))).toEqual([]);
+    expect(at(call("coalesce", [col("status"), lit("none")]))).toEqual([]);
+    // Arity is the registry's: coalesce takes two values or more.
+    expect(at(call("coalesce", [lit(1)]))).toEqual([
+      ["stages[0].custom[0].expr.args", "wrong-arguments"],
+    ]);
+    expect(at(call("in", [col("status"), lit("paid"), lit(3)]))).toEqual([
+      ["stages[0].custom[0].expr.args[2]", "type-mismatch"],
+    ]);
+    // A cast reads text or numbers, not true and false.
+    expect(at(call("to-number", [call("=", [col("quantity"), lit(1)])]))).toEqual([
+      ["stages[0].custom[0].expr", "wrong-arguments"],
+    ]);
+    expect(at(call("to-number", [col("status")]))).toEqual([]);
+    // The values of `case` unify to one type too.
+    expect(at(call("case", [lit(true), lit(1), lit("x")]))).toEqual([
+      ["stages[0].custom[0].expr", "wrong-arguments"],
+    ]);
+  });
+
   it("refuses foreign keys outside the first stage and repeated output names", () => {
     const query = ordersQuery(
       {

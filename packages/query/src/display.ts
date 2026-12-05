@@ -98,12 +98,14 @@ export interface TextOptions {
 /** A constant in words. */
 export function literalText(
   value: string | number | boolean | null,
-  as: "date" | "datetime" | undefined,
+  as: "date" | "datetime" | "number" | undefined,
   options: TextOptions = {},
 ): string {
   if (value === null) return "empty";
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") return formatNumber(value);
+  // An exact number is written with all its digits.
+  if (as === "number") return value.trim();
   if (as !== undefined) return formatTimeText(value, options.unit);
   return options.quote ? JSON.stringify(value) : value;
 }

@@ -4,8 +4,9 @@ import type { FunctionDef } from "./registry.ts";
 
 /** Aggregates: summaries over the rows of each group (or of the whole stage). */
 
+/** An aggregate, missing when its group has no value present unless it says otherwise. */
 const aggregate = (def: Omit<Parameters<typeof define>[0], "kind" | "category">): FunctionDef =>
-  define({ ...def, kind: "aggregate", category: "aggregate" });
+  define({ missing: "no-values", ...def, kind: "aggregate", category: "aggregate" });
 
 export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
@@ -14,6 +15,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],
     returns: "integer",
+    missing: "never",
     additive: true,
     format: ([a]) => (a === undefined ? "Count" : `Count of ${a}`),
   }),
@@ -23,6 +25,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The number of different values present.",
     params: [param("value", "any")],
     returns: "integer",
+    missing: "never",
     format: ([a]) => `Distinct values of ${a}`,
   }),
   aggregate({
@@ -77,18 +80,6 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The sample variance.",
     params: [param("value", "number")],
     returns: "float",
-    expand: (call, build) => {
-      const value = argAt(call, 0);
-      const count = build.call("count", [value]);
-      return build.call("/", [
-        build.call("-", [
-          build.call("sum", [build.call("*", [value, value])]),
-          build.call("*", [build.call("sum", [value]), build.call("avg", [value])]),
-        ]),
-        build.call("-", [count, build.literal(1)]),
-      ]);
-    },
-    expandsTo: ["/", "-", "*", "sum", "avg", "count"],
     format: ([a]) => `Variance of ${a}`,
   }),
   aggregate({
@@ -97,8 +88,6 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     description: "The sample standard deviation.",
     params: [param("value", "number")],
     returns: "float",
-    expand: (call, build) => build.call("sqrt", [build.call("variance", [argAt(call, 0)])]),
-    expandsTo: ["sqrt", "variance"],
     format: ([a]) => `Standard deviation of ${a}`,
   }),
   aggregate({
@@ -110,6 +99,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
     expand: (call, build) =>
       build.call("count", [build.call("case", [argAt(call, 0), build.literal(1)])]),
     expandsTo: ["count", "case"],
+    missing: "never",
     additive: true,
     format: ([a]) => `Count where ${a}`,
   }),
@@ -128,12 +118,24 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "share",
     displayName: "Share where",
-    description: "The share of rows (0 to 1) where a condition holds.",
+    description:
+      "The share of rows (0 to 1) where a condition holds; missing for a group without rows.",
     params: [param("condition", "boolean")],
     returns: "float",
+    missing: "described",
     expand: (call, build) =>
       build.call("/", [build.call("count-if", [argAt(call, 0)]), build.call("count", [])]),
     expandsTo: ["/", "count-if", "count"],
     format: ([a]) => `Share where ${a}`,
+  }),
+  aggregate({
+    name: "approx-distinct",
+    displayName: "Approximate number of distinct values",
+    description:
+      "The number of different values present, estimated: it may differ from the exact count by a few percent, and is much faster on large tables.",
+    params: [param("value", "any")],
+    returns: "integer",
+    missing: "never",
+    format: ([a]) => `Approximate distinct values of ${a}`,
   }),
 ];

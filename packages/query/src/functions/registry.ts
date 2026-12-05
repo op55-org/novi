@@ -9,7 +9,11 @@ import type { ResolvedCall, ResolvedExpr } from "../resolved.ts";
  * expansion into other functions where a dialect has no SQL of its own.
  */
 
-export type FunctionKind = "scalar" | "aggregate" | "window";
+/**
+ * A scalar function reads one row; an aggregate summarizes the rows of a
+ * group. Window functions (a running total, a rank) are not supported.
+ */
+export type FunctionKind = "scalar" | "aggregate";
 
 export type FunctionCategory =
   | "comparison"
@@ -32,7 +36,10 @@ export type FunctionCategory =
  * | `ordered` | A number, text, or time. |
  * | `same` | A value of the first argument's family. |
  *
- * A missing value (a null literal) fits every type.
+ * A missing value (a null literal) fits every type. The arguments of `same`
+ * parameters and the first argument must have one type they all fit
+ * (`commonType`): `coalesce(null, 1, 'x')` is refused, not left to the
+ * database.
  */
 export type ParamType = "any" | "number" | "string" | "boolean" | "temporal" | "ordered" | "same";
 
@@ -53,6 +60,19 @@ export interface ParamDef {
  * argument's type, the common type of all arguments, or a function.
  */
 export type ReturnRule = BaseType | "same" | "common" | ((call: CallInfo) => BaseType);
+
+/**
+ * When a function's result is missing, on every engine:
+ *
+ * | Rule | Missing |
+ * | --- | --- |
+ * | `any` | When any argument is missing (and where the description says, such as dividing by zero). |
+ * | `all` | Only when every argument is missing (`coalesce`). |
+ * | `never` | Never: conditions are true or false (false for a missing value, true for its negation), counts are numbers. |
+ * | `no-values` | For an aggregate: when its group has no value present. |
+ * | `described` | As the description says (`case`: when no condition holds and there is no value for that). |
+ */
+export type MissingRule = "any" | "all" | "never" | "no-values" | "described";
 
 /** A call being checked: its resolved arguments and its options. */
 export interface CallInfo {
@@ -90,6 +110,8 @@ export interface FunctionDef {
   /** The options it takes, checked when resolving. Absent: it takes none. */
   options?: z.ZodType<Record<string, Json>> | undefined;
   returns: ReturnRule;
+  /** When its result is missing. */
+  missing: MissingRule;
   /** A further check of the arguments and options; returns what is wrong. */
   check?: ((call: CallInfo) => string | undefined) | undefined;
   /**

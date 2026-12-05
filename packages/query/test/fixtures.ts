@@ -189,7 +189,7 @@ export const sampleQuestions: { name: string; query: StructuredQuery; text: stri
         limit: 10,
       },
     ]),
-    text: "Orders where Created at is in the last 30 days , sorted by Created at, newest first , first 10 rows",
+    text: "Orders where Created at is in the previous 30 days , sorted by Created at, newest first , first 10 rows",
   },
   {
     name: "busy statuses",
