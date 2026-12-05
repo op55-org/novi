@@ -1,0 +1,212 @@
+import type { Engine, FormControl, Json } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ENGINES } from "./engines.ts";
+import { FakeNovi, openApp } from "./harness.tsx";
+
+/**
+ * Every engine's connection form, rendered by the one generic renderer and
+ * filled in as a person would: each control found by its label, given a
+ * value of its kind, and sent to the server's test exactly as typed.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** An engine this web app has never seen, with every kind of control. */
+const NEWCOMER: Engine = {
+  id: "newcomer",
+  displayName: "Newcomer DB",
+  capabilities: {
+    structured: true,
+    native: true,
+    schemas: true,
+    foreignKeys: false,
+    cancellation: true,
+    readOnly: "none",
+  },
+  form: {
+    sections: [
+      {
+        title: "Where it is",
+        description: "A made-up engine, to show forms need no code of their own.",
+        controls: [
+          {
+            kind: "text",
+            key: "account",
+            label: "Account id",
+            required: true,
+            help: "Where to find it: your settings page.",
+          },
+          { kind: "secret", key: "apiKey", label: "API key", required: true },
+          {
+            kind: "choice",
+            key: "region",
+            label: "Region",
+            options: ["eu-1", "eu-2", "us-1", "us-2", "ap-1"].map((value) => ({
+              value,
+              label: value,
+            })),
+          },
+          { kind: "toggle", key: "useProxy", label: "Use a proxy", default: false },
+          {
+            kind: "text",
+            key: "proxyUrl",
+            label: "Proxy address",
+            visibleWhen: { key: "useProxy", in: [true] },
+          },
+          { kind: "secret", key: "privateKey", label: "Private key", multiline: true },
+          {
+            kind: "number",
+            key: "timeoutSeconds",
+            label: "Time limit (seconds)",
+            min: 1,
+            max: 600,
+            advanced: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const labelled = (label: string) => new RegExp(`^${escapeRegExp(label)}`);
+
+/** The choice another control waits for, so filling in the form shows it. */
+function wantedValue(control: FormControl, all: FormControl[]): Json | undefined {
+  const dependent = all.find((other) => other.visibleWhen?.key === control.key);
+  return dependent?.visibleWhen?.in[0];
+}
+
+/**
+ * Fills one control as a person would and returns the value the form
+ * should send for it.
+ */
+async function fill(
+  user: ReturnType<typeof userEvent.setup>,
+  control: FormControl,
+  all: FormControl[],
+): Promise<Json> {
+  switch (control.kind) {
+    case "text":
+    case "secret": {
+      const box = screen.getByLabelText(labelled(control.label));
+      const text = control.multiline ? `line one ${control.key}\nline two` : `value-${control.key}`;
+      await user.clear(box);
+      await user.type(box, text);
+      return text;
+    }
+    case "number": {
+      const box = screen.getByRole("spinbutton", { name: labelled(control.label) });
+      const value = control.min ?? 3;
+      await user.clear(box);
+      await user.type(box, String(value));
+      return value;
+    }
+    case "toggle": {
+      const wanted = wantedValue(control, all);
+      const on = wanted === undefined ? true : wanted === true;
+      const box = screen.getByRole("switch", { name: labelled(control.label) });
+      if ((box as HTMLInputElement).checked !== on) await user.click(box);
+      return on;
+    }
+    case "choice": {
+      const wanted = wantedValue(control, all);
+      const option =
+        control.options.find((candidate) => candidate.value === wanted) ?? control.options.at(-1);
+      if (!option) throw new Error(`${control.key} has no options`);
+      if (control.options.length <= 4) {
+        const group = screen.getByRole("group", { name: labelled(control.label) });
+        await user.click(within(group).getByRole("radio", { name: labelled(option.label) }));
+      } else {
+        await user.click(screen.getByRole("combobox", { name: labelled(control.label) }));
+        await user.click(await screen.findByRole("option", { name: option.label }));
+      }
+      return option.value;
+    }
+  }
+}
+
+describe.each([...ENGINES, NEWCOMER].map((each) => [each.displayName, each] as const))(
+  "the %s form",
+  (_, engine) => {
+    it("is filled in by label, control by control, and tested as typed", async () => {
+      const user = userEvent.setup();
+      const api = new FakeNovi();
+      api.engines = [...ENGINES, NEWCOMER];
+      openApp(`/admin/datasources/new?engine=${engine.id}`, api);
+      await user.type(await screen.findByRole("textbox", { name: "Name" }), "Test source");
+
+      // Advanced controls wait behind their disclosure until asked for.
+      const advanced = engine.form.sections.flatMap((section) =>
+        section.controls.filter((control) => control.advanced),
+      );
+      for (const control of advanced) {
+        expect(screen.queryByLabelText(labelled(control.label))).toBeNull();
+      }
+      for (const toggle of screen.queryAllByRole("button", { name: "Advanced options" })) {
+        await user.click(toggle);
+      }
+
+      const all = engine.form.sections.flatMap((section) => section.controls);
+      const expected: Record<string, Json> = {};
+      for (const control of all) {
+        if (control.visibleWhen) {
+          // Shown only because the control it waits for was given its value.
+          expect(control.visibleWhen.in).toContain(expected[control.visibleWhen.key]);
+        }
+        expected[control.key] = await fill(user, control, all);
+      }
+
+      await user.click(screen.getByRole("button", { name: "Test connection" }));
+      await waitFor(() => expect(api.callsTo("POST", /test$/)).toHaveLength(1));
+      expect(api.callsTo("POST", /test$/)[0]?.body).toEqual({
+        engine: engine.id,
+        settings: expected,
+      });
+      expect(await screen.findByText("It reports Engine 1.0.")).toBeTruthy();
+    });
+
+    it("labels every control and puts its help under it", async () => {
+      const user = userEvent.setup();
+      const api = new FakeNovi();
+      api.engines = [...ENGINES, NEWCOMER];
+      openApp(`/admin/datasources/new?engine=${engine.id}`, api);
+      await screen.findByRole("textbox", { name: "Name" });
+      for (const toggle of screen.queryAllByRole("button", { name: "Advanced options" })) {
+        await user.click(toggle);
+      }
+      for (const section of engine.form.sections) {
+        if (section.title)
+          expect(screen.getByRole("heading", { name: section.title })).toBeTruthy();
+        if (section.description) expect(screen.getByText(section.description)).toBeTruthy();
+      }
+      for (const control of engine.form.sections.flatMap((section) => section.controls)) {
+        if (control.visibleWhen || !control.help) continue;
+        expect(screen.getByText(control.help)).toBeTruthy();
+      }
+    });
+  },
+);
+
+describe("an engine the web app has never seen", () => {
+  it("is offered with the others, its form drawn from what the server sends", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    api.engines = [...ENGINES, NEWCOMER];
+    openApp("/admin/datasources/new", api);
+    await user.click(await screen.findByRole("link", { name: /^Newcomer DB/ }));
+    expect(await screen.findByRole("heading", { name: "Where it is" })).toBeTruthy();
+    // Its capabilities say it cannot be made to only read, and the form says so.
+    expect(screen.getByText(/cannot be told to only read/)).toBeTruthy();
+    // Required controls, a secret among them, are marked when left empty.
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "New");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(screen.getByLabelText(/^Account id/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/^API key/).getAttribute("aria-invalid")).toBe("true");
+    expect(api.callsTo("POST", /test$/)).toHaveLength(0);
+  });
+});
