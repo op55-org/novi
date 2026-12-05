@@ -18,6 +18,7 @@ import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
+import type { RunLimits } from "../../src/pipeline/limits.ts";
 import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
 import { createPasswordHasher } from "../../src/platform/passwords.ts";
@@ -73,6 +74,8 @@ export interface TestServerOptions {
   drivers?: DriverRegistry;
   /** A built web app to serve. */
   webDist?: string;
+  /** Lower limits for query runs. */
+  runLimits?: Partial<RunLimits>;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -98,6 +101,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
     webDist: options.webDist ?? null,
+    ...(options.runLimits ? { runLimits: options.runLimits } : {}),
   });
 
   const server: TestServer = {

@@ -1,0 +1,799 @@
+import { createHash } from "node:crypto";
+import { type Collected, type CollectedColumn, collect, type Driver } from "@novi/connectors";
+import {
+  type ColumnDecoding,
+  type Expr,
+  isNoviError,
+  type Json,
+  NoviError,
+  newId,
+  type ParameterValues,
+  type Query,
+  type QueryColumn,
+  RESULT_VERSION,
+  type ResultColumn,
+  type ResultSet,
+  type StructuredQuery,
+  type WeekStart,
+} from "@novi/core";
+import {
+  applyParameters,
+  type ParameterWiring,
+  type ResolveOptions,
+  rawRole,
+  resolveRelativeTimes,
+} from "@novi/query";
+import { compile, type Dialect, type NestedQuestion, renderNative, type SqlParam } from "@novi/sql";
+import { and, eq } from "drizzle-orm";
+import type { QuestionRow } from "../content/items.ts";
+import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import type { Subject } from "../identity/subject.ts";
+import type { Services } from "../services.ts";
+import { type GraphAccess, inspectAccess, requireAccess } from "./authorize.ts";
+import { type CachedResult, cacheKey } from "./cache.ts";
+import { type QuestionColumns, tableKey } from "./metadata.ts";
+import type { HookPoint } from "./pipeline.ts";
+import { tablePolicy } from "./policies.ts";
+import type { QueryScope } from "./scope.ts";
+import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+
+/**
+ * The query pipeline: every run, whatever asked for it, goes through the
+ * same fixed phases over one context object.
+ *
+ * | Phase | Does |
+ * | --- | --- |
+ * | load | Loads the saved question (checking `view` on its collection) or takes the client's query; finds the data source, its driver and dialect, and the time zones; binds parameter values |
+ * | resolve | Expands the questions it is built on and resolves every structured query in it (`sources.ts`) |
+ * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
+ * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
+ * | compile | Writes the statement with the source's dialect; row policies go where each table is read |
+ * | cache | Looks the statement up in the cache, if the source allows caching |
+ * | execute | Runs it on the driver, within a place for the person and the source and the time limit |
+ * | normalize | Reads the rows into a result described by `describe()` (or the driver, for SQL) |
+ * | record | Writes one `query_executions` row, whatever happened |
+ *
+ * Parameters are bound in `load`, before anything is resolved: a dashboard
+ * filter wired through a foreign key reads another table, and authorization
+ * must see every table the statement will read. The compiler asks for each
+ * table's row policy as it writes the table, and a table that was not
+ * authorized stops it there, so nothing reaches the statement unchecked.
+ *
+ * Extensions add work at hooks after each phase from authorization on
+ * (`pipeline.ts`); they cannot reorder the phases or run before it.
+ */
+
+/** What asked for a run, as recorded in `query_executions.context`. */
+export type RunKind =
+  | "question"
+  | "card"
+  | "ad-hoc"
+  | "field-values"
+  | "parameter-values"
+  | "profile";
+
+/** What to run: a saved question by id, or a query in hand. */
+export type RunSource = { type: "question"; questionId: string } | { type: "query"; query: Query };
+
+/** One run, as an operation describes it. */
+export interface RunSpec {
+  kind: RunKind;
+  /**
+   * `saved`: exactly as someone saved it, so `view` on its data is enough.
+   * `composed`: put together by the client (or by the server from what the
+   * client asked), so `query` is needed on everything it reads.
+   */
+  origin: "saved" | "composed";
+  source: RunSource;
+  /** The dashboard the run is for, if any. */
+  dashboardId?: string | undefined;
+  /** A dashboard's filters as wired to the question; `values` are then by parameter id. */
+  wiring?: readonly ParameterWiring[] | undefined;
+  /** With `wiring`, values by parameter id; without, a native query's values by tag name. */
+  values?: ParameterValues | undefined;
+  /** At most this many rows, within the limits. */
+  rowLimit?: number | undefined;
+  /** The run's id, when the caller has already announced it (a `started` event). */
+  runId?: string | undefined;
+  /** A shorter time limit than the server's, in milliseconds. */
+  timeoutMs?: number | undefined;
+}
+
+/** What a run shares with the request it belongs to. */
+export interface RunEnvironment {
+  services: Services;
+  subject: Subject;
+  scope: QueryScope;
+  /** Aborted when the client goes away: stops waiting and cancels the statement. */
+  signal: AbortSignal;
+  /** The request's one "now", in epoch milliseconds, for relative dates. */
+  now: number;
+  /** Statements this request has started, by cache key, so identical ones run once. */
+  shared?: Map<string, Promise<CachedResult>> | undefined;
+}
+
+/** The data source a run reads, as the pipeline needs it. */
+export interface RunDatasource {
+  id: string;
+  engine: string;
+  timeZone: string | null;
+  cacheTtlSeconds: number | null;
+  settingsVersion: number;
+}
+
+/** A statement ready for the driver, and how to read its rows. */
+export interface CompiledStatement {
+  request: { kind: "sql"; text: string; params: SqlParam[] };
+  /** For a structured query, the columns as `describe()` gives them; null for SQL. */
+  columns: QueryColumn[] | null;
+  decoding: ColumnDecoding[] | null;
+  /** Rows to keep; one more is asked for, so a cut is known. */
+  maxRows: number;
+}
+
+/** What `prepare` makes: queries ready to compile, and each authorized table's row policy. */
+export interface PreparedRun {
+  root: Query;
+  /** The structured questions it is built on, with relative dates resolved, by id. */
+  questions: Map<string, StructuredQuery>;
+  /** By `tableKey`; undefined for a table the person sees whole. */
+  policies: Map<string, Expr | undefined>;
+  maxRows: number;
+}
+
+/** The one object a run's phases fill in, in order. Hooks receive it to read. */
+export interface RunContext {
+  readonly runId: string;
+  readonly spec: RunSpec;
+  readonly env: RunEnvironment;
+  /** When the run began. */
+  readonly startedAt: Date;
+  /** `performance.now()` when the run began, for its duration. */
+  readonly began: number;
+  question: QuestionRow | null;
+  datasource: RunDatasource | null;
+  driver: Driver | null;
+  dialect: Dialect | null;
+  zones: { report: string; source: string; weekStart: WeekStart } | null;
+  bound: { query: Query; tagValues: ParameterValues } | null;
+  graph: SourceGraph | null;
+  access: GraphAccess | null;
+  prepared: PreparedRun | null;
+  statement: CompiledStatement | null;
+  cacheKey: string | null;
+  executed: CachedResult | null;
+  /** Whether the rows came from the cache or from an identical statement of the same request. */
+  cacheHit: boolean;
+  result: ResultSet | null;
+  error: NoviError | null;
+}
+
+type PhaseName =
+  | "load"
+  | "resolve"
+  | "authorize"
+  | "prepare"
+  | "compile"
+  | "cache"
+  | "execute"
+  | "normalize";
+
+/** The phases, in their one order, and the hook point after each. `record` follows whatever happened. */
+const PHASES: readonly {
+  name: PhaseName;
+  run: (context: RunContext) => Promise<void>;
+  after?: HookPoint;
+}[] = [
+  { name: "load", run: load },
+  { name: "resolve", run: resolveGraph },
+  { name: "authorize", run: authorize, after: "afterAuthorize" },
+  { name: "prepare", run: prepare, after: "afterPrepare" },
+  { name: "compile", run: compileStatement, after: "afterCompile" },
+  { name: "cache", run: lookUpCache },
+  { name: "execute", run: execute, after: "afterExecute" },
+  { name: "normalize", run: normalize, after: "afterNormalize" },
+];
+
+function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
+  return {
+    runId: spec.runId ?? newId(env.services.clock.now().getTime()),
+    spec,
+    env,
+    startedAt: env.services.clock.now(),
+    began: performance.now(),
+    question: null,
+    datasource: null,
+    driver: null,
+    dialect: null,
+    zones: null,
+    bound: null,
+    graph: null,
+    access: null,
+    prepared: null,
+    statement: null,
+    cacheKey: null,
+    executed: null,
+    cacheHit: false,
+    result: null,
+    error: null,
+  };
+}
+
+/** Runs the phases from `from` up to and including `until`, in their order. */
+async function runPhases(context: RunContext, from: PhaseName, until: PhaseName): Promise<void> {
+  let started = false;
+  for (const phase of PHASES) {
+    started ||= phase.name === from;
+    if (!started) continue;
+    if (context.env.signal.aborted) throw cancelled();
+    await phase.run(context);
+    if (phase.after) await context.env.services.pipeline.hooks.run(phase.after, context);
+    if (phase.name === until) return;
+  }
+}
+
+/**
+ * Runs a query through every phase and returns its result. Failures are
+ * `NoviError`s fit for the person: the database's own text is kept only for
+ * those who may write SQL on the source.
+ */
+export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<ResultSet> {
+  const context = newContext(env, spec);
+  try {
+    await runPhases(context, "load", "normalize");
+    return need(context.result, "normalize");
+  } catch (error) {
+    context.error = await publicError(context, error);
+    throw context.error;
+  } finally {
+    await record(context);
+  }
+}
+
+/**
+ * The statement a structured query compiles to, for "View the SQL": every
+ * phase up to `compile`, as a run the client composed. It needs `native` on
+ * the source, since the text shows the person's row policies. Nothing runs,
+ * and nothing is recorded.
+ */
+export async function compileOnly(
+  env: RunEnvironment,
+  spec: RunSpec,
+): Promise<{ text: string; params: SqlParam[] }> {
+  const context = newContext(env, spec);
+  try {
+    await runPhases(context, "load", "load");
+    const source = await env.scope.checker.sourceAccess(need(context.datasource, "load").id);
+    if (!source.native) {
+      throw new NoviError(
+        "forbidden",
+        "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+      );
+    }
+    await runPhases(context, "resolve", "compile");
+    const statement = need(context.statement, "compile");
+    return { text: statement.request.text, params: statement.request.params };
+  } catch (error) {
+    throw await publicError(context, error);
+  }
+}
+
+/**
+ * Decides whether a query may run as `spec` says, without running it: the
+ * load, resolve, and authorize phases, and nothing after (no hooks, no
+ * record). Saving a question's query uses it, so saving and running decide
+ * alike. Returns the resolved graph.
+ */
+export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
+  const context = newContext(env, spec);
+  try {
+    await load(context);
+    await resolveGraph(context);
+    await authorize(context);
+    return need(context.graph, "resolve");
+  } catch (error) {
+    throw await publicError(context, error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phases
+// ---------------------------------------------------------------------------
+
+async function load(context: RunContext): Promise<void> {
+  const { services, scope } = context.env;
+  const { spec } = context;
+  let query: Query;
+  if (spec.source.type === "question") {
+    const row = await scope.question(spec.source.questionId);
+    if (!row) throw new NoviError("not-found", "There is no such question.");
+    if (!(await scope.canViewQuestion(row))) {
+      throw new NoviError("forbidden", "You do not have access to this question.");
+    }
+    context.question = row;
+    query = row.query;
+  } else {
+    query = spec.source.query;
+  }
+
+  const [source] = await services.db
+    .select({
+      id: dataSources.id,
+      engine: dataSources.engine,
+      timeZone: dataSources.timeZone,
+      cacheTtlSeconds: dataSources.cacheTtlSeconds,
+      settingsVersion: dataSources.settingsVersion,
+    })
+    .from(dataSources)
+    .where(eq(dataSources.id, query.datasourceId));
+  if (!source) throw new NoviError("not-found", "The data source this reads no longer exists.");
+  context.datasource = source;
+  const driver = services.drivers.get(source.engine);
+  if (!driver) {
+    throw new NoviError(
+      "unsupported",
+      `This server has no driver for the engine "${source.engine}". It may have been removed from this build.`,
+    );
+  }
+  if (query.type === "structured" ? !driver.capabilities.structured : !driver.capabilities.native) {
+    throw new NoviError(
+      "unsupported",
+      query.type === "structured"
+        ? "This data source cannot run questions built without SQL."
+        : "This data source does not take SQL.",
+    );
+  }
+  const dialect = driver.dialect === null ? undefined : services.dialects.get(driver.dialect);
+  if (!dialect)
+    throw new NoviError("unsupported", "Novi cannot write queries for this data source's engine.");
+  context.driver = driver;
+  context.dialect = dialect;
+
+  const settings = await scope.settings();
+  const options = query.type === "structured" ? query.options : undefined;
+  context.zones = {
+    report: options?.timeZone ?? source.timeZone ?? settings.reportTimeZone,
+    source: source.timeZone ?? "UTC",
+    weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
+  };
+  context.bound = bind(query, spec);
+}
+
+/** The query with the run's parameter values bound, and a native query's tag values. */
+function bind(query: Query, spec: RunSpec): { query: Query; tagValues: ParameterValues } {
+  const values = spec.values ?? {};
+  if (spec.wiring) {
+    const applied = applyParameters(query, spec.wiring, values);
+    if (applied.diagnostics.length > 0) {
+      throw new NoviError(
+        "invalid-query",
+        applied.diagnostics[0]?.message ?? "A filter's value does not fit.",
+        {
+          details: { diagnostics: applied.diagnostics as unknown as Json },
+        },
+      );
+    }
+    return { query: applied.query, tagValues: applied.tagValues };
+  }
+  const names = Object.keys(values);
+  if (query.type === "structured") {
+    if (names.length > 0) {
+      throw new NoviError(
+        "invalid-request",
+        `This query takes no parameter values, but was sent ${names.map((name) => `"${name}"`).join(", ")}.`,
+      );
+    }
+    return { query, tagValues: {} };
+  }
+  const tags = new Set(query.tags.map((tag) => tag.name));
+  const unknown = names.find((name) => !tags.has(name));
+  if (unknown !== undefined) {
+    throw new NoviError("invalid-request", `This query has no parameter named "${unknown}".`);
+  }
+  return { query, tagValues: values };
+}
+
+function resolveOptions(context: RunContext): ResolveOptions {
+  const pipeline = context.env.services.pipeline;
+  return {
+    functions: pipeline.functions,
+    supports: pipeline.supported(need(context.dialect, "load")),
+  };
+}
+
+async function resolveGraph(context: RunContext): Promise<void> {
+  const bound = need(context.bound, "load");
+  context.graph = await resolveSources(context.env.scope, bound.query, {
+    rootQuestionId: context.question?.id,
+    rootScope: context.spec.origin === "saved" ? "all" : "visible",
+    resolve: resolveOptions(context),
+  });
+}
+
+async function authorize(context: RunContext): Promise<void> {
+  const graph = need(context.graph, "resolve");
+  const access = await inspectAccess(context.env.scope.checker, graph);
+  context.access = access;
+  // What cannot be bound to a table refuses the run; the diagnostics say where.
+  if (!access.bound)
+    throw (
+      invalidQuery(graph) ??
+      new NoviError("forbidden", "What this query reads could not be decided, so it was not run.")
+    );
+  requireAccess(access, context.spec.origin);
+  const invalid = invalidQuery(graph);
+  if (invalid) throw invalid;
+}
+
+/** The refusal for a graph with errors: the root's diagnostics with their paths, or the first invalid question. */
+function invalidQuery(graph: SourceGraph): NoviError | null {
+  const errors = graphErrors(graph);
+  if (!errors) return null;
+  if (errors.questionId !== null) {
+    return new NoviError(
+      "invalid-query",
+      "A saved question this reads is not valid. Open it to see what to fix.",
+      { details: { questionId: errors.questionId } },
+    );
+  }
+  return new NoviError(
+    "invalid-query",
+    errors.diagnostics[0]?.message ?? "The query is not valid.",
+    {
+      details: { diagnostics: errors.diagnostics as unknown as Json },
+    },
+  );
+}
+
+async function prepare(context: RunContext): Promise<void> {
+  const { env, spec } = context;
+  const access = need(context.access, "authorize");
+  const graph = need(context.graph, "resolve");
+  const bound = need(context.bound, "load");
+  const zones = need(context.zones, "load");
+  const options = resolveOptions(context);
+
+  const attributes = env.subject.type === "user" ? env.subject.attributes : {};
+  const policies = new Map<string, Expr | undefined>();
+  for (const [key, table] of access.tables)
+    policies.set(key, tablePolicy(table, attributes, options));
+
+  // One "now" for the whole request; the function truncates it to each unit.
+  const relative = (query: StructuredQuery) =>
+    resolveRelativeTimes(query, env.now, zones.report, zones.weekStart);
+  const nested = new Map<string, StructuredQuery>();
+  for (const [id, node] of graph.questions) {
+    if (node.row.query.type === "structured") nested.set(id, relative(node.row.query));
+  }
+
+  const limits = env.services.pipeline.limits;
+  let maxRows = limits.maxRows;
+  if (bound.query.type === "structured") {
+    const last = graph.root.resolved?.stages.at(-1);
+    if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
+  }
+  if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
+
+  context.prepared = {
+    root: bound.query.type === "structured" ? relative(bound.query) : bound.query,
+    questions: nested,
+    policies,
+    maxRows,
+  };
+}
+
+async function compileStatement(context: RunContext): Promise<void> {
+  const graph = need(context.graph, "resolve");
+  const access = need(context.access, "authorize");
+  const prepared = need(context.prepared, "prepare");
+  const dialect = need(context.dialect, "load");
+  const zones = need(context.zones, "load");
+  const bound = need(context.bound, "load");
+  const options = resolveOptions(context);
+  const now = context.env.now;
+  const times = {
+    reportTimeZone: zones.report,
+    sourceTimeZone: zones.source,
+    weekStart: zones.weekStart,
+  };
+
+  if (prepared.root.type === "native") {
+    const rendered = renderNative(prepared.root, bound.tagValues, dialect, {
+      ...times,
+      now,
+      functions: options.functions,
+      field: (field) =>
+        graph.metadata
+          .get({ schema: field.schema, table: field.table })
+          ?.relation.columns.find((column) => column.name === field.column),
+    });
+    context.statement = {
+      request: { kind: "sql", text: rendered.text, params: rendered.params },
+      columns: null,
+      decoding: null,
+      maxRows: prepared.maxRows,
+    };
+    return;
+  }
+
+  const columns = new Map<string, QuestionColumns>();
+  const nested: Record<string, NestedQuestion> = {};
+  for (const [id, node] of graph.questions) {
+    columns.set(id, { name: node.row.name, columns: node.columns });
+    const query = prepared.questions.get(id);
+    if (node.row.query.type === "native") {
+      nested[id] = { type: "native", query: node.row.query, values: {} };
+    } else if (query) {
+      nested[id] = {
+        type: "structured",
+        resolved: await graph.metadata.resolve(query, columns, "all", options),
+      };
+    }
+  }
+  const scope = context.spec.origin === "saved" ? "all" : "visible";
+  const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
+  const compiled = compile(resolved, dialect, {
+    ...times,
+    // One more than kept, so a result cut by the limit is known to be.
+    maxRows: prepared.maxRows + 1,
+    now,
+    questions: nested,
+    rowPolicy: (table) => {
+      const key = tableKey(table);
+      if (!access.tables.has(key)) {
+        throw new NoviError(
+          "forbidden",
+          "This query reads a table that was not authorized for this run, so it was not run.",
+        );
+      }
+      return prepared.policies.get(key);
+    },
+  });
+  context.statement = {
+    request: compiled.request,
+    columns: compiled.columns,
+    decoding: compiled.decoding,
+    maxRows: prepared.maxRows,
+  };
+}
+
+async function lookUpCache(context: RunContext): Promise<void> {
+  const { services } = context.env;
+  const source = need(context.datasource, "load");
+  const statement = need(context.statement, "compile");
+  const prepared = need(context.prepared, "prepare");
+  const zones = need(context.zones, "load");
+  context.cacheKey = cacheKey({
+    datasourceId: source.id,
+    settingsVersion: source.settingsVersion,
+    text: statement.request.text,
+    params: statement.request.params,
+    policies: Object.fromEntries(
+      [...prepared.policies].map(([key, policy]) => [key, policy ?? null]),
+    ),
+    reportTimeZone: zones.report,
+    sourceTimeZone: zones.source,
+    weekStart: zones.weekStart,
+    maxRows: statement.maxRows,
+    maxBytes: services.pipeline.limits.maxResultBytes,
+    decodings: statement.decoding,
+  });
+  if (!cacheable(context)) return;
+  const hit = services.pipeline.cache.get(context.cacheKey, services.clock.now().getTime());
+  if (hit) {
+    context.executed = hit;
+    context.cacheHit = true;
+  }
+}
+
+/** Whether this run's data source keeps results, for how many seconds; 0 when it does not. */
+function cacheable(context: RunContext): number {
+  const ttl = context.datasource?.cacheTtlSeconds ?? null;
+  if (ttl === null || ttl <= 0 || context.env.services.pipeline.limits.cacheBytes <= 0) return 0;
+  return ttl;
+}
+
+async function execute(context: RunContext): Promise<void> {
+  if (context.executed) return;
+  const key = need(context.cacheKey, "cache");
+  const shared = context.env.shared;
+  const earlier = shared?.get(key);
+  if (earlier) {
+    context.executed = await earlier;
+    context.cacheHit = true;
+    return;
+  }
+  const running = executeStatement(context, key);
+  shared?.set(key, running);
+  context.executed = await running;
+}
+
+async function executeStatement(context: RunContext, key: string): Promise<CachedResult> {
+  const { services, signal, subject } = context.env;
+  const { limits, gate, cache } = services.pipeline;
+  const source = need(context.datasource, "load");
+  const statement = need(context.statement, "compile");
+  const zones = need(context.zones, "load");
+  const release = await gate.enter(
+    subject.type === "user" ? subject.userId : null,
+    source.id,
+    signal,
+  );
+  try {
+    const { connection } = await services.connections.get(source.id);
+    const started = performance.now();
+    const timeoutMs = Math.min(limits.timeoutMs, context.spec.timeoutMs ?? limits.timeoutMs);
+    const handle = await connection.run(statement.request, { signal, timeoutMs });
+    const collected = await collect(handle, {
+      maxRows: statement.maxRows,
+      maxBytes: limits.maxResultBytes,
+      timeZone: zones.report,
+      sourceTimeZone: zones.source,
+      decodings: statement.decoding ?? undefined,
+    });
+    const result: CachedResult = {
+      collected,
+      durationMs: Math.round(performance.now() - started),
+      computedAt: services.clock.now().getTime(),
+    };
+    const ttl = cacheable(context);
+    if (ttl > 0) cache.set(key, result, result.computedAt + ttl * 1000);
+    return result;
+  } finally {
+    release();
+  }
+}
+
+async function normalize(context: RunContext): Promise<void> {
+  const executed = need(context.executed, "execute");
+  const statement = need(context.statement, "compile");
+  const zones = need(context.zones, "load");
+  const collected = executed.collected;
+  let columns: ResultColumn[];
+  if (statement.columns) {
+    if (statement.columns.length !== collected.columns.length) {
+      throw new NoviError(
+        "internal",
+        "The data source returned other columns than the query describes.",
+      );
+    }
+    columns = statement.columns.map((column, index) =>
+      withEncoding(column, collected.columns[index] as CollectedColumn),
+    );
+  } else {
+    columns = nativeColumns(collected);
+  }
+  context.result = {
+    version: RESULT_VERSION,
+    runId: context.runId,
+    timeZone: zones.report,
+    columns,
+    data: collected.columns.map((column) => column.data),
+    rowCount: collected.rowCount,
+    truncated: collected.truncated,
+    durationMs: executed.durationMs,
+    cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+  };
+}
+
+function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultColumn {
+  const out: ResultColumn = { ...column, encoding: collected.encoding };
+  if (collected.lossy) out.lossy = true;
+  if (collected.nonFinite) out.nonFinite = true;
+  return out;
+}
+
+/** A native query's columns, as the driver reported them, with names made unique. */
+function nativeColumns(collected: Collected): ResultColumn[] {
+  const used = new Set<string>();
+  return collected.columns.map((column, index) => {
+    const base = column.name.trim() === "" ? `column_${index + 1}` : column.name;
+    let name = base;
+    for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
+    used.add(name);
+    const description: QueryColumn = {
+      name,
+      displayName: base,
+      baseType: column.baseType,
+      kind: "raw",
+      role: rawRole(column.baseType, null),
+    };
+    if (column.databaseType !== "") description.databaseType = column.databaseType;
+    return withEncoding(description, column);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Recording and errors
+// ---------------------------------------------------------------------------
+
+/**
+ * Writes the run's `query_executions` row: who, what kind of run, the
+ * question and dashboard, how long, how many rows, from the cache or not,
+ * and the error code. Never parameters, and never the statement: only a
+ * digest of its text, which holds placeholders rather than values. Then
+ * remembers a saved native question's columns from a good run.
+ */
+async function record(context: RunContext): Promise<void> {
+  const { services, subject } = context.env;
+  try {
+    await services.db.insert(queryExecutions).values({
+      id: context.runId,
+      startedAt: context.startedAt,
+      userId: subject.type === "user" ? subject.userId : null,
+      datasourceId: context.datasource?.id ?? null,
+      questionId: context.question?.id ?? null,
+      dashboardId: context.spec.dashboardId ?? null,
+      context: context.spec.kind,
+      queryHash: context.statement
+        ? createHash("sha256").update(context.statement.request.text).digest("hex")
+        : null,
+      durationMs: Math.round(performance.now() - context.began),
+      rowCount: context.result?.rowCount ?? null,
+      cacheHit: context.cacheHit,
+      errorCode: context.error?.code ?? null,
+    });
+    await rememberColumns(context);
+    await services.pipeline.hooks.run("afterRecord", context);
+  } catch (error) {
+    services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
+  }
+}
+
+/** A saved native question keeps the columns of its last good run, for questions built on it. */
+async function rememberColumns(context: RunContext): Promise<void> {
+  const question = context.question;
+  const result = context.result;
+  if (!question || !result || context.error || question.query.type !== "native") return;
+  const columns = result.columns.map(
+    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+  );
+  if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
+  await context.env.services.db
+    .update(questions)
+    .set({ resultColumns: columns })
+    .where(and(eq(questions.id, question.id), eq(questions.revision, question.revision)));
+}
+
+/** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
+const PUBLIC_DETAILS = new Set(["diagnostics", "issues", "questionId", "retryAfterSeconds"]);
+
+/**
+ * An error as the person running may see it: one of Novi's codes and a
+ * message they can act on. The database's own error text stays with those
+ * who may write SQL on the source; anything that is not a `NoviError` is
+ * logged and becomes `internal`.
+ */
+async function publicError(context: RunContext, error: unknown): Promise<NoviError> {
+  if (!isNoviError(error)) {
+    context.env.services.logger.error("A query run failed unexpectedly.", {
+      runId: context.runId,
+      error,
+    });
+    return new NoviError(
+      "internal",
+      `The query failed on the server. The error was logged with run id ${context.runId}.`,
+    );
+  }
+  const details = error.details;
+  if (!details || Object.keys(details).every((key) => PUBLIC_DETAILS.has(key))) return error;
+  const source = context.datasource;
+  const native = source ? (await context.env.scope.checker.sourceAccess(source.id)).native : false;
+  if (native) return error;
+  const kept = Object.fromEntries(
+    Object.entries(details).filter(([key]) => PUBLIC_DETAILS.has(key)),
+  );
+  return new NoviError(
+    error.code,
+    error.message,
+    Object.keys(kept).length > 0 ? { details: kept } : undefined,
+  );
+}
+
+const cancelled = (): NoviError => new NoviError("query-cancelled", "The query was cancelled.");
+
+/** A phase's product, which must exist once that phase has run. */
+function need<T>(value: T | null, phase: PhaseName): T {
+  if (value === null) throw new Error(`A run used what the ${phase} phase makes before it ran.`);
+  return value;
+}

@@ -1,10 +1,12 @@
 import type { DriverRegistry } from "@novi/connectors";
+import type { DialectRegistry } from "@novi/sql";
 import type { Config } from "./config.ts";
 import type { ConnectionManager } from "./datasources/connections.ts";
 import type { Database } from "./db/database.ts";
 import type { SignInRegistry } from "./identity/providers.ts";
 import type { Subject } from "./identity/subject.ts";
 import type { JobQueue } from "./jobs/queue.ts";
+import type { Pipeline } from "./pipeline/pipeline.ts";
 import type { Clock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import type { PasswordHasher } from "./platform/passwords.ts";
@@ -23,7 +25,11 @@ export interface Services {
   secrets: SecretBox;
   passwords: PasswordHasher;
   drivers: DriverRegistry;
+  /** The SQL dialects drivers name, which compile queries. */
+  dialects: DialectRegistry;
   connections: ConnectionManager;
+  /** What every query run shares: limits, places at data sources, the result cache, hooks. */
+  pipeline: Pipeline;
   jobs: JobQueue;
   signIn: SignInRegistry;
   /** Whether the database answers and has this release's schema. */

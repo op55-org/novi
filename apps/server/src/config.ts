@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { DEFAULT_RUN_LIMITS } from "./pipeline/limits.ts";
 
 /**
  * The server's configuration, read once from environment variables at
@@ -54,6 +55,15 @@ export interface Config {
     absoluteMs: number;
   };
   logLevel: LogLevel;
+  /** Limits of query runs the operator sets. */
+  queries: {
+    /** How long one run may take at its data source, in milliseconds. */
+    timeoutMs: number;
+    /** About how many bytes (as JSON) a result may hold before it is cut. */
+    maxResultBytes: number;
+    /** Bytes of results the cache may hold; 0 turns caching off. */
+    cacheBytes: number;
+  };
 }
 
 /** Every problem with the environment, each naming its variable. */
@@ -229,6 +239,29 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     `it must be one of ${LOG_LEVELS.join(", ")}.`,
   );
 
+  const MB = 1024 * 1024;
+  const queryTimeoutSeconds = read(
+    "NOVI_QUERY_TIMEOUT_SECONDS",
+    z.coerce
+      .number()
+      .min(1)
+      .max(24 * 60 * 60),
+    DEFAULT_RUN_LIMITS.timeoutMs / 1000,
+    "it must be a number of seconds, 1 to 86400.",
+  );
+  const maxResultMb = read(
+    "NOVI_QUERY_MAX_RESULT_MB",
+    z.coerce.number().min(1).max(4096),
+    DEFAULT_RUN_LIMITS.maxResultBytes / MB,
+    "it must be a number of megabytes, 1 to 4096.",
+  );
+  const cacheMb = read(
+    "NOVI_QUERY_CACHE_MB",
+    z.coerce.number().min(0).max(65_536),
+    DEFAULT_RUN_LIMITS.cacheBytes / MB,
+    "it must be a number of megabytes, 0 (no cache) to 65536.",
+  );
+
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     mode,
@@ -244,5 +277,10 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     trustedProxies,
     sessions: { idleMs: idleDays * DAY_MS, absoluteMs: absoluteDays * DAY_MS },
     logLevel,
+    queries: {
+      timeoutMs: Math.round(queryTimeoutSeconds * 1000),
+      maxResultBytes: Math.round(maxResultMb * MB),
+      cacheBytes: Math.round(cacheMb * MB),
+    },
   };
 }

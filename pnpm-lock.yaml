@@ -226,6 +226,12 @@ importers:
       '@novi/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@novi/query':
+        specifier: workspace:*
+        version: link:../../packages/query
+      '@novi/sql':
+        specifier: workspace:*
+        version: link:../../packages/sql
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.1)(@types/pg@8.23.1)(mysql2@3.26.1(@types/node@22.20.7))(pg@8.23.1)
