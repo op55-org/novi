@@ -25,10 +25,12 @@
   wait=1500
   shot=03-loading
   api-reset
-  # When they cannot come: each card says so, with Retry.
+  # When they cannot come, all for one reason: the page says it once, with
+  # Retry, and each card only that it could not run.
   api-fail=**/run
   eval=location.reload()
-  expect=role=region[name="Orders" s] >> role=button[name="Retry"]
+  expect=role=alert >> role=button[name="Retry"]
+  expect=role=region[name="Orders" s] >> text=Could not run
   wait=500
   shot=04-failed
   api-reset

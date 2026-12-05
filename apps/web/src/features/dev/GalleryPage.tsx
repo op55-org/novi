@@ -1111,6 +1111,15 @@ function StateSection() {
           />
         </Card>
         <Card>
+          <ErrorState
+            title="Could not run"
+            error={failure}
+            onRetry={() => undefined}
+            size="small"
+            align="center"
+          />
+        </Card>
+        <Card>
           <NoAccess what="this collection" size="compact" />
         </Card>
         <Card>
