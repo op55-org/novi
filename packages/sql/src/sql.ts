@@ -72,6 +72,15 @@ export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {
  */
 export const raw = (text: string): Sql => make(text === "" ? [] : [{ kind: "text", text }]);
 
+/**
+ * One of a closed set of SQL words (a unit, a join keyword), looked up by
+ * key. A key outside the set is a programming error, never text.
+ */
+export function word<K extends string>(table: Readonly<Record<K, string>>, key: K): Sql {
+  if (!Object.hasOwn(table, key)) throw new Error(`There is no SQL word for "${key}".`);
+  return raw(table[key]);
+}
+
 /** A real schema, table, or column name, quoted by the dialect exactly as given. */
 export const ident = (name: string): Sql => make([{ kind: "ident", name }]);
 

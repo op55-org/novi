@@ -1,7 +1,7 @@
 import type { TimeUnit } from "@novi/core";
 import { STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
@@ -119,11 +119,11 @@ export const duckdb: Dialect = {
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
-      if (unit !== "week") return sql`DATE_TRUNC(${raw(TRUNC_UNITS[unit])}, ${local})`;
+      if (unit !== "week") return sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
       const back = sql`((DAYOFWEEK(${local}) + 7 - ${weekStart}) % 7)`;
       return sql`(DATE_TRUNC('day', ${local}) - TO_DAYS(CAST(${back} AS INTEGER)))`;
     },
-    part: (local, part) => sql`CAST(${raw(PARTS[part])}(${local}) AS INTEGER)`,
+    part: (local, part) => sql`CAST(${word(PARTS, part)}(${local}) AS INTEGER)`,
     addLocal: (local, amount, unit) =>
       sql`(${local} + ${raw(unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
     addMinutes: (instant, minutes) => sql`(${instant} + TO_MINUTES(CAST(${minutes} AS INTEGER)))`,

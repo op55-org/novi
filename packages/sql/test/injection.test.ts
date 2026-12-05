@@ -255,6 +255,44 @@ describe("names Novi and people make", () => {
   });
 });
 
+describe("a resolved query changed after resolving", () => {
+  it("cannot smuggle words into the statement", () => {
+    const metadata = metadataFrom(relations("postgres"));
+    const bucket = resolve(
+      tableQuery("postgres", "orders", {
+        breakouts: [
+          { name: "b", expr: call("time-bucket", [col("created_at")], { unit: "month" }) },
+        ],
+      }),
+      metadata,
+    );
+    const breakout = bucket.stages[0]?.breakouts[0]?.expr;
+    if (breakout?.kind === "call") breakout.options = { unit: "month'); DROP TABLE orders; --" };
+    expect(() => compile(bucket, postgres, { reportTimeZone: "UTC", weekStart: 1 })).toThrow(
+      /no SQL word/,
+    );
+
+    const joined = resolve(
+      tableQuery("postgres", "orders", {
+        joins: [
+          {
+            alias: "p",
+            source: { type: "table", schema: "public", table: "products" },
+            strategy: "left",
+            on: call("=", [col("product_id"), col("id", { join: "p" })]),
+          },
+        ],
+      }),
+      metadata,
+    );
+    const join = joined.stages[0]?.joins[0];
+    if (join) join.strategy = "cross join x; --" as never;
+    expect(() => compile(joined, postgres, { reportTimeZone: "UTC", weekStart: 1 })).toThrow(
+      /cannot do a/,
+    );
+  });
+});
+
 describe("template tag values", () => {
   it("are bound, never written into the text", () => {
     for (const dialect of [postgres, sqlite, duckdb, mysql]) {

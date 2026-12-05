@@ -2,7 +2,7 @@ import type { TimeUnit } from "@novi/core";
 import { formatLocal, parseTime } from "@novi/core";
 import { likePattern, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
@@ -144,10 +144,10 @@ export const sqlite: Dialect = {
         const back = sql`((${integer(sql`STRFTIME('%w', ${local})`)} + 7 - ${weekStart}) % 7)`;
         return sql`STRFTIME('%Y-%m-%d 00:00:00.000', ${local}, PRINTF('-%d days', ${back}))`;
       }
-      return sql`STRFTIME(${raw(TRUNC_FORMATS[unit])}, ${local})`;
+      return sql`STRFTIME(${word(TRUNC_FORMATS, unit)}, ${local})`;
     },
     part: (local, part) => {
-      const value = integer(sql`STRFTIME(${raw(PARTS[part])}, ${local})`);
+      const value = integer(sql`STRFTIME(${word(PARTS, part)}, ${local})`);
       return part === "quarter" ? sql`((${value} + 2) / 3)` : value;
     },
     addLocal: (local, amount, unit) =>

@@ -19,7 +19,7 @@ import {
 } from "@novi/query";
 import type { Compiled, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
-import { empty, ident, isEmpty, join, raw, type Sql, sql } from "../sql.ts";
+import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { ExprCompiler, type Statement } from "./expr.ts";
 
 /**
@@ -298,17 +298,18 @@ export class QueryCompiler {
       );
     }
     for (const join of stage.joins) {
-      if (!dialect.joinStrategies.has(join.strategy)) {
+      if (!dialect.joinStrategies.has(join.strategy) || !Object.hasOwn(STRATEGY, join.strategy)) {
         this.statement.report(
           join.path,
           "unsupported-function",
           `${dialect.displayName} cannot do a ${join.strategy} join.`,
         );
+        continue;
       }
       const item = this.relation(join.source, `${join.path}.source`, depth);
       items.set(`join:${join.alias}`, item);
       const on = compiler.compile(join.on);
-      joins.push(sql`${raw(STRATEGY[join.strategy])} ${item.sql} ON ${on.sql}`);
+      joins.push(sql`${word(STRATEGY, join.strategy)} ${item.sql} ON ${on.sql}`);
     }
 
     for (const output of stage.outputs) compiled.push(compiler.compile(output.expr));

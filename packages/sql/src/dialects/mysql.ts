@@ -1,8 +1,7 @@
-import type { TimeUnit } from "@novi/core";
 import { formatLocal } from "@novi/core";
 import { STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
@@ -35,7 +34,7 @@ const PARTS: Record<Exclude<ClockPart, "dow">, string> = {
   doy: "DAYOFYEAR",
 };
 
-const TRUNC_FORMATS: Partial<Record<TimeUnit, string>> = {
+const TRUNC_FORMATS: Record<"minute" | "hour" | "month", string> = {
   minute: "'%Y-%m-%d %H:%i:00'",
   hour: "'%Y-%m-%d %H:00:00'",
   month: "'%Y-%m-01'",
@@ -145,11 +144,13 @@ export const mysql: Dialect = {
         case "year":
           return datetime(sql`MAKEDATE(YEAR(${local}), 1)`);
         default:
-          return datetime(sql`DATE_FORMAT(${local}, ${raw(TRUNC_FORMATS[unit] as string)})`);
+          return datetime(
+            sql`DATE_FORMAT(${local}, ${word(TRUNC_FORMATS, unit as keyof typeof TRUNC_FORMATS)})`,
+          );
       }
     },
     part: (local, part) =>
-      part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${raw(PARTS[part])}(${local})`,
+      part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
     addLocal: (local, amount, unit) =>
       sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
     addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,

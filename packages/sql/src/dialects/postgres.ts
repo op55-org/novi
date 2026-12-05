@@ -1,7 +1,7 @@
 import type { TimeUnit } from "@novi/core";
 import { STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
@@ -144,14 +144,14 @@ export const postgres: Dialect = {
     dateToLocal: (date) => sql`CAST(${date} AS timestamp)`,
     localToDate: (local) => sql`CAST(${local} AS date)`,
     truncate(local, unit, weekStart) {
-      if (unit !== "week") return sql`DATE_TRUNC(${raw(TRUNC_UNITS[unit])}, ${local})`;
+      if (unit !== "week") return sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
       const back = sql`((CAST(EXTRACT(DOW FROM ${local}) AS integer) + 7 - ${weekStart}) % 7)`;
       return sql`(DATE_TRUNC('day', ${local}) - MAKE_INTERVAL(days => CAST(${back} AS integer)))`;
     },
     part: (local, part) =>
       part === "second"
         ? sql`CAST(FLOOR(EXTRACT(SECOND FROM ${local})) AS integer)`
-        : sql`CAST(EXTRACT(${raw(PARTS[part])} FROM ${local}) AS integer)`,
+        : sql`CAST(EXTRACT(${word(PARTS, part)} FROM ${local}) AS integer)`,
     addLocal: (local, amount, unit) =>
       sql`(${local} + MAKE_INTERVAL(${raw(unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
     addMinutes: (instant, minutes) =>
