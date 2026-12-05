@@ -61,7 +61,12 @@ const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   hour: "minute",
 };
 
-/** The follow-up questions a click on a result of `query` allows. */
+/**
+ * The follow-up questions a click on a result of `query` allows. Only drills
+ * whose question resolves without errors are offered, so a click on a broken
+ * question offers what still applies (the rows behind a bar when only a
+ * summary is broken), or nothing.
+ */
 export function drills(
   query: StructuredQuery,
   clicked: readonly ClickedValue[],
@@ -69,7 +74,6 @@ export function drills(
   options?: ResolveOptions,
 ): Drill[] {
   const resolved = resolve(query, metadata, options);
-  if (hasErrors(resolved.diagnostics)) return [];
   const lastIndex = resolved.stages.length - 1;
   const last = resolved.stages[lastIndex];
   if (!last) return [];
@@ -108,7 +112,7 @@ export function drills(
     );
 
     const underlying = underlyingRows(query, grouping, dimensions, measures);
-    if (check(underlying))
+    if (underlying && check(underlying))
       result.push({
         kind: "underlying",
         label: `See these ${sourceName(resolved)}`,
@@ -164,23 +168,70 @@ function groupingStage(clicks: readonly Click[]): number | undefined {
   return stages.size === 1 ? [...stages][0] : undefined;
 }
 
-/** A clicked value as a constant of the column's type: times arrive as epoch milliseconds. */
-function constant(value: string | number | boolean | null, type: BaseType): Expr {
+/**
+ * A clicked value as a constant of the column's type: times arrive as epoch
+ * milliseconds. Undefined for a time that is not on the calendar.
+ */
+function constant(value: string | number | boolean | null, type: BaseType): Expr | undefined {
   if (value === null) return lit(null);
-  if (isTemporal(type) && typeof value === "number")
-    return lit(new Date(value).toISOString(), "datetime");
+  if (isTemporal(type) && typeof value === "number") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? undefined : lit(date.toISOString(), "datetime");
+  }
   if (isTemporal(type) && typeof value === "string")
     return lit(value, isDateOnly(value) ? "date" : "datetime");
   return lit(value);
 }
 
-/** The expression a clicked column stands for in the stage it came from. */
+/**
+ * The expression a clicked column stands for in the stage it came from. A
+ * custom column that is a field unchanged, truncated, or binned stands for
+ * that expression of the field, so a drill on it filters the field.
+ */
 function originExpr(query: StructuredQuery, origin: Origin): Expr | undefined {
-  if (origin.kind === "raw") return origin.ref;
   const stage = query.stages[origin.stage];
-  return origin.kind === "breakout"
-    ? stage?.breakouts?.[origin.index]?.expr
-    : stage?.aggregations?.[origin.index]?.expr;
+  if (origin.kind === "raw") return fieldExpr(stage, origin.ref);
+  const named =
+    origin.kind === "breakout"
+      ? stage?.breakouts?.[origin.index]
+      : stage?.aggregations?.[origin.index];
+  return named ? fieldExpr(stage, named.expr) : undefined;
+}
+
+/**
+ * `expr` with each custom column that is a field unchanged, truncated, or
+ * binned replaced by its definition; anything else as it is.
+ */
+function fieldExpr(
+  stage: Stage | undefined,
+  expr: Expr,
+  seen: ReadonlySet<string> = new Set(),
+): Expr {
+  if (expr.type === "custom") {
+    const definition = stage?.custom?.find((named) => named.name === expr.name)?.expr;
+    if (!definition || seen.has(expr.name)) return expr;
+    const inlined = fieldExpr(stage, definition, new Set([...seen, expr.name]));
+    return isField(inlined) ? inlined : expr;
+  }
+  if (expr.type === "call" && (expr.fn === "time-bucket" || expr.fn === "bin")) {
+    const [inner] = expr.args;
+    if (!inner || expr.args.length !== 1) return expr;
+    const inlined = fieldExpr(stage, inner, seen);
+    return inlined === inner ? expr : { ...expr, args: [inlined] };
+  }
+  return expr;
+}
+
+/** Whether an expression is a column, or a column truncated or binned. */
+function isField(expr: Expr): boolean {
+  if (expr.type === "column") return true;
+  const inner = expr.type === "call" && expr.args.length === 1 ? expr.args[0] : undefined;
+  return (
+    expr.type === "call" &&
+    (expr.fn === "time-bucket" || expr.fn === "bin") &&
+    !!inner &&
+    isField(inner)
+  );
 }
 
 /** The condition a click puts on its column: equal to the value, or inside the range. */
@@ -189,9 +240,9 @@ function condition(query: StructuredQuery, click: Click): Expr | undefined {
   if (!expr) return undefined;
   const entry = click.clicked;
   if ("value" in entry) {
-    return entry.value === null
-      ? call("is-null", [expr])
-      : call("=", [expr, constant(entry.value, click.column.baseType)]);
+    if (entry.value === null) return call("is-null", [expr]);
+    const value = constant(entry.value, click.column.baseType);
+    return value ? call("=", [expr, value]) : undefined;
   }
   // A range stands for a bin or a bucket: compare what was binned or truncated.
   const inner =
@@ -200,13 +251,17 @@ function condition(query: StructuredQuery, click: Click): Expr | undefined {
       : expr;
   const type = click.column.baseType;
   if (isTemporal(type)) {
-    return call("time-range", [
-      inner,
-      constant(entry.from, "datetime"),
-      constant(entry.to, "datetime"),
-    ]);
+    const from = constant(entry.from, "datetime");
+    const to = constant(entry.to, "datetime");
+    return from && to ? call("time-range", [inner, from, to]) : undefined;
   }
   return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
+}
+
+/** The conditions of several clicks; undefined when one of them has none, so no drill widens the click. */
+function conditions(query: StructuredQuery, clicks: readonly Click[]): Expr[] | undefined {
+  const exprs = clicks.map((click) => condition(query, click));
+  return exprs.every((expr) => expr !== undefined) ? (exprs as Expr[]) : undefined;
 }
 
 const withStage = (query: StructuredQuery, index: number, stage: Stage): StructuredQuery => ({
@@ -247,27 +302,30 @@ function filterDrills(
         ? ["=", "!=", "<", ">"]
         : ["=", "!="];
   const value = constant(entry.value, click.column.baseType);
+  if (!value) return [];
   return operators.map((fn) => {
     const filter =
       fn === "is-null" || fn === "not-null" ? call(fn, [subject]) : call(fn, [subject, value]);
     const base = target < query.stages.length ? query : { ...query, stages: [...query.stages, {}] };
-    const next = withStage(base, target, addFilters(base.stages[target] as Stage, [filter]));
+    const next = withStage(base, target, addFilters(base.stages[target] ?? {}, [filter]));
     const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
     return { kind: "filter", label: words ? filterText(words) : fn, query: next };
   });
 }
 
-/** The rows behind a summary: its stage without groupings and aggregations, filtered to the click. */
+/**
+ * The rows behind a summary: its stage without groupings and aggregations,
+ * filtered to the click. Undefined when a clicked value cannot be compared.
+ */
 function underlyingRows(
   query: StructuredQuery,
   grouping: number,
   dimensions: readonly Click[],
   measures: readonly Click[],
-): StructuredQuery {
-  const stage = query.stages[grouping] as Stage;
-  const filters = dimensions
-    .map((click) => condition(query, click))
-    .filter((expr) => expr !== undefined);
+): StructuredQuery | undefined {
+  const stage = query.stages[grouping] ?? {};
+  const filters = conditions(query, dimensions);
+  if (!filters) return undefined;
   // A summary of the rows where something holds shows those rows.
   for (const click of measures) {
     const expr = originExpr(query, click.origin);
@@ -295,7 +353,7 @@ function underlyingRows(
 function zoomDrill(query: StructuredQuery, grouping: number, click: Click): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
   const position = click.origin.index;
-  const stage = query.stages[grouping] as Stage;
+  const stage = query.stages[grouping] ?? {};
   const breakouts = stage.breakouts ?? [];
   const named = breakouts[position];
   const expr = named?.expr;
@@ -335,15 +393,14 @@ function breakoutChoices(
   dimensions: readonly Click[],
   metadata: MetadataProvider,
 ): { label: string; query: StructuredQuery }[] {
-  const stage = query.stages[grouping] as Stage;
+  const stage = query.stages[grouping] ?? {};
   const used = new Set(
     (resolved.stages[grouping]?.breakouts ?? []).map((named) =>
       JSON.stringify(named.expr.kind === "column" ? named.expr.expr : null),
     ),
   );
-  const filters = dimensions
-    .map((click) => condition(query, click))
-    .filter((expr) => expr !== undefined);
+  const filters = conditions(query, dimensions);
+  if (!filters) return [];
   const choices: { label: string; query: StructuredQuery }[] = [];
   for (const group of scopeOf(resolved, grouping, "breakouts", metadata)) {
     for (const column of group.columns) {

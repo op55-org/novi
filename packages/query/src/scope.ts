@@ -8,7 +8,7 @@ import type {
   QueryColumn,
   StructuredQuery,
 } from "@novi/core";
-import { foreignKeyOf, tableColumn } from "./columns.ts";
+import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
@@ -19,7 +19,11 @@ import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
  * resolver applies the same rules, so the two cannot disagree.
  */
 
-/** A point in a stage. Custom columns see those before them; a join's condition sees the joins up to it. */
+/**
+ * A point in a stage. Custom columns see those before them; a join's
+ * condition sees the joins up to and including it. The index of a custom
+ * column or join may be one past the last, for a part being added.
+ */
 export type ScopePoint =
   | "filters"
   | "breakouts"
@@ -42,6 +46,11 @@ export interface ScopeEntry {
   semanticType: string | null;
   /** `details` columns are offered but left out of a table's default columns. */
   visibility: "visible" | "details";
+  /**
+   * The field its values come from, when they come from one unchanged,
+   * truncated, or binned: a table's column, or a custom column that is one
+   * ("Created at: Month"). A dashboard filter wires to columns by it.
+   */
   field?: FieldOrigin | undefined;
 }
 
@@ -56,7 +65,10 @@ export interface ScopeGroup {
   columns: ScopeEntry[];
 }
 
-/** The columns that may be used at `point` of stage `stage`, grouped by where they come from. */
+/**
+ * The columns that may be used at `point` of stage `stage`, grouped by where
+ * they come from. Nothing when the stage or the point's index is out of range.
+ */
 export function scope(
   query: StructuredQuery,
   stage: number,
@@ -75,7 +87,11 @@ export function scopeOf(
   metadata: MetadataProvider,
 ): ScopeGroup[] {
   const stage = resolved.stages[stageIndex];
-  if (!stage) return [];
+  if (!stage || !Number.isInteger(stageIndex)) return [];
+  if (typeof point === "object") {
+    const length = point.clause === "custom" ? stage.custom.length : stage.joins.length;
+    if (!Number.isInteger(point.index) || point.index < 0 || point.index > length) return [];
+  }
   if (point === "orderBy" && stage.grouped) {
     return [
       {
@@ -112,15 +128,20 @@ export function scopeOf(
       groups.push({
         kind: "custom",
         displayName: "Custom columns",
-        columns: custom.map((named) => ({
-          ref: { type: "custom", name: named.name },
-          name: named.name,
-          displayName: named.displayName ?? humanize(named.name),
-          label: named.displayName ?? humanize(named.name),
-          baseType: named.expr.type,
-          semanticType: null,
-          visibility: "visible",
-        })),
+        columns: custom.map((named) => {
+          const lineage = underlyingColumn(named.expr);
+          const entry: ScopeEntry = {
+            ref: { type: "custom", name: named.name },
+            name: named.name,
+            displayName: named.displayName ?? humanize(named.name),
+            label: named.displayName ?? humanize(named.name),
+            baseType: named.expr.type,
+            semanticType: lineage?.semanticType ?? null,
+            visibility: "visible",
+          };
+          if (lineage?.field) entry.field = lineage.field;
+          return entry;
+        }),
       });
     }
   }
