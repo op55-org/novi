@@ -303,7 +303,7 @@ function filter(r: Random, ctx: Context): Expr {
   return expr(r, ctx, 2);
 }
 
-function named(r: Random, ctx: Context, make: () => Expr): NamedExpr {
+function named(r: Random, make: () => Expr): NamedExpr {
   const part: NamedExpr = { name: r.pick(NAMES), expr: make() };
   if (r.chance(0.2)) part.displayName = r.pick(["", "Revenue", "x".repeat(255)]);
   return part;
@@ -330,7 +330,7 @@ function stage(r: Random, ctx: Context): Stage {
   }
   if (r.chance(0.3)) {
     made.custom = r.times(1, 3, () => {
-      const part = named(r, ctx, () => expr(r, ctx, 2));
+      const part = named(r, () => expr(r, ctx, 2));
       ctx.custom.push(part.name);
       return part;
     });
@@ -338,7 +338,7 @@ function stage(r: Random, ctx: Context): Stage {
   if (r.chance(0.5)) made.filters = r.times(1, 3, () => filter(r, ctx));
   if (r.chance(0.4)) {
     made.breakouts = r.times(1, 2, () =>
-      named(r, ctx, () =>
+      named(r, () =>
         r.chance(0.5)
           ? column(r, ctx)
           : call(r, ctx, 1, r.pick(["time-bucket", "bin", "time-part"])),
@@ -347,7 +347,7 @@ function stage(r: Random, ctx: Context): Stage {
   }
   if (r.chance(0.5)) {
     made.aggregations = r.times(1, 2, () =>
-      named(r, ctx, () => (r.chance(0.7) ? call(r, ctx, 1, r.pick(AGGREGATES)) : expr(r, ctx, 2))),
+      named(r, () => (r.chance(0.7) ? call(r, ctx, 1, r.pick(AGGREGATES)) : expr(r, ctx, 2))),
     );
   }
   if (r.chance(0.2))
@@ -498,7 +498,7 @@ function partValue(r: Random, clause: Clause): Expr | NamedExpr | Join | OrderBy
     case "custom":
     case "breakouts":
     case "aggregations":
-      return named(r, ctx, () => expr(r, ctx, 2));
+      return named(r, () => expr(r, ctx, 2));
     case "fields":
       return column(r, ctx);
     case "orderBy":
@@ -506,6 +506,15 @@ function partValue(r: Random, clause: Clause): Expr | NamedExpr | Join | OrderBy
     default:
       return filter(r, ctx);
   }
+}
+
+/** `value` and everything in it frozen, so a function that changes its input throws. */
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value)) deepFreeze(item);
+  }
+  return value;
 }
 
 /** Calls `run`, naming the case and the function if it throws. */
@@ -520,7 +529,8 @@ function attempt<T>(seed: number, what: string, run: () => T): T {
 /** Whether a case's query resolved without errors, so both kinds are known to be generated. */
 function checkCase(seed: number): boolean {
   const r = new Random(seed);
-  const q = r.chance(0.4) ? sample(r) : query(r);
+  // Frozen: functions are pure, and one that changed the query would throw here.
+  const q = deepFreeze(structuredClone(r.chance(0.4) ? sample(r) : query(r)));
   const parsed = querySchema.safeParse(q);
   if (!parsed.success) {
     throw new Error(

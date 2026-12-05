@@ -133,7 +133,9 @@ function matchesAtMostOne(join: ResolvedJoin): boolean {
   }
   if (unique.size === 0) return false;
   const own = (expr: ResolvedExpr | undefined): expr is Extract<ResolvedExpr, { kind: "column" }> =>
-    expr?.kind === "column" && expr.column.from.kind === "join" && expr.column.from.alias === join.alias;
+    expr?.kind === "column" &&
+    expr.column.from.kind === "join" &&
+    expr.column.from.alias === join.alias;
   return conjuncts(join.on).some((condition) => {
     if (condition.kind !== "call" || condition.fn.name !== "=" || condition.args.length !== 2) {
       return false;

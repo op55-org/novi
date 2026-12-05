@@ -36,6 +36,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
+import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
   ResolvedCall,
@@ -50,7 +51,6 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { repeatedRows } from "./repeats.ts";
 import { commonType, compatible, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
