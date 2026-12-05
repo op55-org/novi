@@ -1,0 +1,39 @@
+.ui-link {
+  border-radius: var(--radius-chip);
+  color: var(--bay);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ui-link:hover {
+  color: var(--bay-strong);
+  text-decoration-thickness: 2px;
+}
+
+.ui-link[data-quiet] {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ui-link[data-quiet]:hover {
+  color: var(--bay);
+  text-decoration: underline;
+}
+
+.ui-link__external {
+  display: inline;
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 2px;
+  vertical-align: -0.05em;
+}
+
+/* A button that reads as a link: "Show details", "Use another link". */
+button.ui-link {
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+}

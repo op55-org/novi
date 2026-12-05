@@ -1,0 +1,17 @@
+.ui-select__content {
+  min-width: var(--radix-select-trigger-width);
+  max-height: min(360px, var(--radix-select-content-available-height));
+  overflow: hidden;
+}
+
+.ui-select__viewport {
+  padding: 0;
+}
+
+.ui-select__scroll {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  color: var(--ink-2);
+  cursor: default;
+}

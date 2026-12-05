@@ -1,0 +1,121 @@
+/*
+ * What floats above the page: popovers, menus, the lists of selects and
+ * comboboxes. Only these (and dialogs) cast a shadow. They open with a short
+ * motion that answers the press; under reduced motion the durations are 0.
+ */
+
+.ui-floating {
+  z-index: 50;
+  min-width: 180px;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: var(--space-1);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink);
+  transform-origin: var(--radix-popper-transform-origin, top left);
+}
+
+.ui-floating[data-state="open"],
+.ui-floating[data-state="delayed-open"],
+.ui-floating[data-state="instant-open"] {
+  animation: ui-floating-in var(--duration-fast) var(--ease);
+}
+
+@keyframes ui-floating-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* An item in a floating list: a menu item, a select's option. */
+.ui-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-body);
+  text-decoration: none;
+  cursor: default;
+  user-select: none;
+  outline: none;
+}
+
+.ui-item > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.ui-item[data-highlighted],
+.ui-item[data-active="true"] {
+  background: var(--stone-2);
+}
+
+.ui-item[data-disabled],
+.ui-item[aria-disabled="true"] {
+  color: var(--ink-3);
+}
+
+.ui-item[data-disabled] > svg {
+  color: var(--ink-3);
+}
+
+.ui-item[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.ui-item[data-tone="danger"] > svg {
+  color: var(--danger);
+}
+
+.ui-item[data-tone="danger"][data-highlighted] {
+  background: var(--danger-wash);
+}
+
+.ui-item__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-item__description {
+  display: block;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.ui-item__end {
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--ink-3);
+  font: var(--text-small);
+}
+
+.ui-item__check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--bay);
+}
+
+.ui-floating__separator {
+  height: 1px;
+  margin: var(--space-1) calc(var(--space-1) * -1);
+  background: var(--line);
+}
+
+.ui-floating__label {
+  padding: 6px var(--space-2) 2px;
+  color: var(--ink-2);
+  font: var(--text-small);
+}

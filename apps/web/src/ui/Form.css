@@ -1,0 +1,111 @@
+.ui-form {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 640px;
+}
+
+.ui-form__section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ui-form__section-head {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ui-form__section-title {
+  font: var(--text-heading);
+}
+
+.ui-form__section-description {
+  max-width: 75ch;
+  color: var(--ink-2);
+}
+
+.ui-form__advanced {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ui-form__advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  height: var(--control-height-compact);
+  margin-left: calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font: var(--text-body);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ui-form__advanced-toggle:hover {
+  background: var(--stone-2);
+  color: var(--ink);
+}
+
+.ui-form__advanced-toggle svg {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.ui-form__advanced-toggle[data-state="open"] svg {
+  transform: rotate(90deg);
+}
+
+.ui-form__advanced-body {
+  display: grid;
+  gap: var(--space-4);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--line);
+}
+
+/* A secret that is already saved: says so, never shows it. */
+.ui-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-secret__saved {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 180px;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  background: var(--stone-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+}
+
+.ui-secret__saved svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.ui-secret__saved[data-removing] {
+  background: var(--danger-wash);
+  color: var(--ink);
+}
+
+.ui-secret__replace {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ui-secret__replace > .ui-link {
+  justify-self: start;
+  font: var(--text-small);
+}

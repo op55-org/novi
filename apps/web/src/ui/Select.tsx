@@ -1,0 +1,112 @@
+import "./floating.css";
+import "./input.css";
+import "./Select.css";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
+import { Select as Primitive } from "radix-ui";
+import type { ReactNode } from "react";
+import { cx } from "./cx.ts";
+import { useFieldControl } from "./Field.tsx";
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  /** A line under the label in the list. */
+  description?: string;
+  icon?: ReactNode;
+  disabled?: boolean;
+}
+
+export interface SelectProps {
+  value: string | null;
+  onValueChange: (value: string) => void;
+  options: readonly SelectOption[];
+  /** Shown while nothing is chosen. */
+  placeholder?: string;
+  disabled?: boolean;
+  required?: boolean;
+  invalid?: boolean;
+  size?: "default" | "compact";
+  id?: string;
+  name?: string;
+  className?: string;
+  "aria-label"?: string;
+}
+
+/**
+ * One choice from a short list that needs no search. For long lists, or
+ * lists of tables and columns, use `Combobox`.
+ */
+export function Select({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  disabled,
+  required,
+  invalid,
+  size = "default",
+  id,
+  name,
+  className,
+  "aria-label": ariaLabel,
+}: SelectProps) {
+  const field = useFieldControl({ id, invalid, required });
+  return (
+    <Primitive.Root
+      value={value ?? undefined}
+      onValueChange={onValueChange}
+      disabled={disabled}
+      required={field.required}
+      name={name}
+    >
+      <Primitive.Trigger
+        id={field.id}
+        aria-label={ariaLabel}
+        aria-describedby={field["aria-describedby"]}
+        aria-invalid={field["aria-invalid"]}
+        className={cx("ui-input", "ui-input--trigger", className)}
+        data-size={size}
+      >
+        <Primitive.Value placeholder={placeholder} />
+        <ChevronDown aria-hidden />
+      </Primitive.Trigger>
+      <Primitive.Portal>
+        <Primitive.Content
+          className="ui-floating ui-select__content"
+          position="popper"
+          sideOffset={4}
+          collisionPadding={8}
+        >
+          <Primitive.ScrollUpButton className="ui-select__scroll">
+            <ChevronUp size={16} aria-hidden />
+          </Primitive.ScrollUpButton>
+          <Primitive.Viewport className="ui-select__viewport">
+            {options.map((option) => (
+              <Primitive.Item
+                key={option.value}
+                value={option.value}
+                disabled={option.disabled}
+                textValue={option.label}
+                className="ui-item"
+              >
+                {option.icon}
+                <span className="ui-item__label">
+                  <Primitive.ItemText>{option.label}</Primitive.ItemText>
+                  {option.description ? (
+                    <span className="ui-item__description">{option.description}</span>
+                  ) : null}
+                </span>
+                <Primitive.ItemIndicator className="ui-item__check">
+                  <Check size={16} aria-hidden />
+                </Primitive.ItemIndicator>
+              </Primitive.Item>
+            ))}
+          </Primitive.Viewport>
+          <Primitive.ScrollDownButton className="ui-select__scroll">
+            <ChevronDown size={16} aria-hidden />
+          </Primitive.ScrollDownButton>
+        </Primitive.Content>
+      </Primitive.Portal>
+    </Primitive.Root>
+  );
+}

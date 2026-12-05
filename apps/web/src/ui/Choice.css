@@ -1,0 +1,188 @@
+/*
+ * Checkboxes, radio buttons, and switches: native inputs, drawn over by a
+ * box that follows their state, so the keyboard, forms, and assistive
+ * technology get the real thing.
+ */
+
+.ui-choice {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 24px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ui-choice[data-disabled] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.ui-choice__control {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-top: 2px;
+}
+
+.ui-choice__control > input {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.ui-choice__text {
+  display: grid;
+  gap: 2px;
+}
+
+.ui-choice__description {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+/* Checkbox */
+.ui-checkbox__box {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  background: var(--stone-1);
+  border: 1.5px solid var(--ink-3);
+  border-radius: var(--radius-chip);
+  color: var(--on-bay);
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
+}
+
+.ui-checkbox__box svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+  opacity: 0;
+}
+
+.ui-choice:hover .ui-checkbox__box {
+  border-color: var(--ink-2);
+}
+
+input:checked + .ui-checkbox__box,
+input:indeterminate + .ui-checkbox__box {
+  background: var(--bay);
+  border-color: var(--bay);
+}
+
+input:checked + .ui-checkbox__box .ui-checkbox__check,
+input:indeterminate + .ui-checkbox__box .ui-checkbox__dash {
+  opacity: 1;
+}
+
+input:indeterminate + .ui-checkbox__box .ui-checkbox__check {
+  display: none;
+}
+
+input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
+  display: none;
+}
+
+/* Radio */
+.ui-radio__dot {
+  width: 16px;
+  height: 16px;
+  background: var(--stone-1);
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  transition:
+    border-color var(--duration-fast) var(--ease),
+    border-width var(--duration-fast) var(--ease);
+}
+
+.ui-choice:hover .ui-radio__dot {
+  border-color: var(--ink-2);
+}
+
+input:checked + .ui-radio__dot {
+  border: 5px solid var(--bay);
+}
+
+/* Switch */
+.ui-switch__track {
+  display: flex;
+  align-items: center;
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  background: var(--ink-3);
+  border-radius: 9px;
+  transition: background-color var(--duration-fast) var(--ease);
+}
+
+.ui-switch__thumb {
+  width: 14px;
+  height: 14px;
+  background: var(--stone-1);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+input:checked + .ui-switch__track {
+  background: var(--bay);
+}
+
+input:checked + .ui-switch__track .ui-switch__thumb {
+  transform: translateX(12px);
+}
+
+/* Shared: focus, invalid, disabled */
+input:focus-visible + .ui-checkbox__box,
+input:focus-visible + .ui-radio__dot,
+input:focus-visible + .ui-switch__track {
+  box-shadow: var(--focus-ring);
+}
+
+input[aria-invalid="true"] + .ui-checkbox__box,
+input[aria-invalid="true"] + .ui-radio__dot {
+  border-color: var(--danger);
+}
+
+input:disabled + .ui-checkbox__box,
+input:disabled + .ui-radio__dot {
+  background: var(--stone-2);
+  border-color: var(--line);
+}
+
+input:disabled:checked + .ui-checkbox__box {
+  background: var(--ink-3);
+  border-color: var(--ink-3);
+}
+
+input:disabled:checked + .ui-radio__dot {
+  border-color: var(--ink-3);
+}
+
+input:disabled + .ui-switch__track {
+  background: var(--line);
+}
+
+input:disabled:checked + .ui-switch__track {
+  background: var(--ink-3);
+}
+
+/* Radio group */
+.ui-radio-group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ui-radio-group[data-orientation="horizontal"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
