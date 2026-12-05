@@ -1,4 +1,4 @@
-import type { ParameterValue, ResultSet } from "@novi/core";
+import { NoviError, type ParameterValue, type ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import type { RunStreamEvent, RunStreamOptions } from "../../src/api/index.ts";
 import { cardKey, DashboardRunner, type PlannedCard } from "../../src/features/dashboards/runs.ts";
@@ -31,6 +31,8 @@ interface Stream {
   send: (event: RunStreamEvent) => void;
   /** Ends the stream as the server does after its last event. */
   end: () => void;
+  /** Fails the request, as when the server cannot be reached. */
+  fail: (error: unknown) => void;
   aborted: () => boolean;
 }
 
@@ -47,6 +49,7 @@ function runner(nearBatch = 2) {
         body: body as Stream["body"],
         send: (event) => options.onEvent(event),
         end: resolve,
+        fail: reject,
         aborted: () => options.signal?.aborted === true,
       });
     });
@@ -316,6 +319,38 @@ describe("running a dashboard's cards", () => {
     await settle();
     expect(runs.snapshot("b").run?.status).toBe("failed");
     expect(runs.sharedFailure).toBeNull();
+  });
+
+  it("says once only what failed with its stream, not cards that failed for themselves in the same words", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    const down = { code: "unavailable", message: "The data source could not be reached." };
+    streams[0]?.send({ type: "error", key: "a", error: down });
+    streams[0]?.send({ type: "error", key: "b", error: down });
+    streams[0]?.send({ type: "done" });
+    streams[0]?.end();
+    await settle();
+    expect(runs.snapshot("a").run?.status).toBe("failed");
+    expect(runs.snapshot("a").failedWithStream).toBe(false);
+    expect(runs.sharedFailure).toBeNull();
+
+    // A stream that ends before it answers its cards failed as a whole.
+    runs.retryFailed();
+    await settle();
+    streams[1]?.end();
+    await settle();
+    expect(runs.snapshot("b").failedWithStream).toBe(true);
+    expect(String(runs.sharedFailure?.error)).toContain("ended the run without an answer");
+
+    // So did one whose request never answered.
+    runs.retryFailed();
+    await settle();
+    streams[2]?.fail(new NoviError("unavailable", "Novi's server could not be reached."));
+    await settle();
+    expect(String(runs.sharedFailure?.error)).toContain("could not be reached");
   });
 
   it("does not share a refusal, which is card by card", async () => {

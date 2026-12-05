@@ -64,9 +64,20 @@ export interface CardRunState {
   startedAt: number | null;
   /** When the answer shown arrived (`Date.now()`). */
   finishedAt: number | null;
+  /**
+   * The run failed with its whole stream (the request failed, ended early,
+   * or the server refused it as a whole), not for anything about the card.
+   */
+  failedWithStream: boolean;
 }
 
-const IDLE: CardRunState = { run: null, phase: null, startedAt: null, finishedAt: null };
+const IDLE: CardRunState = {
+  run: null,
+  phase: null,
+  startedAt: null,
+  finishedAt: null,
+  failedWithStream: false,
+};
 
 /** A card's state once a run of it is let go: the answer it had, or none. */
 function settledBefore(state: CardRunState): Partial<CardRunState> {
@@ -79,20 +90,13 @@ function settledBefore(state: CardRunState): Partial<CardRunState> {
 }
 
 /**
- * Every card that ran failed, and for one reason (the server cannot be
- * reached): the page says it once, and the cards stay quiet.
+ * Every card that ran failed with its stream (the server could not be
+ * reached, or ended the run early): the page says it once, and the cards
+ * stay quiet.
  */
 export interface SharedFailure {
-  /** One of the errors, for its message. */
+  /** A failed stream's error, for its message. */
   error: unknown;
-  /** What the failures share: the error's code and message. */
-  reason: string;
-}
-
-/** What makes two failures one: their code and message. */
-export function failureReason(error: unknown): string {
-  if (isNoviError(error)) return `${error.code}\u0000${error.message}`;
-  return error instanceof Error ? error.message : String(error);
 }
 
 interface Entry {
@@ -175,9 +179,10 @@ export class DashboardRunner {
   };
 
   /**
-   * Set when at least two cards ran, none has an answer, and every one
-   * that failed failed for the same reason; a refusal is not shared, since
-   * access is card by card. The same object until that changes.
+   * Set when at least two planned cards ran, none has an answer, and every
+   * one that failed did so with its stream and was not refused. A card's
+   * own error, whatever its words, stays the card's. The same object until
+   * that changes.
    */
   get sharedFailure(): SharedFailure | null {
     return this.#shared;
@@ -315,25 +320,26 @@ export class DashboardRunner {
   }
 
   #updateShared(): void {
-    let shared: SharedFailure | null = null;
+    let error: unknown;
     let failed = 0;
     let other = false;
     for (const id of this.#planned) {
-      const run = this.#entries.get(id)?.state.run;
-      if (!run) continue;
+      const state = this.#entries.get(id)?.state;
+      const run = state?.run;
+      if (!state || !run) continue;
       if (run.status !== "failed") {
         if (run.result !== undefined) other = true;
         continue;
       }
-      const reason = failureReason(run.error);
+      // A refusal is not something to try again, and access is card by card.
       const refused = isNoviError(run.error) && run.error.code === "forbidden";
-      if (refused || (shared !== null && shared.reason !== reason)) other = true;
-      shared ??= { error: run.error, reason };
+      if (!state.failedWithStream || refused) other = true;
+      if (failed === 0) error = run.error;
       failed += 1;
     }
-    const next = !other && failed >= 2 ? shared : null;
-    if (next?.reason === this.#shared?.reason) return;
-    this.#shared = next;
+    const next = !other && failed >= 2 ? error : undefined;
+    if (next === this.#shared?.error) return;
+    this.#shared = next === undefined ? null : { error: next };
     for (const listener of this.#sharedListeners) listener();
   }
 
@@ -435,6 +441,7 @@ export class DashboardRunner {
         run: shown ? { status: "running", result: shown } : { status: "running" },
         phase: null,
         startedAt: now,
+        failedWithStream: false,
       });
     }
     const generation = this.#generation;
@@ -463,8 +470,11 @@ export class DashboardRunner {
       entry.doneAt = generation;
       this.#set(entry, { ...next, phase: null, startedAt: null });
     };
+    /** The stream failed as a whole: every card still waiting fails with it, and says so. */
     const failAll = (error: unknown) => {
-      for (const id of [...batch.pending]) settle(id, { run: { status: "failed", error } });
+      for (const id of [...batch.pending]) {
+        settle(id, { run: { status: "failed", error }, failedWithStream: true });
+      }
     };
     this.#stream(url, body, {
       signal: controller.signal,

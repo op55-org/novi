@@ -240,6 +240,11 @@ export class FakeDashboardApi {
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
   refuseDashboard: Answer | null = null;
+  /**
+   * Makes the dashboard's run fail as a whole, as a server does: the request
+   * never reaches it, or the stream ends before it answers every card.
+   */
+  runsFail: "unreachable" | "ends early" | null = null;
   /** Closed: runs answer once it is released. */
   runsGate = new Gate();
   /** Closed: saves answer once it is released. */
@@ -295,6 +300,8 @@ export class FakeDashboardApi {
     const cardIds = Array.isArray(body.cardIds) ? body.cardIds.map(String) : [];
     const parameters = (body.parameters ?? {}) as ParameterValues;
     this.runs.push({ cardIds, parameters, fresh: body.fresh === true });
+    if (this.runsFail === "unreachable") throw new TypeError("Failed to fetch");
+    if (this.runsFail === "ends early") return stream(() => [], this.runsGate, signal);
     // The cards are answered as the board is when the answer is written.
     const events = (): RunEvent[] => {
       const list: RunEvent[] = [];
