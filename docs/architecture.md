@@ -608,7 +608,7 @@ says how to add one.
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release, experimental until a result cut short by the engine's own limits is always reported as cut short |
 | `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
