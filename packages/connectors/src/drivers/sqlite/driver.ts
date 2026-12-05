@@ -1,0 +1,315 @@
+import { type FormSpec, NoviError } from "@novi/core";
+import { integerSetting, requiredText } from "../../config.ts";
+import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
+import { ResourcePool } from "../../pool.ts";
+import { type BatchSource, BatchStream, RunControl } from "../../run-control.ts";
+import type {
+  ConnectContext,
+  Connection,
+  Driver,
+  DriverValue,
+  IntrospectedTable,
+  RunColumn,
+  RunHandle,
+  RunOptions,
+  RunRequest,
+  SqlParam,
+} from "../../types.ts";
+import { SqliteFailure, SqliteWorker, WorkerStopped } from "./pool.ts";
+import { checkSqliteStatement } from "./statement.ts";
+import { inferredType, sqliteColumnType } from "./types.ts";
+import type { WorkerTable } from "./worker.ts";
+
+const BATCH_SIZE = 2000;
+const BUSY_TIMEOUT_MS = 5000;
+/** Tables described per page of `introspect`. */
+const PAGE_SIZE = 100;
+
+const form: FormSpec = {
+  sections: [
+    {
+      controls: [
+        {
+          key: "path",
+          kind: "text",
+          label: "Database file",
+          help: "The full path of the SQLite file on Novi's server, such as /data/shop.db. It must be in a folder the server's operator allows. Novi opens it read-only.",
+          placeholder: "/data/shop.db",
+          required: true,
+        },
+        {
+          key: "maxConnections",
+          kind: "number",
+          label: "Queries at once",
+          help: "How many queries may read the file at the same time. Each runs in a background thread of its own.",
+          min: 1,
+          max: 16,
+          integer: true,
+          default: 2,
+          advanced: true,
+        },
+      ],
+    },
+  ],
+};
+
+/**
+ * SQLite files, through Node's built-in `node:sqlite`. Each connection reads
+ * in a worker thread, opened read-only with extensions off.
+ */
+export function sqliteDriver(): Driver {
+  return {
+    id: "sqlite",
+    displayName: "SQLite",
+    dialect: "sqlite",
+    form,
+    capabilities: {
+      structured: true,
+      native: true,
+      schemas: false,
+      foreignKeys: true,
+      // A stopped run ends at once and its thread is replaced, but SQLite
+      // cannot be interrupted from outside: a step already running finishes
+      // in the old thread before it exits.
+      cancellation: false,
+      readOnly: "connection",
+    },
+    async connect(config, context) {
+      const path = requiredText(config, "path", "Enter the path of the SQLite file.");
+      const size = integerSetting(config, "maxConnections", 2, {
+        min: 1,
+        max: 16,
+        label: "Queries at once",
+      });
+      return new SqliteConnection(path, size, context);
+    },
+  };
+}
+
+/** Maps what the thread reported to a `NoviError`. */
+function translate(error: unknown): unknown {
+  if (error instanceof NoviError) return error;
+  if (error instanceof WorkerStopped) {
+    return new NoviError(
+      "query-cancelled",
+      "The query stopped because its data source was closed.",
+    );
+  }
+  if (error instanceof SqliteFailure) {
+    // https://www.sqlite.org/rescode.html, primary codes.
+    switch ((error.errcode ?? 0) & 0xff) {
+      case 8:
+        return notReadOnly();
+      case 5:
+      case 6:
+        return unavailable(
+          "The SQLite file is locked by a program that is writing to it. Try again in a moment.",
+        );
+      case 11:
+        return unavailable(
+          "The SQLite file is damaged. Check the file, or restore it from a backup.",
+        );
+      case 26:
+        return unavailable("The file is not a SQLite database. Check the path.");
+      case 14:
+        return unavailable(
+          "Novi could not open the SQLite file. Check the path and the file's permissions.",
+        );
+      default:
+        return queryFailed(error.message, { code: error.errcode ?? undefined });
+    }
+  }
+  return queryFailed(error instanceof Error ? error.message : String(error));
+}
+
+/** Parameters as SQLite binds them: booleans as 1 and 0. */
+function bindable(params: readonly SqlParam[]): (string | number | null)[] {
+  return params.map((param) => (typeof param === "boolean" ? (param ? 1 : 0) : param));
+}
+
+class SqliteConnection implements Connection {
+  readonly #pool: ResourcePool<SqliteWorker>;
+
+  constructor(path: string, size: number, context: ConnectContext) {
+    this.#pool = new ResourcePool(size, {
+      usable: (worker) => !worker.stopped,
+      destroy: (worker) => worker.stop(),
+      stop: (worker) => worker.stop(),
+      create: async () => {
+        // Checked again for every thread, so a file moved outside the allowed
+        // folders, or swapped for a link, is caught.
+        const real = await context.resolveFile(path);
+        const worker = new SqliteWorker();
+        try {
+          const opened = await worker.request({
+            type: "open",
+            path: real,
+            busyTimeoutMs: BUSY_TIMEOUT_MS,
+          });
+          if (opened.type === "opened") worker.version = opened.version;
+          return worker;
+        } catch (error) {
+          worker.stop();
+          const translated = translate(error);
+          if (translated instanceof NoviError && translated.code === "query-failed") {
+            throw unavailable(
+              "Novi could not open the SQLite file. Check that it is a SQLite database.",
+            );
+          }
+          throw translated;
+        }
+      },
+    });
+  }
+
+  async test(): Promise<{ version: string }> {
+    const worker = await this.#pool.acquire();
+    this.#pool.release(worker, true);
+    return { version: `SQLite ${worker.version}` };
+  }
+
+  async *introspect(options: { signal?: AbortSignal } = {}): AsyncIterable<IntrospectedTable[]> {
+    const worker = await this.#pool.acquire();
+    let healthy = true;
+    const onAbort = () => {
+      healthy = false;
+      worker.stop();
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const listed = await worker.request({ type: "tables" });
+      const names = listed.type === "tables" ? listed.names : [];
+      for (let start = 0; start < names.length; start += PAGE_SIZE) {
+        if (options.signal?.aborted)
+          throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+        const reply = await worker.request({
+          type: "describe",
+          names: names.slice(start, start + PAGE_SIZE),
+        });
+        if (reply.type === "described") yield reply.tables.map(introspected);
+      }
+    } catch (error) {
+      if (options.signal?.aborted)
+        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+      healthy = false;
+      throw translate(error);
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+      this.#pool.release(worker, healthy);
+    }
+  }
+
+  async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
+    if (
+      request.kind !== "sql" ||
+      typeof request.text !== "string" ||
+      !Array.isArray(request.params)
+    ) {
+      throw new NoviError("unsupported", "SQLite runs SQL statements only.");
+    }
+    const text = request.text;
+    const params = bindable(request.params as SqlParam[]);
+    checkSqliteStatement(text);
+    const control = new RunControl(options);
+    let worker: SqliteWorker;
+    try {
+      worker = await this.#pool.acquire(control);
+    } catch (error) {
+      control.dispose();
+      throw control.settle(error);
+    }
+    control.onStop(() => worker.stop());
+    let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
+    try {
+      reply = await worker.request({ type: "run", sql: text, params, batchSize: BATCH_SIZE });
+    } catch (error) {
+      control.dispose();
+      this.#pool.release(worker, !worker.stopped);
+      throw control.settle(translate(error));
+    }
+    if (reply.type !== "rows") {
+      control.dispose();
+      this.#pool.release(worker, false);
+      throw new NoviError("internal", "The SQLite worker answered out of turn.");
+    }
+    const first = reply.rows as DriverValue[][];
+    const columns: RunColumn[] = reply.columns.map((column, index) => {
+      if (column.declaredType === null) {
+        const baseType = inferredType(first.map((row) => row[index] ?? null));
+        return { name: column.name, databaseType: "", baseType };
+      }
+      return {
+        name: column.name,
+        databaseType: column.declaredType,
+        baseType: sqliteColumnType(column.declaredType).baseType,
+      };
+    });
+    let done = reply.done;
+    const pool = this.#pool;
+    const source: BatchSource = {
+      async read() {
+        if (done) return null;
+        const next = await worker.request({ type: "next", batchSize: BATCH_SIZE });
+        if (next.type !== "rows")
+          throw new NoviError("internal", "The SQLite worker answered out of turn.");
+        done = next.done;
+        return next.rows as DriverValue[][];
+      },
+      async release(complete) {
+        if (worker.stopped) {
+          pool.release(worker, false);
+          return;
+        }
+        if (complete || done) {
+          pool.release(worker, true);
+          return;
+        }
+        try {
+          await worker.request({ type: "close" });
+          pool.release(worker, true);
+        } catch {
+          pool.release(worker, false);
+        }
+      },
+      translate,
+    };
+    return { columns, batches: new BatchStream(source, control, first) };
+  }
+
+  async close(): Promise<void> {
+    this.#pool.close();
+  }
+}
+
+function introspected(table: WorkerTable): IntrospectedTable {
+  return {
+    schema: null,
+    name: table.name,
+    kind: table.kind === "view" ? "view" : table.kind === "virtual" ? "external" : "table",
+    description: null,
+    rowEstimate: table.rowEstimate,
+    columns: table.columns.map((column, position) => {
+      const type = sqliteColumnType(column.declaredType);
+      return {
+        name: column.name,
+        databaseType: column.declaredType,
+        baseType: type.baseType,
+        temporalStorage: type.temporalStorage,
+        nullable: !column.notNull && column.primaryKey === 0,
+        primaryKey: column.primaryKey > 0,
+        position,
+        description: null,
+      };
+    }),
+    foreignKeys: table.foreignKeys.flatMap((key) =>
+      key.references === null
+        ? []
+        : [
+            {
+              column: key.column,
+              references: { schema: null, table: key.table, column: key.references },
+            },
+          ],
+    ),
+  };
+}

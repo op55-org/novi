@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+import { checkSqliteStatement } from "../src/drivers/sqlite/statement.ts";
+import { lex, MYSQL_LEXER, POSTGRES_LEXER, SQLITE_LEXER } from "../src/sql-lexer.ts";
+import { checkStatement } from "../src/statement-gate.ts";
+
+function code(run: () => void): string | null {
+  try {
+    run();
+    return null;
+  } catch (error) {
+    return (error as { code?: string }).code ?? "thrown";
+  }
+}
+
+describe("lex", () => {
+  it("splits statements on semicolons outside strings, names, and comments", () => {
+    const text = `SELECT ';' AS a, "x;y", [z;], \`w;\` -- c;\n /* ; */ FROM t; SELECT 2;;`;
+    expect(lex(text, SQLITE_LEXER).statements).toHaveLength(2);
+  });
+
+  it("knows PostgreSQL's dollar quotes, E-strings, and nested comments", () => {
+    const text = "SELECT $$a;b$$, $tag$ ; $tag$, E'it\\'s;', 1 /* a /* b; */ c; */ FROM t";
+    const lexed = lex(text, POSTGRES_LEXER);
+    expect(lexed.statements).toHaveLength(1);
+    expect(lexed.unterminated).toBe(false);
+  });
+
+  it("reads PostgreSQL's positional parameters as parameters, not quotes", () => {
+    const [statement] = lex("SELECT $1, a$b FROM t WHERE x = $2", POSTGRES_LEXER).statements;
+    expect(
+      statement?.tokens.filter((token) => token.kind === "parameter").map((token) => token.text),
+    ).toEqual(["$1", "$2"]);
+  });
+
+  it("knows MySQL's backslash escapes, hash comments, and that -- needs a space", () => {
+    expect(lex("SELECT 'a\\';b' # x; y\n", MYSQL_LEXER).statements).toHaveLength(1);
+    expect(lex("SELECT 1--1", MYSQL_LEXER).statements[0]?.tokens.map((t) => t.text)).toEqual([
+      "SELECT",
+      "1",
+      "-",
+      "-",
+      "1",
+    ]);
+    expect(lex("SELECT /*! 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+  });
+
+  it("reports unterminated strings and comments", () => {
+    expect(lex("SELECT 'abc", SQLITE_LEXER).unterminated).toBe(true);
+    expect(lex("SELECT 1 /* open", SQLITE_LEXER).unterminated).toBe(true);
+    expect(lex("SELECT $q$ open", POSTGRES_LEXER).unterminated).toBe(true);
+  });
+
+  it("drops empty statements and comments", () => {
+    expect(lex("  ;; -- nothing\n /* at all */ ;", SQLITE_LEXER).statements).toHaveLength(0);
+  });
+});
+
+describe("the SQLite gate", () => {
+  it.each([
+    "SELECT 1",
+    "  -- a comment\n  select * from t",
+    "/* c */ SELECT 1;",
+    "WITH a AS (SELECT 1), b(x) AS (SELECT 2) SELECT * FROM a, b",
+    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3) SELECT x FROM c",
+    "VALUES (1), (2)",
+    "(SELECT 1) UNION (SELECT 2)",
+    "EXPLAIN QUERY PLAN SELECT * FROM t",
+    "EXPLAIN SELECT 1",
+    "PRAGMA table_info(orders)",
+    "PRAGMA main.table_info('orders')",
+    "PRAGMA foreign_key_list(orders)",
+    "PRAGMA compile_options",
+    "SELECT 'DELETE FROM t; DROP TABLE t' AS text",
+    'SELECT "insert" FROM t',
+  ])("lets through: %s", (text) => {
+    expect(code(() => checkSqliteStatement(text))).toBeNull();
+  });
+
+  it.each([
+    ["SELECT 1; SELECT 2", "invalid-query"],
+    ["SELECT 1; -- one more\n DELETE FROM t", "invalid-query"],
+    ["INSERT INTO t VALUES (1)", "invalid-query"],
+    ["  /* sneaky */ UPDATE t SET a = 1", "invalid-query"],
+    ["DELETE FROM t", "invalid-query"],
+    ["CREATE TABLE x (a)", "invalid-query"],
+    ["CREATE TEMP TABLE x (a)", "invalid-query"],
+    ["DROP TABLE t", "invalid-query"],
+    ["ATTACH 'other.db' AS other", "invalid-query"],
+    ["DETACH other", "invalid-query"],
+    ["VACUUM", "invalid-query"],
+    ["VACUUM INTO '/tmp/copy.db'", "invalid-query"],
+    ["REPLACE INTO t VALUES (1)", "invalid-query"],
+    ["PRAGMA journal_mode = WAL", "invalid-query"],
+    ["PRAGMA user_version(5)", "invalid-query"],
+    ["PRAGMA writable_schema = ON", "invalid-query"],
+    ["PRAGMA query_only = OFF", "invalid-query"],
+    ["PRAGMA table_info = 1", "invalid-query"],
+    ["WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", "invalid-query"],
+    ["WITH x AS (SELECT 1) DELETE FROM t", "invalid-query"],
+    ["EXPLAIN DELETE FROM t", "invalid-query"],
+    ["BEGIN", "invalid-query"],
+    ["ANALYZE", "invalid-query"],
+    ["", "invalid-query"],
+    ["-- only a comment", "invalid-query"],
+    ["SELECT 'unterminated", "invalid-query"],
+  ])("refuses: %s", (text, expected) => {
+    expect(code(() => checkSqliteStatement(text))).toBe(expected);
+  });
+
+  it("says why it refuses", () => {
+    expect(() => checkSqliteStatement("SELECT 1; SELECT 2")).toThrow(/one statement at a time/);
+    expect(() => checkSqliteStatement("DROP TABLE t")).toThrow(/DROP/);
+  });
+});
+
+describe("the PostgreSQL rules", () => {
+  const reads = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]);
+  const check = (text: string) =>
+    code(() => checkStatement(text, { lexer: POSTGRES_LEXER, reads }));
+
+  it.each([
+    "SELECT $1::int",
+    "SELECT $$;$$",
+    "TABLE orders",
+    "SHOW TimeZone",
+    "EXPLAIN SELECT 1",
+    "WITH x AS MATERIALIZED (SELECT 1) SELECT * FROM x",
+  ])("lets through: %s", (text) => {
+    expect(check(text)).toBeNull();
+  });
+
+  it.each([
+    "SELECT 1; SELECT 2",
+    "COPY t TO PROGRAM 'id'",
+    "DO $$ BEGIN END $$",
+    "SET search_path = x",
+    "CALL p()",
+    "LISTEN x",
+    "INSERT INTO t VALUES (1)",
+    "WITH x AS (SELECT 1) UPDATE t SET a = 1",
+  ])("refuses: %s", (text) => {
+    expect(check(text)).toBe("invalid-query");
+  });
+});
+
+describe("the MySQL rules", () => {
+  const reads = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"]);
+  const refusedWords = new Map([["INTO", "no INTO"]]);
+  const check = (text: string) =>
+    code(() => checkStatement(text, { lexer: MYSQL_LEXER, reads, refusedWords }));
+
+  it.each(["SELECT 1", "SHOW TABLES", "DESCRIBE orders", "SELECT 'a\\'b' # comment"])(
+    "lets through: %s",
+    (text) => {
+      expect(check(text)).toBeNull();
+    },
+  );
+
+  it.each([
+    "SELECT 1; SELECT 2",
+    "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+    "SELECT 1 INTO @x",
+    "SELECT /*! 1; DROP TABLE t */ 2",
+    "SET @x = 1",
+    "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
+    "HANDLER t OPEN",
+    "DO SLEEP(1)",
+    "INSERT INTO t VALUES (1)",
+  ])("refuses: %s", (text) => {
+    expect(check(text)).toBe("invalid-query");
+  });
+});

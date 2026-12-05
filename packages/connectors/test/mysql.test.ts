@@ -1,0 +1,161 @@
+import { createServer } from "node:net";
+import { describe, expect, it } from "vitest";
+import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
+import { createConnectContext, mysqlDriver } from "../src/index.ts";
+
+/**
+ * The MySQL driver without a server: this machine has none, so what needs a
+ * server (signing in, reading rows, KILL QUERY, the reset on release) is
+ * not exercised here.
+ */
+
+function closedPort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 1;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const config = (port: number) => ({
+  host: "127.0.0.1",
+  port,
+  database: "shop",
+  user: "reader",
+  password: "secret-password",
+  tls: "disable",
+});
+
+describe("the MySQL driver", () => {
+  it("says it is experimental on its form", () => {
+    const driver = mysqlDriver();
+    expect(driver.form.sections[0]?.description).toMatch(/Experimental/);
+    expect(driver.capabilities.readOnly).toBe("transaction");
+  });
+
+  it("refuses statements that do not only read, before connecting", async () => {
+    const source = await mysqlDriver().connect(config(await closedPort()), createConnectContext());
+    try {
+      for (const text of [
+        "SELECT 1; SELECT 2",
+        "INSERT INTO t VALUES (1)",
+        "SELECT * FROM t INTO OUTFILE '/tmp/out'",
+        "SELECT /*! 1; DROP TABLE t */ 2",
+        "SET @a = 1",
+        "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
+      ]) {
+        await expect(
+          source.run(
+            { kind: "sql", text, params: [] },
+            { signal: new AbortController().signal, timeoutMs: 1000 },
+          ),
+        ).rejects.toMatchObject({ code: "invalid-query" });
+      }
+    } finally {
+      await source.close();
+    }
+  });
+
+  it("explains a port nothing listens on", async () => {
+    const port = await closedPort();
+    const source = await mysqlDriver().connect(config(port), createConnectContext());
+    try {
+      const error = await source
+        .test()
+        .catch((caught: unknown) => caught as { code: string; message: string });
+      expect(error).toMatchObject({ code: "datasource-unavailable" });
+      expect((error as { message: string }).message).toContain(`127.0.0.1:${port}`);
+      expect((error as { message: string }).message).not.toContain("secret-password");
+    } finally {
+      await source.close();
+    }
+  });
+
+  it("refuses cloud metadata addresses", async () => {
+    const source = await mysqlDriver().connect(
+      { ...config(3306), host: "169.254.169.254" },
+      createConnectContext(),
+    );
+    try {
+      await expect(source.test()).rejects.toMatchObject({ code: "forbidden" });
+    } finally {
+      await source.close();
+    }
+  });
+
+  it("stops waiting for a connection when the run is cancelled", async () => {
+    const source = await mysqlDriver().connect(
+      { ...config(3306), host: "169.254.169.254" },
+      createConnectContext(),
+    );
+    const controller = new AbortController();
+    controller.abort();
+    try {
+      await expect(
+        source.run(
+          { kind: "sql", text: "SELECT 1", params: [] },
+          { signal: controller.signal, timeoutMs: 1000 },
+        ),
+      ).rejects.toMatchObject({ code: "query-cancelled" });
+    } finally {
+      await source.close();
+    }
+  });
+});
+
+describe("MySQL types", () => {
+  it.each([
+    [{ columnType: 0x01, columnLength: 1 }, "boolean"],
+    [{ columnType: 0x01, columnLength: 4 }, "integer"],
+    [{ columnType: 0x08 }, "integer"],
+    [{ columnType: 0xf6 }, "decimal"],
+    [{ columnType: 0x05 }, "float"],
+    [{ columnType: 0x07 }, "datetime"],
+    [{ columnType: 0x0c }, "datetime"],
+    [{ columnType: 0x0a }, "date"],
+    [{ columnType: 0x0b }, "time"],
+    [{ columnType: 0xf5 }, "json"],
+    [{ columnType: 0xfd, characterSet: 45 }, "string"],
+    [{ columnType: 0xfd, characterSet: 63 }, "binary"],
+    [{ columnType: 0xfc, characterSet: 63 }, "binary"],
+    [{ columnType: 0xf7 }, "string"],
+    [{ columnType: 0xff }, "unknown"],
+  ])("reads result field %j as %s", (field, baseType) => {
+    expect(mysqlFieldType(field).baseType).toBe(baseType);
+  });
+
+  it("knows a TIMESTAMP is an instant and a DATETIME is not", () => {
+    expect(mysqlFieldType({ columnType: 0x07 }).instant).toBe(true);
+    expect(mysqlFieldType({ columnType: 0x0c }).instant).toBe(false);
+  });
+
+  it.each([
+    ["tinyint", "tinyint(1)", "boolean", null],
+    ["int", "int unsigned", "integer", null],
+    ["bigint", "bigint", "integer", null],
+    ["decimal", "decimal(10,2)", "decimal", null],
+    ["double", "double", "float", null],
+    ["date", "date", "date", "date"],
+    ["datetime", "datetime(3)", "datetime", "local"],
+    ["timestamp", "timestamp", "datetime", "instant"],
+    ["varchar", "varchar(255)", "string", null],
+    ["enum", "enum('a','b')", "string", null],
+    ["json", "json", "json", null],
+    ["blob", "blob", "binary", null],
+    ["geometry", "geometry", "unknown", null],
+  ])("reads column %s (%s) as %s", (dataType, columnType, baseType, storage) => {
+    expect(mysqlColumnType(dataType, columnType)).toEqual({ baseType, temporalStorage: storage });
+  });
+
+  it("hands over values as collect takes them", () => {
+    expect(mysqlValue("2024-03-10 12:30:00", true)).toBe("2024-03-10 12:30:00Z");
+    expect(mysqlValue("2024-03-10 12:30:00", false)).toBe("2024-03-10 12:30:00");
+    expect(mysqlValue("0000-00-00 00:00:00", false)).toBeNull();
+    expect(mysqlValue("9007199254740993", false)).toBe("9007199254740993");
+    expect(mysqlValue(Buffer.from([1, 2]), false)).toBeInstanceOf(Uint8Array);
+    expect(mysqlValue(undefined, false)).toBeNull();
+  });
+});

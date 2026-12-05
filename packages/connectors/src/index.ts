@@ -5,4 +5,9 @@ export {
   type HostLookup,
   splitList,
 } from "./context.ts";
+export { duckdbDriver } from "./drivers/duckdb/driver.ts";
+export { mysqlDriver } from "./drivers/mysql/driver.ts";
+export { postgresDriver } from "./drivers/postgres/driver.ts";
+export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { builtinDrivers, createDriverRegistry } from "./registry.ts";
 export type * from "./types.ts";

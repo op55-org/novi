@@ -1,0 +1,178 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { valueAt } from "@novi/core";
+import { afterAll, describe, expect, it } from "vitest";
+import { collect, createConnectContext, sqliteDriver } from "../src/index.ts";
+import { describeConformance, type Engine } from "./support/conformance.ts";
+
+const FIXTURE = `
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER REFERENCES customers (id),
+  total DECIMAL(12, 2),
+  created_at DATETIME
+);
+CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
+CREATE TABLE types_demo (
+  id INTEGER PRIMARY KEY, small_int INTEGER, big_int BIGINT, ratio REAL, amount DECIMAL(12, 2),
+  wide TEXT, flag BOOLEAN, day DATE, local_ts DATETIME, instant DATETIME, clock TIME, doc JSON,
+  bytes BLOB, label TEXT
+);
+INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
+INSERT INTO orders VALUES
+  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
+INSERT INTO types_demo VALUES
+  (1, 42, 9007199254740993, 1.25, 12345.67, '12345678901234567890.123', 1, '2024-03-10',
+   '2024-03-10 12:30:00', '2024-03-10T12:30:00Z', '13:45:30', '{"a":1}', x'0102', 'héllo'),
+  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+`;
+
+const base = mkdtempSync(join(tmpdir(), "novi-sqlite-"));
+const root = join(base, "data");
+const outside = join(base, "outside");
+mkdirSync(root);
+mkdirSync(outside);
+const path = join(root, "fixture.db");
+const db = new DatabaseSync(path);
+db.exec(FIXTURE);
+db.close();
+writeFileSync(
+  join(root, "notes.txt"),
+  "These are not a database, but they are long enough to be read as a file header.",
+);
+writeFileSync(join(outside, "elsewhere.db"), "");
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const context = createConnectContext({ fileRoots: [root] });
+
+describeConformance(
+  "SQLite",
+  async (): Promise<Engine> => ({
+    driver: sqliteDriver(),
+    config: { path, maxConnections: 1 },
+    context,
+    param: () => "?",
+    // Each row takes many steps, so the thread returns to JavaScript between
+    // them and a stopped worker exits soon.
+    slowQuery:
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0",
+    manyRows: (count) =>
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
+    schema: null,
+    comments: false,
+    wideDecimals: false,
+    stopWithinMs: 1500,
+    failures: [
+      {
+        name: "a missing file",
+        config: { path: join(root, "missing.db") },
+        code: "datasource-unavailable",
+        message: /no file/,
+      },
+      {
+        name: "a file outside the roots",
+        config: { path: join(outside, "elsewhere.db") },
+        code: "forbidden",
+        message: /NOVI_FILE_ROOTS/,
+      },
+      {
+        name: "a file that is not a database",
+        config: { path: join(root, "notes.txt") },
+        code: "datasource-unavailable",
+        message: /not a SQLite database/,
+      },
+      {
+        name: "a relative path",
+        config: { path: "fixture.db" },
+        code: "datasource-unavailable",
+        message: /full path/,
+      },
+      { name: "no path", config: {}, code: "invalid-request", message: /path of the SQLite file/ },
+    ],
+    stop: async () => undefined,
+  }),
+);
+
+describe("SQLite specifics", () => {
+  const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+  const run = async (text: string, params: (string | number | boolean | null)[] = []) => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      return await collect(
+        await connection.run(
+          { kind: "sql", text, params },
+          { signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+    } finally {
+      await connection.close();
+    }
+  };
+
+  it("types expressions from their values", async () => {
+    const result = await run(
+      "SELECT count(*) AS n, avg(total) AS mean, 'x' || 1 AS text, NULL AS missing FROM orders",
+    );
+    expect(result.columns.map((column) => column.baseType)).toEqual([
+      "integer",
+      "float",
+      "string",
+      "unknown",
+    ]);
+    expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(3);
+  });
+
+  it("binds booleans as 1 and 0", async () => {
+    const result = await run("SELECT ? AS yes, ? AS no", [true, false]);
+    expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([1, 0]);
+  });
+
+  it("reads the declared types of a view's columns", async () => {
+    const result = await run("SELECT * FROM big_orders ORDER BY id");
+    expect(result.columns.map((column) => column.baseType)).toEqual([
+      "integer",
+      "integer",
+      "decimal",
+      "datetime",
+    ]);
+  });
+
+  it("refuses ATTACH, temporary tables, and settings even through a read-only connection", async () => {
+    for (const text of [
+      `ATTACH '${join(root, "other.db")}' AS other`,
+      "CREATE TEMP TABLE t (a)",
+      "PRAGMA query_only = OFF",
+      `VACUUM INTO '${join(root, "copy.db")}'`,
+    ]) {
+      await expect(run(text)).rejects.toMatchObject({ code: "invalid-query" });
+    }
+  });
+
+  it("reads row counts from ANALYZE's statistics, never by counting", async () => {
+    const analyzed = join(root, "analyzed.db");
+    const writer = new DatabaseSync(analyzed);
+    writer.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT); CREATE INDEX t_a ON t (a);");
+    writer.exec(
+      "INSERT INTO t (a) SELECT 'x' FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500) SELECT x FROM c)",
+    );
+    writer.exec("ANALYZE");
+    writer.close();
+    const connection = await sqliteDriver().connect({ path: analyzed }, context);
+    try {
+      const tables = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      expect(tables.map((table) => [table.name, table.rowEstimate])).toEqual([["t", 500]]);
+      const plain = await sqliteDriver().connect({ path }, context);
+      const unanalyzed = [];
+      for await (const page of plain.introspect()) unanalyzed.push(...page);
+      await plain.close();
+      expect(unanalyzed.every((table) => table.rowEstimate === null)).toBe(true);
+    } finally {
+      await connection.close();
+    }
+  });
+});

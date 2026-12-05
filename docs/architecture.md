@@ -327,8 +327,10 @@ A driver is an object registered under an id:
   every engine's numbers, booleans, and times arrive alike.
 - Cancelling stops the work in the database, or destroys the connection.
   Connections return to the pool with their session state reset.
-- SQLite and DuckDB run in worker threads, so a long query does not hold up
-  the server.
+- SQLite runs in worker threads and DuckDB on its own threads, so a long
+  query does not hold up the server. SQLite cannot be interrupted from
+  outside: a stopped run ends at once for the caller and its thread is
+  replaced, but the step already running finishes first.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
 
@@ -352,8 +354,8 @@ enforces, and the admin screen shows it.
 the operator lists (`NOVI_FILE_ROOTS`), resolved through symlinks, and never
 Novi's own data directory. SQLite is opened read-only with extensions off.
 DuckDB is opened read-only with external access disabled except for the
-listed directories, extension installation off, and its configuration
-locked.
+source's own data files, extension installation and loading off, and its
+configuration locked; only `SELECT` statements run.
 
 **Hosts.** Connections, tests, sync, and provider discovery refuse
 link-local and cloud metadata addresses, checked on the resolved address.
