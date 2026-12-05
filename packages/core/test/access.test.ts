@@ -1,0 +1,229 @@
+import { describe, expect, it } from "vitest";
+import {
+  attr,
+  type ContentGrant,
+  call,
+  col,
+  type DataGrant,
+  groupsLiftingPolicy,
+  resolveContentLevel,
+  resolveSourceAccess,
+  resolveTableAccess,
+} from "../src/index.ts";
+
+const everyone = "g-everyone";
+const sales = "g-sales";
+const analysts = "g-analysts";
+const source = "ds-1";
+const orders = { tableId: "t-orders", schema: "public" };
+const salaries = { tableId: "t-salaries", schema: "hr" };
+const groups = (...ids: string[]) => new Set(ids);
+const policy = (attribute: string) => call("=", [col("region"), attr(attribute)]);
+
+const grant = (
+  groupId: string,
+  scope: DataGrant["scope"],
+  level: DataGrant["level"],
+  extra: Partial<DataGrant> = {},
+): DataGrant => ({ groupId, datasourceId: source, scope, level, ...extra });
+
+describe("resolveContentLevel", () => {
+  const root = "c-root";
+  const finance = "c-finance";
+  const payroll = "c-payroll";
+  const grants: ContentGrant[] = [
+    { groupId: everyone, collectionId: root, level: "view" },
+    { groupId: sales, collectionId: root, level: "edit" },
+    { groupId: everyone, collectionId: payroll, level: "none" },
+  ];
+
+  it("inherits from the nearest ancestor with a grant, per group", () => {
+    expect(resolveContentLevel(grants, groups(everyone), [finance, root])).toBe("view");
+    expect(resolveContentLevel(grants, groups(everyone), [payroll, finance, root])).toBe("none");
+    expect(resolveContentLevel(grants, groups(everyone), [root])).toBe("view");
+  });
+
+  it("takes the most permissive group; none in one group is not a veto", () => {
+    expect(resolveContentLevel(grants, groups(everyone, sales), [payroll, finance, root])).toBe(
+      "edit",
+    );
+  });
+
+  it("gives nothing without a grant on the path", () => {
+    expect(resolveContentLevel(grants, groups(analysts), [finance, root])).toBe("none");
+    expect(resolveContentLevel([], groups(everyone), [root])).toBe("none");
+  });
+});
+
+describe("resolveTableAccess", () => {
+  it("gives nothing by default", () => {
+    expect(resolveTableAccess([], groups(everyone), source, orders)).toEqual({
+      level: "none",
+      rows: [],
+    });
+    const other = [{ ...grant(everyone, { kind: "source" }, "query"), datasourceId: "ds-2" }];
+    expect(resolveTableAccess(other, groups(everyone), source, orders).level).toBe("none");
+  });
+
+  it("uses the most specific grant within a group", () => {
+    const grants = [
+      grant(everyone, { kind: "source" }, "query"),
+      grant(everyone, { kind: "schema", schema: "hr" }, "view"),
+      grant(everyone, { kind: "table", tableId: salaries.tableId }, "none"),
+    ];
+    expect(resolveTableAccess(grants, groups(everyone), source, orders).level).toBe("query");
+    expect(resolveTableAccess(grants, groups(everyone), source, salaries).level).toBe("none");
+    expect(
+      resolveTableAccess(grants, groups(everyone), source, { tableId: "t-people", schema: "hr" })
+        .level,
+    ).toBe("view");
+  });
+
+  it("takes the most permissive group", () => {
+    const grants = [
+      grant(everyone, { kind: "table", tableId: salaries.tableId }, "none"),
+      grant(analysts, { kind: "source" }, "query"),
+    ];
+    expect(resolveTableAccess(grants, groups(everyone), source, salaries).level).toBe("none");
+    expect(resolveTableAccess(grants, groups(everyone, analysts), source, salaries)).toEqual({
+      level: "query",
+      rows: "all",
+    });
+  });
+
+  it("limits rows only when every group that gives the table has a policy", () => {
+    const restricted = grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+      rowPolicy: policy("region"),
+    });
+    expect(resolveTableAccess([restricted], groups(sales), source, orders)).toEqual({
+      level: "view",
+      rows: [policy("region")],
+    });
+
+    const second = grant(analysts, { kind: "table", tableId: orders.tableId }, "query", {
+      rowPolicy: policy("territory"),
+    });
+    expect(
+      resolveTableAccess([restricted, second], groups(sales, analysts), source, orders),
+    ).toEqual({
+      level: "query",
+      rows: [policy("region"), policy("territory")],
+    });
+
+    const open = grant(everyone, { kind: "source" }, "view");
+    expect(resolveTableAccess([restricted, open], groups(sales, everyone), source, orders)).toEqual(
+      {
+        level: "view",
+        rows: "all",
+      },
+    );
+  });
+
+  it("does not count a group whose grant is none toward rows", () => {
+    const grants = [
+      grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+        rowPolicy: policy("region"),
+      }),
+      grant(everyone, { kind: "source" }, "none"),
+    ];
+    expect(resolveTableAccess(grants, groups(sales, everyone), source, orders).rows).toEqual([
+      policy("region"),
+    ]);
+  });
+
+  it("ignores schema grants for tables without a schema", () => {
+    const grants = [grant(everyone, { kind: "schema", schema: "main" }, "query")];
+    expect(
+      resolveTableAccess(grants, groups(everyone), source, { tableId: "t", schema: null }).level,
+    ).toBe("none");
+  });
+});
+
+describe("resolveSourceAccess", () => {
+  it("needs a grant on the source itself", () => {
+    const grants = [grant(everyone, { kind: "schema", schema: "public" }, "query")];
+    expect(resolveSourceAccess(grants, groups(everyone), source)).toEqual({
+      level: "none",
+      native: false,
+    });
+  });
+
+  it("allows native queries only with query on the whole source and the flag", () => {
+    expect(
+      resolveSourceAccess(
+        [grant(analysts, { kind: "source" }, "query", { native: true })],
+        groups(analysts),
+        source,
+      ),
+    ).toEqual({ level: "query", native: true });
+    expect(
+      resolveSourceAccess([grant(analysts, { kind: "source" }, "query")], groups(analysts), source),
+    ).toEqual({
+      level: "query",
+      native: false,
+    });
+  });
+
+  it("is lowered by the same group's narrower grants and row policies", () => {
+    const narrowed = [
+      grant(analysts, { kind: "source" }, "query", { native: true }),
+      grant(analysts, { kind: "table", tableId: salaries.tableId }, "none"),
+    ];
+    expect(resolveSourceAccess(narrowed, groups(analysts), source)).toEqual({
+      level: "none",
+      native: false,
+    });
+
+    const withPolicy = [
+      grant(analysts, { kind: "source" }, "query", { native: true }),
+      grant(analysts, { kind: "table", tableId: orders.tableId }, "query", {
+        rowPolicy: policy("region"),
+      }),
+    ];
+    expect(resolveSourceAccess(withPolicy, groups(analysts), source)).toEqual({
+      level: "none",
+      native: false,
+    });
+
+    const viewOnly = [
+      grant(analysts, { kind: "source" }, "query", { native: true }),
+      grant(analysts, { kind: "schema", schema: "hr" }, "view"),
+    ];
+    expect(resolveSourceAccess(viewOnly, groups(analysts), source)).toEqual({
+      level: "view",
+      native: false,
+    });
+  });
+
+  it("is not lowered by another group's restrictions", () => {
+    const grants = [
+      grant(analysts, { kind: "source" }, "query", { native: true }),
+      grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+        rowPolicy: policy("region"),
+      }),
+    ];
+    expect(resolveSourceAccess(grants, groups(analysts, sales), source)).toEqual({
+      level: "query",
+      native: true,
+    });
+    expect(resolveSourceAccess(grants, groups(sales), source)).toEqual({
+      level: "none",
+      native: false,
+    });
+  });
+});
+
+describe("groupsLiftingPolicy", () => {
+  it("names the groups that give the table without a policy", () => {
+    const restricted = grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+      rowPolicy: policy("region"),
+    });
+    const grants = [
+      restricted,
+      grant(everyone, { kind: "source" }, "view"),
+      grant(analysts, { kind: "schema", schema: "hr" }, "query"),
+    ];
+    expect(groupsLiftingPolicy(grants, restricted, orders)).toEqual([everyone]);
+    expect(groupsLiftingPolicy([restricted], restricted, orders)).toEqual([]);
+  });
+});

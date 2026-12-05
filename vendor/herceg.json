@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/op55-org/herceg",
+  "commit": "1e328a781252de2b7f93f1f5536db6470ad2d260",
+  "dirty": false,
+  "packages": [
+    {
+      "name": "herceg",
+      "version": "0.1.0",
+      "file": "herceg-0.1.0.tgz"
+    },
+    {
+      "name": "@herceg/react",
+      "version": "0.1.0",
+      "file": "herceg-react-0.1.0.tgz"
+    }
+  ]
+}

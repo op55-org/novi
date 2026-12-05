@@ -1,0 +1,95 @@
+import type { z } from "zod";
+
+/**
+ * Route contracts: one definition of each API route, read by the server (to
+ * validate requests and type handlers) and by the web app (to type calls).
+ *
+ * ```ts
+ * export const getQuestion = defineRoute({
+ *   method: "GET",
+ *   path: "/api/questions/:id",
+ *   params: z.object({ id: idSchema }),
+ *   response: questionSchema,
+ * });
+ * ```
+ *
+ * A route answers with `response` and status 200, or with an `ErrorBody` and
+ * the status of its code. Bodies are JSON unless `stream` says otherwise.
+ */
+export interface RouteContract<
+  Params extends z.ZodType = z.ZodType,
+  Query extends z.ZodType = z.ZodType,
+  Body extends z.ZodType = z.ZodType,
+  Response extends z.ZodType = z.ZodType,
+> {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Starts with `/api/`; `:name` segments are `params`. */
+  path: string;
+  /** The path's `:name` segments. */
+  params?: Params;
+  /** The query string. Values arrive as strings: coerce in the schema. */
+  query?: Query;
+  /** The JSON body. */
+  body?: Body;
+  response: Response;
+  /** Who may call it; the server refuses others before the handler runs. `user` when absent. */
+  access?: "public" | "user" | "admin";
+  /** One line saying what the route does, for the API reference. */
+  summary?: string;
+}
+
+/** Declares a route. It returns its argument, typed. */
+export function defineRoute<
+  Params extends z.ZodType = z.ZodUndefined,
+  Query extends z.ZodType = z.ZodUndefined,
+  Body extends z.ZodType = z.ZodUndefined,
+  Response extends z.ZodType = z.ZodType,
+>(
+  route: RouteContract<Params, Query, Body, Response>,
+): RouteContract<Params, Query, Body, Response> {
+  return route;
+}
+
+type InputOf<T> = T extends z.ZodType ? z.input<T> : undefined;
+type OutputOf<T> = T extends z.ZodType ? z.output<T> : undefined;
+
+/** What a caller passes: the route's params, query, and body, as written before validation. */
+export type RouteInput<R extends RouteContract> = (R["params"] extends z.ZodType
+  ? { params: InputOf<R["params"]> }
+  : { params?: undefined }) &
+  (R["query"] extends z.ZodType ? { query?: InputOf<R["query"]> } : { query?: undefined }) &
+  (R["body"] extends z.ZodType ? { body: InputOf<R["body"]> } : { body?: undefined });
+
+/** What a handler receives: the same, validated. */
+export interface RouteRequest<R extends RouteContract> {
+  params: OutputOf<R["params"]>;
+  query: OutputOf<R["query"]>;
+  body: OutputOf<R["body"]>;
+}
+
+/** What the route answers with. */
+export type RouteResponse<R extends RouteContract> = z.output<R["response"]>;
+
+/** A route's path with its params filled in and its query appended. */
+export function routeUrl(
+  path: string,
+  params?: Record<string, string | number>,
+  query?: Record<string, unknown>,
+): string {
+  let url = path.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, (_, name: string) => {
+    const value = params?.[name];
+    if (value === undefined) throw new Error(`Route ${path} needs the parameter "${name}".`);
+    return encodeURIComponent(String(value));
+  });
+  if (query) {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null) continue;
+      if (Array.isArray(value)) for (const item of value) search.append(key, String(item));
+      else search.append(key, typeof value === "object" ? JSON.stringify(value) : String(value));
+    }
+    const text = search.toString();
+    if (text) url += `?${text}`;
+  }
+  return url;
+}

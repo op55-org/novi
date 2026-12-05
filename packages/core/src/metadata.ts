@@ -1,0 +1,172 @@
+import { z } from "zod";
+import { idSchema } from "./ids.ts";
+import type { ResultColumn } from "./result.ts";
+import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema } from "./types.ts";
+
+/**
+ * Metadata of a data source's tables and fields: what sync reads from the
+ * database, and what admins say about it (display names, descriptions,
+ * semantic types, visibility, displays, foreign keys the database does not
+ * declare).
+ */
+
+/**
+ * Where a field is offered. Visibility tidies what people see; it does not
+ * protect data: anyone who may query a table may read all its fields.
+ */
+export const fieldVisibilitySchema = z.enum([
+  /** Shown everywhere. */
+  "visible",
+  /** Offered in the builder, left out of a table's default columns. */
+  "details",
+  /** Not offered and not shown. */
+  "hidden",
+]);
+export type FieldVisibility = z.infer<typeof fieldVisibilitySchema>;
+
+/**
+ * How a column stores times, which decides how a dialect truncates and
+ * compares them:
+ *
+ * | Storage | The column holds |
+ * | --- | --- |
+ * | `instant` | A point in time (`timestamptz`). |
+ * | `local` | A date and time without a zone, read as wall-clock time in the data source's zone. |
+ * | `date` | A calendar day. |
+ * | `iso-text` | ISO 8601 text (SQLite). |
+ * | `epoch-seconds`, `epoch-ms` | A number of seconds or milliseconds since 1970. |
+ */
+export const temporalStorageSchema = z.enum([
+  "instant",
+  "local",
+  "date",
+  "iso-text",
+  "epoch-seconds",
+  "epoch-ms",
+]);
+export type TemporalStorage = z.infer<typeof temporalStorageSchema>;
+
+/** A column another one refers to. */
+export const fieldRefSchema = z.object({
+  schema: z.string().nullable(),
+  table: z.string(),
+  column: z.string(),
+});
+export type FieldRef = z.infer<typeof fieldRefSchema>;
+
+/** What a sample of a field's values looked like, for defaults: filter widgets, binning, semantic types. */
+export const fingerprintSchema = z.object({
+  /** How many distinct values the sample held; null when not counted. */
+  distinctCount: z.number().int().nullable(),
+  /** The share of sampled values that were missing, 0 to 1. */
+  nullShare: z.number().min(0).max(1).nullable(),
+  /** The smallest and largest value: numbers, or epoch milliseconds for times. */
+  min: z.number().nullable(),
+  max: z.number().nullable(),
+  /** When the sample was taken (an ISO 8601 instant). */
+  sampledAt: z.string(),
+});
+export type Fingerprint = z.infer<typeof fingerprintSchema>;
+
+export const fieldSchema = z.object({
+  id: idSchema,
+  /** The column's name in the database, exactly as it reports it. */
+  name: z.string(),
+  displayName: z.string(),
+  description: z.string().nullable(),
+  /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
+  databaseType: z.string(),
+  baseType: baseTypeSchema,
+  semanticType: semanticTypeSchema.nullable(),
+  /** For temporal fields, and for numbers and text an admin says hold times. */
+  temporalStorage: temporalStorageSchema.nullable(),
+  /** Its place among the table's columns, from 0. */
+  position: z.number().int(),
+  nullable: z.boolean(),
+  primaryKey: z.boolean(),
+  /** The column this one refers to, and whether the database or an admin said so. */
+  foreignKey: fieldRefSchema.extend({ declaredBy: z.enum(["database", "admin"]) }).nullable(),
+  visibility: fieldVisibilitySchema,
+  display: fieldDisplaySchema.nullable(),
+  fingerprint: fingerprintSchema.nullable(),
+  /** False once a sync no longer finds the column. */
+  active: z.boolean(),
+});
+export type Field = z.infer<typeof fieldSchema>;
+
+export const tableSchema = z.object({
+  id: idSchema,
+  datasourceId: idSchema,
+  /** Null where the engine has no schemas. */
+  schema: z.string().nullable(),
+  /** The table's name in the database, exactly as it reports it. */
+  name: z.string(),
+  displayName: z.string(),
+  description: z.string().nullable(),
+  kind: z.enum(["table", "view", "materialized-view", "external"]),
+  /** Whether the builder and the data browser offer it. */
+  visible: z.boolean(),
+  /** False once a sync no longer finds the table. */
+  active: z.boolean(),
+  /** A rough row count, when the engine gives one cheaply. */
+  rowEstimate: z.number().nullable(),
+});
+export type Table = z.infer<typeof tableSchema>;
+
+export const tableWithFieldsSchema = tableSchema.extend({ fields: z.array(fieldSchema) });
+export type TableWithFields = z.infer<typeof tableWithFieldsSchema>;
+
+// ---------------------------------------------------------------------------
+// What the query library reads
+// ---------------------------------------------------------------------------
+
+/** What `@novi/query` and `@novi/sql` need to know of one column of a table. */
+export const columnInfoSchema = z.object({
+  name: z.string(),
+  displayName: z.string(),
+  baseType: baseTypeSchema,
+  semanticType: semanticTypeSchema.nullable(),
+  temporalStorage: temporalStorageSchema.nullable(),
+  primaryKey: z.boolean(),
+  foreignKey: fieldRefSchema.nullable(),
+  visibility: fieldVisibilitySchema,
+  display: fieldDisplaySchema.nullable(),
+  fingerprint: fingerprintSchema.nullable(),
+});
+export type ColumnInfo = z.infer<typeof columnInfoSchema>;
+
+/** What they need to know of one table. */
+export const relationInfoSchema = z.object({
+  schema: z.string().nullable(),
+  name: z.string(),
+  displayName: z.string(),
+  columns: z.array(columnInfoSchema),
+});
+export type RelationInfo = z.infer<typeof relationInfoSchema>;
+
+/**
+ * The metadata a query is checked and described against. It is synchronous:
+ * `requiredMetadata(query)` in `@novi/query` lists what a query reads, the
+ * caller loads that (the server from its database, the web app from the
+ * metadata API, already limited to what the user may see), and then every
+ * function of the library answers at once.
+ */
+export interface MetadataProvider {
+  /** A table of the query's data source; undefined when unknown or not visible to the user. */
+  table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
+  /** A saved question read as a source: its name and the columns it returns. */
+  question(id: string): { name: string; columns: ResultColumn[] } | undefined;
+}
+
+/** A `MetadataProvider` over tables and questions already in hand. */
+export function metadataFrom(
+  tables: readonly RelationInfo[],
+  questions: Readonly<Record<string, { name: string; columns: ResultColumn[] }>> = {},
+): MetadataProvider {
+  const key = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
+  const byName = new Map(tables.map((table) => [key(table.schema, table.name), table]));
+  return {
+    table: (ref) => byName.get(key(ref.schema, ref.table)),
+    question: (id) => questions[id],
+  };
+}

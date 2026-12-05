@@ -1,0 +1,323 @@
+import { z } from "zod";
+import {
+  type ColumnExpr,
+  type CustomExpr,
+  columnExprSchema,
+  customExprSchema,
+  type Expr,
+  exprSchema,
+  identifierSchema,
+  type NamedExpr,
+  namedExprSchema,
+  nameSchema,
+} from "./expr.ts";
+import { idSchema } from "./ids.ts";
+import { sortDirectionSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "./types.ts";
+
+/** The version of the query documents this release writes. Other versions are refused. */
+export const QUERY_VERSION = 1;
+
+// ---------------------------------------------------------------------------
+// Structured queries
+// ---------------------------------------------------------------------------
+
+/** A table of the query's data source. `schema` is null where the engine has none. */
+export const tableSourceSchema = z.strictObject({
+  type: z.literal("table"),
+  schema: identifierSchema.nullable(),
+  table: identifierSchema,
+});
+export type TableSource = z.infer<typeof tableSourceSchema>;
+
+/** A saved question of the same data source, read as if it were a table. */
+export const questionSourceSchema = z.strictObject({
+  type: z.literal("question"),
+  questionId: idSchema,
+});
+export type QuestionSource = z.infer<typeof questionSourceSchema>;
+
+export const sourceSchema = z.discriminatedUnion("type", [tableSourceSchema, questionSourceSchema]);
+export type Source = z.infer<typeof sourceSchema>;
+
+export const JOIN_STRATEGIES = ["left", "inner", "right", "full"] as const;
+
+/**
+ * An explicit join of the stage's input with another table or question.
+ * (Following a foreign key needs none: see `ColumnExpr.via`.)
+ *
+ * Everywhere in the stage, the joined columns are
+ * `{ type: "column", name, join: alias }`. `on` may read the input and the
+ * joins before this one. In an unaggregated stage's output the joined columns
+ * are named `alias__name`.
+ */
+export const joinSchema = z.strictObject({
+  alias: nameSchema,
+  source: sourceSchema,
+  strategy: z.enum(JOIN_STRATEGIES),
+  on: exprSchema,
+});
+export interface Join {
+  alias: string;
+  source: Source;
+  strategy: (typeof JOIN_STRATEGIES)[number];
+  on: Expr;
+}
+
+/** One of the stage's own groupings or aggregations, by name. Valid in `orderBy` only. */
+export const outputRefSchema = z.strictObject({ type: z.literal("output"), name: nameSchema });
+export type OutputRef = z.infer<typeof outputRefSchema>;
+
+/**
+ * A sort key. A stage that groups sorts by its outputs (`{ type: "output" }`);
+ * a stage that does not sorts by any expression over its input. Missing
+ * values sort last in both directions, on every engine.
+ */
+export interface OrderBy {
+  by: OutputRef | Expr;
+  direction: "asc" | "desc";
+}
+export const orderBySchema: z.ZodType<OrderBy> = z.strictObject({
+  by: z.union([outputRefSchema, exprSchema]),
+  direction: sortDirectionSchema,
+});
+
+/**
+ * One step of a structured query. The first stage reads the query's source;
+ * each later stage reads the output of the one before. Clauses apply in this
+ * order: joins, custom columns, filters, then groupings and aggregations or a
+ * selection of columns, then sorting and the limit.
+ *
+ * **Scopes.** Joins, custom columns, filters, groupings, and aggregations
+ * read the stage's input: its columns, its joins' columns, columns reached
+ * through foreign keys, and custom columns defined earlier in `custom`.
+ * `orderBy` reads the stage's outputs when it groups and its input otherwise.
+ *
+ * **Output.** A stage with groupings or aggregations returns exactly those,
+ * groupings first, under their names. A stage with neither returns `fields`,
+ * then its custom columns; without `fields`, every visible input column, then
+ * every visible column of each join. Input columns keep their names; joined
+ * ones are `alias__name`; ones reached through foreign keys are the path and
+ * the name joined by `__` (`product_id__category`). Names in an output are
+ * unique; a query whose output would repeat one is invalid.
+ */
+export interface Stage {
+  joins?: Join[] | undefined;
+  /** Custom columns, each of which may read those before it. */
+  custom?: NamedExpr[] | undefined;
+  /** Conditions every row must meet (joined with "and"). No aggregates. */
+  filters?: Expr[] | undefined;
+  /** Groupings ("by month", "by category"). */
+  breakouts?: NamedExpr[] | undefined;
+  /** Aggregations ("sum of total", "count"): expressions over aggregate calls. */
+  aggregations?: NamedExpr[] | undefined;
+  /** The columns an unaggregated stage returns, in order. */
+  fields?: (ColumnExpr | CustomExpr)[] | undefined;
+  orderBy?: OrderBy[] | undefined;
+  limit?: number | undefined;
+}
+
+export const stageSchema: z.ZodType<Stage> = z.strictObject({
+  joins: z.array(joinSchema).max(32).optional(),
+  custom: z.array(namedExprSchema).max(200).optional(),
+  filters: z.array(exprSchema).max(200).optional(),
+  breakouts: z.array(namedExprSchema).max(32).optional(),
+  aggregations: z.array(namedExprSchema).max(100).optional(),
+  fields: z
+    .array(z.union([columnExprSchema, customExprSchema]))
+    .max(2000)
+    .optional(),
+  orderBy: z.array(orderBySchema).max(32).optional(),
+  limit: z.number().int().min(1).max(1_000_000).optional(),
+});
+
+/** What the question builder edits: stages over a table or a saved question. */
+export const structuredQuerySchema = z.strictObject({
+  type: z.literal("structured"),
+  version: z.literal(QUERY_VERSION),
+  datasourceId: idSchema,
+  source: sourceSchema,
+  stages: z.array(stageSchema).min(1).max(16),
+  /** Overrides of the data source's and the instance's settings, for this query. */
+  options: z
+    .strictObject({ timeZone: timeZoneSchema.optional(), weekStart: weekStartSchema.optional() })
+    .optional(),
+});
+export type StructuredQuery = z.infer<typeof structuredQuerySchema>;
+
+// ---------------------------------------------------------------------------
+// Parameters and their values
+// ---------------------------------------------------------------------------
+
+export const PARAMETER_TYPES = ["text", "number", "boolean", "date", "date-range"] as const;
+export const parameterTypeSchema = z.enum(PARAMETER_TYPES);
+export type ParameterType = z.infer<typeof parameterTypeSchema>;
+
+/**
+ * A range of dates, as a dashboard's time picker gives it: relative to now
+ * ("the last 30 days", "this quarter") or between two days. The server turns
+ * it into two instants in the query's time zone when the query runs.
+ */
+export const dateRangeSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("relative"),
+    /** `last` and `next` count `amount` units back or forward; `current` is the unit now is in. */
+    direction: z.enum(["last", "next", "current"]),
+    amount: z.number().int().min(1).max(10_000),
+    unit: timeUnitSchema,
+    /** Whether `last` and `next` also take in the unit now is in. */
+    includeCurrent: z.boolean(),
+  }),
+  z.strictObject({
+    type: z.literal("absolute"),
+    /** The first day or instant included; open when null. */
+    from: z.string().max(40).nullable(),
+    /** The last day included, or the instant the range ends before; open when null. */
+    to: z.string().max(40).nullable(),
+  }),
+]);
+export type DateRange = z.infer<typeof dateRangeSchema>;
+
+/** A parameter's value. An array is several values of a `text` or `number` parameter. */
+export const parameterValueSchema = z.union([
+  z.string().max(10_000),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.array(z.union([z.string().max(10_000), z.number()])).max(1000),
+  dateRangeSchema,
+]);
+export type ParameterValue = z.infer<typeof parameterValueSchema>;
+
+/** Values by parameter id (dashboards) or by tag name (a native question run alone). */
+export const parameterValuesSchema = z.record(z.string().max(64), parameterValueSchema);
+export type ParameterValues = z.infer<typeof parameterValuesSchema>;
+
+/** How a column is compared with a parameter's value. */
+export const PARAMETER_OPERATORS = [
+  "equals",
+  "not-equals",
+  "contains",
+  "starts-with",
+  "greater-than",
+  "less-than",
+  "between",
+] as const;
+export const parameterOperatorSchema = z.enum(PARAMETER_OPERATORS);
+
+// ---------------------------------------------------------------------------
+// Native queries
+// ---------------------------------------------------------------------------
+
+/**
+ * A template tag of a native query: `{{name}}` in its text.
+ *
+ * - A **value** tag is replaced by a placeholder and its value is bound as a
+ *   parameter of the statement. With `multiple`, by a list of placeholders.
+ * - A **field filter** stands for a whole condition on a field of the data
+ *   source (`WHERE {{created}}`): Novi writes the comparison for the
+ *   parameter's value and operator, or a condition that is always true when
+ *   the parameter has no value. That lets a dashboard's date range or
+ *   category filter apply to SQL without the author writing each case.
+ *
+ * A tag's value is never written into the statement's text.
+ */
+export const templateTagSchema = z.strictObject({
+  name: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .max(64),
+  displayName: z.string().max(255).optional(),
+  kind: z.enum(["value", "field-filter"]),
+  type: parameterTypeSchema,
+  operator: parameterOperatorSchema.optional(),
+  multiple: z.boolean().optional(),
+  required: z.boolean().optional(),
+  default: parameterValueSchema.optional(),
+  /** A field filter's field, and the alias its table has in the statement, if any. */
+  field: z
+    .strictObject({
+      schema: identifierSchema.nullable(),
+      table: identifierSchema,
+      column: identifierSchema,
+      alias: identifierSchema.optional(),
+    })
+    .optional(),
+});
+export type TemplateTag = z.infer<typeof templateTagSchema>;
+
+/**
+ * A query in the data source's own language. `{{name}}` is a template tag;
+ * `[[ ... ]]` is a clause kept only when every tag inside it has a value
+ * (`0` and `false` are values; null and an empty list are not).
+ */
+export const nativeQuerySchema = z.strictObject({
+  type: z.literal("native"),
+  version: z.literal(QUERY_VERSION),
+  datasourceId: idSchema,
+  text: z.string().max(200_000),
+  tags: z.array(templateTagSchema).max(100),
+});
+export type NativeQuery = z.infer<typeof nativeQuerySchema>;
+
+export const querySchema = z.discriminatedUnion("type", [structuredQuerySchema, nativeQuerySchema]);
+export type Query = z.infer<typeof querySchema>;
+
+// ---------------------------------------------------------------------------
+// Dashboard parameters
+// ---------------------------------------------------------------------------
+
+/**
+ * A value people choose on a dashboard: a filter in its bar. It is wired to
+ * each card through a target.
+ */
+export const parameterSchema = z.strictObject({
+  id: z.string().min(1).max(64),
+  /** The label in the filter bar. */
+  name: z.string().min(1).max(255),
+  /** Its name in the page's URL. */
+  slug: z
+    .string()
+    .regex(/^[a-z0-9_-]+$/)
+    .max(64),
+  type: parameterTypeSchema,
+  /** `equals` (or `between` for a date range) when absent. */
+  operator: parameterOperatorSchema.optional(),
+  multiple: z.boolean().optional(),
+  required: z.boolean().optional(),
+  default: parameterValueSchema.optional(),
+  /** Where the widget's choices come from; a free-form input when absent. */
+  values: z
+    .discriminatedUnion("source", [
+      /** The distinct values of the columns the parameter is wired to. */
+      z.strictObject({ source: z.literal("targets") }),
+      z.strictObject({
+        source: z.literal("list"),
+        options: z
+          .array(
+            z.strictObject({
+              value: z.union([z.string(), z.number()]),
+              label: z.string().optional(),
+            }),
+          )
+          .max(1000),
+      }),
+    ])
+    .optional(),
+});
+export type Parameter = z.infer<typeof parameterSchema>;
+
+/**
+ * What a parameter does to one query: adds a filter on a column to a stage of
+ * a structured query (the column is read in that stage's input scope, so a
+ * date filter on an aggregated question goes to the stage that still has the
+ * date), or gives a template tag of a native query its value.
+ */
+export const parameterTargetSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("column"),
+    stage: z.number().int().min(0).max(15),
+    column: z.union([columnExprSchema, customExprSchema]),
+  }),
+  z.strictObject({ type: z.literal("tag"), name: z.string().min(1).max(64) }),
+]);
+export type ParameterTarget = z.infer<typeof parameterTargetSchema>;

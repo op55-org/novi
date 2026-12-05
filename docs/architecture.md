@@ -1,0 +1,712 @@
+# Novi architecture
+
+Novi is a self-hosted business intelligence app: connect databases, ask
+questions without SQL (or with it), chart the answers, and arrange them on
+dashboards that a whole organization can use safely. Charts and tables are
+drawn by [Herceg](https://github.com/op55-org/herceg).
+
+- [Goals](#goals)
+- [Stack](#stack)
+- [Repository layout](#repository-layout)
+- [Domain model](#domain-model)
+- [Queries](#queries)
+- [Time](#time)
+- [Data sources](#data-sources)
+- [Running a query](#running-a-query)
+- [Results](#results)
+- [Visualizations](#visualizations)
+- [Dashboards](#dashboards)
+- [Sign-in](#sign-in)
+- [Access](#access)
+- [Security](#security)
+- [Web app](#web-app)
+- [Deployment](#deployment)
+- [Extension points](#extension-points)
+- [Testing](#testing)
+
+## Goals
+
+| Goal | What it means in practice |
+| --- | --- |
+| Ease first | Someone who has never written SQL can go from a table to a saved chart on a dashboard. Defaults are chosen for them; advanced options appear only when asked for. |
+| Breadth of data | Many database engines behind one driver contract, with SQL written per dialect by one compiler. |
+| Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is one file. |
+| Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
+| Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
+| Self-hosted | One process and one container. An embedded database for trying it; PostgreSQL for production. |
+| Modular | Drivers, dialects, functions, visualizations, and sign-in providers are registries with public contracts. |
+
+Novi takes Metabase's ease (the question builder, collections, friendly
+administration), Superset's breadth (engines, chart types, a SQL editor),
+and a little of Grafana (time ranges, auto-refresh, dashboard variables). It
+is not a monitoring tool: alert rules on streaming metrics and log
+exploration are outside its scope. One installation serves one organization.
+
+## Stack
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Language | TypeScript everywhere, Node.js 22+ | Herceg is TypeScript-first and renders in Node, so query semantics and chart building are shared by client and server. |
+| Workspace | pnpm workspaces, Biome, Vitest | One lockfile; cheap worktrees. |
+| Server | Hono on `@hono/node-server` | Small, standard `Request`/`Response`, handlers testable without a socket. |
+| API contract | Route contracts (zod) in `@novi/core`, read by server and client | One definition validates requests, types handlers, and types the client. |
+| Application database | PostgreSQL through Drizzle ORM; PGlite (PostgreSQL in WebAssembly) in embedded mode | One SQL dialect and one set of migrations for both modes. |
+| Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
+| Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
+| Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
+| SQL editor | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+
+Herceg is consumed as packed tarballs in `vendor/` until it is published to
+npm (`pnpm vendor:herceg` rebuilds them from a checkout).
+
+## Repository layout
+
+```
+apps/server          HTTP API, sign-in, access rules, query pipeline, application database
+apps/web             The single-page app
+packages/core        Contracts: query model, results, metadata, access rules, forms, time, route contracts
+packages/query       Query semantics that run anywhere: check, describe, scopes, names, edits, drills
+packages/sql         Dialects and the compiler: resolved query -> SQL; native templates
+packages/connectors  Data source drivers and their registry
+packages/viz         Visualization registry and definitions: result + settings -> a drawing
+deploy/              Dockerfile, compose file, AWS templates
+docs/                This documentation
+vendor/              Herceg tarballs
+```
+
+Imports point one way, and `pnpm boundaries` checks it:
+
+```
+core <- query <- sql <- server
+core <- connectors <- server
+core <- viz <- web          viz <- server (exports)
+core <- query <- web
+```
+
+- Packages never import apps. `web` never imports `server`, `sql`, or
+  `connectors`; they meet in `core`.
+- `core`, `query`, and `viz` do no I/O and use no Node-only APIs, so they
+  run in the browser, the server, and tests alike.
+- A rule two packages need lives in the lower one. Query knowledge (what
+  columns exist at a point, which operators fit a type, how a part is
+  named) lives in `query` and nowhere else: the builder calls it, the
+  compiler is built on it, so they cannot disagree.
+
+## Domain model
+
+The application database holds:
+
+| Entity | Holds |
+| --- | --- |
+| User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag. |
+| Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
+| Session | Hashed token, created, last seen, expiry. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership records whether a person or a sign-in provider gave it. |
+| Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
+| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule). |
+| Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
+| Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
+| Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
+| Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
+| Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
+| Setting | Instance settings by key: site name, report time zone, week start, locale, session lifetimes. |
+| Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
+| Revision | A snapshot of a question or dashboard at each save, with who saved it. |
+| Audit event | Who did what to which entity, when, from where. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code. |
+
+- Ids are UUIDv7 made by the server.
+- Queries, visualization settings, and parameters are JSON columns checked
+  by `core`'s schemas. Each carries a `version`; a version this release does
+  not know is refused, and upgrades are functions with tests.
+- Saving a question or dashboard sends the revision it was read at; a save
+  over a newer revision is refused with `conflict`.
+- Deleting moves to the trash (an `archivedAt` time); the trash can restore.
+
+## Queries
+
+A query is one of two kinds, both JSON documents defined in `core`.
+
+### Structured queries
+
+What the question builder edits. A query names a data source, a *source* (a
+table, or a saved question read as a table), and a list of *stages*. The
+first stage reads the source; each later stage reads the output of the one
+before it.
+
+```jsonc
+{
+  "type": "structured",
+  "version": 1,
+  "datasourceId": "0193…",
+  "source": { "type": "table", "schema": "public", "table": "orders" },
+  "stages": [
+    {
+      "filters": [
+        { "type": "call", "fn": "time-relative", "args": [{ "type": "column", "name": "created_at" }],
+          "options": { "direction": "last", "amount": 12, "unit": "month", "includeCurrent": false } }
+      ],
+      "breakouts": [
+        { "name": "created_at_month", "expr": { "type": "call", "fn": "time-bucket",
+            "args": [{ "type": "column", "name": "created_at" }], "options": { "unit": "month" } } },
+        { "name": "category", "expr": { "type": "column", "name": "category", "via": ["product_id"] } }
+      ],
+      "aggregations": [
+        { "name": "sum_total", "expr": { "type": "call", "fn": "sum", "args": [{ "type": "column", "name": "total" }] } }
+      ]
+    },
+    {
+      "filters": [
+        { "type": "call", "fn": ">", "args": [{ "type": "column", "name": "sum_total" }, { "type": "literal", "value": 1000 }] }
+      ],
+      "orderBy": [{ "by": { "type": "column", "name": "sum_total" }, "direction": "desc" }]
+    }
+  ]
+}
+```
+
+**One expression language.** Filters, custom columns, groupings,
+aggregations, join conditions, and row policies are all expressions:
+columns, custom columns, literals, and calls of functions from a registry.
+Each function declares its kind (scalar, aggregate, window), its argument
+and result types, and either each dialect's SQL or an expansion into other
+functions, so a new dialect implements a small core. Time bucketing,
+binning, and relative dates are ordinary functions, and a custom metric
+such as `sum(total) / count-distinct(user_id)` needs no special case.
+
+**References and scopes.**
+
+| Reference | Means |
+| --- | --- |
+| `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
+| `{ type: "column", name, join }` | A column of the explicit join with that alias. |
+| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
+| `{ type: "custom", name }` | A custom column of the same stage. |
+| `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
+
+Joins, custom columns, filters, groupings, and aggregations read the
+stage's input scope; a custom column may read those before it; a join's
+condition may read the joins before it. `orderBy` reads the outputs of a
+stage that groups, and the input of one that does not.
+
+**Names.** Every join, custom column, grouping, and aggregation has a
+`name` that `@novi/query` assigns once when the part is added
+(`sum_total`, `count`, `count_2`) and that never changes. Later stages,
+chart settings, and dashboard wiring refer to names, so renaming a column
+for display (its `displayName`) breaks nothing. In an unaggregated stage's
+output, joined columns are `alias__name` and columns reached through
+foreign keys are the path and name joined by `__`. Names in an output are
+unique; a query whose output would repeat one is invalid.
+
+**Stages** make "filter on an aggregate", "average of daily sums", and
+"question built on a question" one mechanism. The compiler handles any
+number; the builder edits two (summarize, then filter and sort the
+summary).
+
+**Defaults the compiler applies.** A stage that groups and has no sort is
+sorted by its groupings. Missing values sort last in both directions on
+every engine. `/` is true division and gives null on division by zero.
+
+### Native queries
+
+Text in the data source's own language with template tags:
+
+- `{{name}}` as a **value** is replaced by a placeholder and bound as a
+  parameter of the statement; one that takes several values becomes a list
+  of placeholders.
+- `{{name}}` as a **field filter** stands for a whole condition on a field
+  (`WHERE {{created}}`). Novi writes the comparison for the parameter's
+  value, or a condition that is always true when it has none, so a
+  dashboard's date range applies to SQL without the author writing each
+  case.
+- `[[ ... ]]` is a clause kept only when every tag inside it has a value.
+
+Templates are read by a lexer that knows the dialect's strings and
+comments. Values are never written into the text.
+
+### Parameters
+
+Parameters belong to dashboards (and native questions through their tags):
+a label, a type (text, number, boolean, date, date range), an operator, a
+default, and whether several values are allowed. A parameter is wired to
+each card by a *target*: a column in the input scope of one stage of a
+structured query (it becomes a filter in that stage, so a date filter on a
+question grouped by month goes where the date still exists), or a template
+tag of a native one.
+
+### The query library
+
+`@novi/query` is the one home of query semantics. Every function is total:
+for a query with a stale or wrong reference it returns diagnostics with
+paths, so a broken question opens with the broken part marked instead of
+failing whole.
+
+| Function | Gives |
+| --- | --- |
+| `requiredMetadata(query)` | The tables and questions a query reads, so a caller can load them. |
+| `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
+| `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
+| `scope(query, stage, clause, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. |
+| `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. |
+| `displayName(part)`, `sentence(query)` | The words for a part and for the whole question. |
+| Edits (`addFilter`, `addBreakout`, `removePart`, ...) | A new query with names assigned and later references repaired or dropped. |
+| `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from. |
+| `applyParameters(query, wiring, values)` | The query with parameter filters added. |
+| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative dates turned into half-open ranges of instants. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. |
+
+Metadata reaches the library through a synchronous `MetadataProvider`:
+the server builds one from its database, the web app from the metadata
+API, which returns only what the user may see.
+
+### The compiler
+
+`@novi/sql` turns a resolved query into SQL and parameters for a dialect.
+
+- It writes generated aliases (`t0`, `c0`) for every table and output
+  column, and results are matched to `describe()` by position. Names made
+  by Novi or typed by people never become SQL identifiers; only real table
+  and column names do, always quoted, exactly as the database reports them.
+- Every value is a bound parameter, with a cast where the engine needs one.
+  A limit is written as a checked integer.
+- A row policy is applied where a table is read: the table is replaced by
+  `(SELECT * FROM table WHERE policy)` at every reference (the source, a
+  join, a foreign-key join, a nested question), before joins and
+  aggregation.
+
+A dialect covers: identifier quoting and escaping; placeholder style and
+parameter casts; each registry function it supports (and a `supports` list
+the builder reads); time truncation and arithmetic per storage kind and
+time zone; null ordering; true division; boolean results; limit and offset
+syntax; `LIKE` escaping and case-insensitive matching; limits on list
+lengths; and how its errors map to Novi's error codes.
+
+## Time
+
+- Every run has one **report time zone**: the query's, else the data
+  source's, else the instance's (UTC by default), and one **week start**.
+- Truncation ("by month") and relative dates ("last 30 days") are computed
+  on that zone's calendar. The server turns relative dates into half-open
+  ranges of instants before compiling, truncating "now" to the unit, so
+  filters compare the raw column (and can use an index) and cached results
+  stay valid until the unit turns.
+- In results every time is an instant in epoch milliseconds. A calendar day
+  and the start of a bucket are midnight of that day in the report zone.
+  The result carries the zone, and charts and tables write times in it, so
+  two people in different places see the same bars.
+- Sync records how each temporal column is stored (instant, local date and
+  time, date, ISO text, epoch number). A local date and time is read as
+  wall-clock time in the data source's zone.
+- Drivers set their sessions to UTC and parse temporal and large numeric
+  types themselves, so results do not depend on the server's own zone.
+
+`core`'s `time.ts` has the calendar arithmetic everyone uses.
+
+## Data sources
+
+### Drivers
+
+A driver is an object registered under an id:
+
+| Member | Does |
+| --- | --- |
+| `id`, `displayName`, `dialect` | Names it and the SQL dialect it speaks. |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, help. The admin form is rendered from it. |
+| `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access. |
+| `connect(config, context)` | Opens a pool and returns a connection with the members below. |
+| `test()` | Checks reachability and credentials, with errors a person can act on. |
+| `introspect(options)` | Lists schemas, tables, columns, primary and foreign keys, in pages, with schema filters. |
+| `run(request, options)` | Runs one statement and returns its columns and an async iterator of row batches; `options` carry the abort signal, the time zone, and row, byte, and time limits. |
+| `close()` | Releases the pool. |
+
+- A request is `{ kind: "sql", text, params }` or a kind of the driver's
+  own, so engines that are not SQL (Prometheus, Elasticsearch) fit the same
+  contract with native queries only.
+- One shared normalizer turns driver values into result columns (below), so
+  every engine's numbers, booleans, and times arrive alike.
+- Cancelling stops the work in the database, or destroys the connection.
+  Connections return to the pool with their session state reset.
+- SQLite and DuckDB run in worker threads, so a long query does not hold up
+  the server.
+- Limits: a pool size per source, a queue with a bound, and per-user and
+  per-source limits on concurrent runs.
+
+| Driver | Covers | Status |
+| --- | --- | --- |
+| `postgres` | PostgreSQL and wire-compatible engines | First release |
+| `sqlite` | SQLite files | First release |
+| `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
+| `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
+| `clickhouse`, `mssql`, `bigquery`, `snowflake`, `trino`, `athena`, `redshift`, `databricks` | | [Roadmap](roadmap.md) |
+
+**Reading only.** Novi never needs to write to a data source, and says so
+in three layers: documentation and the connection form ask for credentials
+that can only read; each statement runs in a read-only transaction that is
+rolled back where the engine has one (which also undoes session changes);
+and only one statement is accepted per run, through the engine's prepared
+statement protocol. A driver's `capabilities` say which of these it
+enforces, and the admin screen shows it.
+
+**Files.** SQLite and DuckDB sources may only open files under directories
+the operator lists (`NOVI_FILE_ROOTS`), resolved through symlinks, and never
+Novi's own data directory. SQLite is opened read-only with extensions off.
+DuckDB is opened read-only with external access disabled except for the
+listed directories, extension installation off, and its configuration
+locked.
+
+**Hosts.** Connections, tests, sync, and provider discovery refuse
+link-local and cloud metadata addresses, checked on the resolved address.
+An operator may list the hosts and networks sources may use
+(`NOVI_ALLOWED_HOSTS`).
+
+### Sync
+
+After a source is added, and on a schedule, Novi:
+
+1. **Introspects** it and upserts tables and fields. New fields get a
+   humanized display name and an inferred semantic type. Tables and fields
+   that disappear are marked inactive; one that returns under the same name
+   is the same table, with its metadata and grants.
+2. **Profiles** fields from a sample: distinct count, share missing,
+   smallest and largest. That decides whether a filter offers a list or a
+   search, suggests bin widths, and marks low-cardinality text as a
+   category.
+
+Admins can edit display names, descriptions, semantic types, visibility,
+displays, how a column stores times, and foreign keys the database does not
+declare. A sync never overwrites an edit.
+
+Field visibility tidies what people see. It does not protect data: anyone
+who may query a table may read all of its fields. To keep columns from a
+group, give Novi a view without them.
+
+## Running a query
+
+There are three ways to run a query, and they are separate operations with
+separate rules:
+
+| Operation | Runs | Needs |
+| --- | --- | --- |
+| Run a saved question | The stored query, by id, with values for its declared parameters | `view` on the question's collection and on its data |
+| Run a dashboard card | The card's question, with the dashboard's parameter values through the card's wiring | The same, and `view` on the dashboard |
+| Run an ad-hoc query | A query sent by the client: the builder, the SQL editor, a drill | `query` on its data (and `native` for native queries) |
+
+Whatever the operation, the run goes through one pipeline of fixed phases:
+
+1. **Load** the query; bind and check parameter values.
+2. **Resolve sources**: expand questions used as sources, refusing cycles,
+   other data sources, and expansions too deep.
+3. **Authorize** every question and every table the resolved query reads,
+   and collect each table's row policy ([Access](#access)). A path that
+   cannot decide refuses.
+4. **Prepare**: apply parameters, resolve relative dates, attach row
+   policies, cap the rows.
+5. **Compile** with the source's dialect.
+6. **Look up the cache**, under a key of the source and its settings
+   version, the statement, its parameters, the time zone, and the user
+   attributes the row policies read.
+7. **Execute** on the driver within the limits.
+8. **Normalize** to a result set, described by `describe()`.
+9. **Record** the execution, and store the result if caching is on.
+
+Extensions add work at named hooks between phases; they cannot reorder the
+phases or run before authorization. Field values for filters, drill-through
+rows, previews, and downloads are runs like any other.
+
+**Transport.** A run answers with a stream of JSON lines: `started`,
+`heartbeat` while the data source works (so proxies keep the connection),
+then `result` or `error`. Closing the connection cancels the statement. A
+dashboard asks for all its visible cards in one stream and receives each
+card's result as it completes.
+
+**Limits.** 2,000 rows by default for an unaggregated query shown in the
+app and 10,000 at most; a byte limit on any result; a time limit per run;
+downloads stream from the driver up to their own limit.
+
+**Errors.** A failed run returns one of Novi's error codes and a message a
+person can act on. The database's own error text is shown only to people
+who may write native queries on that source.
+
+## Results
+
+A result set is columnar. Each column has a description and an encoding
+chosen per column, never per value:
+
+| Encoding | Values | Used for |
+| --- | --- | --- |
+| `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds. |
+| `epoch-ms` | Numbers or null | Dates and datetimes, as instants. |
+| `bool` | Booleans or null | |
+| `string` | Strings or null | Text; and integers too large for a double (identifiers), as digits. |
+| `dict` | Codes into a dictionary | Text with few distinct values. |
+
+A column's description says its stable name, display name, base type,
+semantic type, what made it (grouping, aggregation, neither), whether
+charts should group by it or measure it, the unit or bins it was put in,
+the field it came from, and how its values are written.
+
+Downloads do not go through this: they stream the database's own text for
+exact values.
+
+## Visualizations
+
+A visualization is a definition registered under an id, in two parts: what
+the picker needs at once, and an implementation loaded when it is used.
+
+| Member | Does |
+| --- | --- |
+| `id`, `name`, `icon`, `group` | Shown in the picker. |
+| `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
+| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
+| `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with references to columns that no longer exist dropped. |
+| `build(input)` | What to draw, and how to read a click on it. |
+
+- **Settings are stored sparse.** A question stores only what someone
+  changed, and its chart type stays "automatic" until someone picks one, so
+  a chart adapts when its query changes instead of breaking.
+- **`build` returns a drawing**: Herceg chart options, a grid, a pivot, or
+  a tile (a number, a trend, a progress bar, drawn by Novi). Definitions
+  call Herceg's own functions (`line`, `bar`, ...), so anything Herceg can
+  draw, a definition can.
+- **Tables and field displays are made once per result**, outside the
+  definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
+  Formats are Herceg's field displays, stored as they are, so one setting
+  writes a value the same way on an axis, in a tooltip, in a legend, and in
+  a table cell.
+- **Clicks** are read from Herceg's events by one resolver, which gives the
+  column values an item stands for (a value, or a range for a time bucket
+  or a bin); `drills` in `@novi/query` turns them into actions.
+- **Series colors are assigned by value**, so a series keeps its color when
+  a filter changes which series are present.
+- Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
+  variables, so they follow light and dark mode.
+
+| Group | Visualizations |
+| --- | --- |
+| Tables | Table (Herceg grid), pivot table (one row field by one column field, of sums and counts) |
+| Numbers | Number, trend, gauge, progress |
+| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes) |
+| Part of a whole | Pie and donut, funnel, treemap, sunburst |
+| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
+| Flow and other | Sankey, radar, candlestick, map of points |
+
+In Node, Herceg writes charts as SVG and PDF; that is what exports and
+scheduled reports use.
+
+## Dashboards
+
+- **Layout.** A 24-column grid of cards with drag, resize, and tabs,
+  stored in Novi's own layout schema. A card is a question, text
+  (Markdown), a heading, or a link. A card may override its question's
+  title and visualization settings. A question made on a dashboard belongs
+  to it and is shared with it.
+- **Filters.** Dashboard parameters appear as a filter bar. Adding one
+  offers to wire it to every card with a matching column: the same field,
+  or a field one foreign key away. Lists of values come from the wired
+  columns, through the query pipeline, with search.
+- **Time range and refresh.** A date-range parameter has quick ranges
+  ("Last 7 days", "This quarter") and a dashboard can refresh on an
+  interval. Parameter values live in the URL, so a filtered view is a link.
+- **Cross-filtering** sets parameters: clicking a bar sets the filter wired
+  to its column, and brushing a time axis sets the date range. Cards then
+  run again on the server. **Drill-through** opens a new question from a
+  click and needs `query` on the data.
+- **Editing** works on one draft of the dashboard, with undo, saved or
+  discarded as a whole.
+- **Loading.** Visible cards run first; each shows its own progress or
+  error and can be refreshed alone; identical queries run once; changing a
+  filter cancels what is still running.
+
+## Sign-in
+
+- **Setup.** A new installation prints a one-time setup link. Creating the
+  first administrator needs its token and closes setup in the same
+  transaction.
+- **Passwords.** scrypt hashes with their parameters stored beside them,
+  rehashed at sign-in when parameters change. Administrators invite people
+  with a one-time link; no email server is needed. A command on the server
+  makes a recovery link for a locked-out administrator.
+- **OpenID Connect** (authorization code with PKCE): any conforming
+  provider. Each attempt is a short-lived, single-use transaction holding
+  its state, nonce, verifier, and return path, bound to the browser. An
+  identity is (provider, subject); it is **never linked to an existing
+  account by email**. New users are created only if the provider's
+  admission rules allow (allowed domains, a required claim). Claims can map
+  to existing groups and to user attributes; provider-given memberships are
+  replaced at each sign-in.
+- **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
+  cookie (`Secure` when the site URL is HTTPS); only a hash is stored. A
+  new token at each sign-in; an idle and an absolute lifetime (7 and 30
+  days by default); all of a user's sessions end when their password
+  changes, they are deactivated, or they choose "sign out everywhere".
+- **Enforced SSO** turns off password sign-in and recovery for everyone but
+  the recovery command.
+- **Providers** come in three shapes behind one registry: redirect (OIDC,
+  later SAML), credentials (passwords, later LDAP), and per-request
+  (later: API keys, a trusted proxy header).
+
+Who is asking is a *subject*: a user today; an API key, an embedded view,
+a public link, or the system itself later. Access rules take a subject.
+
+## Access
+
+Administrators can do everything. For everyone else, grants are given to
+groups.
+
+| Grant | On | Levels |
+| --- | --- | --- |
+| Content | A collection | `none`, `view`, `edit` |
+| Data | A data source, or one schema or table of it | `none`, `view` (see results of saved questions and dashboards), `query` (build questions) |
+| Native | A data source, with `query` | May write native queries |
+| Row policy | A table grant | A condition, which may read user attributes, limiting the rows that grant shows |
+
+**Combining grants** (`core`'s `access.ts`, used by the server to decide
+and by the admin screens to explain):
+
+- Within a group, the most specific grant applies: a collection's own grant
+  before its parent's; a table's before its schema's before its source's.
+- Across a person's groups, the most permissive result applies. There is no
+  deny: `none` in one group never removes what another gives.
+- The rows a person sees of a table are the union of what each group that
+  gives the table shows: its policy's rows, or all rows if that grant has
+  no policy. A policy therefore has no effect on someone another group
+  gives the same table unrestricted; the admin screen says so beside the
+  policy and shows each person's effective access.
+- A user attribute a policy reads that the user lacks matches no rows.
+- Whole-source access, which native queries need, is what one group gives
+  on the source itself, lowered by that group's narrower grants and
+  policies.
+
+**What needs what.**
+
+| To | A person needs |
+| --- | --- |
+| See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
+| See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
+| Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
+| List field values while building | `query` on the table. |
+
+- Seeing content never gives data: both grants are always needed.
+- Queries run as the person asking, never as their author.
+- Personal collections are their owner's (and administrators').
+- New data sources ask who may use them: everyone may build questions,
+  everyone may see saved questions, or administrators only.
+
+All decisions go through one module in the server. Routes never test
+groups themselves, and API responses carry what the person may do
+(`canEdit`, `canQuery`) so the web app never recomputes it.
+
+## Security
+
+| Risk | Defence |
+| --- | --- |
+| SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
+| Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
+| Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
+| Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
+| Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
+| Claiming a new installation | A one-time setup token; setup closes atomically. |
+| Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
+| Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
+| Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
+| Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
+| Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
+| Password guessing | Limits by account and by address, kept in the database so replicas share them; forwarded addresses trusted only from configured proxies. |
+| Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs; database error text only for people with native access. |
+| Formulas in exported files | Cells that start a formula are escaped in CSV. |
+
+## Web app
+
+| Area | Route | Purpose |
+| --- | --- | --- |
+| Home | `/` | Recent and pinned items; onboarding when empty. |
+| Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
+| Collections | `/collection/:id` | Folders of questions and dashboards. |
+| Question | `/question/new`, `/question/:id` | The question sentence, the SQL editor, the chart and its settings. |
+| Dashboard | `/dashboard/:id` | View and edit. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Sign-in | `/auth/*`, `/setup` | |
+
+- Features are folders (`features/questions`, `features/dashboards`, ...)
+  over a design system (`ui/`); see [Design](design.md).
+- Server state is cached by TanStack Query. An unsaved question lives in
+  the URL, so drills and the back button work; editors keep a reducer with
+  undo, whose edits are `@novi/query`'s.
+- Results are kept out of React state: Herceg tables are cached by run id,
+  and cards are memoized so layout changes do not redraw charts.
+- Every string goes through one translation function, and every control is
+  a native element or an accessible primitive.
+
+## Deployment
+
+Novi runs in one of two modes, chosen by configuration and stated at
+startup.
+
+| | Embedded | PostgreSQL |
+| --- | --- | --- |
+| For | Trying Novi; a single small installation | Production |
+| Application database | PGlite in `NOVI_DATA_DIR` | `NOVI_DATABASE_URL` |
+| Processes | Exactly one, holding a lock on the directory | Any number behind a load balancer |
+| Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
+| Backups | `novi backup` writes a dump that PostgreSQL can load | The database's own |
+
+- **One container.** The server serves the API and the built web app on
+  one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
+  mode.
+- **Configuration** is environment variables (`NOVI_PORT`, `NOVI_SITE_URL`,
+  `NOVI_DATA_DIR`, `NOVI_DATABASE_URL`, `NOVI_SECRET_KEY`,
+  `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS`, `NOVI_TRUSTED_PROXIES`);
+  settings an admin may change at run time are in the application database.
+  `NOVI_SITE_URL` is the one source of the public origin: for cookies,
+  redirects, and the cross-site check.
+- **Migrations** run at startup under an advisory lock, or as a separate
+  `novi migrate` step for rolling upgrades; a server is ready only when the
+  schema is the one it expects.
+- **Scheduled work** is rows in a jobs table claimed by one server at a
+  time, so replicas do not repeat a sync.
+- `/api/health/live` says the process is up; `/api/health/ready` says it
+  can serve. An unreachable data source does not make Novi unready.
+- **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
+  Balancer with RDS for PostgreSQL and secrets in Secrets Manager, with
+  migrations as a task of their own.
+
+## Extension points
+
+| To add | Implement | Register with |
+| --- | --- | --- |
+| A database engine | A dialect and a driver | The dialect and driver registries |
+| A function in the expression language | Its signature, and each dialect's SQL or an expansion | The function registry |
+| A chart type | A visualization definition | The visualization registry |
+| A sign-in method | A provider of one of the three shapes | The provider registry |
+| Work around a query run | A hook | The pipeline's named hooks |
+| An API area | A server module: routes over services | The server's module list |
+
+Registries are objects passed to what needs them; built-in parts use the
+same calls. Extensions are trusted code compiled into a build (a chart
+needs code in the browser as well as the server). Loading them from
+packages named in configuration is on the [roadmap](roadmap.md).
+
+## Testing
+
+- `core`: unit tests of the access rules and time arithmetic.
+- `query`: unit tests of every function; a differential test that
+  `describe()` equals what runs return.
+- `sql`: each registry function has test vectors every dialect runs;
+  compiled queries are asserted as SQL and executed on the embedded engines
+  (SQLite, DuckDB, PGlite for PostgreSQL).
+- `connectors`: a conformance suite every driver runs (types, nulls, time
+  zones, limits, cancellation, introspection, refusing writes).
+- `server`: route tests through Hono's `app.request` against an in-memory
+  PGlite; tables of who may do what, including what must be refused; runs
+  through the real pipeline for row policies, nested questions, and cache
+  separation.
+- `viz`: each definition builds valid Herceg options for fixture results.
+- `web`: tests of reducers and the settings panel; browser tests of the
+  main flows.
+- Engines without an embedded form (MySQL, and PostgreSQL's own driver
+  behaviour: TLS, pooling, cancellation) need a database server, which
+  continuous integration provides.

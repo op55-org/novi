@@ -1,0 +1,26 @@
+{
+  "name": "novi",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @novi/server --filter @novi/web dev",
+    "build": "pnpm --filter @novi/web build && pnpm --filter @novi/server build",
+    "start": "pnpm --filter @novi/server start",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "pnpm -r test",
+    "vendor:herceg": "node scripts/vendor-herceg.mjs",
+    "boundaries": "node scripts/check-boundaries.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

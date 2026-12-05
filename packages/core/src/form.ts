@@ -1,0 +1,85 @@
+import { z } from "zod";
+import { jsonSchema } from "./types.ts";
+
+/**
+ * Forms described as data. A driver describes its connection settings this
+ * way, a sign-in provider its settings, and the web app renders them all with
+ * one component. Visualization settings panels use the same controls and add
+ * their own (see `@novi/viz`).
+ */
+
+const controlBase = {
+  /** The setting's key in the form's value. */
+  key: z.string().min(1).max(64),
+  label: z.string().min(1).max(120),
+  /** A sentence under the control. */
+  help: z.string().max(500).optional(),
+  required: z.boolean().optional(),
+  /** Shown only while another control has one of these values. */
+  visibleWhen: z
+    .strictObject({ key: z.string(), in: z.array(z.union([z.string(), z.number(), z.boolean()])) })
+    .optional(),
+  /** Tucked under "Advanced" until asked for. */
+  advanced: z.boolean().optional(),
+};
+
+export const formControlSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...controlBase,
+    kind: z.literal("text"),
+    placeholder: z.string().max(200).optional(),
+    default: z.string().optional(),
+    multiline: z.boolean().optional(),
+  }),
+  /**
+   * A secret: a password, a key, a certificate. Stored encrypted, never sent
+   * back; the form shows whether one is set and offers to replace it.
+   */
+  z.strictObject({ ...controlBase, kind: z.literal("secret"), multiline: z.boolean().optional() }),
+  z.strictObject({
+    ...controlBase,
+    kind: z.literal("number"),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    integer: z.boolean().optional(),
+    default: z.number().optional(),
+    placeholder: z.string().max(200).optional(),
+  }),
+  z.strictObject({ ...controlBase, kind: z.literal("toggle"), default: z.boolean().optional() }),
+  z.strictObject({
+    ...controlBase,
+    kind: z.literal("choice"),
+    options: z
+      .array(
+        z.strictObject({
+          value: z.union([z.string(), z.number(), z.boolean()]),
+          label: z.string(),
+          help: z.string().optional(),
+        }),
+      )
+      .min(1),
+    default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  }),
+]);
+export type FormControl = z.infer<typeof formControlSchema>;
+
+export const formSectionSchema = z.strictObject({
+  title: z.string().max(120).optional(),
+  description: z.string().max(500).optional(),
+  controls: z.array(formControlSchema),
+});
+export type FormSection = z.infer<typeof formSectionSchema>;
+
+export const formSpecSchema = z.strictObject({ sections: z.array(formSectionSchema) });
+export type FormSpec = z.infer<typeof formSpecSchema>;
+
+/** A form's value: settings by key. Secrets are absent from values the server sends. */
+export const formValueSchema = z.record(z.string().max(64), jsonSchema);
+export type FormValue = z.infer<typeof formValueSchema>;
+
+/** The keys of a form's secret controls. */
+export function secretKeys(spec: FormSpec): string[] {
+  return spec.sections.flatMap((section) =>
+    section.controls.filter((control) => control.kind === "secret").map((control) => control.key),
+  );
+}

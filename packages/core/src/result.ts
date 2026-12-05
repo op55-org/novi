@@ -1,0 +1,141 @@
+import { z } from "zod";
+import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema, timeUnitSchema } from "./types.ts";
+
+/** The version of the result documents this release writes. */
+export const RESULT_VERSION = 1;
+
+/**
+ * How one column's values travel. The encoding is chosen per column, never
+ * per value, from the column's base type:
+ *
+ * | Encoding | Values | Used for |
+ * | --- | --- | --- |
+ * | `f64` | `(number \| null)[]` | Numbers. `lossy` is set when a value could not be held exactly. |
+ * | `epoch-ms` | `(number \| null)[]` | Dates and datetimes, as instants. A date is midnight of the day in the result's time zone. |
+ * | `bool` | `(boolean \| null)[]` | Booleans. |
+ * | `string` | `(string \| null)[]` | Text; also integers too large for a double (identifiers), in digits. |
+ * | `dict` | `{ codes, dictionary }` | Text with few distinct values: `codes[i]` indexes `dictionary`, -1 for missing. |
+ *
+ * Not-a-number and infinite values arrive as null, with `nonFinite` set.
+ */
+export const COLUMN_ENCODINGS = ["f64", "epoch-ms", "bool", "string", "dict"] as const;
+export const columnEncodingSchema = z.enum(COLUMN_ENCODINGS);
+export type ColumnEncoding = z.infer<typeof columnEncodingSchema>;
+
+/** The field a column's values come from, when they come from one unchanged, truncated, or binned. */
+export const fieldOriginSchema = z.object({
+  schema: z.string().nullable(),
+  table: z.string(),
+  column: z.string(),
+  /** The foreign keys followed from the query's source to reach the table, if any. */
+  via: z.array(z.string()).optional(),
+});
+export type FieldOrigin = z.infer<typeof fieldOriginSchema>;
+
+/**
+ * A column a query returns. `describe()` in `@novi/query` computes these from
+ * a structured query before it runs; for a native query they come from what
+ * the driver reports. Results match them by position.
+ */
+export const resultColumnSchema = z.object({
+  /** Its stable name, unique among the result's columns. */
+  name: z.string(),
+  /** What people see: the field's display name, or one made from the expression. */
+  displayName: z.string(),
+  baseType: baseTypeSchema,
+  encoding: columnEncodingSchema,
+  semanticType: semanticTypeSchema.optional(),
+  /** What made it: a grouping, an aggregation, or neither (a table's column, a custom column, SQL). */
+  kind: z.enum(["breakout", "aggregation", "raw"]),
+  /** Whether charts should treat it as something to group by or something to measure. */
+  role: z.enum(["dimension", "measure"]),
+  /** The unit a time was truncated to, when it was. */
+  unit: timeUnitSchema.optional(),
+  /** The bins a number was put in, when it was: values are each bin's lower edge. */
+  binning: z.object({ width: z.number(), origin: z.number() }).optional(),
+  field: fieldOriginSchema.optional(),
+  /** How values are written, from the field's metadata. */
+  display: fieldDisplaySchema.optional(),
+  /** The type as the database names it, where known. */
+  databaseType: z.string().optional(),
+  /** Set when a number lost precision on the way (more digits than a double holds). */
+  lossy: z.boolean().optional(),
+  /** Set when not-a-number or infinite values were replaced by null. */
+  nonFinite: z.boolean().optional(),
+});
+export type ResultColumn = z.infer<typeof resultColumnSchema>;
+
+export const columnDataSchema = z.union([
+  z.array(z.number().nullable()),
+  z.array(z.string().nullable()),
+  z.array(z.boolean().nullable()),
+  z.object({ codes: z.array(z.number().int()), dictionary: z.array(z.string()) }),
+]);
+export type ColumnData = z.infer<typeof columnDataSchema>;
+
+/**
+ * What a query returned, column by column: `data[i]` holds the values of
+ * `columns[i]` in its encoding, each `rowCount` long.
+ */
+export const resultSetSchema = z.object({
+  version: z.literal(RESULT_VERSION),
+  /** Identifies this run: in the execution log, and as a cache key for what is built from the result. */
+  runId: z.string(),
+  /** The zone times were truncated in and dates stand in. Charts and tables write times in it. */
+  timeZone: z.string(),
+  columns: z.array(resultColumnSchema),
+  data: z.array(columnDataSchema),
+  rowCount: z.number().int().min(0),
+  /** Whether a row or size limit cut the result short. */
+  truncated: z.boolean(),
+  /** How long the data source took, in milliseconds. */
+  durationMs: z.number().min(0),
+  /** When the result was computed, if it came from the cache (an ISO 8601 instant). */
+  cachedAt: z.string().nullable(),
+});
+export type ResultSet = z.infer<typeof resultSetSchema>;
+
+/** The value at `row` of a column's data, whatever its encoding. */
+export function valueAt(data: ColumnData, row: number): string | number | boolean | null {
+  if (Array.isArray(data)) return data[row] ?? null;
+  const code = data.codes[row];
+  return code === undefined || code < 0 ? null : (data.dictionary[code] ?? null);
+}
+
+/** The rows of a result as objects, for code that wants them that way (tests, small tables). */
+export function resultRows(result: ResultSet): Record<string, string | number | boolean | null>[] {
+  const rows: Record<string, string | number | boolean | null>[] = [];
+  for (let r = 0; r < result.rowCount; r++) {
+    const row: Record<string, string | number | boolean | null> = {};
+    result.columns.forEach((column, c) => {
+      const data = result.data[c];
+      row[column.name] = data === undefined ? null : valueAt(data, r);
+    });
+    rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * What a query run streams back, one JSON object per line: `started`, any
+ * number of `heartbeat`s while the data source works (so proxies keep the
+ * connection), then `result` or `error`. Closing the connection cancels the
+ * statement.
+ */
+export const runEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("started"), runId: z.string(), key: z.string().optional() }),
+  z.object({ type: z.literal("heartbeat") }),
+  z.object({ type: z.literal("result"), key: z.string().optional(), result: resultSetSchema }),
+  z.object({
+    type: z.literal("error"),
+    key: z.string().optional(),
+    error: z.object({
+      code: z.string(),
+      message: z.string(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    }),
+  }),
+  /** The last line of a stream that ran several queries (a dashboard's cards). */
+  z.object({ type: z.literal("done") }),
+]);
+export type RunEvent = z.infer<typeof runEventSchema>;

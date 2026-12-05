@@ -1,0 +1,161 @@
+# Novi — instructions for contributors and coding agents
+
+Novi is a self-hosted business intelligence app: connect databases, ask
+questions without SQL or with it, chart the answers with
+[Herceg](https://github.com/op55-org/herceg), and share dashboards safely.
+Read [docs/architecture.md](docs/architecture.md) before changing anything,
+and [docs/design.md](docs/design.md) before touching the web app.
+
+Treat this as a product other people will run with their company's data.
+Optimize for correctness, clear behavior for non-technical users, security,
+and code the next person can extend. Do not optimize for volume of code.
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `packages/core` | Contracts as zod schemas and types: query model, results, metadata, access rules, forms, time arithmetic, route contracts, errors. No I/O, no Node-only APIs. |
+| `packages/query` | Query semantics that run anywhere: resolve, describe, scopes, names, edits, drills. No I/O, no Node-only APIs. |
+| `packages/sql` | Dialects and the compiler from a resolved query to SQL; native query templates. No I/O. |
+| `packages/connectors` | Data source drivers and their registry. Node only. |
+| `packages/viz` | Visualization registry and definitions over Herceg. No React, no Node-only APIs. |
+| `apps/server` | The HTTP API, sign-in, access rules, query pipeline, application database. |
+| `apps/web` | The React app. |
+| `deploy` | Dockerfile, compose file, AWS templates. |
+| `docs` | Permanent documentation. |
+| `vendor` | Herceg tarballs (see [Herceg](#herceg)). |
+| `tmp` | Gitignored scratch space: briefs, reviews, experiments. Never commit from it. |
+
+Imports point one way. `pnpm boundaries` checks it.
+
+```
+core <- query <- sql <- server
+core <- connectors <- server
+core <- viz <- web          viz <- server (exports)
+core <- query <- web
+```
+
+- Packages never import apps. `web` never imports `server`, `sql`, or
+  `connectors`.
+- If two packages need the same thing, it belongs in the lower one. Do not
+  copy a type or a rule: move it. Query knowledge (what columns exist at a
+  point, which operators fit a type, how a part is named) lives in
+  `packages/query` and nowhere else.
+
+## Commands
+
+Run from the repository root.
+
+```sh
+pnpm install             # install everything
+pnpm dev                 # server on :3000 and web on :5173, both reloading
+pnpm build               # build the web app and bundle the server
+pnpm start               # run the built server (serves the web app)
+pnpm typecheck           # type-check every package
+pnpm lint                # biome: lint and format check
+pnpm format              # biome: apply formatting and safe fixes
+pnpm test                # every package's tests
+pnpm boundaries          # check the import rules above
+pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
+pnpm --filter @novi/query test    # one package's tests
+```
+
+Keep this list in step with `package.json`.
+
+## Code
+
+- **TypeScript that Node runs as it is.** No enums, namespaces, parameter
+  properties, or decorators (`erasableSyntaxOnly`). Relative imports end in
+  `.ts` or `.tsx`. Types are imported with `import type`.
+- **Packages export their source** (`"exports": "./src/index.ts"`); there
+  is no build step for packages. The server is bundled for production; the
+  web app is built by Vite.
+- **Contracts are zod schemas in `core`.** Infer types from them. Anything
+  that crosses a package or the network is parsed at the boundary, and
+  stored documents carry a `version`; an unknown version is refused, not
+  guessed at.
+- **Errors are `NoviError`s with a code** (`core/src/errors.ts`). Messages
+  are written for the person using the app: what went wrong, and what to do.
+- **No `any`.** Use `unknown` and narrow. No non-null assertions on values
+  that come from outside the function.
+- **Registries are instances** passed to what needs them, not module-level
+  singletons, so tests and plugins can make their own.
+- **Comments say what a reader cannot see**: why, units, invariants, what a
+  caller must do. Exported functions and types have a doc comment. No
+  history ("was", "no longer", "new"), no references to tasks or reviews.
+- **Names**: say what a thing is in the product's words (data source,
+  table, field, question, dashboard, collection, group, grant, row policy).
+- **Dependencies**: add one only when it clearly earns its place, to the
+  package that uses it. Versions shared by packages go in the catalog in
+  `pnpm-workspace.yaml`. Read a library's current documentation before
+  writing code against it (Context7 if you have it; otherwise the README
+  and types in `node_modules`); do not code from memory.
+
+## Security rules
+
+These hold everywhere; a change that breaks one is wrong even if tests pass.
+
+- Every value in SQL is a bound parameter. Every identifier is quoted by
+  the dialect. No string concatenation of user input into SQL, ever.
+- Every route that returns or changes data asks the access module first
+  (`apps/server/src/access`). Routes never test roles or groups themselves.
+  A path that cannot decide refuses.
+- Every query that reads a data source goes through the query pipeline:
+  field values, drill-through, previews, and downloads included.
+- Secrets (connection passwords, provider secrets, tokens) are encrypted at
+  rest, never returned by the API after saving, and never logged. Logs do
+  not contain SQL parameters or result rows.
+- Text from a database or a user is rendered as text. Links are limited to
+  `http`, `https`, and `mailto`.
+
+## Tests
+
+- Tests live in each package's `test/` directory, named `*.test.ts`, and
+  run with Vitest.
+- Test behavior through public functions and routes, not internals.
+- Compiler tests assert the SQL **and** run it on the embedded engines.
+- Access tests are tables of who, what, and the expected answer, including
+  the cases that must be refused.
+- A bug fix comes with the test that would have caught it.
+- This machine has no Docker and no database servers. Tests use embedded
+  engines (SQLite, DuckDB, PGlite). Say plainly in your report what was not
+  exercised against a live server.
+
+## Documentation
+
+- Docs describe what exists and what is planned. No history, no "previously",
+  no references to conversations, tasks, or reviews.
+- Short sections, tables, lists, and examples. One home per topic; link to
+  it from elsewhere.
+- When behavior changes, the doc that describes it changes in the same
+  commit.
+
+## Herceg
+
+Herceg is not on npm yet. `vendor/` holds tarballs of `herceg` and
+`@herceg/react` packed from a checkout by `pnpm vendor:herceg`;
+`vendor/herceg.json` records the commit. Its documentation is in the
+checkout (`docs/README.md` indexes it), by default at `../Herceg`.
+
+- Read Herceg's guides before using an API; do not guess its options.
+- Never edit the Herceg checkout from Novi work. If Herceg lacks something,
+  work within what it has and report the gap.
+
+## Working in this repository
+
+- Work on a branch in your own worktree. Commit there in small, coherent
+  commits with messages that say what changed and why. Do not push.
+- Commit messages and code carry no AI attribution: no `Co-Authored-By`
+  trailers, no "Generated with" lines.
+- Do not start sub-agents, delegated tasks, or workflows.
+- Stop only processes you started, by PID. Never `pkill` by name.
+- Disk space is short: no large downloads, no Docker images, and clean up
+  temporary files you create outside `tmp/`.
+- Stay inside the paths your task names. If you need a change elsewhere
+  (a contract in `core`, a shared setting), make the smallest one that
+  works, and call it out in your report.
+- Before you finish: `pnpm typecheck`, `pnpm lint`, and your package's
+  tests pass, and `pnpm boundaries` passes.
+- Report what you built, what you verified and how, what you did not
+  verify, and what you would do next. Do not claim a behavior you did not
+  run.

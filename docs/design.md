@@ -1,0 +1,229 @@
+# Design
+
+How Novi looks, reads, and behaves. The tokens are in
+`apps/web/src/ui/tokens.css`; this page says what they are for.
+
+- [Who it is for](#who-it-is-for)
+- [Principles](#principles)
+- [Color](#color)
+- [Type](#type)
+- [Space, shape, and depth](#space-shape-and-depth)
+- [Layout](#layout)
+- [The question sentence](#the-question-sentence)
+- [Dashboards](#dashboards)
+- [Words](#words)
+- [States](#states)
+- [Accessibility](#accessibility)
+
+## Who it is for
+
+Three people use Novi, and the first one sets the bar:
+
+| Person | Wants | Must never need |
+| --- | --- | --- |
+| Someone in sales, support, or finance | An answer, a chart, a dashboard to check each morning | SQL, a schema diagram, a manual |
+| An analyst | Speed: SQL, joins, custom columns, parameters | To fight the builder to do something precise |
+| An administrator | To connect data and decide who sees what, with confidence | To guess what a permission does |
+
+## Principles
+
+1. **The data is the color.** Chrome is quiet: neutral surfaces, one ink,
+   hairlines. Charts carry the saturated colors, so a dashboard reads as its
+   data, not as its frame.
+2. **A question reads as a sentence.** What a question asks is always
+   written out in plain words that can be edited in place.
+3. **One obvious next step.** Every screen has one primary action. Empty
+   screens say what to do and offer it.
+4. **Defaults before options.** A new chart is already the right chart for
+   its data; settings refine it. Advanced options are one click further,
+   never in the way.
+5. **Nothing is lost.** Edits can be undone; leaving unsaved work asks
+   first; destructive actions say what they destroy and can be reversed
+   from the trash.
+6. **Say what will happen.** Buttons name their effect; permissions are
+   explained in sentences; errors say what went wrong and what to do.
+
+## Color
+
+Novi is named for a town on the Adriatic; its palette is that coast in
+winter: limestone, deep bay water, and the yellow of mimosa in bloom.
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--stone-0` | `#F2F4F3` | `#0D181B` | The page behind everything |
+| `--stone-1` | `#FFFFFF` | `#14232A` | Cards, panels, the editor |
+| `--stone-2` | `#E9EDEC` | `#1B2E35` | Wells, hovered rows, chips |
+| `--line` | `#D8DFDE` | `#27393F` | Hairlines and control borders |
+| `--ink` | `#10262B` | `#E7EEEE` | Text |
+| `--ink-2` | `#51666B` | `#9BAEB1` | Secondary text, icons |
+| `--ink-3` | `#7F9195` | `#6F8488` | Placeholders, disabled |
+| `--bay` | `#0B5C66` | `#62C6D0` | Primary buttons, links, the active item |
+| `--bay-strong` | `#084850` | `#8ADBE3` | Their hover and pressed states |
+| `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
+| `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the logo |
+| `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
+| `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
+| `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
+
+- **Bay** is for what can be pressed. **Mimosa** is for where attention is:
+  it marks, it never fills a button. Text on mimosa is always `--ink`.
+- Dark mode is the same bay at night, not black. It follows the system
+  setting unless a user chooses.
+- Chart colors are Herceg's categorical, sequential, and diverging
+  palettes, which are checked for color-vision deficiencies and contrast.
+  Chrome colors are not used as series colors.
+- Every text and control color meets WCAG AA contrast on the surface it
+  sits on, in both themes.
+
+## Type
+
+One family: **Atkinson Hyperlegible Next**, bundled with the app (no
+requests to a font service). It was drawn so that characters cannot be
+mistaken for one another, which is what tables of numbers and identifiers
+need: `0` and `O`, `1`, `l`, and `I` all differ. Atkinson Hyperlegible Mono
+is used for SQL only.
+
+| Role | Size / line | Weight | Used for |
+| --- | --- | --- | --- |
+| Display | 28 / 34 | 650 | The question sentence, dashboard titles |
+| Title | 20 / 28 | 650 | Page titles, dialog titles |
+| Heading | 16 / 24 | 650 | Card titles, section headings |
+| Body | 14 / 20 | 400 | Everything else |
+| Small | 12.5 / 18 | 400 | Captions, metadata, axis-adjacent text |
+| Code | 13 / 20 | 400 (mono) | SQL |
+
+- Numbers in tables, tiles, and anything that is compared use tabular
+  figures (`font-variant-numeric: tabular-nums`).
+- Sentence case everywhere. No all-caps labels and no letter-spaced text.
+- Line length stays under 75 characters for prose (descriptions, help).
+
+## Space, shape, and depth
+
+- **Spacing** is a 4 px scale: 4, 8, 12, 16, 24, 32, 48.
+- **Radius** follows size: 4 px for chips and inputs' inner parts, 6 px for
+  controls, 10 px for cards and dialogs. Nothing is a pill except a count.
+- **Depth** is for what floats. Cards and panels sit flat on the page with
+  a hairline; only menus, popovers, dialogs, and a card being dragged cast a
+  shadow.
+- **Density**: controls are 32 px tall (28 px in toolbars and tables);
+  table rows 32 px.
+- **Motion** answers an action: a popover opening, a card settling after a
+  drop, a chart easing to new data. Nothing animates on its own. All motion
+  is removed under `prefers-reduced-motion`.
+
+## Layout
+
+```
++-----------+--------------------------------------------------+
+| Novi      |  Collection / Sales            [Search  Ctrl K]  |
+|           |--------------------------------------------------|
+| + New     |                                                  |
+|           |   page                                           |
+| Home      |                                                  |
+| Browse    |                                                  |
+| data      |                                                  |
+|           |                                                  |
+| Collections                                                  |
+|  Sales    |                                                  |
+|  Finance  |                                                  |
+|  My items |                                                  |
+|           |                                                  |
+| Admin     |                                                  |
+| (you)     |                                                  |
++-----------+--------------------------------------------------+
+```
+
+- A sidebar 232 px wide with words beside every icon; it collapses to icons
+  on narrow windows and hides on phones behind a menu button.
+- **New** is the one filled button in the sidebar: a question, a SQL query,
+  a dashboard, or a collection.
+- The header holds where you are (breadcrumbs) and search. Page actions sit
+  at the right of the page's own title row, the primary one last.
+- Content is left-aligned on a 12-column grid with a 1200 px reading
+  measure for lists and forms; dashboards and questions use the full width.
+- Admin is the same shell with its own sidebar, entered and left through
+  one link, so people always know which mode they are in.
+
+## The question sentence
+
+A question is shown, and edited, as a sentence of parts:
+
+```
+  Sum of Total  from  Orders  by  Created at: Month  and  Product category
+  where  Status is Paid  and  Created at is in the last 12 months
+  sorted by  Sum of Total, largest first                    [ + add ]
+```
+
+- Each part (a measure, the table, a grouping, a filter, a sort) is a
+  phrase with a mimosa underline. Clicking one opens a popover that edits
+  only that part; the rest of the sentence stays put.
+- `+` appears where the grammar allows another part: another measure,
+  another grouping, another filter.
+- Connecting words (`from`, `by`, `where`, `and`) are plain text, written
+  by the app.
+- The sentence is the question's default name and what a card's subtitle
+  shows, so a chart always says what it measures.
+- The result is drawn under the sentence and updates as the sentence
+  changes. A visualization is suggested from the result; a picker beside
+  it offers the others, best fit first.
+- Joins ("with Products"), custom columns, and further stages are added
+  from a "More" menu and then read as part of the sentence.
+- **View the SQL** shows what the sentence compiles to. **Convert to SQL**
+  turns the question into a SQL question; that cannot be turned back.
+
+## Dashboards
+
+- **Viewing** is the default. Cards have a title, an optional subtitle, and
+  the chart; a card's menu appears on hover or focus.
+- **Editing** is a mode with its own bar: Add (chart, text, heading,
+  filter), layout by drag and resize on a visible grid, and
+  **Save** / **Discard**. Nothing changes for other people until Save.
+- **Filters** sit in a bar under the title. Adding one asks what to filter
+  by, then shows which cards it applies to, already wired where it can be.
+- **Clicking a chart** opens a small menu at the point clicked: filter this
+  dashboard by the value, see the rows, zoom in, or break out by another
+  field.
+- A card that cannot load says why and offers Retry; it never blanks the
+  dashboard.
+
+## Words
+
+- Name things as people do: *data source*, *table*, *question*,
+  *dashboard*, *collection*, *group*. Not *card*, *dataset*, *model*,
+  *entity*, or *resource* in the interface.
+- Buttons say what happens: **Save question**, **Add to dashboard**,
+  **Connect**, **Test connection**, **Move to trash**.
+- An action keeps its name through its flow: the button **Save** leads to
+  the message "Saved".
+- Errors name the problem and the fix: "Novi could not reach the database
+  at db.internal:5432. Check the host and port, and that this server may
+  connect to it."
+- Empty screens invite: "No dashboards yet. Create one to bring your
+  questions together."
+- Permissions are written as sentences: "People in Sales can see saved
+  questions that use this data, but cannot build new ones."
+
+## States
+
+Every data-bearing view has all of these, designed, not improvised:
+
+| State | Shows |
+| --- | --- |
+| Loading | A skeleton of the final shape after 200 ms; never a spinner over nothing |
+| Empty | What would be here and the action that creates it |
+| No results | "No rows match", with the filters that caused it |
+| Error | What failed, why, and Retry; technical detail behind "Show details" |
+| No access | What is restricted and who can grant it |
+| Truncated | "Showing the first 2,000 rows" with a way to download all |
+
+## Accessibility
+
+- Everything works from the keyboard, with a visible focus ring (2 px
+  mimosa over a 2 px surface gap).
+- Controls are native elements or follow the ARIA Authoring Practices
+  patterns; popovers return focus to what opened them.
+- Color is never the only signal: states also change an icon, a label, or
+  a shape.
+- Charts are Herceg's: keyboard navigable, with screen-reader descriptions
+  and a table view available for every chart.
+- Targets are at least 24 px, 44 px on touch screens.

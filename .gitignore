@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules
+dist/
+*.tsbuildinfo
+coverage/
+
+# Temporary work: plans, briefs, reviews, experiments, screenshots
+tmp/
+
+# Local data: the embedded application database, generated keys, sample files
+.novi/
+*.local
+.env
+.env.*
+!.env.example
+
+# Test artifacts
+test-results/
+playwright-report/
+.vitest/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/

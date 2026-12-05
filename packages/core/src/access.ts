@@ -1,0 +1,247 @@
+import { z } from "zod";
+import { type Expr, exprSchema } from "./expr.ts";
+import { idSchema } from "./ids.ts";
+
+/**
+ * Permissions: their vocabulary, and the rules that combine grants into what
+ * one person may do. The rules are pure functions so that the server decides
+ * with them and the admin screens explain with them.
+ *
+ * Grants are given to groups. Within one group the most specific grant
+ * applies; across a person's groups the most permissive result does. There is
+ * no "deny": `none` in one group never removes what another group gives.
+ */
+
+/** What a group may do with a collection and what it holds. */
+export const CONTENT_LEVELS = ["none", "view", "edit"] as const;
+export const contentLevelSchema = z.enum(CONTENT_LEVELS);
+export type ContentLevel = z.infer<typeof contentLevelSchema>;
+
+/**
+ * What a group may do with a data source, a schema, or a table: nothing, see
+ * the results of saved questions and dashboards, or build questions of its own.
+ */
+export const DATA_LEVELS = ["none", "view", "query"] as const;
+export const dataLevelSchema = z.enum(DATA_LEVELS);
+export type DataLevel = z.infer<typeof dataLevelSchema>;
+
+const rank = <T extends string>(levels: readonly T[]) => {
+  const order = new Map(levels.map((level, index) => [level, index]));
+  return {
+    /** Whether `have` allows what `need` asks for. */
+    allows: (have: T, need: T): boolean => order.get(have)! >= order.get(need)!,
+    /** The more permissive of the two. */
+    max: (a: T, b: T): T => (order.get(a)! >= order.get(b)! ? a : b),
+    /** The less permissive of the two. */
+    min: (a: T, b: T): T => (order.get(a)! <= order.get(b)! ? a : b),
+  };
+};
+
+export const contentLevels = rank(CONTENT_LEVELS);
+export const dataLevels = rank(DATA_LEVELS);
+
+/** The built-in groups' ids. Every user is in Everyone; it has no membership rows. */
+export const EVERYONE_GROUP_ID = "00000000-0000-7000-8000-000000000001";
+export const ADMIN_GROUP_ID = "00000000-0000-7000-8000-000000000002";
+
+// ---------------------------------------------------------------------------
+// Content
+// ---------------------------------------------------------------------------
+
+export const contentGrantSchema = z.strictObject({
+  groupId: idSchema,
+  collectionId: idSchema,
+  level: contentLevelSchema,
+});
+export type ContentGrant = z.infer<typeof contentGrantSchema>;
+
+/**
+ * A person's level on a collection.
+ *
+ * `path` is the collection's id followed by its ancestors', nearest first.
+ * For each group, the nearest collection on the path with a grant to that
+ * group decides (a sub-collection inherits until it is given a grant of its
+ * own); the person gets the highest level among their groups. No grant
+ * anywhere on the path is `none`.
+ *
+ * Personal collections are not resolved here: they are their owner's.
+ */
+export function resolveContentLevel(
+  grants: readonly ContentGrant[],
+  groupIds: ReadonlySet<string>,
+  path: readonly string[],
+): ContentLevel {
+  let level: ContentLevel = "none";
+  for (const groupId of groupIds) {
+    for (const collectionId of path) {
+      const grant = grants.find((g) => g.groupId === groupId && g.collectionId === collectionId);
+      if (grant) {
+        level = contentLevels.max(level, grant.level);
+        break;
+      }
+    }
+  }
+  return level;
+}
+
+// ---------------------------------------------------------------------------
+// Data
+// ---------------------------------------------------------------------------
+
+export const dataScopeSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("source") }),
+  z.strictObject({ kind: z.literal("schema"), schema: z.string().min(1).max(255) }),
+  z.strictObject({ kind: z.literal("table"), tableId: idSchema }),
+]);
+export type DataScope = z.infer<typeof dataScopeSchema>;
+
+/** A group's access to a data source, or to one schema or table of it. */
+export interface DataGrant {
+  groupId: string;
+  datasourceId: string;
+  scope: DataScope;
+  level: DataLevel;
+  /** Whether the group may write native queries. On a `source` grant at level `query` only. */
+  native?: boolean | undefined;
+  /**
+   * A row policy: a condition over the table's columns, which may read user
+   * attributes, that limits the rows this grant lets the group see. On a
+   * `table` grant only.
+   */
+  rowPolicy?: Expr | undefined;
+}
+
+export const dataGrantSchema: z.ZodType<DataGrant> = z
+  .strictObject({
+    groupId: idSchema,
+    datasourceId: idSchema,
+    scope: dataScopeSchema,
+    level: dataLevelSchema,
+    native: z.boolean().optional(),
+    rowPolicy: exprSchema.optional(),
+  })
+  .refine((grant) => !grant.native || (grant.scope.kind === "source" && grant.level === "query"), {
+    message: "Native queries can be allowed only on a whole data source the group may query.",
+  })
+  .refine((grant) => grant.rowPolicy === undefined || grant.scope.kind === "table", {
+    message: "A row policy belongs to a grant on one table.",
+  })
+  .refine((grant) => grant.rowPolicy === undefined || grant.level !== "none", {
+    message: "A row policy needs a grant that lets the group see the table.",
+  });
+
+/** A person's access to one table. */
+export interface TableAccess {
+  level: DataLevel;
+  /**
+   * The rows they may see: all of them, or those matching any of these
+   * policies. Empty when `level` is `none`.
+   */
+  rows: "all" | Expr[];
+}
+
+const SPECIFICITY = { table: 2, schema: 1, source: 0 } as const;
+
+function appliesTo(scope: DataScope, table: { tableId: string; schema: string | null }): boolean {
+  if (scope.kind === "source") return true;
+  if (scope.kind === "schema") return table.schema !== null && scope.schema === table.schema;
+  return scope.tableId === table.tableId;
+}
+
+/**
+ * A person's access to a table.
+ *
+ * - **Within a group** the most specific grant that covers the table applies:
+ *   the table's own, else its schema's, else the data source's. A group with
+ *   none of these gives nothing.
+ * - **Across groups** the level is the highest any group gives.
+ * - **Rows.** Each group that gives at least `view` gives its grant's rows:
+ *   those matching its row policy, or all rows when it has none. The person
+ *   sees the union, so one group without a policy lifts every other group's.
+ *   The same rows apply to saved questions and to questions being built.
+ */
+export function resolveTableAccess(
+  grants: readonly DataGrant[],
+  groupIds: ReadonlySet<string>,
+  datasourceId: string,
+  table: { tableId: string; schema: string | null },
+): TableAccess {
+  let level: DataLevel = "none";
+  let unrestricted = false;
+  const policies: Expr[] = [];
+  for (const groupId of groupIds) {
+    let best: DataGrant | undefined;
+    for (const grant of grants) {
+      if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
+      if (!appliesTo(grant.scope, table)) continue;
+      if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
+    }
+    if (!best || best.level === "none") continue;
+    level = dataLevels.max(level, best.level);
+    if (best.rowPolicy === undefined) unrestricted = true;
+    else policies.push(best.rowPolicy);
+  }
+  if (level === "none") return { level, rows: [] };
+  return { level, rows: unrestricted ? "all" : policies };
+}
+
+/** A person's access to a whole data source, which native queries need. */
+export interface SourceAccess {
+  /** The level they hold on every table of the source, with every row. */
+  level: DataLevel;
+  /** Whether they may write native queries. */
+  native: boolean;
+}
+
+/**
+ * A person's access to a whole data source: what one of their groups gives on
+ * the source itself, lowered by that group's own narrower grants (a schema or
+ * table at a lower level, or any row policy, means the group does not give
+ * the whole source). Native queries cannot be limited to tables or rows, so
+ * running one needs `view` here, and writing one needs `query` and `native`.
+ *
+ * It is deliberately conservative: two groups that together cover a source
+ * but neither alone do not count.
+ */
+export function resolveSourceAccess(
+  grants: readonly DataGrant[],
+  groupIds: ReadonlySet<string>,
+  datasourceId: string,
+): SourceAccess {
+  let level: DataLevel = "none";
+  let native = false;
+  for (const groupId of groupIds) {
+    const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
+    const source = own.find((g) => g.scope.kind === "source");
+    if (!source) continue;
+    let whole = source.level;
+    for (const grant of own) {
+      if (grant.scope.kind === "source") continue;
+      whole = dataLevels.min(whole, grant.rowPolicy === undefined ? grant.level : "none");
+    }
+    level = dataLevels.max(level, whole);
+    if (whole === "query" && source.native === true) native = true;
+  }
+  return { level, native };
+}
+
+/**
+ * Why a row policy does nothing for some people: another of their groups
+ * gives the same table without one. Admin screens show this beside the policy.
+ */
+export function groupsLiftingPolicy(
+  grants: readonly DataGrant[],
+  policy: DataGrant,
+  table: { tableId: string; schema: string | null },
+): string[] {
+  const lifting = new Set<string>();
+  const groups = new Set(
+    grants.filter((g) => g.datasourceId === policy.datasourceId).map((g) => g.groupId),
+  );
+  for (const groupId of groups) {
+    if (groupId === policy.groupId) continue;
+    const access = resolveTableAccess(grants, new Set([groupId]), policy.datasourceId, table);
+    if (access.level !== "none" && access.rows === "all") lifting.add(groupId);
+  }
+  return [...lifting];
+}

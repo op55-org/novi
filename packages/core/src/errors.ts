@@ -1,0 +1,97 @@
+import { z } from "zod";
+import { type Json, jsonSchema } from "./types.ts";
+
+/**
+ * Why a request failed. Every error the API returns has one of these codes,
+ * so clients branch on the code and show the message.
+ */
+export const ERROR_CODES = [
+  /** No session, or it has expired. */
+  "unauthenticated",
+  /** Signed in, but not allowed. */
+  "forbidden",
+  "not-found",
+  /** The request is malformed: `details.issues` lists what is wrong where. */
+  "invalid-request",
+  /** The entity changed since the client read it, or a unique name is taken. */
+  "conflict",
+  /** Too many attempts; `details.retryAfterSeconds` says when to try again. */
+  "rate-limited",
+  /** A query is not valid for its data source: an unknown column, a type mismatch. */
+  "invalid-query",
+  /** The data source refused or failed the statement. */
+  "query-failed",
+  /** The statement ran longer than allowed, or was cancelled. */
+  "query-timeout",
+  "query-cancelled",
+  /** The data source could not be reached or refused the credentials. */
+  "datasource-unavailable",
+  /** The data source or this installation does not support what was asked. */
+  "unsupported",
+  "internal",
+] as const;
+export const errorCodeSchema = z.enum(ERROR_CODES);
+export type ErrorCode = z.infer<typeof errorCodeSchema>;
+
+const STATUS: Record<ErrorCode, number> = {
+  unauthenticated: 401,
+  forbidden: 403,
+  "not-found": 404,
+  "invalid-request": 400,
+  conflict: 409,
+  "rate-limited": 429,
+  "invalid-query": 422,
+  "query-failed": 422,
+  "query-timeout": 504,
+  "query-cancelled": 499,
+  "datasource-unavailable": 502,
+  unsupported: 501,
+  internal: 500,
+};
+
+/** The body of every failed response. */
+export const errorBodySchema = z.object({
+  error: z.object({
+    code: errorCodeSchema,
+    /** Written for the person using the app: what went wrong and what to do. */
+    message: z.string(),
+    details: z.record(z.string(), jsonSchema).optional(),
+  }),
+});
+export type ErrorBody = z.infer<typeof errorBodySchema>;
+
+/** An error with a code, thrown anywhere in Novi and written to responses as an `ErrorBody`. */
+export class NoviError extends Error {
+  readonly code: ErrorCode;
+  readonly details: Record<string, Json> | undefined;
+
+  constructor(
+    code: ErrorCode,
+    message: string,
+    options?: { details?: Record<string, Json>; cause?: unknown },
+  ) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "NoviError";
+    this.code = code;
+    this.details = options?.details;
+  }
+
+  get status(): number {
+    return STATUS[this.code];
+  }
+
+  toBody(): ErrorBody {
+    return {
+      error:
+        this.details === undefined
+          ? { code: this.code, message: this.message }
+          : { code: this.code, message: this.message, details: this.details },
+    };
+  }
+}
+
+export const isNoviError = (value: unknown): value is NoviError => value instanceof NoviError;
+
+export function httpStatus(code: ErrorCode): number {
+  return STATUS[code];
+}
