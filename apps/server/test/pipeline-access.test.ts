@@ -1,6 +1,7 @@
 import {
   call,
   col,
+  collectionRoutes,
   lit,
   type Query,
   questionRoutes,
@@ -285,7 +286,7 @@ describe("what cannot be bound to a table refuses the run", () => {
         ...orders(),
         source: { type: "question", questionId: "01938f00-0000-7000-8000-000000000000" },
       }),
-      "forbidden",
+      "not-found",
     ],
     [
       "a join in a later step to a question the person may not see",
@@ -518,5 +519,67 @@ describe("the database's own error text", () => {
     });
     expect(asAnalyst.code).toBe("query-failed");
     expect(String(asAnalyst.details?.databaseMessage)).toContain("no_such_column");
+  });
+});
+
+describe("a question in the trash", () => {
+  it("runs for no one, by any operation, nor as the source of another", async () => {
+    const save = async (name: string, query: Query, collectionId = world.ids.shared) =>
+      (
+        await world.clients.admin.ok(questionRoutes.create, {
+          body: { name, collectionId, query },
+        })
+      ).id;
+    const base = await save("Trashed orders", {
+      ...world.table("orders"),
+      stages: [{ fields: [col("id"), col("status")] }],
+    });
+    const built = await save("On trashed orders", {
+      ...world.table("orders"),
+      source: { type: "question", questionId: base },
+      stages: [{ fields: [col("status")] }],
+    });
+    await runResult(world.clients.viewer, runRoutes.question, { params: { id: built }, body: {} });
+    await world.clients.admin.ok(questionRoutes.trash, { params: { id: base } });
+    for (const who of ["admin", "viewer"] as const) {
+      const direct = await runError(world.clients[who], runRoutes.question, {
+        params: { id: base },
+        body: {},
+      });
+      expect(direct.code).toBe("not-found");
+      const source = await runError(world.clients[who], runRoutes.question, {
+        params: { id: built },
+        body: {},
+      });
+      expect(source.code).toBe("not-found");
+    }
+    const adHoc = await runError(world.clients.builder, runRoutes.adHoc, {
+      body: {
+        query: {
+          ...world.table("orders"),
+          source: { type: "question", questionId: base },
+          stages: [{}],
+        },
+      },
+    });
+    expect(adHoc.code).toBe("not-found");
+  });
+
+  it("counts a question whose collection is in the trash as in the trash", async () => {
+    const folder = await world.clients.admin.ok(collectionRoutes.create, {
+      body: { name: "Old reports", parentId: world.ids.shared },
+    });
+    const id = (
+      await world.clients.admin.ok(questionRoutes.create, {
+        body: { name: "Old", collectionId: folder.id, query: world.table("products") },
+      })
+    ).id;
+    await runResult(world.clients.admin, runRoutes.question, { params: { id }, body: {} });
+    await world.clients.admin.ok(collectionRoutes.trash, { params: { id: folder.id } });
+    const error = await runError(world.clients.admin, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(error.code).toBe("not-found");
   });
 });
