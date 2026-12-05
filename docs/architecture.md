@@ -14,10 +14,12 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 - [Data sources](#data-sources)
 - [Running a query](#running-a-query)
 - [Results](#results)
+- [Large data](#large-data)
 - [Visualizations](#visualizations)
 - [Dashboards](#dashboards)
 - [Sign-in](#sign-in)
 - [Access](#access)
+- [Agents](#agents)
 - [Security](#security)
 - [Web app](#web-app)
 - [Deployment](#deployment)
@@ -29,12 +31,14 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 | Goal | What it means in practice |
 | --- | --- |
 | Ease first | Someone who has never written SQL can go from a table to a saved chart on a dashboard. Defaults are chosen for them; advanced options appear only when asked for. |
-| Breadth of data | Many database engines behind one driver contract, with SQL written per dialect by one compiler. |
+| Breadth of data | Many database engines behind one driver contract, with SQL written per dialect by one compiler: transactional databases, warehouses, and time-series stores. |
+| Large data | Tables of billions of rows are normal. The database does the reading; Novi asks well, asks once, never scans behind a person's back, and handles only bounded answers ([Large data](#large-data)). |
 | Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is one file. |
 | Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
 | Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
 | Self-hosted | One process and one container. An embedded database for trying it; PostgreSQL for production. |
 | Modular | Drivers, dialects, functions, visualizations, and sign-in providers are registries with public contracts. |
+| Usable by agents | Everything a person builds is a typed document, and everything the app does is a typed route, so an assistant in the app and outside agents (through the Model Context Protocol) work with the same tools and the same access rules as people ([Agents](#agents)). |
 
 Novi takes Metabase's ease (the question builder, collections, friendly
 administration), Superset's breadth (engines, chart types, a SQL editor),
@@ -341,7 +345,7 @@ A driver is an object registered under an id:
 | --- | --- |
 | `id`, `displayName`, `dialect` | Names it and the SQL dialect it speaks. |
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, help. The admin form is rendered from it. |
-| `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access. |
+| `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access, and (planned) whether the engine bills by the data a statement reads. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. |
 | `test()` | Checks reachability and credentials, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, primary and foreign keys, in pages, with schema filters. |
@@ -368,7 +372,11 @@ A driver is an object registered under an id:
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse`, `mssql`, `bigquery`, `snowflake`, `trino`, `athena`, `redshift`, `databricks` | | [Roadmap](roadmap.md) |
+| `clickhouse` | ClickHouse, over HTTP | First release, planned |
+| `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
+| `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
+| `timestream` | Amazon Timestream for LiveAnalytics | First release, planned; experimental until tested against the service |
+| `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 **Reading only.** Novi never needs to write to a data source, and says so
 in three layers: documentation and the connection form ask for credentials
@@ -535,6 +543,71 @@ written.
 Downloads do not go through this: they stream the database's own text for
 exact values.
 
+## Large data
+
+Novi is meant for warehouses and time-series stores with billions of rows.
+A table that large is never read by Novi: the database reads it. Novi's
+part is to ask well, to ask once, and never to ask behind a person's back.
+The server and the browser then handle only answers, and answers are
+bounded.
+
+### The rules
+
+| Rule | How | Status |
+| --- | --- | --- |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows under a time limit and can be turned off per source; it is off by default where the engine bills by data read. | Sync and sampling exist; the switch and its default are in progress |
+| Value lists never hold up a filter | A field's values have their own short time limit; past it the widget is a search box, and a search is a condition with a limit in the statement. Fields known to have few values are answered from their stored profile for people without a row policy. | In progress |
+| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. | Exists for periods; asserted for every comparison and dialect in progress |
+| The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
+| A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
+| Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
+| Answers are bounded | Row, byte, and time limits on every run; the engine's own statement limit set a little above Novi's; batches bounded by bytes; results written with back-pressure; downloads streamed from the driver without being held. | Limits exist; byte-bounded batches, back-pressure, engine-side limits, and downloads in progress |
+| A statement runs once | Identical statements share one execution, within a dashboard and across requests, and results are cached under the statement as the person would run it. Refresh asks for fresh data. | Within a dashboard exists; across requests in progress |
+| Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and cancelling reaches the engine. | Heartbeat and cancellation exist; the rest in progress or planned |
+| Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
+| Cost is visible | Where an engine bills by data read: the bytes each run read, and a per-source limit on what one statement may read, passed to the engine. | Planned |
+| Repeated answers are prepared | [Summary tables](#summary-tables), scheduled refresh of dashboards, and a cache shared by every server. | Planned, after the first release |
+
+### What the server and the browser hold
+
+- The server's work for a run is proportional to the answer, never to the
+  table. Results are normalized a batch at a time and the event loop is
+  yielded between batches; SQLite runs in worker threads and DuckDB on its
+  own; more people are served by more servers on one application database.
+- A result is columnar from the driver to the chart: numeric columns are
+  arrays of numbers, text with few values is a dictionary, and nothing is
+  one object per row.
+- Herceg reduces lines and areas to the plot's pixels, moves marks to
+  canvas and WebGL as they grow, draws only the charts in view, and reads
+  one table per result however many charts show it.
+- The limits in [Running a query](#running-a-query) cap what any one
+  answer may hold. Raising the row limit for series and for tables that
+  sort, filter, and group in the database (Herceg's remote grid) is
+  planned; it comes with a binary encoding of result columns.
+
+### Summary tables
+
+Planned. A summary table is a smaller table an administrator asks Novi to
+keep: one table's rows grouped by a time unit and some columns, with
+measures that add up.
+
+| Part | Design |
+| --- | --- |
+| Definition | A table, a time column and unit, grouping columns, and measures that add up across groups (counts, sums, smallest, largest; an average as its sum and count). Result columns already say whether they add up. |
+| Storage | In the data source, in a schema the administrator names, through a separate connection that may write there (the only place Novi writes to a data source, and never with the reading credentials); or in Novi's own DuckDB store, for sources that cannot be written to. |
+| Routing | A phase between prepare and compile. A query is answered from a summary only when its groupings, filters, and measures are all covered and its time unit is the summary's or coarser; otherwise from the table itself. The run says which, and how fresh the summary is. |
+| Time zones | Buckets are stored in UTC at a unit that divides every report zone's offset from it, and regrouped on the report zone's calendar at query time. |
+| Row policies | A summary is used for a person with a row policy only when the policy reads grouping columns of the summary alone. |
+| Refresh | On a schedule, by time window: recent windows are recomputed, old ones kept. |
+
+### Measuring it
+
+Planned: a benchmark that runs the server against a DuckDB source whose
+tables are views generating a billion rows, and checks that sync and
+profiling finish without reading them, that questions come back in the
+time the engine takes, that value lists degrade to search, that memory
+stays flat, and that cancelling stops the work.
+
 ## Visualizations
 
 A visualization is a definition registered under an id, in two parts: what
@@ -694,6 +767,41 @@ All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
 (`canEdit`, `canQuery`) so the web app never recomputes it.
 
+## Agents
+
+Novi can be used by software agents as well as by people: an assistant
+inside the app, and outside agents (a chat app, an editor, a script)
+through the Model Context Protocol. Both use one set of tools over the same
+services and the same access rules as the web app. The parts marked
+planned are not built; the design below is what the rest of the app is
+kept ready for.
+
+| Part | Design | Status |
+| --- | --- | --- |
+| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total: it returns the new query, what it had to drop, or a refusal, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
+| Typed routes | Every route is a contract in `core`. A JSON Schema of each (for tools and an OpenAPI description) is derived from it. | Contracts exist; the derived descriptions are planned |
+| Who an agent is | Never a subject of its own. An agent acts as the person who authorized it: that person's grants and row policies, narrowed by the scopes they approved (read content, run queries, change content). Its client is recorded on audit events and query executions. | Subjects exist; tokens and scopes planned |
+| Tools | A registry. A tool is a name, a description, input and output schemas, the scope it needs, and a handler over the server's services: find content, list data sources and tables, describe a table, list a field's values, check a query, run a query, read a question or dashboard, save a question, save a dashboard. Tools that save return a link and a revision; nothing is deleted by a tool, only moved to the trash. | Planned |
+| MCP server | The tool registry served at `/mcp` over streamable HTTP. Novi is the resource server and its own authorization server: protected resource metadata, authorization code with PKCE, client ID metadata documents, tokens bound to a person and scopes; personal access tokens for scripts. An administrator can turn it off and limit the scopes on offer. | Planned |
+| Assistant | A panel in the app. The person asks; a model calls the same tools; what it makes appears as an unsaved question or a dashboard draft that the person reviews and saves. | Planned |
+| Model providers | A registry, like sign-in providers. A provider says how it is connected (each person's own account, such as signing in with ChatGPT to use their subscription's allowance; or a key an administrator sets for everyone) and how to call its model with tools. Per-person connections are stored encrypted, like data source secrets. | Planned |
+| Other MCP servers | An administrator may give the assistant tools from other MCP servers. | Later |
+
+Rules for every agent, whatever it runs on:
+
+- Tool calls that read a data source are runs through the
+  [pipeline](#running-a-query): the same authorization, row policies,
+  limits, and records.
+- What a database or a person wrote is data, never instructions. Tool
+  results mark it as such, and no tool takes its target from text inside a
+  result without the model stating it as an argument that is then
+  authorized like any other.
+- No tool reads secrets, changes grants or sign-in settings, or adds a data
+  source. Administration stays with people.
+- Results sent to a model are bounded (a tool returns a sample of rows and
+  a summary of the rest), and an administrator can limit agents to
+  metadata only, so no rows leave Novi for a model provider.
+
 ## Security
 
 | Risk | Defence |
@@ -710,7 +818,7 @@ groups themselves, and API responses carry what the person may do
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a content security policy (Herceg needs inline style attributes). |
 | Password guessing | Limits by account and by address, kept in the database so replicas share them; forwarded addresses trusted only from configured proxies. |
-| Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. |
+| Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
 
@@ -799,6 +907,8 @@ proxy in front, new versions, backups, and AWS.
 | A sign-in method | A provider of one of the three shapes | The provider registry |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
+| A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
+| A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the
 same calls. Extensions are trusted code compiled into a build (a chart

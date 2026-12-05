@@ -16,19 +16,22 @@ layers finished one at a time.
 | 4. SQL | Write SQL with parameters, chart it, and use it on dashboards. |
 | 5. Share safely | Invite people, make groups, grant content and data access, write row policies, and turn on OpenID Connect. |
 | 6. Breadth | The rest of the chart types; MySQL; joins, custom columns, and questions built on questions in the builder; drill-through and cross-filtering; time ranges and auto-refresh. |
-| 7. Run it | Docker image, compose file, AWS templates, backup and restore, the data model and settings screens. |
+| 7. Warehouses | Connect ClickHouse, Amazon Redshift, InfluxDB, and Amazon Timestream, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data). |
+| 8. Run it | Docker image, compose file, AWS templates, backup and restore, the data model and settings screens. |
 
 ## After the first release
 
 | Area | Planned |
 | --- | --- |
-| Engines | ClickHouse, SQL Server, BigQuery, Snowflake, Trino, Athena, Redshift, Databricks; Prometheus and Elasticsearch as native-only sources. |
+| Engines | BigQuery, Snowflake, Athena, Trino, Databricks, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
+| Large data | Summary tables that answer covered questions without reading the table; scheduled refresh of dashboards; a cache shared by every server; the bytes a run read and a limit on them, where an engine bills by data read. |
+| Agents | Tools over the API for agents; an MCP server with per-person authorization; an assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets). See [Agents](architecture.md#agents). |
 | Semantic layer | Models (curated tables built from questions) and metrics (named aggregations) reusable in the builder. |
 | Large tables | Tables and pivots that sort, filter, and group in the database through Herceg's remote grid. |
 | Sharing | Public links; signed embedding in other sites; PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Dashboards by email or Slack on a schedule; alerts when a question's result crosses a threshold. |
 | Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
 | Content | Version history and restore; verified content; search across descriptions and SQL. |
-| Operations | Redis cache; usage analytics dashboards; dashboards and questions as files for version control. |
+| Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
 | Extensions | Loading third-party drivers and visualizations from packages named in configuration. |
 | Languages | Translations of the interface. |
