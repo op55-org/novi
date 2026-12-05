@@ -123,7 +123,7 @@ describe("edits", () => {
       {
         stage: 1,
         clause: "filters",
-        displayName: "Sum of Total > 10",
+        displayName: "Sum of Total is more than 10",
         reason: "There is no column named sum_total here.",
       },
     ]);

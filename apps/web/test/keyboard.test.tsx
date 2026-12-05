@@ -37,11 +37,11 @@ describe("Phrase", () => {
     );
   }
 
-  it("is reached with Tab and says what part it is", async () => {
+  it("is reached with Tab and is announced with its role in the sentence", async () => {
     const user = userEvent.setup();
     wrap(<Question />);
     await user.tab();
-    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    const phrase = screen.getByRole("button", { name: "Measure: Sum of Total" });
     expect(document.activeElement).toBe(phrase);
     const hint = document.getElementById(phrase.getAttribute("aria-describedby") ?? "");
     expect(hint?.textContent).toContain("Measure");
@@ -50,7 +50,7 @@ describe("Phrase", () => {
   it("opens its editor on Enter and on Space, and Escape returns focus to it", async () => {
     const user = userEvent.setup();
     wrap(<Question />);
-    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    const phrase = screen.getByRole("button", { name: "Measure: Sum of Total" });
     phrase.focus();
     await user.keyboard("{Enter}");
     const editor = await screen.findByRole("dialog", { name: "Measure" });
@@ -67,7 +67,7 @@ describe("Phrase", () => {
   it("opens its editor when clicked", async () => {
     const user = userEvent.setup();
     wrap(<Question />);
-    await user.click(screen.getByRole("button", { name: "Status is Paid" }));
+    await user.click(screen.getByRole("button", { name: "Filter: Status is Paid" }));
     expect(await screen.findByRole("dialog", { name: "Filter" })).toBeTruthy();
   });
 
@@ -75,7 +75,7 @@ describe("Phrase", () => {
     const user = userEvent.setup();
     const onRemove = vi.fn();
     wrap(<Question onRemove={onRemove} />);
-    const phrase = screen.getByRole("button", { name: "Status is Paid" });
+    const phrase = screen.getByRole("button", { name: "Filter: Status is Paid" });
     expect(phrase.getAttribute("aria-keyshortcuts")).toBe("Delete");
     phrase.focus();
     await user.keyboard("{Delete}");
@@ -89,7 +89,7 @@ describe("Phrase", () => {
   it("does nothing on Delete when its part cannot be removed", async () => {
     const user = userEvent.setup();
     wrap(<Question />);
-    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    const phrase = screen.getByRole("button", { name: "Measure: Sum of Total" });
     phrase.focus();
     await user.keyboard("{Delete}");
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -588,7 +588,10 @@ function RelativePeriod({
           min={1}
           max={10_000}
           integer
-          onValueChange={(value) => onChange({ ...period, amount: value ?? 1 })}
+          onValueChange={(value) => {
+            // An emptied field keeps the last amount until a new one is typed.
+            if (value !== null) onChange({ ...period, amount: value });
+          }}
         />
         <Select
           aria-label={t("Unit")}

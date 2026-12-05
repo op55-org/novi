@@ -43,6 +43,7 @@ import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.ts
 import { decodeDraft, draftOf, encodeDraft, type QuestionDraft, sameDraft } from "./draft.ts";
 import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { useQuestionMetadata } from "./metadata.ts";
+import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
@@ -53,19 +54,6 @@ export interface QuestionEditorProps {
   initial: QuestionDraft;
   /** The saved question being looked at or changed; null for a new one. */
   question: Question | null;
-}
-
-/** The sentence's words as one line: a new question's default name. */
-export function sentenceText(parts: readonly { text: string }[]): string {
-  return parts
-    .map((part) => part.text)
-    .reduce(
-      (text, words) =>
-        text === "" ? words : /^[,.]/.test(words) ? `${text}${words}` : `${text} ${words}`,
-      "",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 const isTyping = (target: EventTarget | null) =>

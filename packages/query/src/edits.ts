@@ -31,6 +31,7 @@ import { sameExpr } from "./equal.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
+import { filterText } from "./sentence.ts";
 
 /**
  * Edits: each takes a query and returns an `EditResult` with a new query and
@@ -832,7 +833,7 @@ function partText(
     }
     case "filters": {
       const filter = resolvedStage.filters[index];
-      return filter ? exprText(filter, { quote: false }) : "A filter";
+      return filter ? filterText(filter) : "A filter";
     }
     case "orderBy": {
       const order = resolvedStage.orderBy.filter((o) => !o.implied)[index];
