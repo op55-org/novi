@@ -1,0 +1,154 @@
+import type { Json, TimeUnit } from "@novi/core";
+import { parseTime } from "@novi/core";
+import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
+
+/**
+ * Words for expressions: what the builder, the sentence, and result columns
+ * show. English for now; the web app translates the words around these.
+ */
+
+/** `created_at` as "Created at". */
+export function humanize(name: string): string {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\-.]+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (words === "") return name;
+  return words[0]!.toUpperCase() + words.slice(1);
+}
+
+/** "Product → Category" for a column reached through a join or a foreign key. */
+export function columnLabel(column: Pick<ScopeColumn, "displayName" | "prefix">): string {
+  return column.prefix ? `${column.prefix} → ${column.displayName}` : column.displayName;
+}
+
+/** "Product" for a foreign key named "Product ID". */
+export function foreignKeyLabel(displayName: string): string {
+  const stripped = displayName.replace(/[\s_-]*\bid$/i, "").trim();
+  return stripped === "" ? displayName : stripped;
+}
+
+const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
+
+/** A number as people read it: `1,000.5`. */
+export const formatNumber = (value: number): string => numberFormat.format(value);
+
+const dayFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+});
+const monthFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "long",
+});
+const dateTimeFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * A date or time as written in the query, in words: "March 5, 2026". The
+ * reading is shown as written (a time with an offset in UTC), not moved to
+ * another zone. With a unit, the period it starts: "March 2026", "Q1 2026".
+ */
+export function formatTimeText(text: string, unit?: TimeUnit): string {
+  const epoch = parseTime(text, "UTC");
+  if (epoch === null) return text;
+  const date = new Date(epoch);
+  switch (unit) {
+    case "year":
+      return String(date.getUTCFullYear());
+    case "quarter":
+      return `Q${Math.floor(date.getUTCMonth() / 3) + 1} ${date.getUTCFullYear()}`;
+    case "month":
+      return monthFormat.format(date);
+    case "week":
+      return `the week of ${dayFormat.format(date)}`;
+    case "day":
+      return dayFormat.format(date);
+    case undefined:
+      return /^\d{4,6}-\d{2}-\d{2}$/.test(text.trim())
+        ? dayFormat.format(date)
+        : dateTimeFormat.format(date);
+    default:
+      return dateTimeFormat.format(date);
+  }
+}
+
+export interface TextOptions {
+  /** Put text constants in quotes (in formulas), or not (in sentences). */
+  quote?: boolean | undefined;
+  /** The unit a time constant stands for, when compared with a truncated time. */
+  unit?: TimeUnit | undefined;
+}
+
+/** A constant in words. */
+export function literalText(
+  value: string | number | boolean | null,
+  as: "date" | "datetime" | undefined,
+  options: TextOptions = {},
+): string {
+  if (value === null) return "empty";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return formatNumber(value);
+  if (as !== undefined) return formatTimeText(value, options.unit);
+  return options.quote ? JSON.stringify(value) : value;
+}
+
+const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);
+
+/** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
+export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: true }): string {
+  switch (expr.kind) {
+    case "column":
+      return columnLabel(expr.column);
+    case "custom":
+      return expr.displayName ?? humanize(expr.name);
+    case "literal":
+      return literalText(expr.value, expr.as, options);
+    case "output":
+      return expr.displayName;
+    case "attribute":
+      return `the user's ${humanize(expr.name).toLowerCase()}`;
+    case "invalid":
+      return invalidText(expr.expr);
+    case "call":
+      return callText(expr, options);
+  }
+}
+
+function callText(call: ResolvedCall, options: TextOptions): string {
+  const args = call.args.map((arg) => {
+    const text = exprText(arg, options);
+    return INFIX.has(call.fn.name) && arg.kind === "call" && INFIX.has(arg.fn.name)
+      ? `(${text})`
+      : text;
+  });
+  if (call.fn.format) return call.fn.format(args, call.options);
+  return `${call.fn.displayName}(${args.join(", ")})`;
+}
+
+function invalidText(expr: { type: string; name?: string; fn?: string }): string {
+  if (typeof expr.name === "string") return humanize(expr.name);
+  if (typeof expr.fn === "string") return expr.fn;
+  return "?";
+}
+
+/** The unit option of a `time-bucket` call, if `expr` is one. */
+export function bucketUnit(expr: ResolvedExpr): TimeUnit | undefined {
+  if (expr.kind !== "call" || expr.fn.name !== "time-bucket") return undefined;
+  return expr.options.unit as TimeUnit | undefined;
+}
+
+/** Options as plain words, for messages. */
+export const optionText = (value: Json | undefined): string =>
+  value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);

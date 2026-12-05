@@ -1,0 +1,221 @@
+import type {
+  BaseType,
+  ColumnExpr,
+  ColumnInfo,
+  Expr,
+  FieldDisplay,
+  FieldOrigin,
+  FieldVisibility,
+  Join,
+  Json,
+  OutputRef,
+  QueryColumn,
+  RelationInfo,
+  StructuredQuery,
+  TableSource,
+} from "@novi/core";
+import type { Diagnostic } from "./diagnostics.ts";
+import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
+
+/**
+ * The resolved form of a structured query: every reference bound to the
+ * column it means, every expression typed, every stage given its input and
+ * output. `describe`, the compiler, and every other function are built on
+ * it, so scoping and typing are decided in one place.
+ */
+
+/** Where a column of a stage's scope is read from. */
+export type From =
+  /** The stage's input: the query's source in the first stage, the stage before after. */
+  | { kind: "source" }
+  /** An explicit join of the stage, by alias. */
+  | { kind: "join"; alias: string }
+  /** A table reached through foreign keys from the source. */
+  | { kind: "via"; path: readonly string[] };
+
+/** A column that may be used at some point of a stage. */
+export interface ScopeColumn {
+  /** How an expression refers to it. */
+  ref: ColumnExpr;
+  /** Its own name: as the database reports it, or a previous stage's or question's output name. */
+  name: string;
+  /** Its name in an unaggregated stage's output: `name`, `alias__name`, or `fk__name`. */
+  outputName: string;
+  displayName: string;
+  /**
+   * The words before its display name when it comes from a join or through
+   * foreign keys ("Product" in "Product → Category"); absent otherwise.
+   */
+  prefix?: string | undefined;
+  baseType: BaseType;
+  semanticType: string | null;
+  visibility: FieldVisibility;
+  from: From;
+  /**
+   * How it is read: a table's column by its real name, or a column of a
+   * subquery (a previous stage, a saved question) by position.
+   */
+  read:
+    | { type: "table"; info: ColumnInfo }
+    | { type: "position"; index: number; description: QueryColumn };
+  /** The field its values come from, when they come from one unchanged, truncated, or binned. */
+  field?: FieldOrigin | undefined;
+  display?: FieldDisplay | undefined;
+}
+
+/** What a stage, a join, or the query reads. */
+export type ResolvedRelation =
+  | { type: "table"; table: TableSource; relation: RelationInfo }
+  | { type: "question"; questionId: string; name: string; columns: QueryColumn[] }
+  /** The output of the stage before (for stages after the first). */
+  | { type: "stage"; index: number }
+  /** A table or question the metadata does not have; a diagnostic says so. */
+  | { type: "missing" };
+
+interface Typed {
+  type: BaseType;
+  /** Where the expression is in the query document. */
+  path: string;
+}
+
+export interface ResolvedColumn extends Typed {
+  kind: "column";
+  expr: ColumnExpr;
+  column: ScopeColumn;
+}
+
+/** A reference to a custom column, carrying its resolved definition. */
+export interface ResolvedCustom extends Typed {
+  kind: "custom";
+  name: string;
+  displayName?: string | undefined;
+  index: number;
+  definition: ResolvedExpr;
+}
+
+export interface ResolvedLiteral extends Typed {
+  kind: "literal";
+  value: string | number | boolean | null;
+  as?: "date" | "datetime" | undefined;
+}
+
+/** How a `bin` call puts numbers in bins: each value becomes its bin's lower edge. */
+export interface Binning {
+  width: number;
+  origin: number;
+}
+
+export interface ResolvedCall extends Typed {
+  kind: "call";
+  fn: FunctionDef;
+  args: ResolvedExpr[];
+  options: Record<string, Json>;
+  /** Whether an aggregate call is inside (or is) this expression. */
+  aggregate: boolean;
+  /** For `bin`: the width and origin, worked out from the field's range when given a count. */
+  binning?: Binning | undefined;
+}
+
+/** In `orderBy` of a stage that groups: one of its outputs. */
+export interface ResolvedOutput extends Typed {
+  kind: "output";
+  name: string;
+  displayName: string;
+  index: number;
+}
+
+/** A user attribute, valid only where the server replaces it (row policies). */
+export interface ResolvedAttribute extends Typed {
+  kind: "attribute";
+  name: string;
+}
+
+/** A part that did not resolve: a diagnostic says why. Its type is `unknown`. */
+export interface ResolvedInvalid extends Typed {
+  kind: "invalid";
+  expr: Expr | OutputRef;
+}
+
+export type ResolvedExpr =
+  | ResolvedColumn
+  | ResolvedCustom
+  | ResolvedLiteral
+  | ResolvedCall
+  | ResolvedOutput
+  | ResolvedAttribute
+  | ResolvedInvalid;
+
+/** A named part: a custom column, a grouping, or an aggregation. */
+export interface ResolvedNamed {
+  name: string;
+  displayName?: string | undefined;
+  expr: ResolvedExpr;
+  path: string;
+}
+
+export interface ResolvedJoin {
+  alias: string;
+  strategy: Join["strategy"];
+  source: ResolvedRelation;
+  /** The joined table's or question's columns. */
+  columns: ScopeColumn[];
+  on: ResolvedExpr;
+  path: string;
+}
+
+/** A left join the compiler adds for columns read through foreign keys. */
+export interface ViaJoin {
+  /** The foreign keys followed from the source, in order. */
+  path: readonly string[];
+  /** The column holding the key, in the source or the table one step closer. */
+  key: ScopeColumn;
+  /** The table reached. */
+  table: TableSource;
+  relation: RelationInfo;
+  /** The column of `relation` the key refers to. */
+  target: ColumnInfo;
+}
+
+/** A column a stage returns. */
+export interface StageOutput {
+  name: string;
+  expr: ResolvedExpr;
+  /** Its description, as `describe()` gives it. */
+  column: QueryColumn;
+  /** Where in the stage it is defined. */
+  path: string;
+}
+
+export interface ResolvedOrder {
+  expr: ResolvedExpr;
+  direction: "asc" | "desc";
+  /** Set for the sort a stage that groups gets by default: by its groupings. */
+  implied: boolean;
+}
+
+export interface ResolvedStage {
+  index: number;
+  input: ResolvedRelation;
+  /** The columns of the input, hidden ones included. */
+  inputColumns: ScopeColumn[];
+  joins: ResolvedJoin[];
+  via: ViaJoin[];
+  custom: ResolvedNamed[];
+  filters: ResolvedExpr[];
+  breakouts: ResolvedNamed[];
+  aggregations: ResolvedNamed[];
+  /** Whether the stage has groupings or aggregations. */
+  grouped: boolean;
+  outputs: StageOutput[];
+  orderBy: ResolvedOrder[];
+  limit?: number | undefined;
+}
+
+export interface ResolvedQuery {
+  query: StructuredQuery;
+  source: ResolvedRelation;
+  stages: ResolvedStage[];
+  diagnostics: Diagnostic[];
+  /** The functions the query was checked against. */
+  functions: FunctionRegistry;
+}

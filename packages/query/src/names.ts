@@ -1,0 +1,91 @@
+import type { Expr, Join, Source, Stage } from "@novi/core";
+
+/**
+ * Names Novi assigns: of joins, custom columns, groupings, and aggregations.
+ * A name is made once, when the part is added, from what the part is
+ * (`sum_total`, `created_at_month`, `count_2`), and never changes; later
+ * stages, chart settings, and dashboard wiring refer to it. What people read
+ * is the display name, which is separate.
+ */
+
+const MAX_NAME = 64;
+
+/** Text as a name: lowercase letters, digits, and `_`, starting with a letter or `_`. */
+export function slugify(text: string, fallback = "column"): string {
+  let slug = text
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (slug === "") slug = fallback;
+  if (/^[0-9]/.test(slug)) slug = `_${slug}`;
+  // Leave room for a suffix such as `_12`.
+  return slug.slice(0, MAX_NAME - 4).replace(/_+$/, "") || fallback;
+}
+
+/** `base`, or `base_2`, `base_3`… — the first not in `taken`. */
+export function uniqueName(base: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const candidate = `${base}_${n}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/** The part of a name an expression contributes: a column's name, a function's slug. */
+function exprSlug(expr: Expr): string {
+  switch (expr.type) {
+    case "column":
+      return slugify(expr.name);
+    case "custom":
+      return expr.name;
+    case "attribute":
+      return slugify(expr.name);
+    case "literal":
+      return "value";
+    case "call": {
+      const first = expr.args[0];
+      if (expr.fn === "time-bucket" && first) {
+        return `${exprSlug(first)}_${slugify(String(expr.options?.unit ?? "bucket"))}`;
+      }
+      if (expr.fn === "time-part" && first) {
+        return `${exprSlug(first)}_${slugify(String(expr.options?.part ?? "part"))}`;
+      }
+      if (expr.fn === "bin" && first) return `${exprSlug(first)}_bins`;
+      const fn = slugify(expr.fn, "expression");
+      return first && expr.args.length === 1 ? `${fn}_${exprSlug(first)}` : fn;
+    }
+  }
+}
+
+/**
+ * A name for a new part of a stage, from its expression or, for custom
+ * columns, its display name.
+ */
+export function suggestName(expr: Expr, displayName?: string): string {
+  if (displayName !== undefined && displayName.trim() !== "") return slugify(displayName);
+  if (expr.type === "call" && ["+", "-", "*", "/"].includes(expr.fn)) return "expression";
+  if (expr.type === "call" && expr.fn === "count" && expr.args.length === 0) return "count";
+  return slugify(exprSlug(expr));
+}
+
+/** The names a stage's groupings and aggregations use: they share the output. */
+export function outputNames(stage: Stage): Set<string> {
+  return new Set([
+    ...(stage.breakouts ?? []).map((part) => part.name),
+    ...(stage.aggregations ?? []).map((part) => part.name),
+  ]);
+}
+
+/** The names a new custom column must avoid: other custom columns, and what the stage reads. */
+export function customNames(stage: Stage, inputNames: Iterable<string> = []): Set<string> {
+  return new Set([...(stage.custom ?? []).map((part) => part.name), ...inputNames]);
+}
+
+/** An alias for a new join of `source`, unique in the stage. */
+export function joinAlias(stage: Stage, source: Source, sourceName?: string): string {
+  const base = slugify(sourceName ?? (source.type === "table" ? source.table : "question"), "join");
+  return uniqueName(base, new Set((stage.joins ?? []).map((join: Join) => join.alias)));
+}

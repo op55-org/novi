@@ -1,0 +1,197 @@
+import { familyOf } from "../types.ts";
+import { argAt, define, param } from "./define.ts";
+import type { CallInfo, FunctionDef } from "./registry.ts";
+
+/** Comparisons and tests for missing values: the filter operators of every column type. */
+
+const ALL_FAMILIES = ["number", "string", "temporal", "boolean"] as const;
+/** Families the builder offers order comparisons for (text can be compared, but people rarely mean to). */
+const ORDERED_FAMILIES = ["number", "temporal"] as const;
+
+/** Equality needs values the database can compare: not JSON or bytes. */
+function comparable(call: CallInfo): string | undefined {
+  const family = familyOf(call.args[0]?.type ?? "unknown");
+  const type = call.args[0]?.type;
+  if (family === "other" && type !== "time") {
+    return "Values of this type cannot be compared.";
+  }
+  return undefined;
+}
+
+function comparison(
+  name: string,
+  displayName: string,
+  symbol: string,
+  label: string,
+  temporalLabel: string,
+): FunctionDef {
+  return define({
+    name,
+    category: "comparison",
+    displayName,
+    description: `Whether the first value ${label} the second.`,
+    params: [param("value", "ordered"), param("other", "same")],
+    returns: "boolean",
+    operator: { families: ORDERED_FAMILIES, label, temporalLabel, values: "one" },
+    format: ([a, b]) => `${a} ${symbol} ${b}`,
+  });
+}
+
+export const COMPARISON_FUNCTIONS: FunctionDef[] = [
+  define({
+    name: "=",
+    category: "comparison",
+    displayName: "Is",
+    description: "Whether two values are equal.",
+    params: [param("value", "any"), param("other", "same")],
+    returns: "boolean",
+    check: comparable,
+    operator: { families: ALL_FAMILIES, label: "is", temporalLabel: "is on", values: "one" },
+    format: ([a, b]) => `${a} = ${b}`,
+  }),
+  define({
+    name: "!=",
+    category: "comparison",
+    displayName: "Is not",
+    description: "Whether two values differ. Rows where either is missing do not match.",
+    params: [param("value", "any"), param("other", "same")],
+    returns: "boolean",
+    check: comparable,
+    operator: {
+      families: ALL_FAMILIES,
+      label: "is not",
+      temporalLabel: "is not on",
+      values: "one",
+    },
+    format: ([a, b]) => `${a} ≠ ${b}`,
+  }),
+  comparison("<", "Less than", "<", "is less than", "is before"),
+  comparison("<=", "At most", "≤", "is at most", "is on or before"),
+  comparison(">", "Greater than", ">", "is more than", "is after"),
+  comparison(">=", "At least", "≥", "is at least", "is on or after"),
+  define({
+    name: "between",
+    category: "comparison",
+    displayName: "Between",
+    description: "Whether a value lies between two others, both included.",
+    params: [param("value", "ordered"), param("low", "same"), param("high", "same")],
+    returns: "boolean",
+    operator: { families: ORDERED_FAMILIES, label: "is between", values: "two" },
+    expand: (call, build) => {
+      const [value, low, high] = [argAt(call, 0), argAt(call, 1), argAt(call, 2)];
+      return build.call("and", [build.call(">=", [value, low]), build.call("<=", [value, high])]);
+    },
+    expandsTo: ["and", ">=", "<="],
+    format: ([a, low, high]) => `${a} between ${low} and ${high}`,
+  }),
+  define({
+    name: "in",
+    category: "comparison",
+    displayName: "Is one of",
+    description: "Whether a value equals one of a list. With an empty list, no row matches.",
+    params: [param("value", "any"), param("values", "same", { variadic: true })],
+    returns: "boolean",
+    check: comparable,
+    operator: { families: ALL_FAMILIES, label: "is one of", values: "list" },
+    format: ([a, ...values]) => `${a} in (${values.join(", ")})`,
+  }),
+  define({
+    name: "not-in",
+    category: "comparison",
+    displayName: "Is none of",
+    description: "Whether a value equals none of a list. With an empty list, every row matches.",
+    params: [param("value", "any"), param("values", "same", { variadic: true })],
+    returns: "boolean",
+    check: comparable,
+    operator: { families: ALL_FAMILIES, label: "is none of", values: "list" },
+    expand: (call, build) => build.call("not", [build.call("in", call.args)]),
+    expandsTo: ["not", "in"],
+    format: ([a, ...values]) => `${a} not in (${values.join(", ")})`,
+  }),
+  define({
+    name: "is-null",
+    category: "comparison",
+    displayName: "Is missing",
+    description: "Whether a value is missing.",
+    params: [param("value", "any")],
+    returns: "boolean",
+    operator: { families: ALL_FAMILIES, label: "is missing", values: "none" },
+    format: ([a]) => `${a} is missing`,
+  }),
+  define({
+    name: "not-null",
+    category: "comparison",
+    displayName: "Is not missing",
+    description: "Whether a value is present.",
+    params: [param("value", "any")],
+    returns: "boolean",
+    operator: { families: ALL_FAMILIES, label: "is not missing", values: "none" },
+    format: ([a]) => `${a} is not missing`,
+  }),
+  define({
+    name: "is-empty",
+    category: "comparison",
+    displayName: "Is empty",
+    description: "Whether text is missing or has no characters.",
+    params: [param("value", "string")],
+    returns: "boolean",
+    operator: { families: ["string"], label: "is empty", values: "none" },
+    expand: (call, build) => {
+      const value = argAt(call, 0);
+      return build.call("or", [
+        build.call("is-null", [value]),
+        build.call("=", [value, build.literal("")]),
+      ]);
+    },
+    expandsTo: ["or", "is-null", "="],
+    format: ([a]) => `${a} is empty`,
+  }),
+  define({
+    name: "not-empty",
+    category: "comparison",
+    displayName: "Is not empty",
+    description: "Whether text is present and has at least one character.",
+    params: [param("value", "string")],
+    returns: "boolean",
+    operator: { families: ["string"], label: "is not empty", values: "none" },
+    expand: (call, build) => {
+      const value = argAt(call, 0);
+      return build.call("and", [
+        build.call("not-null", [value]),
+        build.call("!=", [value, build.literal("")]),
+      ]);
+    },
+    expandsTo: ["and", "not-null", "!="],
+    format: ([a]) => `${a} is not empty`,
+  }),
+];
+
+export const LOGIC_FUNCTIONS: FunctionDef[] = [
+  define({
+    name: "and",
+    category: "logic",
+    displayName: "And",
+    description: "Whether every condition holds.",
+    params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
+    returns: "boolean",
+    format: (args) => args.join(" and "),
+  }),
+  define({
+    name: "or",
+    category: "logic",
+    displayName: "Or",
+    description: "Whether any condition holds.",
+    params: [param("conditions", "boolean", { variadic: true, minRepeat: 1 })],
+    returns: "boolean",
+    format: (args) => args.join(" or "),
+  }),
+  define({
+    name: "not",
+    category: "logic",
+    displayName: "Not",
+    description: "Whether a condition does not hold.",
+    params: [param("condition", "boolean")],
+    returns: "boolean",
+    format: ([a]) => `not ${a}`,
+  }),
+];
