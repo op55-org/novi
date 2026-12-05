@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -30,7 +31,8 @@ export const number: VisualizationDefinition = {
   ],
   group: GROUPS.numbers,
   skeleton: "number",
-  suitability: fits,
+  // Drawn automatically for one number.
+  suitability: (columns, stats) => preferring(fits(columns, stats), ["one-number"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

@@ -83,10 +83,16 @@ export type SkeletonShape = "bars" | "rows" | "number" | "round" | "block";
 
 /**
  * How well a visualization fits a result. A fit has a score from 0 to 1
- * (the picker shows the best first); a misfit says why in words a person
- * can act on ("Needs a number to measure").
+ * (the picker shows the best first), and may say how strongly the result
+ * should be drawn this way when no one has chosen: `automatic`, from 0 to
+ * 1, the automatic choice being the fit that says so most strongly (see
+ * the registry's `automatic`). Left out, or 0, it is never chosen
+ * automatically. A misfit says why in words a person can act on ("Needs a
+ * number to measure").
  */
-export type Suitability = { fits: true; score: number } | { fits: false; reason: string };
+export type Suitability =
+  | { fits: true; score: number; automatic?: number | undefined }
+  | { fits: false; reason: string };
 
 /** Where and how a drawing is shown. */
 export interface VizContext {

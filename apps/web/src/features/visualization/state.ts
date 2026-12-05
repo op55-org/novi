@@ -1,6 +1,5 @@
 import type { ResultSet } from "@novi/core";
 import {
-  autoVisualization,
   type ResultStats,
   TABLE_VISUALIZATION,
   type VisualizationDefinition,
@@ -46,17 +45,15 @@ export interface StateInput {
 
 /**
  * The visualization "auto" draws a result as: the registry's automatic
- * choice, or where the registry lacks it, the best fit it ranks first.
+ * choice, the fitting visualization asking most strongly to draw it (the
+ * table for a registry with none).
  */
 export function automaticType(
   registry: VisualizationRegistry,
   result: Pick<ResultSet, "columns">,
   stats: ResultStats,
 ): string {
-  const chosen = autoVisualization(result.columns, stats);
-  if (registry.get(chosen) !== undefined) return chosen;
-  const best = registry.ranked(result.columns, stats).find((entry) => entry.suitability.fits);
-  return best?.definition.id ?? chosen;
+  return registry.automatic(result.columns, stats) ?? TABLE_VISUALIZATION;
 }
 
 /** The type a stored type draws as for a result: itself, or what "auto" chooses. */

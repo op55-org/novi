@@ -14,7 +14,6 @@ import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import * as fixtures from "../src/fixtures.ts";
 import {
-  autoVisualization,
   builtinVisualizations,
   chartToSVG,
   createVisualizationRegistry,
@@ -285,7 +284,7 @@ let failures = 0;
 for (const [index, entry] of entries.entries()) {
   const name = `${String(index + 1).padStart(2, "0")}-${entry.type}`;
   const size = entry.size ?? { width: WIDTH, height: HEIGHT };
-  const auto = autoVisualization(entry.result.columns, resultStats(entry.result));
+  const auto = registry.automatic(entry.result.columns, resultStats(entry.result));
   const panes: string[] = [];
   const notes: string[] = [];
   for (const mode of ["light", "dark"] as const) {

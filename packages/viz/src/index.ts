@@ -3,7 +3,13 @@
  * query result and settings into something Herceg draws.
  */
 
-export { autoVisualization } from "./auto.ts";
+export {
+  FALLBACK,
+  PREFERRED,
+  preferring,
+  type ResultKind,
+  resultKind,
+} from "./auto.ts";
 // What a visualization's definition and implementation are written with.
 export {
   axisTitle,

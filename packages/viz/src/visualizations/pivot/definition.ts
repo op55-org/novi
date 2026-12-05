@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import { isAdditive, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -28,7 +29,8 @@ export const pivot: VisualizationDefinition = {
   ],
   group: GROUPS.tables,
   skeleton: "rows",
-  suitability: fits,
+  // Drawn automatically for two groupings of names a chart reads badly.
+  suitability: (columns, stats) => preferring(fits(columns, stats), ["crosstab"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

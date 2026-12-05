@@ -943,7 +943,9 @@ says how.
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking.
+  a chart adapts when its query changes instead of breaking. "Automatic"
+  is a ranking over the registry: the fitting visualization that asks most
+  strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
   tile (a number, a trend, a progress bar, drawn by Novi), or an element
   the visualization draws itself (mounted with the result, its settings,

@@ -1,3 +1,4 @@
+import { preferring } from "../../auto.ts";
 import type { VizColumn } from "../../columns.ts";
 import {
   GROUPS,
@@ -32,7 +33,8 @@ export const row: VisualizationDefinition = {
     ["path", { d: "M7 6h3" }],
   ],
   group: GROUPS.timeAndComparison,
-  suitability: fits,
+  // Drawn automatically for a list of more names than bars read well.
+  suitability: (columns, stats) => preferring(fits(columns, stats), ["many-names"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
 };

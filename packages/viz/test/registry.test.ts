@@ -2,21 +2,25 @@ import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
-  autoVisualization,
   builtinVisualizations,
   createVisualizationRegistry,
   type Drawing,
   drawWith,
+  fit,
   GROUPS,
+  misfit,
+  PREFERRED,
+  preferring,
   resultStats,
   VISUALIZATION_GROUPS,
   type VisualizationDefinition,
+  type VizColumn,
 } from "../src/index.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
 
-const auto = (result: ResultSet) => autoVisualization(result.columns, resultStats(result));
+const auto = (result: ResultSet) => registry.automatic(result.columns, resultStats(result));
 
-describe("autoVisualization", () => {
+describe("the automatic choice", () => {
   it.each([
     ["rows", () => fixtures.rawOrders(30), "table"],
     ["one number", fixtures.totalRevenue, "number"],
@@ -55,9 +59,70 @@ describe("autoVisualization", () => {
       fixtures.revenueByCategoryAndStatus,
     ]) {
       const result = make();
-      const chosen = registry.get(auto(result));
+      const chosen = registry.get(auto(result) ?? "");
       expect(chosen?.suitability(result.columns, resultStats(result)).fits).toBe(true);
     }
+  });
+
+  it("is asked for by one built-in visualization at most, for any result", () => {
+    for (const make of [
+      () => fixtures.rawOrders(30),
+      fixtures.totalRevenue,
+      () => fixtures.revenueByMonth(),
+      () => fixtures.revenueByMonthAndCategory(),
+      fixtures.revenueByCategory,
+      fixtures.revenueByProduct,
+      fixtures.ordersByTotalBins,
+      fixtures.customersByCity,
+      fixtures.revenueByCategoryAndStatus,
+      fixtures.ordersByWeekdayAndHour,
+    ]) {
+      const result = make();
+      const asking = registry
+        .ranked(result.columns, resultStats(result))
+        .filter((entry) => entry.suitability.fits && entry.suitability.automatic === PREFERRED);
+      expect(asking.length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  /** A dot plot of names, from outside, asking to draw a few names at `strength`. */
+  const dots = (strength: number, fits = true): VisualizationDefinition => ({
+    id: "dots",
+    name: "Dots",
+    icon: [],
+    group: { id: "own", label: "Own" },
+    suitability: (columns: readonly VizColumn[], stats) =>
+      fits
+        ? preferring(fit(0.2), ["few-names"], columns, stats, strength)
+        : misfit("Needs nothing it has."),
+    load: async () => {
+      throw new Error("not drawn here");
+    },
+  });
+
+  it("is a ranking over the registry: a visualization from outside can ask to be chosen", () => {
+    const result = fixtures.revenueByCategory();
+    const stats = resultStats(result);
+    const stronger = createVisualizationRegistry([...builtinVisualizations(), dots(0.95)]);
+    expect(stronger.automatic(result.columns, stats)).toBe("dots");
+    // Asking less strongly than the built-in one, or for another kind of result, it is not.
+    const weaker = createVisualizationRegistry([...builtinVisualizations(), dots(0.5)]);
+    expect(weaker.automatic(result.columns, stats)).toBe("bar");
+    const byMonth = fixtures.revenueByMonth();
+    expect(stronger.automatic(byMonth.columns, resultStats(byMonth))).toBe("line");
+  });
+
+  it("never chooses what does not fit, and falls back to the best fit where none asks", () => {
+    const result = fixtures.revenueByCategory();
+    const stats = resultStats(result);
+    const misfitting = createVisualizationRegistry([...builtinVisualizations(), dots(1, false)]);
+    expect(misfitting.automatic(result.columns, stats)).toBe("bar");
+    const own = createVisualizationRegistry([
+      { ...dots(0), id: "plain", suitability: () => fit(0.3) },
+      { ...dots(0), id: "better", suitability: () => fit(0.6) },
+    ]);
+    expect(own.automatic(result.columns, stats)).toBe("better");
+    expect(createVisualizationRegistry().automatic(result.columns, stats)).toBeUndefined();
   });
 });
 

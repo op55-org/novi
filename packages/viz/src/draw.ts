@@ -1,6 +1,5 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
-import { autoVisualization } from "./auto.ts";
 import type {
   Drawing,
   SettingIssue,
@@ -34,7 +33,8 @@ export interface Drawn {
 
 /**
  * A result drawn as a question's visualization: the one-call path for the
- * web app and exports. Chooses a visualization for "auto", resolves the
+ * web app and exports. Chooses a visualization for "auto" (the registry's
+ * `automatic`), resolves the
  * stored settings against the result, makes the field rules and the Herceg
  * table, and builds.
  */
@@ -45,7 +45,10 @@ export async function drawVisualization(
   context: VizContext,
 ): Promise<Drawn> {
   const stats = resultStats(result);
-  const type = choice.type === "auto" ? autoVisualization(result.columns, stats) : choice.type;
+  const type = choice.type === "auto" ? registry.automatic(result.columns, stats) : choice.type;
+  if (type === undefined) {
+    throw new NoviError("not-found", "There is no visualization to draw these results with.");
+  }
   const implementation = await registry.load(type);
   return drawWith(implementation, type, result, choice.settings, context, stats);
 }
