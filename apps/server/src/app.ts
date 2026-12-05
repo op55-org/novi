@@ -1,0 +1,158 @@
+import type { DriverRegistry } from "@novi/connectors";
+import { isNoviError, NoviError, newId } from "@novi/core";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { Config } from "./config.ts";
+import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
+import type { Database } from "./db/database.ts";
+import { createAddressResolver, peerAddress } from "./http/client-address.ts";
+import { type AppEnv, createRouter } from "./http/router.ts";
+import { crossSiteCheck, securityHeaders } from "./http/security.ts";
+import { mountWebApp } from "./http/web.ts";
+import {
+  createSignInRegistry,
+  passwordProvider,
+  type SignInRegistry,
+} from "./identity/providers.ts";
+import { registerIdentityRoutes } from "./identity/routes.ts";
+import { createJobQueue } from "./jobs/queue.ts";
+import { registerModules } from "./modules.ts";
+import { type Clock, systemClock } from "./platform/clock.ts";
+import type { Logger } from "./platform/logger.ts";
+import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.ts";
+import type { SecretBox } from "./platform/secret-box.ts";
+import type { Services } from "./services.ts";
+
+/**
+ * The HTTP application, built from its dependencies so that tests can build
+ * one over an in-memory database and call `app.request()`.
+ */
+
+export interface AppDependencies {
+  config: Config;
+  db: Database;
+  /** Whether the database answers and has this release's schema. */
+  ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  drivers: DriverRegistry;
+  connectContext: ConnectContextFactory;
+  logger: Logger;
+  secrets: SecretBox;
+  clock?: Clock;
+  passwords?: PasswordHasher;
+  signIn?: SignInRegistry;
+  /** The built web app to serve; nothing is served when null or missing. */
+  webDist?: string | null;
+  /** Check each response against its contract (tests). */
+  validateResponses?: boolean;
+}
+
+export interface NoviApp {
+  app: Hono<AppEnv>;
+  services: Services;
+  /** Stops background work and closes data source pools; the database is the caller's. */
+  close(): Promise<void>;
+}
+
+/** Largest request body accepted: dashboards with many cards fit well within it. */
+const BODY_LIMIT_BYTES = 4 * 1024 * 1024;
+
+export function createApp(deps: AppDependencies): NoviApp {
+  const clock = deps.clock ?? systemClock;
+  const signIn = deps.signIn ?? createSignInRegistry();
+  if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
+  const services: Services = {
+    config: deps.config,
+    db: deps.db,
+    clock,
+    logger: deps.logger,
+    secrets: deps.secrets,
+    passwords: deps.passwords ?? createPasswordHasher(),
+    drivers: deps.drivers,
+    connections: createConnectionManager({
+      db: deps.db,
+      secrets: deps.secrets,
+      drivers: deps.drivers,
+      connectContext: deps.connectContext,
+      logger: deps.logger,
+    }),
+    jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger }),
+    signIn,
+    ready: deps.ready,
+    validateResponses: deps.validateResponses ?? false,
+  };
+
+  const app = new Hono<AppEnv>();
+  const clientAddress = createAddressResolver(deps.config.trustedProxies);
+
+  app.use("*", async (c, next) => {
+    const started = performance.now();
+    const requestId = newId();
+    c.set("request", {
+      requestId,
+      ipAddress: clientAddress(peerAddress(c.env), c.req.header("x-forwarded-for")),
+      userAgent: c.req.header("user-agent") ?? null,
+    });
+    await next();
+    c.res.headers.set("X-Request-Id", requestId);
+    if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");
+    const auth = await c.get("auth")?.catch(() => null);
+    const level = c.req.path.startsWith("/api/v1/health/") ? "debug" : "info";
+    services.logger[level]("request", {
+      requestId,
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      durationMs: Math.round(performance.now() - started),
+      userId: auth?.subject.userId,
+    });
+  });
+  app.use("*", securityHeaders(deps.config));
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: BODY_LIMIT_BYTES,
+      onError: () => {
+        throw new NoviError("invalid-request", "The request is too large.");
+      },
+    }),
+  );
+  app.use("/api/*", crossSiteCheck(deps.config));
+
+  const router = createRouter(app, services);
+  registerIdentityRoutes(router, services);
+  registerModules(router, services);
+
+  app.all("/api/*", () => {
+    throw new NoviError("not-found", "There is no such API route.");
+  });
+  mountWebApp(app, deps.webDist ?? null);
+
+  app.notFound((c) => c.text("Not found", 404));
+  app.onError((error, c) => {
+    let failure: NoviError;
+    if (isNoviError(error)) {
+      failure = error;
+    } else if (error instanceof HTTPException && error.status < 500) {
+      failure = new NoviError("invalid-request", "The request could not be read.");
+    } else {
+      const requestId = c.get("request")?.requestId;
+      services.logger.error("A request failed.", { requestId, path: c.req.path, error });
+      failure = new NoviError(
+        "internal",
+        `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,
+      );
+    }
+    return c.json(failure.toBody(), failure.status as ContentfulStatusCode);
+  });
+
+  return {
+    app,
+    services,
+    async close() {
+      await services.jobs.stop();
+      await services.connections.closeAll();
+    },
+  };
+}

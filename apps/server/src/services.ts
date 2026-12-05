@@ -1,0 +1,47 @@
+import type { DriverRegistry } from "@novi/connectors";
+import type { Config } from "./config.ts";
+import type { ConnectionManager } from "./datasources/connections.ts";
+import type { Database } from "./db/database.ts";
+import type { SignInRegistry } from "./identity/providers.ts";
+import type { Subject } from "./identity/subject.ts";
+import type { JobQueue } from "./jobs/queue.ts";
+import type { Clock } from "./platform/clock.ts";
+import type { Logger } from "./platform/logger.ts";
+import type { PasswordHasher } from "./platform/passwords.ts";
+import type { SecretBox } from "./platform/secret-box.ts";
+
+/**
+ * What the server's modules share: built once by `createApp` and passed to
+ * every service function. Nothing here is a module-level singleton, so tests
+ * build their own.
+ */
+export interface Services {
+  config: Config;
+  db: Database;
+  clock: Clock;
+  logger: Logger;
+  secrets: SecretBox;
+  passwords: PasswordHasher;
+  drivers: DriverRegistry;
+  connections: ConnectionManager;
+  jobs: JobQueue;
+  signIn: SignInRegistry;
+  /** Whether the database answers and has this release's schema. */
+  ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Check every response against its route's contract; on in tests. */
+  validateResponses: boolean;
+}
+
+/** Where a request came from, for sessions and audit events. */
+export interface RequestInfo {
+  requestId: string;
+  /** The client's address: the peer's, or a trusted proxy's forwarded one. */
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+/** Who is acting, and from which request (null for scheduled work). */
+export interface Actor {
+  subject: Subject;
+  request: RequestInfo | null;
+}

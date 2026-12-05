@@ -1,0 +1,53 @@
+import { datasourceRoutes, metadataRoutes } from "@novi/core";
+import { accessFor } from "../access/checker.ts";
+import type { Router } from "../http/router.ts";
+import type { Services } from "../services.ts";
+import {
+  createDatasource,
+  deleteDatasource,
+  describeDatasource,
+  listDatasources,
+  listEngines,
+  requestSync,
+  testSaved,
+  testSettings,
+  updateDatasource,
+} from "./datasources.ts";
+import { sourceMetadata, updateField, updateTable } from "./metadata.ts";
+
+/** Engines, data sources, connection tests, sync, and metadata. */
+export function registerDatasourceRoutes(router: Router, services: Services): void {
+  router.route(datasourceRoutes.engines, async () => ({ engines: listEngines(services) }));
+  router.route(datasourceRoutes.list, async ({ subject }) => ({
+    datasources: await listDatasources(services, accessFor(services, subject)),
+  }));
+  router.route(datasourceRoutes.get, async ({ subject, params }) =>
+    describeDatasource(services, accessFor(services, subject), params.id),
+  );
+  router.route(datasourceRoutes.create, async ({ subject, actor, body }) =>
+    createDatasource(services, accessFor(services, subject), actor, body),
+  );
+  router.route(datasourceRoutes.update, async ({ subject, actor, params, body }) =>
+    updateDatasource(services, accessFor(services, subject), actor, params.id, body),
+  );
+  router.route(datasourceRoutes.delete, async ({ actor, params }) => {
+    await deleteDatasource(services, actor, params.id);
+    return { ok: true as const };
+  });
+  router.route(datasourceRoutes.test, async ({ body }) => testSettings(services, body));
+  router.route(datasourceRoutes.testSaved, async ({ params }) => testSaved(services, params.id));
+  router.route(datasourceRoutes.sync, async ({ actor, params }) =>
+    requestSync(services, actor, params.id),
+  );
+
+  router.route(metadataRoutes.tables, async ({ subject, params }) => ({
+    datasourceId: params.id,
+    tables: await sourceMetadata(services, accessFor(services, subject), params.id),
+  }));
+  router.route(metadataRoutes.updateTable, async ({ subject, actor, params, body }) =>
+    updateTable(services, accessFor(services, subject), actor, params.id, body),
+  );
+  router.route(metadataRoutes.updateField, async ({ actor, params, body }) =>
+    updateField(services, actor, params.id, body),
+  );
+}

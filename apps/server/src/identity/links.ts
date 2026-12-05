@@ -1,0 +1,139 @@
+import { NoviError, newId } from "@novi/core";
+import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
+import { type UserTokenKind, users, userTokens } from "../db/schema.ts";
+import { hashToken, newToken } from "../platform/tokens.ts";
+import type { Services } from "../services.ts";
+
+/**
+ * One-time links: the setup link, invitations, and password resets. The
+ * token travels in the link's fragment (`#token=`), so it reaches neither
+ * server logs nor `Referer` headers; only its hash is stored, and using it
+ * deletes it in the same transaction as what it allows.
+ */
+
+const HOUR_MS = 60 * 60_000;
+
+/** How long each kind of link works. */
+export const LINK_LIFETIMES: Record<UserTokenKind, number> = {
+  setup: 7 * 24 * HOUR_MS,
+  invitation: 7 * 24 * HOUR_MS,
+  "password-reset": 24 * HOUR_MS,
+};
+
+/** The page of the web app each kind of link opens. */
+const LINK_PATHS: Record<UserTokenKind, string> = {
+  setup: "/setup",
+  invitation: "/auth/invitation",
+  "password-reset": "/auth/reset-password",
+};
+
+export function linkUrl(origin: string, kind: UserTokenKind, token: string): string {
+  return `${origin}${LINK_PATHS[kind]}#token=${token}`;
+}
+
+/**
+ * Makes a link. An invitation or reset replaces the person's earlier links
+ * of the same kind, so only the newest works.
+ */
+export async function issueLink(
+  services: Pick<Services, "clock" | "config">,
+  executor: Executor,
+  input: {
+    kind: UserTokenKind;
+    userId: string | null;
+    createdBy: string | null;
+    lifetimeMs?: number;
+  },
+): Promise<{ token: string; url: string; expiresAt: Date }> {
+  const now = services.clock.now();
+  if (input.userId !== null) {
+    await executor
+      .delete(userTokens)
+      .where(and(eq(userTokens.userId, input.userId), eq(userTokens.kind, input.kind)));
+  }
+  const token = newToken();
+  const expiresAt = new Date(now.getTime() + (input.lifetimeMs ?? LINK_LIFETIMES[input.kind]));
+  await executor.insert(userTokens).values({
+    id: newId(now.getTime()),
+    kind: input.kind,
+    tokenHash: hashToken(token),
+    userId: input.userId,
+    createdBy: input.createdBy,
+    createdAt: now,
+    expiresAt,
+  });
+  return { token, url: linkUrl(services.config.site.origin, input.kind, token), expiresAt };
+}
+
+const EXPIRED = "This link has expired or was already used. Ask an administrator for a new one.";
+
+/** A live invitation or reset link and whose it is, without using it. */
+export async function findPersonLink(
+  services: Pick<Services, "clock" | "db">,
+  token: string,
+): Promise<{
+  kind: "invitation" | "password-reset";
+  userId: string;
+  email: string;
+  name: string;
+  active: boolean;
+  expiresAt: Date;
+}> {
+  const [row] = await services.db
+    .select({
+      kind: userTokens.kind,
+      userId: users.id,
+      email: users.email,
+      name: users.name,
+      active: users.active,
+      expiresAt: userTokens.expiresAt,
+    })
+    .from(userTokens)
+    .innerJoin(users, eq(users.id, userTokens.userId))
+    .where(
+      and(
+        eq(userTokens.tokenHash, hashToken(token)),
+        gt(userTokens.expiresAt, services.clock.now()),
+      ),
+    );
+  if (!row || row.kind === "setup") throw new NoviError("not-found", EXPIRED);
+  return { ...row, kind: row.kind };
+}
+
+/**
+ * Uses a link: deletes it if it is live and of one of `kinds`, and returns
+ * whose it was. Run inside the transaction that does what the link allows,
+ * so two requests with one link cannot both succeed.
+ */
+export async function consumeLink(
+  services: Pick<Services, "clock">,
+  executor: Executor,
+  token: string,
+  kinds: readonly UserTokenKind[],
+): Promise<{ kind: UserTokenKind; userId: string | null }> {
+  const [row] = await executor
+    .delete(userTokens)
+    .where(
+      and(
+        eq(userTokens.tokenHash, hashToken(token)),
+        inArray(userTokens.kind, [...kinds]),
+        gt(userTokens.expiresAt, services.clock.now()),
+      ),
+    )
+    .returning({ kind: userTokens.kind, userId: userTokens.userId });
+  if (!row) {
+    throw new NoviError(
+      "not-found",
+      kinds.includes("setup")
+        ? "This setup link is not valid. Use the newest link the server printed."
+        : EXPIRED,
+    );
+  }
+  return row;
+}
+
+/** Deletes links that have expired. Run by the pruning job. */
+export async function pruneLinks(services: Pick<Services, "clock" | "db">): Promise<void> {
+  await services.db.delete(userTokens).where(lt(userTokens.expiresAt, services.clock.now()));
+}

@@ -1,4 +1,5 @@
 export * from "./access.ts";
+export * from "./api/index.ts";
 export * from "./errors.ts";
 export * from "./expr.ts";
 export * from "./form.ts";

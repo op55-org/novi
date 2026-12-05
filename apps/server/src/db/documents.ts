@@ -1,0 +1,43 @@
+import { type Json, jsonSchema, NoviError } from "@novi/core";
+import { customType } from "drizzle-orm/pg-core";
+import { z } from "zod";
+
+/**
+ * JSON columns that hold documents with a shape `core` owns: queries,
+ * visualizations, parameters, grants' row policies, settings. Each is
+ * checked by its schema when written and again when read, so a document
+ * from a newer release (an unknown `version`) or a damaged one is refused
+ * rather than guessed at.
+ */
+
+function check<T>(schema: z.ZodType<T>, value: unknown, what: string, when: "read" | "write"): T {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const where = parsed.error.issues[0]?.path.join(".") || "(top)";
+  throw new NoviError(
+    "internal",
+    when === "read"
+      ? `A stored ${what} is not in a form this version of Novi reads (at ${where}). It may have been saved by a newer version.`
+      : `A ${what} could not be saved: it is not valid (at ${where}).`,
+    { details: { issues: parsed.error.issues.slice(0, 5).map((issue) => issue.message) } },
+  );
+}
+
+/**
+ * A `jsonb` column whose values `schema` checks both ways. `what` names the
+ * document in error messages ("query", "row policy").
+ */
+export function document<T>(schema: z.ZodType<T>, what: string) {
+  return customType<{ data: T; driverData: unknown }>({
+    dataType: () => "jsonb",
+    toDriver: (value) => JSON.stringify(check(schema, value, what, "write")),
+    // Both drivers decode jsonb themselves, so a JSON string arrives as a JS string: never parse it again.
+    fromDriver: (value) => check(schema, value, what, "read"),
+  });
+}
+
+/** Any JSON object, for documents whose shape is open (audit details, job payloads). */
+export const jsonObjectSchema: z.ZodType<Record<string, Json>> = z.record(z.string(), jsonSchema);
+
+/** A list of property names, for what an administrator has edited. */
+export const editedSchema = z.array(z.string().max(64)).max(64);

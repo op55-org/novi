@@ -1,0 +1,504 @@
+import {
+  datasourceRoutes,
+  EVERYONE_GROUP_ID,
+  metadataRoutes,
+  NoviError,
+  permissionRoutes,
+  type TableMetadata,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dataSources } from "../src/db/schema.ts";
+import type { FakeTable } from "./support/fake-driver.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+const PASSWORD = "s3cr3t-pässword";
+
+const ORDERS: FakeTable = {
+  schema: "public",
+  name: "orders",
+  columns: [
+    { name: "id", baseType: "integer", primaryKey: true, nullable: false },
+    { name: "customer_id", baseType: "integer" },
+    { name: "total", baseType: "decimal", databaseType: "numeric(12,2)" },
+    { name: "created_at", baseType: "datetime", temporalStorage: "instant" },
+    { name: "status", baseType: "string" },
+  ],
+  foreignKeys: [
+    { column: "customer_id", references: { schema: "public", table: "customers", column: "id" } },
+  ],
+};
+const CUSTOMERS: FakeTable = {
+  schema: "public",
+  name: "customers",
+  columns: [
+    { name: "id", baseType: "integer", primaryKey: true, nullable: false },
+    { name: "email", baseType: "string" },
+    { name: "customerName", baseType: "string" },
+    { name: "country", baseType: "string" },
+  ],
+};
+const SALARIES: FakeTable = {
+  schema: "hr",
+  name: "salaries",
+  columns: [
+    { name: "id", baseType: "integer", primaryKey: true },
+    { name: "amount", baseType: "decimal" },
+  ],
+};
+
+let server: TestServer;
+let admin: TestClient;
+let member: TestClient;
+let sourceId: string;
+
+/** Every answer the server gave in this file, to check none holds the password. */
+const answers: unknown[] = [];
+
+beforeAll(async () => {
+  server = await createTestServer();
+  admin = await server.setupAdmin();
+  member = await server.addUser(admin, { email: "member@example.com", name: "Member" });
+  server.fake.password = PASSWORD;
+  server.fake.tables = [ORDERS, CUSTOMERS, SALARIES];
+});
+afterAll(() => server.stop());
+
+const tablesOf = async (client: TestClient) => {
+  const answer = await client.ok(metadataRoutes.tables, { params: { id: sourceId } });
+  answers.push(answer);
+  return answer.tables;
+};
+const byName = (tables: TableMetadata[], name: string) => {
+  const table = tables.find((candidate) => candidate.name === name);
+  if (!table) throw new Error(`No table ${name}`);
+  return table;
+};
+
+describe("engines", () => {
+  it("lists the registered drivers with their forms, for administrators", async () => {
+    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    expect(engines).toEqual([
+      expect.objectContaining({
+        id: "fake",
+        displayName: "Fake engine",
+        capabilities: expect.objectContaining({ readOnly: "transaction" }),
+      }),
+    ]);
+    expect(engines[0]?.form.sections[0]?.controls.map((control) => control.kind)).toContain(
+      "secret",
+    );
+    await member.fails(datasourceRoutes.engines, {}, "forbidden");
+  });
+});
+
+describe("adding a data source", () => {
+  it("checks the form against the driver's", async () => {
+    const base = { name: "Bad", engine: "fake", access: "query" as const };
+    await admin.fails(
+      datasourceRoutes.create,
+      { body: { ...base, settings: { database: "shop" } } },
+      "invalid-request",
+    );
+    await admin.fails(
+      datasourceRoutes.create,
+      { body: { ...base, settings: { host: "h", database: "d", port: "5432" } } },
+      "invalid-request",
+    );
+    await admin.fails(
+      datasourceRoutes.create,
+      { body: { ...base, settings: { host: "h", database: "d", sneaky: true } } },
+      "invalid-request",
+    );
+    await admin.fails(
+      datasourceRoutes.create,
+      { body: { ...base, engine: "oracle", settings: {} } },
+      "invalid-request",
+    );
+  });
+
+  it("stores secrets sealed, never returns them, and gives Everyone the chosen access", async () => {
+    const created = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Warehouse",
+        engine: "fake",
+        settings: { host: "db.internal", database: "shop", password: PASSWORD, ssl: false },
+        access: "query",
+      },
+    });
+    answers.push(created);
+    sourceId = created.id;
+    expect(created.settings).toEqual({ host: "db.internal", database: "shop", ssl: false });
+    expect(created.secrets).toEqual({ password: { set: true } });
+    expect(created.sync.status).toBe("pending");
+
+    const [row] = await server.services.db
+      .select()
+      .from(dataSources)
+      .where(eq(dataSources.id, sourceId));
+    expect(row?.secrets.password).toMatch(/^nv1\./);
+    expect(JSON.stringify(row)).not.toContain(PASSWORD);
+
+    const grants = await admin.ok(permissionRoutes.data, { params: { id: sourceId } });
+    expect(grants.grants).toEqual([
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: sourceId,
+        scope: { kind: "source" },
+        level: "query",
+      },
+    ]);
+  });
+
+  it("refuses a second source with the same name, ignoring case", async () => {
+    await admin.fails(
+      datasourceRoutes.create,
+      {
+        body: {
+          name: "warehouse",
+          engine: "fake",
+          settings: { host: "h", database: "d" },
+          access: "none",
+        },
+      },
+      "conflict",
+    );
+  });
+
+  it("keeps adding, changing, and removing sources to administrators", async () => {
+    await member.fails(
+      datasourceRoutes.create,
+      {
+        body: {
+          name: "Mine",
+          engine: "fake",
+          settings: { host: "h", database: "d" },
+          access: "query",
+        },
+      },
+      "forbidden",
+    );
+    await member.fails(datasourceRoutes.get, { params: { id: sourceId } }, "forbidden");
+    await member.fails(
+      datasourceRoutes.update,
+      { params: { id: sourceId }, body: { name: "Mine" } },
+      "forbidden",
+    );
+    await member.fails(datasourceRoutes.delete, { params: { id: sourceId } }, "forbidden");
+    await member.fails(datasourceRoutes.testSaved, { params: { id: sourceId } }, "forbidden");
+    await member.fails(datasourceRoutes.sync, { params: { id: sourceId } }, "forbidden");
+  });
+});
+
+describe("sync", () => {
+  it("runs as a job after a source is added, with names and types people can read", async () => {
+    await server.services.jobs.runDue();
+    const detail = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+    expect(detail.sync).toMatchObject({ status: "ok", lastError: null });
+    expect(detail.sync.lastSyncedAt).not.toBeNull();
+
+    const tables = await tablesOf(admin);
+    expect(tables.map((table) => `${table.schema}.${table.name}`).sort()).toEqual([
+      "hr.salaries",
+      "public.customers",
+      "public.orders",
+    ]);
+    const orders = byName(tables, "orders");
+    expect(orders.displayName).toBe("Orders");
+    expect(
+      orders.fields.map((field) => [field.name, field.displayName, field.semanticType]),
+    ).toEqual([
+      ["id", "ID", "key"],
+      ["customer_id", "Customer ID", "foreign-key"],
+      ["total", "Total", "currency"],
+      ["created_at", "Created at", "created-at"],
+      ["status", "Status", "category"],
+    ]);
+    expect(orders.fields[1]?.foreignKey).toEqual({
+      schema: "public",
+      table: "customers",
+      column: "id",
+      declaredBy: "database",
+    });
+    expect(orders.fields[3]?.temporalStorage).toBe("instant");
+    const customers = byName(tables, "customers");
+    expect(customers.fields.map((field) => field.displayName)).toContain("Customer name");
+    expect(customers.fields.find((field) => field.name === "email")?.semanticType).toBe("email");
+  });
+
+  it("opened the pool once, with the decrypted password", async () => {
+    expect(server.fake.connects).toHaveLength(1);
+    expect(server.fake.connects[0]?.config.password).toBe(PASSWORD);
+    expect(server.fake.connects[0]?.context.sourceTimeZone).toBe("UTC");
+    await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
+    expect(server.fake.connects).toHaveLength(1);
+  });
+
+  it("keeps an administrator's edits, marks what disappeared, and keeps a returning table's identity", async () => {
+    const before = await tablesOf(admin);
+    const orders = byName(before, "orders");
+    const status = orders.fields.find((field) => field.name === "status")!;
+    await admin.ok(metadataRoutes.updateTable, {
+      params: { id: orders.id },
+      body: { displayName: "Sales orders", description: "One row per checkout." },
+    });
+    const edited = await admin.ok(metadataRoutes.updateField, {
+      params: { id: status.id },
+      body: { displayName: "Order status", semanticType: null, visibility: "details" },
+    });
+    expect(edited).toMatchObject({
+      displayName: "Order status",
+      semanticType: null,
+      visibility: "details",
+    });
+
+    server.fake.tables = [
+      {
+        ...ORDERS,
+        columns: [
+          ...ORDERS.columns.filter((column) => column.name !== "total"),
+          { name: "discount", baseType: "decimal" },
+        ],
+      },
+      CUSTOMERS,
+    ];
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+
+    const after = await tablesOf(admin);
+    expect(after.map((table) => table.name).sort()).toEqual(["customers", "orders"]);
+    const ordersAfter = byName(after, "orders");
+    expect(ordersAfter.id).toBe(orders.id);
+    expect(ordersAfter.displayName).toBe("Sales orders");
+    expect(ordersAfter.description).toBe("One row per checkout.");
+    expect(ordersAfter.fields.map((field) => field.name)).toEqual([
+      "id",
+      "customer_id",
+      "created_at",
+      "status",
+      "discount",
+    ]);
+    const statusAfter = ordersAfter.fields.find((field) => field.name === "status")!;
+    expect(statusAfter).toMatchObject({
+      id: status.id,
+      displayName: "Order status",
+      semanticType: null,
+      visibility: "details",
+    });
+    expect(ordersAfter.fields.find((field) => field.name === "discount")?.semanticType).toBe(
+      "currency",
+    );
+
+    server.fake.tables = [ORDERS, CUSTOMERS, SALARIES];
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+    const restored = await tablesOf(admin);
+    expect(byName(restored, "salaries").id).toBe(byName(before, "salaries").id);
+    const total = byName(restored, "orders").fields.find((field) => field.name === "total");
+    expect(total?.id).toBe(orders.fields.find((field) => field.name === "total")?.id);
+  });
+
+  it("records a failure an administrator can act on, and recovers", async () => {
+    server.fake.introspectError = new NoviError(
+      "datasource-unavailable",
+      "The database refused the connection: is it running?",
+    );
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+    const failed = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+    expect(failed.sync).toMatchObject({
+      status: "failed",
+      lastError: "The database refused the connection: is it running?",
+    });
+    server.fake.introspectError = undefined;
+    server.clock.advance(60 * 60 * 1000);
+    await server.services.jobs.runDue();
+    const recovered = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+    expect(recovered.sync.status).toBe("ok");
+  });
+
+  it("queues each source again when its interval has passed, and not before", async () => {
+    await server.services.jobs.runDue();
+    const connectsBefore = server.fake.connects.length;
+    const { jobs } = await import("../src/db/schema.ts");
+    const count = async () =>
+      (await server.services.db.select().from(jobs)).filter((job) => job.kind === "sync").length;
+    const before = await count();
+    server.clock.advance(30 * 60 * 1000);
+    await server.services.jobs.runDue();
+    expect(await count()).toBe(before);
+    server.clock.advance(31 * 60 * 1000);
+    await server.services.jobs.runDue();
+    expect(await count()).toBe(before + 1);
+    expect(server.fake.connects.length).toBe(connectsBefore);
+  });
+});
+
+describe("testing connections", () => {
+  it("says what to check when unsaved settings fail", async () => {
+    const error = await admin.fails(
+      datasourceRoutes.test,
+      {
+        body: {
+          engine: "fake",
+          settings: { host: "db.internal", database: "shop", password: "wrong" },
+        },
+      },
+      "datasource-unavailable",
+    );
+    expect(error.message).toMatch(/refused the password for db\.internal/);
+    const ok = await admin.ok(datasourceRoutes.test, {
+      body: {
+        engine: "fake",
+        settings: { host: "db.internal", database: "shop", password: PASSWORD },
+      },
+    });
+    expect(ok.version).toBe("Fake 1.0");
+  });
+
+  it("uses the saved password when editing a source leaves it out", async () => {
+    const ok = await admin.ok(datasourceRoutes.test, {
+      body: {
+        engine: "fake",
+        settings: { host: "db.internal", database: "shop" },
+        datasourceId: sourceId,
+      },
+    });
+    expect(ok.version).toBe("Fake 1.0");
+  });
+});
+
+describe("changing a data source", () => {
+  it("keeps a secret left out, reopens the pool when the connection changes, and clears a secret set to null", async () => {
+    const closesBefore = server.fake.closes;
+    const kept = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { settings: { host: "db2.internal", database: "shop" } },
+    });
+    answers.push(kept);
+    expect(kept.settings).toEqual({ host: "db2.internal", database: "shop" });
+    expect(kept.secrets.password).toEqual({ set: true });
+    expect(server.fake.closes).toBe(closesBefore + 1);
+
+    await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
+    expect(server.fake.connects.at(-1)?.config).toEqual({
+      host: "db2.internal",
+      database: "shop",
+      password: PASSWORD,
+    });
+
+    const renamed = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: "Shop warehouse", timeZone: "Europe/Podgorica" },
+    });
+    expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
+    await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } });
+    expect(server.fake.connects.at(-1)?.context.sourceTimeZone).toBe("Europe/Podgorica");
+
+    const cleared = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { settings: { host: "db2.internal", database: "shop", password: null } },
+    });
+    expect(cleared.secrets.password).toEqual({ set: false });
+    await admin.fails(
+      datasourceRoutes.testSaved,
+      { params: { id: sourceId } },
+      "datasource-unavailable",
+    );
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { settings: { host: "db2.internal", database: "shop", password: PASSWORD } },
+    });
+  });
+});
+
+describe("what people see", () => {
+  it("lists only the sources a person may use, with what they may do", async () => {
+    const mine = await member.ok(datasourceRoutes.list, {});
+    expect(mine.datasources).toEqual([
+      expect.objectContaining({
+        id: sourceId,
+        engineName: "Fake engine",
+        access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+      }),
+    ]);
+    answers.push(mine);
+    const hidden = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Finance",
+        engine: "fake",
+        settings: { host: "f", database: "f" },
+        access: "none",
+      },
+    });
+    expect(
+      (await member.ok(datasourceRoutes.list, {})).datasources.map((source) => source.id),
+    ).toEqual([sourceId]);
+    expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(2);
+    await member.fails(metadataRoutes.tables, { params: { id: hidden.id } }, "forbidden");
+  });
+
+  it("limits metadata to the tables a person's grants allow", async () => {
+    const all = await tablesOf(member);
+    expect(all).toHaveLength(3);
+    const salaries = byName(all, "salaries");
+    const { revision } = await admin.ok(permissionRoutes.data, { params: { id: sourceId } });
+    await admin.ok(permissionRoutes.replaceData, {
+      params: { id: sourceId },
+      body: {
+        revision,
+        grants: [
+          {
+            groupId: EVERYONE_GROUP_ID,
+            datasourceId: sourceId,
+            scope: { kind: "source" },
+            level: "query",
+          },
+          {
+            groupId: EVERYONE_GROUP_ID,
+            datasourceId: sourceId,
+            scope: { kind: "schema", schema: "hr" },
+            level: "none",
+          },
+        ],
+      },
+    });
+    const limited = await tablesOf(member);
+    expect(limited.map((table) => table.name).sort()).toEqual(["customers", "orders"]);
+    expect(
+      limited.every((table) => table.access.level === "query" && !table.access.rowsLimited),
+    ).toBe(true);
+    expect((await tablesOf(admin)).map((table) => table.id)).toContain(salaries.id);
+    await member.fails(
+      metadataRoutes.updateTable,
+      { params: { id: salaries.id }, body: { displayName: "Pay" } },
+      "forbidden",
+    );
+  });
+});
+
+describe("removing a data source", () => {
+  it("removes it with its tables and grants, and closes its pool", async () => {
+    const extra = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Temporary",
+        engine: "fake",
+        settings: { host: "t", database: "t", password: PASSWORD },
+        access: "query",
+      },
+    });
+    await server.services.jobs.runDue();
+    const closes = server.fake.closes;
+    await admin.ok(datasourceRoutes.delete, { params: { id: extra.id } });
+    expect(server.fake.closes).toBe(closes + 1);
+    await admin.fails(datasourceRoutes.get, { params: { id: extra.id } }, "not-found");
+    await admin.fails(permissionRoutes.data, { params: { id: extra.id } }, "not-found");
+  });
+});
+
+describe("secrets", () => {
+  it("never appear in a response or a log line", () => {
+    expect(JSON.stringify(answers)).not.toContain(PASSWORD);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(PASSWORD);
+  });
+});

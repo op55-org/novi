@@ -50,15 +50,27 @@ export function defineRoute<
   return route;
 }
 
-type InputOf<T> = T extends z.ZodType ? z.input<T> : undefined;
-type OutputOf<T> = T extends z.ZodType ? z.output<T> : undefined;
+/**
+ * A part of a contract that was given. `params`, `query`, and `body` are
+ * optional properties, so `R["params"]` includes `undefined`; a part that
+ * was not given is `z.ZodUndefined` (the default of `defineRoute`).
+ */
+type Part<T> = Exclude<T, undefined>;
+type Given<T> = [Part<T>] extends [z.ZodUndefined]
+  ? false
+  : Part<T> extends z.ZodType
+    ? true
+    : false;
+type InputOf<T> = Part<T> extends z.ZodType ? z.input<Part<T>> : undefined;
+type OutputOf<T> =
+  Given<T> extends true ? (Part<T> extends z.ZodType ? z.output<Part<T>> : undefined) : undefined;
 
 /** What a caller passes: the route's params, query, and body, as written before validation. */
-export type RouteInput<R extends RouteContract> = (R["params"] extends z.ZodType
+export type RouteInput<R extends RouteContract> = (Given<R["params"]> extends true
   ? { params: InputOf<R["params"]> }
   : { params?: undefined }) &
-  (R["query"] extends z.ZodType ? { query?: InputOf<R["query"]> } : { query?: undefined }) &
-  (R["body"] extends z.ZodType ? { body: InputOf<R["body"]> } : { body?: undefined });
+  (Given<R["query"]> extends true ? { query?: InputOf<R["query"]> } : { query?: undefined }) &
+  (Given<R["body"]> extends true ? { body: InputOf<R["body"]> } : { body?: undefined });
 
 /** What a handler receives: the same, validated. */
 export interface RouteRequest<R extends RouteContract> {

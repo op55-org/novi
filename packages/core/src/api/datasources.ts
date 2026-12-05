@@ -1,0 +1,206 @@
+import { z } from "zod";
+import { dataLevelSchema } from "../access.ts";
+import { formSpecSchema, formValueSchema } from "../form.ts";
+import { idSchema } from "../ids.ts";
+import { defineRoute } from "../route.ts";
+import { timeZoneSchema } from "../types.ts";
+import {
+  descriptionSchema,
+  entityNameSchema,
+  idParamsSchema,
+  instantSchema,
+  okSchema,
+} from "./common.ts";
+
+/**
+ * Data sources: the databases Novi reads. Administrators add them with the
+ * engine's connection form; secret settings (passwords, keys) are stored
+ * encrypted and never sent back: responses say only whether each is set.
+ */
+
+/** What an engine supports, as its driver declares it. */
+export const engineCapabilitiesSchema = z.strictObject({
+  structured: z.boolean(),
+  native: z.boolean(),
+  schemas: z.boolean(),
+  foreignKeys: z.boolean(),
+  cancellation: z.boolean(),
+  /**
+   * How firmly runs are kept from writing: a read-only transaction rolled
+   * back, a connection opened read-only, or only the credentials.
+   */
+  readOnly: z.enum(["transaction", "connection", "none"]),
+});
+export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
+
+export const engineSchema = z.strictObject({
+  id: z.string(),
+  displayName: z.string(),
+  form: formSpecSchema,
+  capabilities: engineCapabilitiesSchema,
+});
+export type Engine = z.infer<typeof engineSchema>;
+
+export const SYNC_STATUSES = ["pending", "running", "ok", "failed"] as const;
+
+/** Where a data source's sync stands. */
+export const syncStateSchema = z.strictObject({
+  status: z.enum(SYNC_STATUSES),
+  /** When the running or last sync started. */
+  startedAt: instantSchema.nullable(),
+  /** When a sync last finished well. */
+  lastSyncedAt: instantSchema.nullable(),
+  /** What went wrong the last time, written for an administrator. */
+  lastError: z.string().nullable(),
+});
+export type SyncState = z.infer<typeof syncStateSchema>;
+
+/**
+ * Who may use a new data source, which becomes Everyone's grant on it:
+ * `query` (everyone may build questions), `view` (everyone may see saved
+ * questions), or `none` (administrators only, until they grant more).
+ */
+export const initialAccessSchema = z.enum(["query", "view", "none"]);
+
+/** A data source as everyone who may use it sees it. */
+export const datasourceSummarySchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  engine: z.string(),
+  engineName: z.string(),
+  /** False when its engine is not available on this server. */
+  engineAvailable: z.boolean(),
+  access: z.strictObject({
+    /** What the person may do on every table of the source, with every row. */
+    sourceLevel: dataLevelSchema,
+    /** Whether they may build questions on at least one of its tables. */
+    canQuery: z.boolean(),
+    /** Whether they may write native queries (SQL) on it. */
+    canWriteNative: z.boolean(),
+  }),
+  sync: syncStateSchema,
+});
+export type DatasourceSummary = z.infer<typeof datasourceSummarySchema>;
+
+/** A data source as administrators see it. */
+export const datasourceDetailSchema = datasourceSummarySchema.extend({
+  /** The connection settings, without the secret ones. */
+  settings: formValueSchema,
+  /** Whether each secret setting of the engine's form has a value. */
+  secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
+  /** The zone dates and times without one are read in; null for UTC. */
+  timeZone: z.string().nullable(),
+  /** Minutes between syncs. */
+  syncIntervalMinutes: z.number().int(),
+  capabilities: engineCapabilitiesSchema.nullable(),
+  createdAt: instantSchema,
+  updatedAt: instantSchema,
+});
+export type DatasourceDetail = z.infer<typeof datasourceDetailSchema>;
+
+const syncIntervalSchema = z
+  .number()
+  .int()
+  .min(5, "Sync at most every 5 minutes.")
+  .max(7 * 24 * 60, "Sync at least once a week.");
+
+export const datasourceRoutes = {
+  engines: defineRoute({
+    method: "GET",
+    path: "/api/v1/engines",
+    access: "admin",
+    response: z.strictObject({ engines: z.array(engineSchema) }),
+    summary: "The engines this server can connect to, with their connection forms.",
+  }),
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/datasources",
+    response: z.strictObject({ datasources: z.array(datasourceSummarySchema) }),
+    summary: "The data sources the person may use (administrators: all of them).",
+  }),
+  get: defineRoute({
+    method: "GET",
+    path: "/api/v1/datasources/:id",
+    access: "admin",
+    params: idParamsSchema,
+    response: datasourceDetailSchema,
+    summary: "One data source with its settings, but never its secrets.",
+  }),
+  create: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources",
+    access: "admin",
+    body: z.strictObject({
+      name: entityNameSchema,
+      description: descriptionSchema.optional(),
+      engine: z.string().min(1).max(64),
+      /** The connection form's value, secrets included. */
+      settings: formValueSchema,
+      timeZone: timeZoneSchema.nullable().optional(),
+      syncIntervalMinutes: syncIntervalSchema.optional(),
+      access: initialAccessSchema,
+    }),
+    response: datasourceDetailSchema,
+    summary:
+      "Adds a data source, gives Everyone the chosen access to it, and queues its first sync.",
+  }),
+  update: defineRoute({
+    method: "PATCH",
+    path: "/api/v1/datasources/:id",
+    access: "admin",
+    params: idParamsSchema,
+    body: z.strictObject({
+      name: entityNameSchema.optional(),
+      description: descriptionSchema.optional(),
+      /**
+       * The whole form's value. A secret left out keeps its stored value;
+       * a secret set to null is cleared.
+       */
+      settings: formValueSchema.optional(),
+      timeZone: timeZoneSchema.nullable().optional(),
+      syncIntervalMinutes: syncIntervalSchema.optional(),
+    }),
+    response: datasourceDetailSchema,
+    summary: "Changes a data source. Changing its connection reopens its pool.",
+  }),
+  delete: defineRoute({
+    method: "DELETE",
+    path: "/api/v1/datasources/:id",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary:
+      "Removes a data source with its tables and grants. Questions on it stay and say their data source is gone.",
+  }),
+  test: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/test",
+    access: "admin",
+    body: z.strictObject({
+      engine: z.string().min(1).max(64),
+      settings: formValueSchema,
+      /** When editing a saved source: secrets left out of `settings` come from it. */
+      datasourceId: idSchema.optional(),
+    }),
+    response: z.strictObject({ version: z.string() }),
+    summary:
+      "Tries a connection before it is saved. Fails with `datasource-unavailable` and what to check.",
+  }),
+  testSaved: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/test",
+    access: "admin",
+    params: idParamsSchema,
+    response: z.strictObject({ version: z.string() }),
+    summary: "Tries a saved data source's connection.",
+  }),
+  sync: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/sync",
+    access: "admin",
+    params: idParamsSchema,
+    response: syncStateSchema,
+    summary: "Queues a sync of a data source's tables and fields now.",
+  }),
+};

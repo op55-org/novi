@@ -1,0 +1,251 @@
+import {
+  ADMIN_GROUP_ID,
+  EVERYONE_GROUP_ID,
+  type GroupDetail,
+  type GroupMember,
+  NoviError,
+  newId,
+} from "@novi/core";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Executor } from "../db/database.ts";
+import { isUniqueViolation } from "../db/errors.ts";
+import { groups, memberships, users } from "../db/schema.ts";
+import { audit } from "../services/audit.ts";
+import type { Actor, Services } from "../services.ts";
+import { assertAnotherAdmin } from "./people.ts";
+
+/**
+ * Groups and their members, for administrators. Everyone and
+ * Administrators are built in: they cannot be renamed or deleted, and
+ * Everyone has no member rows because every person is in it.
+ */
+
+const kindOf = (id: string): GroupDetail["kind"] =>
+  id === EVERYONE_GROUP_ID ? "everyone" : id === ADMIN_GROUP_ID ? "administrators" : "custom";
+
+const isBuiltIn = (id: string) => id === EVERYONE_GROUP_ID || id === ADMIN_GROUP_ID;
+
+async function describeGroups(executor: Executor, id?: string): Promise<GroupDetail[]> {
+  const rows = await executor
+    .select({
+      id: groups.id,
+      name: groups.name,
+      description: groups.description,
+      memberCount: sql<number>`(
+        case when ${groups.id} = ${EVERYONE_GROUP_ID}
+          then (select count(*) from ${users} where ${users.active})
+          else (select count(*) from ${memberships} join ${users} on ${users.id} = ${memberships.userId}
+                where ${memberships.groupId} = ${groups.id} and ${users.active})
+        end)::int`,
+    })
+    .from(groups)
+    .where(id === undefined ? undefined : eq(groups.id, id))
+    .orderBy(asc(groups.name));
+  const order = (groupId: string) =>
+    groupId === EVERYONE_GROUP_ID ? 0 : groupId === ADMIN_GROUP_ID ? 1 : 2;
+  rows.sort((a, b) => order(a.id) - order(b.id));
+  return rows.map((row) => ({
+    ...row,
+    kind: kindOf(row.id),
+    canEdit: !isBuiltIn(row.id),
+    canDelete: !isBuiltIn(row.id),
+    canManageMembers: row.id !== EVERYONE_GROUP_ID,
+  }));
+}
+
+export async function listGroups(services: Pick<Services, "db">): Promise<GroupDetail[]> {
+  return describeGroups(services.db);
+}
+
+async function getGroup(executor: Executor, id: string): Promise<GroupDetail> {
+  const [group] = await describeGroups(executor, id);
+  if (!group) throw new NoviError("not-found", "There is no such group.");
+  return group;
+}
+
+const nameTaken = (name: string) =>
+  new NoviError("conflict", `A group named "${name}" already exists.`);
+
+export async function createGroup(
+  services: Services,
+  actor: Actor,
+  input: { name: string; description?: string | null },
+): Promise<GroupDetail> {
+  return services.db.transaction(async (tx) => {
+    const now = services.clock.now();
+    const id = newId(now.getTime());
+    try {
+      await tx.insert(groups).values({
+        id,
+        name: input.name,
+        description: input.description ?? null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw nameTaken(input.name);
+      throw error;
+    }
+    await audit(services, tx, actor, {
+      action: "group.create",
+      entityType: "group",
+      entityId: id,
+      details: { name: input.name },
+    });
+    return getGroup(tx, id);
+  });
+}
+
+export async function updateGroup(
+  services: Services,
+  actor: Actor,
+  id: string,
+  changes: { name?: string; description?: string | null },
+): Promise<GroupDetail> {
+  return services.db.transaction(async (tx) => {
+    await getGroup(tx, id);
+    if (isBuiltIn(id) && changes.name !== undefined) {
+      throw new NoviError("forbidden", "Built-in groups keep their names.");
+    }
+    try {
+      await tx
+        .update(groups)
+        .set({
+          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(changes.description !== undefined ? { description: changes.description } : {}),
+          updatedAt: services.clock.now(),
+        })
+        .where(eq(groups.id, id));
+    } catch (error) {
+      if (isUniqueViolation(error) && changes.name !== undefined) throw nameTaken(changes.name);
+      throw error;
+    }
+    await audit(services, tx, actor, {
+      action: "group.update",
+      entityType: "group",
+      entityId: id,
+      details: { changed: Object.keys(changes) },
+    });
+    return getGroup(tx, id);
+  });
+}
+
+export async function deleteGroup(services: Services, actor: Actor, id: string): Promise<void> {
+  if (isBuiltIn(id)) {
+    throw new NoviError(
+      "forbidden",
+      "Everyone and Administrators are built in and cannot be deleted.",
+    );
+  }
+  await services.db.transaction(async (tx) => {
+    const group = await getGroup(tx, id);
+    await tx.delete(groups).where(eq(groups.id, id));
+    await audit(services, tx, actor, {
+      action: "group.delete",
+      entityType: "group",
+      entityId: id,
+      details: { name: group.name },
+    });
+  });
+}
+
+export async function listMembers(
+  services: Pick<Services, "db">,
+  id: string,
+): Promise<GroupMember[]> {
+  await getGroup(services.db, id);
+  if (id === EVERYONE_GROUP_ID) return [];
+  const addedBy = alias(users, "added_by");
+  const rows = await services.db
+    .select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      active: users.active,
+      source: memberships.source,
+      addedById: addedBy.id,
+      addedByName: addedBy.name,
+      addedAt: memberships.createdAt,
+    })
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .leftJoin(addedBy, eq(addedBy.id, memberships.grantedBy))
+    .where(eq(memberships.groupId, id))
+    .orderBy(asc(users.name));
+  const activeAdmins = rows.filter((row) => row.active).length;
+  return rows.map((row) => ({
+    user: { id: row.userId, name: row.name, email: row.email, active: row.active },
+    source: row.source,
+    addedBy:
+      row.addedById === null || row.addedByName === null
+        ? null
+        : { id: row.addedById, name: row.addedByName },
+    addedAt: row.addedAt.toISOString(),
+    canRemove: !(id === ADMIN_GROUP_ID && row.active && activeAdmins <= 1),
+  }));
+}
+
+export async function addMember(
+  services: Services,
+  actor: Actor & { subject: { type: "user"; userId: string } },
+  groupId: string,
+  userId: string,
+): Promise<void> {
+  if (groupId === EVERYONE_GROUP_ID) {
+    throw new NoviError("invalid-request", "Everyone already holds every person.");
+  }
+  await services.db.transaction(async (tx) => {
+    await getGroup(tx, groupId);
+    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId));
+    if (!user) throw new NoviError("not-found", "There is no such person.");
+    const inserted = await tx
+      .insert(memberships)
+      .values({
+        groupId,
+        userId,
+        source: "person",
+        grantedBy: actor.subject.userId,
+        createdAt: services.clock.now(),
+      })
+      .onConflictDoNothing()
+      .returning({ userId: memberships.userId });
+    if (inserted.length > 0) {
+      await audit(services, tx, actor, {
+        action: "group.add-member",
+        entityType: "group",
+        entityId: groupId,
+        details: { userId },
+      });
+    }
+  });
+}
+
+export async function removeMember(
+  services: Services,
+  actor: Actor,
+  groupId: string,
+  userId: string,
+): Promise<void> {
+  if (groupId === EVERYONE_GROUP_ID) {
+    throw new NoviError(
+      "invalid-request",
+      "Everyone holds every person; deactivate someone to keep them out.",
+    );
+  }
+  await services.db.transaction(async (tx) => {
+    await getGroup(tx, groupId);
+    if (groupId === ADMIN_GROUP_ID) await assertAnotherAdmin(tx, userId);
+    const removed = await tx
+      .delete(memberships)
+      .where(and(eq(memberships.groupId, groupId), eq(memberships.userId, userId)))
+      .returning({ userId: memberships.userId });
+    if (removed.length === 0) return;
+    await audit(services, tx, actor, {
+      action: "group.remove-member",
+      entityType: "group",
+      entityId: groupId,
+      details: { userId },
+    });
+  });
+}

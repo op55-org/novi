@@ -1,0 +1,231 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { defineRoute } from "../route.ts";
+import {
+  descriptionSchema,
+  emailSchema,
+  entityNameSchema,
+  idParamsSchema,
+  instantSchema,
+  okSchema,
+  userAttributesSchema,
+} from "./common.ts";
+
+/**
+ * People and groups, for administrators. People are invited with a one-time
+ * link (no email server is needed: the administrator passes the link on),
+ * deactivated rather than deleted, and given attributes that row policies
+ * read. Every person is in Everyone, which has no member list of its own.
+ */
+
+/** A one-time link an administrator passes on: an invitation or a password reset. */
+export const oneTimeLinkSchema = z.strictObject({
+  url: z.string(),
+  expiresAt: instantSchema,
+});
+export type OneTimeLink = z.infer<typeof oneTimeLinkSchema>;
+
+export const membershipSourceSchema = z.enum([
+  /** An administrator added them. */
+  "person",
+  /** A sign-in provider's claims did; replaced at each sign-in through it. */
+  "provider",
+]);
+
+/** A person as the People screen shows them. */
+export const userDetailSchema = z.strictObject({
+  id: idSchema,
+  email: z.string(),
+  name: z.string(),
+  /** False once deactivated: they cannot sign in and their sessions have ended. */
+  active: z.boolean(),
+  /** False until they accept their invitation, or when they sign in only through a provider. */
+  hasPassword: z.boolean(),
+  isAdmin: z.boolean(),
+  attributes: userAttributesSchema,
+  /** Their groups other than Everyone. */
+  groups: z.array(
+    z.strictObject({ id: idSchema, name: z.string(), source: membershipSourceSchema }),
+  ),
+  personalCollectionId: idSchema,
+  createdAt: instantSchema,
+  lastSignInAt: instantSchema.nullable(),
+  /** False for the last active administrator, who cannot be deactivated. */
+  canDeactivate: z.boolean(),
+});
+export type UserDetail = z.infer<typeof userDetailSchema>;
+
+export const GROUP_KINDS = ["everyone", "administrators", "custom"] as const;
+
+export const groupDetailSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  /** Everyone and Administrators are built in: they cannot be deleted or renamed. */
+  kind: z.enum(GROUP_KINDS),
+  /** Active members; for Everyone, every active person. */
+  memberCount: z.number().int(),
+  canEdit: z.boolean(),
+  canDelete: z.boolean(),
+  /** Whether members can be added and removed (not for Everyone). */
+  canManageMembers: z.boolean(),
+});
+export type GroupDetail = z.infer<typeof groupDetailSchema>;
+
+export const groupMemberSchema = z.strictObject({
+  user: z.strictObject({
+    id: idSchema,
+    name: z.string(),
+    email: z.string(),
+    active: z.boolean(),
+  }),
+  source: membershipSourceSchema,
+  /** Who added them, when a person did. */
+  addedBy: z.strictObject({ id: idSchema, name: z.string() }).nullable(),
+  addedAt: instantSchema,
+  /** False when removing them would leave no active administrator. */
+  canRemove: z.boolean(),
+});
+export type GroupMember = z.infer<typeof groupMemberSchema>;
+
+const memberParams = z.strictObject({ id: idSchema, userId: idSchema });
+
+export const userRoutes = {
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/users",
+    access: "admin",
+    response: z.strictObject({ users: z.array(userDetailSchema) }),
+    summary: "Every person, active or not.",
+  }),
+  get: defineRoute({
+    method: "GET",
+    path: "/api/v1/users/:id",
+    access: "admin",
+    params: idParamsSchema,
+    response: userDetailSchema,
+    summary: "One person.",
+  }),
+  create: defineRoute({
+    method: "POST",
+    path: "/api/v1/users",
+    access: "admin",
+    body: z.strictObject({
+      email: emailSchema,
+      name: entityNameSchema,
+      /** Groups to add them to, besides Everyone. */
+      groupIds: z.array(idSchema).max(100).optional(),
+      attributes: userAttributesSchema.optional(),
+    }),
+    response: z.strictObject({ user: userDetailSchema, invitation: oneTimeLinkSchema }),
+    summary:
+      "Adds a person and makes their invitation link, which the administrator passes on. It works once, for 7 days.",
+  }),
+  update: defineRoute({
+    method: "PATCH",
+    path: "/api/v1/users/:id",
+    access: "admin",
+    params: idParamsSchema,
+    body: z.strictObject({
+      email: emailSchema.optional(),
+      name: entityNameSchema.optional(),
+      attributes: userAttributesSchema.optional(),
+      /** False deactivates them and ends their sessions; true reactivates them. */
+      active: z.boolean().optional(),
+    }),
+    response: userDetailSchema,
+    summary:
+      "Changes a person's email, name, attributes, or whether they are active. The last administrator cannot be deactivated.",
+  }),
+  invite: defineRoute({
+    method: "POST",
+    path: "/api/v1/users/:id/invitation",
+    access: "admin",
+    params: idParamsSchema,
+    response: oneTimeLinkSchema,
+    summary: "Makes a new invitation link for someone who has not set a password yet.",
+  }),
+  passwordReset: defineRoute({
+    method: "POST",
+    path: "/api/v1/users/:id/password-reset",
+    access: "admin",
+    params: idParamsSchema,
+    response: oneTimeLinkSchema,
+    summary:
+      "Makes a one-time link that lets a person choose a new password. It works for 24 hours.",
+  }),
+  signOutEverywhere: defineRoute({
+    method: "POST",
+    path: "/api/v1/users/:id/sign-out-everywhere",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary: "Ends every session a person has.",
+  }),
+};
+
+export const groupRoutes = {
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/groups",
+    access: "admin",
+    response: z.strictObject({ groups: z.array(groupDetailSchema) }),
+    summary: "Every group, the built-in ones first.",
+  }),
+  create: defineRoute({
+    method: "POST",
+    path: "/api/v1/groups",
+    access: "admin",
+    body: z.strictObject({
+      name: entityNameSchema,
+      description: descriptionSchema.optional(),
+    }),
+    response: groupDetailSchema,
+    summary: "Makes a group. Group names are unique, ignoring case.",
+  }),
+  update: defineRoute({
+    method: "PATCH",
+    path: "/api/v1/groups/:id",
+    access: "admin",
+    params: idParamsSchema,
+    body: z.strictObject({
+      name: entityNameSchema.optional(),
+      description: descriptionSchema.optional(),
+    }),
+    response: groupDetailSchema,
+    summary: "Renames a group or changes its description. Built-in groups keep their names.",
+  }),
+  delete: defineRoute({
+    method: "DELETE",
+    path: "/api/v1/groups/:id",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary: "Deletes a group with its memberships and grants. Built-in groups cannot be deleted.",
+  }),
+  members: defineRoute({
+    method: "GET",
+    path: "/api/v1/groups/:id/members",
+    access: "admin",
+    params: idParamsSchema,
+    response: z.strictObject({ members: z.array(groupMemberSchema) }),
+    summary: "A group's members. Everyone lists none: it holds every person.",
+  }),
+  addMember: defineRoute({
+    method: "PUT",
+    path: "/api/v1/groups/:id/members/:userId",
+    access: "admin",
+    params: memberParams,
+    response: okSchema,
+    summary: "Adds a person to a group. Adding someone already in it changes nothing.",
+  }),
+  removeMember: defineRoute({
+    method: "DELETE",
+    path: "/api/v1/groups/:id/members/:userId",
+    access: "admin",
+    params: memberParams,
+    response: okSchema,
+    summary:
+      "Removes a person from a group. The last active administrator cannot leave Administrators.",
+  }),
+};

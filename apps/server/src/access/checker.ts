@@ -1,0 +1,359 @@
+import {
+  type ContentGrant,
+  type ContentLevel,
+  type DataGrant,
+  type DataLevel,
+  dataLevels,
+  NoviError,
+  resolveContentLevel,
+  resolveSourceAccess,
+  resolveTableAccess,
+  type SourceAccess,
+  type TableAccess,
+} from "@novi/core";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
+import { rowsOf } from "../db/database.ts";
+import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
+import { isAdministrator, type Subject } from "../identity/subject.ts";
+import type { Services } from "../services.ts";
+
+/**
+ * The access module: the one place that decides what a subject may do.
+ * Routes and services ask it; they never look at groups or grants
+ * themselves. Decisions use `core`'s rules (`resolveContentLevel`,
+ * `resolveTableAccess`, `resolveSourceAccess`), so the server and the admin
+ * screens cannot disagree. Administrators and the system pass everything.
+ *
+ * A checker belongs to one subject and one request: it loads each grant
+ * table once and remembers collection paths it has walked.
+ */
+
+/** A collection's place in its tree. */
+export interface CollectionNode {
+  id: string;
+  parentId: string | null;
+  ownerId: string | null;
+  name: string;
+  archivedAt: Date | null;
+}
+
+/** Where a question lives, which decides who may see and change it. */
+export interface QuestionPlace {
+  collectionId: string | null;
+  dashboardId: string | null;
+}
+
+/** A data grant row as `core`'s rules read it. */
+export function toDataGrant(row: typeof dataGrants.$inferSelect): DataGrant {
+  return {
+    groupId: row.groupId,
+    datasourceId: row.datasourceId,
+    scope:
+      row.scope === "source"
+        ? { kind: "source" }
+        : row.scope === "schema"
+          ? { kind: "schema", schema: row.schema ?? "" }
+          : { kind: "table", tableId: row.tableId ?? "" },
+    level: row.level,
+    ...(row.native ? { native: true } : {}),
+    ...(row.rowPolicy ? { rowPolicy: row.rowPolicy } : {}),
+  };
+}
+
+/**
+ * Loads collections and all their ancestors, nearest first, in one query.
+ * Returns every node met, by id.
+ */
+export async function loadCollectionNodes(
+  executor: Executor,
+  ids: readonly string[],
+): Promise<Map<string, CollectionNode>> {
+  const nodes = new Map<string, CollectionNode>();
+  if (ids.length === 0) return nodes;
+  const result = await executor.execute(sql`
+    with recursive tree as (
+      select id, parent_id, owner_id, name, archived_at from collections
+        where id in (${sql.join(
+          [...new Set(ids)].map((id) => sql`${id}::uuid`),
+          sql`, `,
+        )})
+      union
+      select c.id, c.parent_id, c.owner_id, c.name, c.archived_at
+        from collections c join tree t on c.id = t.parent_id
+    )
+    select id, parent_id, owner_id, name, archived_at from tree`);
+  for (const row of rowsOf(result)) {
+    const archived = row.archived_at;
+    nodes.set(String(row.id), {
+      id: String(row.id),
+      parentId: row.parent_id === null ? null : String(row.parent_id),
+      ownerId: row.owner_id === null ? null : String(row.owner_id),
+      name: String(row.name),
+      archivedAt:
+        archived === null || archived === undefined
+          ? null
+          : archived instanceof Date
+            ? archived
+            : new Date(String(archived)),
+    });
+  }
+  return nodes;
+}
+
+/** The ids from a collection up to the top of its tree, nearest first. */
+export function pathOf(nodes: ReadonlyMap<string, CollectionNode>, id: string): CollectionNode[] {
+  const path: CollectionNode[] = [];
+  const seen = new Set<string>();
+  for (
+    let node = nodes.get(id);
+    node && !seen.has(node.id);
+    node = node.parentId ? nodes.get(node.parentId) : undefined
+  ) {
+    seen.add(node.id);
+    path.push(node);
+  }
+  return path;
+}
+
+export class AccessChecker {
+  readonly subject: Subject;
+  readonly #services: Pick<Services, "db">;
+  #contentGrants: Promise<ContentGrant[]> | undefined;
+  readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
+  readonly #nodes = new Map<string, CollectionNode>();
+  readonly #namedTables = new Map<string, Promise<TableAccess>>();
+
+  constructor(services: Pick<Services, "db">, subject: Subject) {
+    this.#services = services;
+    this.subject = subject;
+  }
+
+  /** Administrators and the system pass every check. */
+  get isAdmin(): boolean {
+    return isAdministrator(this.subject);
+  }
+
+  get #groupIds(): ReadonlySet<string> {
+    return this.subject.type === "user" ? this.subject.groupIds : new Set();
+  }
+
+  #loadContentGrants(): Promise<ContentGrant[]> {
+    this.#contentGrants ??= (async () => {
+      const groupIds = [...this.#groupIds];
+      if (groupIds.length === 0) return [];
+      return this.#services.db
+        .select()
+        .from(contentGrants)
+        .where(inArray(contentGrants.groupId, groupIds));
+    })();
+    return this.#contentGrants;
+  }
+
+  /** The data grants of the subject's groups on one data source. */
+  dataGrants(datasourceId: string): Promise<DataGrant[]> {
+    let grants = this.#dataGrants.get(datasourceId);
+    if (!grants) {
+      grants = (async () => {
+        const groupIds = [...this.#groupIds];
+        if (groupIds.length === 0) return [];
+        const rows = await this.#services.db
+          .select()
+          .from(dataGrants)
+          .where(
+            and(eq(dataGrants.datasourceId, datasourceId), inArray(dataGrants.groupId, groupIds)),
+          );
+        return rows.map(toDataGrant);
+      })();
+      this.#dataGrants.set(datasourceId, grants);
+    }
+    return grants;
+  }
+
+  /** Loads the nodes of these collections and their ancestors, keeping those already loaded. */
+  async #ensureNodes(ids: readonly string[]): Promise<void> {
+    const missing = ids.filter((id) => !this.#nodes.has(id));
+    if (missing.length === 0) return;
+    for (const [id, node] of await loadCollectionNodes(this.#services.db, missing)) {
+      this.#nodes.set(id, node);
+    }
+  }
+
+  /** A collection's node and its ancestors, nearest first; empty if it does not exist. */
+  async collectionPath(id: string): Promise<CollectionNode[]> {
+    await this.#ensureNodes([id]);
+    return pathOf(this.#nodes, id);
+  }
+
+  /** The person whose personal collection this is (or is inside), or null. */
+  async personalOwner(collectionId: string): Promise<string | null> {
+    const path = await this.collectionPath(collectionId);
+    return path.at(-1)?.ownerId ?? null;
+  }
+
+  /**
+   * The subject's level on collections, by id. Personal collections are
+   * their owner's (and administrators'); others follow content grants,
+   * each inheriting from the nearest ancestor with a grant per group.
+   * A collection that does not exist is `none`.
+   */
+  async collectionLevels(ids: readonly string[]): Promise<Map<string, ContentLevel>> {
+    await this.#ensureNodes(ids);
+    const grants = this.isAdmin ? [] : await this.#loadContentGrants();
+    const levels = new Map<string, ContentLevel>();
+    for (const id of ids) {
+      const path = pathOf(this.#nodes, id);
+      if (path.length === 0) {
+        levels.set(id, "none");
+        continue;
+      }
+      if (this.isAdmin) {
+        levels.set(id, "edit");
+        continue;
+      }
+      const owner = path.at(-1)?.ownerId ?? null;
+      if (owner !== null) {
+        levels.set(
+          id,
+          this.subject.type === "user" && owner === this.subject.userId ? "edit" : "none",
+        );
+        continue;
+      }
+      levels.set(
+        id,
+        resolveContentLevel(
+          grants,
+          this.#groupIds,
+          path.map((node) => node.id),
+        ),
+      );
+    }
+    return levels;
+  }
+
+  async collectionLevel(id: string): Promise<ContentLevel> {
+    return (await this.collectionLevels([id])).get(id) ?? "none";
+  }
+
+  /** The collection that decides a question's access: its own, or its dashboard's. */
+  async questionCollection(place: QuestionPlace): Promise<string | null> {
+    if (place.collectionId !== null) return place.collectionId;
+    if (place.dashboardId === null) return null;
+    const [dashboard] = await this.#services.db
+      .select({ collectionId: dashboards.collectionId })
+      .from(dashboards)
+      .where(eq(dashboards.id, place.dashboardId));
+    return dashboard?.collectionId ?? null;
+  }
+
+  /** The subject's content level on a question: its collection's, or its dashboard's collection's. */
+  async questionContentLevel(place: QuestionPlace): Promise<ContentLevel> {
+    const collectionId = await this.questionCollection(place);
+    return collectionId === null ? "none" : this.collectionLevel(collectionId);
+  }
+
+  /** The subject's access to one table, with the row policies that limit it. */
+  async tableAccess(
+    datasourceId: string,
+    table: { tableId: string; schema: string | null },
+  ): Promise<TableAccess> {
+    if (this.isAdmin) return { level: "query", rows: "all" };
+    return resolveTableAccess(
+      await this.dataGrants(datasourceId),
+      this.#groupIds,
+      datasourceId,
+      table,
+    );
+  }
+
+  /** The subject's access to a whole data source, which native queries need. */
+  async sourceAccess(datasourceId: string): Promise<SourceAccess> {
+    if (this.isAdmin) return { level: "query", native: true };
+    return resolveSourceAccess(await this.dataGrants(datasourceId), this.#groupIds, datasourceId);
+  }
+
+  /**
+   * Access to a table named as a query names it. A table Novi does not
+   * know (never synced, or inactive) cannot be decided, so it is `none`
+   * for everyone but administrators.
+   */
+  namedTableAccess(
+    datasourceId: string,
+    ref: { schema: string | null; table: string },
+  ): Promise<TableAccess> {
+    const key = JSON.stringify([datasourceId, ref.schema, ref.table]);
+    let access = this.#namedTables.get(key);
+    if (!access) {
+      access = this.#lookUpNamedTable(datasourceId, ref);
+      this.#namedTables.set(key, access);
+    }
+    return access;
+  }
+
+  async #lookUpNamedTable(
+    datasourceId: string,
+    ref: { schema: string | null; table: string },
+  ): Promise<TableAccess> {
+    if (this.isAdmin) return { level: "query", rows: "all" };
+    const [table] = await this.#services.db
+      .select({ id: tables.id, schema: tables.schema })
+      .from(tables)
+      .where(
+        and(
+          eq(tables.datasourceId, datasourceId),
+          ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
+          eq(tables.name, ref.table),
+          eq(tables.active, true),
+        ),
+      );
+    if (!table) return { level: "none", rows: [] };
+    return this.tableAccess(datasourceId, { tableId: table.id, schema: table.schema });
+  }
+
+  /** Whether the subject may see a data source at all: any table at `view` or more. */
+  async hasAnyDataAccess(datasourceId: string): Promise<boolean> {
+    if (this.isAdmin) return true;
+    const grants = await this.dataGrants(datasourceId);
+    return grants.some((grant) => grant.level !== "none");
+  }
+
+  // -- Refusals ---------------------------------------------------------------
+
+  /**
+   * Refuses unless the subject has at least `need` on a collection. A
+   * collection the subject may not see is reported as forbidden, not as
+   * missing, so a shared link says why it does not open.
+   */
+  async requireCollection(id: string, need: ContentLevel, what = "collection"): Promise<void> {
+    const level = await this.collectionLevel(id);
+    if (!contentAllows(level, need)) throw refusal(level, need, what);
+  }
+}
+
+/** Whether `have` allows `need` on content. */
+export function contentAllows(have: ContentLevel, need: ContentLevel): boolean {
+  const order: Record<ContentLevel, number> = { none: 0, view: 1, edit: 2 };
+  return order[have] >= order[need];
+}
+
+/** Whether `have` allows `need` on data. */
+export const dataAllows = (have: DataLevel, need: DataLevel): boolean =>
+  dataLevels.allows(have, need);
+
+/** The error for a subject whose level falls short. */
+export function refusal(have: ContentLevel, need: ContentLevel, what: string): NoviError {
+  if (have === "none") {
+    return new NoviError("forbidden", `You do not have access to this ${what}.`);
+  }
+  return new NoviError(
+    "forbidden",
+    need === "edit"
+      ? `You can see this ${what} but not change it. Ask an administrator for edit access.`
+      : `You do not have access to this ${what}.`,
+  );
+}
+
+/** A checker for one subject, for the length of one request or job. */
+export function accessFor(services: Pick<Services, "db">, subject: Subject): AccessChecker {
+  return new AccessChecker(services, subject);
+}

@@ -1,0 +1,724 @@
+import {
+  cardOverridesSchema,
+  cardWiringSchema,
+  EVERYONE_GROUP_ID,
+  exprSchema,
+  fieldDisplaySchema,
+  fieldRefSchema,
+  fingerprintSchema,
+  formValueSchema,
+  jsonSchema,
+  parameterSchema,
+  querySchema,
+  ROOT_COLLECTION_ID,
+  resultColumnsSchema,
+  userAttributesSchema,
+  visualizationSchema,
+} from "@novi/core";
+import { sql } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  boolean,
+  check,
+  doublePrecision,
+  foreignKey,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { z } from "zod";
+import { document, editedSchema, jsonObjectSchema } from "./documents.ts";
+
+/**
+ * The application database: one PostgreSQL schema for both modes (PGlite in
+ * embedded mode). Ids are UUIDv7 made by the server (`newId()`); times are
+ * `timestamptz` written from the server's clock. JSON columns are documents
+ * checked by `core`'s schemas on the way in and out (see `documents.ts`).
+ *
+ * Change this file, then run `pnpm --filter @novi/server db:generate` and
+ * commit the migration it writes to `drizzle/`.
+ */
+
+const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const createdAt = () => at("created_at").notNull();
+const updatedAt = () => at("updated_at").notNull();
+/** A literal for a check constraint (DDL takes no parameters). */
+const literal = (value: string) => sql.raw(`'${value.replace(/'/g, "''")}'`);
+const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+// ---------------------------------------------------------------------------
+// People and sign-in
+// ---------------------------------------------------------------------------
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey(),
+  /** Lower case; unique. */
+  email: text("email").notNull().unique("users_email_key"),
+  name: text("name").notNull(),
+  /** Absent for people who have not set one yet or sign in only through a provider. */
+  passwordHash: text("password_hash"),
+  /** What row policies read. Only administrators change them. */
+  attributes: document(userAttributesSchema, "user's attributes")("attributes").notNull(),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  lastSignInAt: at("last_sign_in_at"),
+  deactivatedAt: at("deactivated_at"),
+});
+
+export const signInProviders = pgTable(
+  "sign_in_providers",
+  {
+    id: uuid("id").primaryKey(),
+    /** The provider implementation in the registry (`oidc`). */
+    type: text("type").notNull(),
+    name: text("name").notNull(),
+    /** In the callback path: `/auth/<slug>/callback`. */
+    slug: text("slug").notNull().unique("sign_in_providers_slug_key"),
+    enabled: boolean("enabled").notNull().default(false),
+    /** The provider type's own settings (issuer, client id, scopes). */
+    settings: document(jsonObjectSchema, "sign-in provider's settings")("settings").notNull(),
+    /** The client secret, sealed by the secret box. */
+    secret: text("secret"),
+    /** Who may get an account by signing in through it (allowed domains, a required claim). */
+    admission: document(
+      jsonObjectSchema,
+      "sign-in provider's admission rules",
+    )("admission").notNull(),
+    /** Claim values mapped to existing groups. */
+    groupMappings: document(
+      jsonObjectSchema,
+      "sign-in provider's group mappings",
+    )("group_mappings").notNull(),
+    /** Claims mapped to user attributes. */
+    attributeMappings: document(
+      jsonObjectSchema,
+      "sign-in provider's attribute mappings",
+    )("attribute_mappings").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("sign_in_providers_type_not_password", sql`${t.type} <> 'password'`)],
+);
+
+/** A person's subject at a sign-in provider. Never matched to an account by email. */
+export const identities = pgTable(
+  "identities",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+    subject: text("subject").notNull(),
+    createdAt: createdAt(),
+    lastSignInAt: at("last_sign_in_at"),
+  },
+  (t) => [
+    unique("identities_provider_subject_key").on(t.providerId, t.subject),
+    index("identities_user_idx").on(t.userId),
+  ],
+);
+
+/** One redirect sign-in attempt: single use, short-lived, bound to the browser that began it. */
+export const signInTransactions = pgTable(
+  "sign_in_transactions",
+  {
+    id: uuid("id").primaryKey(),
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+    /** Hash of the `state` sent to the provider. */
+    stateHash: text("state_hash").notNull().unique("sign_in_transactions_state_key"),
+    nonce: text("nonce").notNull(),
+    /** The PKCE verifier, sealed by the secret box. */
+    verifier: text("verifier").notNull(),
+    /** A path in the app to return to after sign-in. */
+    returnTo: text("return_to").notNull(),
+    /** Hash of the cookie that binds the attempt to its browser. */
+    bindingHash: text("binding_hash").notNull(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    consumedAt: at("consumed_at"),
+  },
+  (t) => [index("sign_in_transactions_expires_idx").on(t.expiresAt)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey(),
+    /** SHA-256 of the cookie's token; the token itself is never stored. */
+    tokenHash: text("token_hash").notNull().unique("sessions_token_hash_key"),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** How they signed in: `password`, or a provider's id. */
+    method: text("method").notNull(),
+    createdAt: createdAt(),
+    /** Updated at most once a minute; the idle lifetime counts from it. */
+    lastSeenAt: at("last_seen_at").notNull(),
+    /** The absolute end of the session. */
+    expiresAt: at("expires_at").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
+);
+
+export const USER_TOKEN_KINDS = ["setup", "invitation", "password-reset"] as const;
+export type UserTokenKind = (typeof USER_TOKEN_KINDS)[number];
+
+/** One-time links: the setup link, invitations, and password resets. Only hashes are kept. */
+export const userTokens = pgTable(
+  "user_tokens",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind", { enum: USER_TOKEN_KINDS }).notNull(),
+    tokenHash: text("token_hash").notNull().unique("user_tokens_token_hash_key"),
+    /** Whose invitation or reset it is; none for the setup token. */
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [
+    check("user_tokens_kind_check", sql`${t.kind} in (${oneOf(USER_TOKEN_KINDS)})`),
+    check("user_tokens_user_check", sql`(${t.kind} = 'setup') = (${t.userId} is null)`),
+    index("user_tokens_user_idx").on(t.userId),
+  ],
+);
+
+export const groups = pgTable(
+  "groups",
+  {
+    id: uuid("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("groups_name_key").on(sql`lower(${t.name})`)],
+);
+
+export const MEMBERSHIP_SOURCES = ["person", "provider"] as const;
+
+/** Who is in which group, and who put them there. Everyone has no rows: every user is in it. */
+export const memberships = pgTable(
+  "memberships",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    source: text("source", { enum: MEMBERSHIP_SOURCES }).notNull(),
+    /** The person who added them, when a person did. */
+    grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+    /** The provider whose claims added them, when one did. */
+    providerId: uuid("provider_id").references(() => signInProviders.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: "memberships_pkey", columns: [t.groupId, t.userId] }),
+    index("memberships_user_idx").on(t.userId),
+    check("memberships_not_everyone", sql`${t.groupId} <> ${literal(EVERYONE_GROUP_ID)}`),
+    check("memberships_source_check", sql`${t.source} in (${oneOf(MEMBERSHIP_SOURCES)})`),
+    check(
+      "memberships_provider_check",
+      sql`(${t.source} = 'provider') = (${t.providerId} is not null)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Data sources and their metadata
+// ---------------------------------------------------------------------------
+
+export const SYNC_STATUSES = ["pending", "running", "ok", "failed"] as const;
+
+export const dataSources = pgTable(
+  "data_sources",
+  {
+    id: uuid("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** The driver's registry id. */
+    engine: text("engine").notNull(),
+    /** The connection form's value without its secrets. */
+    settings: document(formValueSchema, "data source's settings")("settings").notNull(),
+    /** Secret settings by key, each sealed by the secret box for this source and key. */
+    secrets: document(
+      z.record(z.string(), z.string()),
+      "data source's secrets",
+    )("secrets").notNull(),
+    /** The zone values without one are read in; null for UTC. */
+    timeZone: text("time_zone"),
+    /** Seconds a result may be served from the cache; null to use the instance's default. */
+    cacheTtlSeconds: integer("cache_ttl_seconds"),
+    syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
+    /** Raised whenever the connection changes, so pools and cached results are not reused. */
+    settingsVersion: integer("settings_version").notNull().default(1),
+    /** Raised whenever its data grants are replaced. */
+    grantsRevision: integer("grants_revision").notNull().default(0),
+    syncStatus: text("sync_status", { enum: SYNC_STATUSES }).notNull().default("pending"),
+    syncStartedAt: at("sync_started_at"),
+    lastSyncedAt: at("last_synced_at"),
+    lastSyncError: text("last_sync_error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("data_sources_name_key").on(sql`lower(${t.name})`),
+    check("data_sources_sync_status_check", sql`${t.syncStatus} in (${oneOf(SYNC_STATUSES)})`),
+  ],
+);
+
+export const TABLE_KINDS = ["table", "view", "materialized-view", "external"] as const;
+
+export const tables = pgTable(
+  "tables",
+  {
+    id: uuid("id").primaryKey(),
+    datasourceId: uuid("datasource_id")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    /** Null where the engine has no schemas. */
+    schema: text("schema"),
+    /** Exactly as the database reports it. */
+    name: text("name").notNull(),
+    displayName: text("display_name").notNull(),
+    description: text("description"),
+    kind: text("kind", { enum: TABLE_KINDS }).notNull(),
+    visible: boolean("visible").notNull().default(true),
+    /** False once a sync no longer finds it; true again if it returns. */
+    active: boolean("active").notNull().default(true),
+    rowEstimate: doublePrecision("row_estimate"),
+    /** Properties an administrator changed, which sync leaves alone. */
+    edited: document(editedSchema, "list of edits")("edited").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("tables_datasource_schema_name_key")
+      .on(t.datasourceId, t.schema, t.name)
+      .nullsNotDistinct(),
+    check("tables_kind_check", sql`${t.kind} in (${oneOf(TABLE_KINDS)})`),
+  ],
+);
+
+export const FIELD_VISIBILITIES = ["visible", "details", "hidden"] as const;
+
+export const fields = pgTable(
+  "fields",
+  {
+    id: uuid("id").primaryKey(),
+    tableId: uuid("table_id")
+      .notNull()
+      .references(() => tables.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    displayName: text("display_name").notNull(),
+    description: text("description"),
+    databaseType: text("database_type").notNull(),
+    baseType: text("base_type").notNull(),
+    semanticType: text("semantic_type"),
+    temporalStorage: text("temporal_storage"),
+    position: integer("position").notNull(),
+    nullable: boolean("nullable").notNull(),
+    primaryKey: boolean("primary_key").notNull(),
+    /** The column it refers to, and whether the database or an administrator said so. */
+    foreignKey: document(
+      fieldRefSchema.extend({ declaredBy: z.enum(["database", "admin"]) }).nullable(),
+      "foreign key",
+    )("foreign_key"),
+    visibility: text("visibility", { enum: FIELD_VISIBILITIES }).notNull().default("visible"),
+    display: document(fieldDisplaySchema.nullable(), "field display")("display"),
+    fingerprint: document(fingerprintSchema.nullable(), "field fingerprint")("fingerprint"),
+    active: boolean("active").notNull().default(true),
+    edited: document(editedSchema, "list of edits")("edited").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("fields_table_name_key").on(t.tableId, t.name),
+    check("fields_visibility_check", sql`${t.visibility} in (${oneOf(FIELD_VISIBILITIES)})`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Content
+// ---------------------------------------------------------------------------
+
+/**
+ * Collections form one tree under the root (`ROOT_COLLECTION_ID`) plus one
+ * tree per person under their personal collection, which has an owner and
+ * no parent.
+ */
+export const collections = pgTable(
+  "collections",
+  {
+    id: uuid("id").primaryKey(),
+    parentId: uuid("parent_id"),
+    /** Set on a personal collection only (not on collections inside it). */
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    archivedAt: at("archived_at"),
+    archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: "collections_parent_fkey",
+      columns: [t.parentId],
+      foreignColumns: [t.id],
+    }).onDelete("restrict"),
+    unique("collections_owner_key").on(t.ownerId),
+    index("collections_parent_idx").on(t.parentId),
+    check(
+      "collections_place_check",
+      sql`(${t.id} = ${literal(ROOT_COLLECTION_ID)} and ${t.parentId} is null and ${t.ownerId} is null)
+        or (${t.id} <> ${literal(ROOT_COLLECTION_ID)} and ((${t.parentId} is null) <> (${t.ownerId} is null)))`,
+    ),
+  ],
+);
+
+export const dashboards = pgTable(
+  "dashboards",
+  {
+    id: uuid("id").primaryKey(),
+    collectionId: uuid("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    parameters: document(
+      z.array(parameterSchema),
+      "dashboard's parameters",
+    )("parameters").notNull(),
+    revision: integer("revision").notNull().default(1),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    archivedAt: at("archived_at"),
+    archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("dashboards_collection_idx").on(t.collectionId)],
+);
+
+export const QUERY_TYPES = ["structured", "native"] as const;
+
+/** A saved question: in a collection, or belonging to exactly one dashboard. */
+export const questions = pgTable(
+  "questions",
+  {
+    id: uuid("id").primaryKey(),
+    collectionId: uuid("collection_id").references(() => collections.id, {
+      onDelete: "restrict",
+    }),
+    dashboardId: uuid("dashboard_id").references((): AnyPgColumn => dashboards.id, {
+      onDelete: "cascade",
+    }),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** The query's data source, kept beside the query for lookups; null once the source is deleted. */
+    datasourceId: uuid("datasource_id").references(() => dataSources.id, {
+      onDelete: "set null",
+    }),
+    queryType: text("query_type", { enum: QUERY_TYPES }).notNull(),
+    query: document(querySchema, "query")("query").notNull(),
+    visualization: document(visualizationSchema, "visualization")("visualization").notNull(),
+    resultColumns: document(
+      resultColumnsSchema,
+      "list of result columns",
+    )("result_columns").notNull(),
+    revision: integer("revision").notNull().default(1),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    archivedAt: at("archived_at"),
+    archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("questions_collection_idx").on(t.collectionId),
+    index("questions_dashboard_idx").on(t.dashboardId),
+    index("questions_datasource_idx").on(t.datasourceId),
+    check("questions_place_check", sql`(${t.collectionId} is null) <> (${t.dashboardId} is null)`),
+    check("questions_query_type_check", sql`${t.queryType} in (${oneOf(QUERY_TYPES)})`),
+  ],
+);
+
+export const dashboardTabs = pgTable(
+  "dashboard_tabs",
+  {
+    id: uuid("id").primaryKey(),
+    dashboardId: uuid("dashboard_id")
+      .notNull()
+      .references(() => dashboards.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    position: integer("position").notNull(),
+  },
+  (t) => [index("dashboard_tabs_dashboard_idx").on(t.dashboardId)],
+);
+
+export const CARD_KINDS = ["question", "text", "heading", "link"] as const;
+
+/** What a text, heading, or link card shows; empty for a question card. */
+export const cardContentSchema = z.union([
+  z.strictObject({ text: z.string().max(20_000) }),
+  z.strictObject({ url: z.string().max(2000), title: z.string().max(255).optional() }),
+  z.strictObject({}),
+]);
+
+export const dashboardCards = pgTable(
+  "dashboard_cards",
+  {
+    id: uuid("id").primaryKey(),
+    dashboardId: uuid("dashboard_id")
+      .notNull()
+      .references(() => dashboards.id, { onDelete: "cascade" }),
+    tabId: uuid("tab_id").references(() => dashboardTabs.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: CARD_KINDS }).notNull(),
+    questionId: uuid("question_id").references(() => questions.id, { onDelete: "cascade" }),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    w: integer("w").notNull(),
+    h: integer("h").notNull(),
+    content: document(cardContentSchema, "card")("content").notNull(),
+    overrides: document(cardOverridesSchema, "card's overrides")("overrides").notNull(),
+    wiring: document(z.array(cardWiringSchema), "card's wiring")("wiring").notNull(),
+  },
+  (t) => [
+    index("dashboard_cards_dashboard_idx").on(t.dashboardId),
+    index("dashboard_cards_question_idx").on(t.questionId),
+    check("dashboard_cards_kind_check", sql`${t.kind} in (${oneOf(CARD_KINDS)})`),
+    check(
+      "dashboard_cards_question_check",
+      sql`(${t.kind} = 'question') = (${t.questionId} is not null)`,
+    ),
+    check(
+      "dashboard_cards_grid_check",
+      sql`${t.x} >= 0 and ${t.w} >= 1 and ${t.x} + ${t.w} <= 24 and ${t.y} >= 0 and ${t.h} >= 1`,
+    ),
+  ],
+);
+
+/** What each person opened last, for "recent items". */
+export const recentViews = pgTable(
+  "recent_views",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    entityType: text("entity_type", { enum: ["collection", "question", "dashboard"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    viewedAt: at("viewed_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "recent_views_pkey", columns: [t.userId, t.entityType, t.entityId] }),
+    index("recent_views_user_idx").on(t.userId, t.viewedAt),
+  ],
+);
+
+/** A snapshot of a question or dashboard at each save. */
+export const revisions = pgTable(
+  "revisions",
+  {
+    id: uuid("id").primaryKey(),
+    entityType: text("entity_type", { enum: ["question", "dashboard"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    revision: integer("revision").notNull(),
+    snapshot: document(jsonSchema, "revision")("snapshot").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision)],
+);
+
+// ---------------------------------------------------------------------------
+// Grants
+// ---------------------------------------------------------------------------
+
+export const CONTENT_LEVELS = ["none", "view", "edit"] as const;
+export const DATA_LEVELS = ["none", "view", "query"] as const;
+
+export const contentGrants = pgTable(
+  "content_grants",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    collectionId: uuid("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    level: text("level", { enum: CONTENT_LEVELS }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "content_grants_pkey", columns: [t.groupId, t.collectionId] }),
+    check("content_grants_level_check", sql`${t.level} in (${oneOf(CONTENT_LEVELS)})`),
+  ],
+);
+
+export const DATA_SCOPES = ["source", "schema", "table"] as const;
+
+export const dataGrants = pgTable(
+  "data_grants",
+  {
+    id: uuid("id").primaryKey(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    datasourceId: uuid("datasource_id")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    scope: text("scope", { enum: DATA_SCOPES }).notNull(),
+    /** For a `schema` grant. */
+    schema: text("schema"),
+    /** For a `table` grant. */
+    tableId: uuid("table_id").references(() => tables.id, { onDelete: "cascade" }),
+    level: text("level", { enum: DATA_LEVELS }).notNull(),
+    native: boolean("native").notNull().default(false),
+    rowPolicy: document(exprSchema.nullable(), "row policy")("row_policy"),
+  },
+  (t) => [
+    unique("data_grants_scope_key")
+      .on(t.groupId, t.datasourceId, t.scope, t.schema, t.tableId)
+      .nullsNotDistinct(),
+    index("data_grants_datasource_idx").on(t.datasourceId),
+    check("data_grants_level_check", sql`${t.level} in (${oneOf(DATA_LEVELS)})`),
+    check(
+      "data_grants_scope_check",
+      sql`(${t.scope} = 'source' and ${t.schema} is null and ${t.tableId} is null)
+        or (${t.scope} = 'schema' and ${t.schema} is not null and ${t.tableId} is null)
+        or (${t.scope} = 'table' and ${t.schema} is null and ${t.tableId} is not null)`,
+    ),
+    check(
+      "data_grants_native_check",
+      sql`not ${t.native} or (${t.scope} = 'source' and ${t.level} = 'query')`,
+    ),
+    check(
+      "data_grants_policy_check",
+      sql`${t.rowPolicy} is null or (${t.scope} = 'table' and ${t.level} <> 'none')`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+/** Instance settings by key; see `services/settings.ts` for the keys. */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: document(jsonSchema, "setting")("value").notNull(),
+  updatedAt: updatedAt(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+});
+
+export const JOB_STATUSES = ["queued", "running", "done", "failed"] as const;
+
+/** Queued and scheduled work, claimed by one server at a time. */
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind").notNull(),
+    payload: document(jsonObjectSchema, "job's payload")("payload").notNull(),
+    status: text("status", { enum: JOB_STATUSES }).notNull().default("queued"),
+    /** Not before this time. */
+    runAt: at("run_at").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    /** The server process running it. */
+    lockedBy: text("locked_by"),
+    lockedAt: at("locked_at"),
+    finishedAt: at("finished_at"),
+    lastError: text("last_error"),
+    /** At most one queued or running job has a given key, so a schedule does not pile work up. */
+    dedupeKey: text("dedupe_key"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("jobs_claim_idx").on(t.status, t.runAt),
+    uniqueIndex("jobs_dedupe_key").on(t.dedupeKey).where(sql`${t.status} in ('queued', 'running')`),
+    check("jobs_status_check", sql`${t.status} in (${oneOf(JOB_STATUSES)})`),
+  ],
+);
+
+/** Who did what to which entity, when, and from where. */
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: uuid("id").primaryKey(),
+    at: at("at").notNull(),
+    /** `user` or `system`. */
+    actorType: text("actor_type").notNull(),
+    actorId: uuid("actor_id"),
+    /** `question.update`, `user.deactivate`, `session.sign-in`, ... */
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id"),
+    details: document(jsonObjectSchema, "audit event's details")("details").notNull(),
+    ipAddress: text("ip_address"),
+    requestId: text("request_id"),
+  },
+  (t) => [
+    index("audit_events_at_idx").on(t.at),
+    index("audit_events_entity_idx").on(t.entityType, t.entityId),
+    index("audit_events_actor_idx").on(t.actorId),
+  ],
+);
+
+/** One row per query run: who, what, how long, how many rows, from the cache or not. */
+export const queryExecutions = pgTable(
+  "query_executions",
+  {
+    id: uuid("id").primaryKey(),
+    startedAt: at("started_at").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    datasourceId: uuid("datasource_id").references(() => dataSources.id, {
+      onDelete: "set null",
+    }),
+    questionId: uuid("question_id").references(() => questions.id, { onDelete: "set null" }),
+    dashboardId: uuid("dashboard_id").references(() => dashboards.id, { onDelete: "set null" }),
+    /** What asked: `question`, `card`, `ad-hoc`, `field-values`, `download`. */
+    context: text("context").notNull(),
+    /** A hash of the statement and its parameters; neither is stored. */
+    queryHash: text("query_hash"),
+    durationMs: integer("duration_ms"),
+    rowCount: integer("row_count"),
+    cacheHit: boolean("cache_hit").notNull().default(false),
+    errorCode: text("error_code"),
+  },
+  (t) => [
+    index("query_executions_started_idx").on(t.startedAt),
+    index("query_executions_user_idx").on(t.userId),
+  ],
+);
+
+/** Fixed-window counters for rate limits, kept here so every server shares them. */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    windowStart: at("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [index("rate_limits_window_idx").on(t.windowStart)],
+);

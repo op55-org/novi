@@ -1,0 +1,156 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { defineRoute } from "../route.ts";
+import {
+  descriptionSchema,
+  entityNameSchema,
+  idParamsSchema,
+  instantSchema,
+  okSchema,
+} from "./common.ts";
+
+/**
+ * Collections: folders of questions and dashboards, nested under one root.
+ * Each person also has a personal collection, which is theirs and
+ * administrators' only. Deleting moves to the trash; the trash can restore.
+ */
+
+/**
+ * The root collection's id. Every collection that is not personal descends
+ * from it, and a content grant on it applies to everything that has no grant
+ * nearer.
+ */
+export const ROOT_COLLECTION_ID = "00000000-0000-7000-8000-000000000010";
+
+/** One step of a collection's path, for breadcrumbs. */
+export const collectionCrumbSchema = z.strictObject({ id: idSchema, name: z.string() });
+
+export const collectionSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  /** Null for the root and for personal collections. */
+  parentId: idSchema.nullable(),
+  /** Whose personal collection this is (or is inside); null for shared collections. */
+  personalOwnerId: idSchema.nullable(),
+  /** From the top (the root, or a personal collection) to the parent; empty at the top. */
+  path: z.array(collectionCrumbSchema),
+  /** Whether it, or a collection it is in, is in the trash. */
+  archived: z.boolean(),
+  /** May add, rename, move, and trash what it holds. */
+  canEdit: z.boolean(),
+  /** May rename, move, or trash the collection itself (not the root or a personal collection). */
+  canManage: z.boolean(),
+});
+export type Collection = z.infer<typeof collectionSchema>;
+
+/** A collection as the sidebar tree and the move picker list it. */
+export const collectionNodeSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  parentId: idSchema.nullable(),
+  personalOwnerId: idSchema.nullable(),
+  canEdit: z.boolean(),
+});
+export type CollectionNode = z.infer<typeof collectionNodeSchema>;
+
+/**
+ * Something in a collection, in the trash, in search results, or among
+ * recent items, with what the person may do to it.
+ */
+export const itemSchema = z.strictObject({
+  type: z.enum(["collection", "question", "dashboard"]),
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  /** The collection it is in; null for the root and for personal collections. */
+  collectionId: idSchema.nullable(),
+  /** The dashboard a question belongs to, when it belongs to one. */
+  dashboardId: idSchema.nullable(),
+  /** For a question: its chart type (`auto` until someone picks one). */
+  display: z.string().nullable(),
+  archived: z.boolean(),
+  updatedAt: instantSchema,
+  canEdit: z.boolean(),
+});
+export type Item = z.infer<typeof itemSchema>;
+
+export const collectionRoutes = {
+  tree: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections",
+    response: z.strictObject({ collections: z.array(collectionNodeSchema) }),
+    summary:
+      "Every collection the person may see that is not in the trash, their own personal collection included.",
+  }),
+  get: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id",
+    params: idParamsSchema,
+    response: collectionSchema,
+    summary: "One collection; the root is `ROOT_COLLECTION_ID`.",
+  }),
+  items: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/items",
+    params: idParamsSchema,
+    response: z.strictObject({ items: z.array(itemSchema) }),
+    summary:
+      "What a collection holds and the person may see: collections first, then dashboards and questions by name.",
+  }),
+  create: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections",
+    body: z.strictObject({
+      name: entityNameSchema,
+      description: descriptionSchema.optional(),
+      parentId: idSchema,
+    }),
+    response: collectionSchema,
+    summary: "Makes a collection inside one the person may edit.",
+  }),
+  update: defineRoute({
+    method: "PATCH",
+    path: "/api/v1/collections/:id",
+    params: idParamsSchema,
+    body: z.strictObject({
+      name: entityNameSchema.optional(),
+      description: descriptionSchema.optional(),
+    }),
+    response: collectionSchema,
+    summary: "Renames a collection or changes its description.",
+  }),
+  move: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/move",
+    params: idParamsSchema,
+    body: z.strictObject({ parentId: idSchema }),
+    response: collectionSchema,
+    summary:
+      "Moves a collection into another. Needs `edit` where it is and where it goes; never into itself.",
+  }),
+  trash: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/trash",
+    params: idParamsSchema,
+    response: okSchema,
+    summary: "Moves a collection, and so everything in it, to the trash.",
+  }),
+  restore: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/restore",
+    params: idParamsSchema,
+    response: collectionSchema,
+    summary: "Takes a collection out of the trash.",
+  }),
+};
+
+export const trashRoutes = {
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/trash",
+    response: z.strictObject({ items: z.array(itemSchema) }),
+    summary:
+      "What was put in the trash directly (not what is in a trashed collection) that the person may edit.",
+  }),
+};

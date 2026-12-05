@@ -1,0 +1,241 @@
+import { isIP } from "node:net";
+import { resolve } from "node:path";
+import { z } from "zod";
+
+/**
+ * The server's configuration, read once from environment variables at
+ * startup. Settings an administrator may change while the server runs live
+ * in the application database instead (see `settings`).
+ */
+
+export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export interface Config {
+  /**
+   * `embedded`: PGlite in the data directory, one process. `postgres`: the
+   * database at `NOVI_DATABASE_URL`, any number of processes.
+   */
+  mode: "embedded" | "postgres";
+  port: number;
+  host: string;
+  /** The public origin: the one source of it for cookies, links, and the cross-site check. */
+  site: {
+    /** `https://bi.example.com`, without a trailing slash. */
+    origin: string;
+    /** Whether cookies are marked `Secure`. */
+    secure: boolean;
+  };
+  /** Absolute. Holds the embedded database, its lock, and its secret key. */
+  dataDir: string;
+  databaseUrl: string | null;
+  /**
+   * Keys from `NOVI_SECRET_KEY`, 32 bytes each; the first encrypts and all
+   * decrypt. Empty in embedded mode without the variable: the key file in
+   * the data directory is used.
+   */
+  secretKeys: Buffer[];
+  /** Directories file-based data sources may open (absolute). */
+  fileRoots: string[];
+  /** Hosts and networks data sources may connect to; empty means any public address. */
+  allowedHosts: string[];
+  /** Addresses and networks of proxies whose forwarding headers are believed. */
+  trustedProxies: string[];
+  sessions: {
+    /** A session ends after this long without a request, in milliseconds. */
+    idleMs: number;
+    /** A session ends this long after sign-in whatever happens, in milliseconds. */
+    absoluteMs: number;
+  };
+  logLevel: LogLevel;
+}
+
+/** Every problem with the environment, each naming its variable. */
+export class ConfigError extends Error {
+  readonly problems: string[];
+  constructor(problems: string[]) {
+    super(
+      `Novi cannot start because of its configuration:\n${problems.map((p) => `  - ${p}`).join("\n")}`,
+    );
+    this.name = "ConfigError";
+    this.problems = problems;
+  }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Splits a list variable on commas, dropping blanks. */
+function list(value: string | undefined): string[] {
+  if (value === undefined) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
+/** Whether text is an IP address or a network in CIDR notation. */
+export function isAddressOrNetwork(text: string): boolean {
+  const [address, prefix, ...rest] = text.split("/");
+  if (address === undefined || rest.length > 0) return false;
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  return Number(prefix) <= (family === 4 ? 32 : 128);
+}
+
+/**
+ * Decodes a secret key: base64 or base64url text of exactly 32 bytes, as
+ * `openssl rand -base64 32` writes it. Returns null for anything else.
+ */
+export function decodeSecretKey(text: string): Buffer | null {
+  const trimmed = text.trim();
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(trimmed)) return null;
+  const key = Buffer.from(trimmed.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  return key.length === 32 ? key : null;
+}
+
+const intIn = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
+
+/**
+ * Reads the configuration from `env`. Throws a `ConfigError` listing every
+ * variable that is wrong and what it should be.
+ */
+export function loadConfig(env: Record<string, string | undefined>, cwd = process.cwd()): Config {
+  const problems: string[] = [];
+  const read = <T>(name: string, schema: z.ZodType<T>, fallback: T, hint: string): T => {
+    const raw = env[name];
+    if (raw === undefined || raw.trim() === "") return fallback;
+    const parsed = schema.safeParse(raw.trim());
+    if (parsed.success) return parsed.data;
+    problems.push(`${name} is "${raw}"; ${hint}`);
+    return fallback;
+  };
+
+  const port = read("NOVI_PORT", intIn(1, 65535), 3000, "it must be a port number, 1 to 65535.");
+  const host = read(
+    "NOVI_HOST",
+    z.string().max(255),
+    "localhost",
+    "it must be a host name or address to listen on.",
+  );
+
+  let site = { origin: `http://localhost:${port}`, secure: false };
+  const siteText = env.NOVI_SITE_URL?.trim();
+  if (siteText) {
+    let url: URL | undefined;
+    try {
+      url = new URL(siteText);
+    } catch {
+      problems.push(
+        `NOVI_SITE_URL is "${siteText}"; it must be the address people open, such as https://bi.example.com.`,
+      );
+    }
+    if (url) {
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        problems.push(`NOVI_SITE_URL is "${siteText}"; it must start with https:// or http://.`);
+      } else if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
+        problems.push(
+          `NOVI_SITE_URL is "${siteText}"; Novi must be served at the root of its host, so give only the origin (such as https://bi.example.com).`,
+        );
+      } else if (url.username !== "" || url.password !== "") {
+        problems.push(`NOVI_SITE_URL must not contain a user name or password.`);
+      } else {
+        site = { origin: url.origin, secure: url.protocol === "https:" };
+      }
+    }
+  }
+
+  const dataDir = resolve(cwd, env.NOVI_DATA_DIR?.trim() || ".novi");
+
+  let databaseUrl: string | null = null;
+  const databaseText = env.NOVI_DATABASE_URL?.trim();
+  if (databaseText) {
+    try {
+      const url = new URL(databaseText);
+      if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") throw new Error();
+      databaseUrl = databaseText;
+    } catch {
+      problems.push(
+        "NOVI_DATABASE_URL must be a PostgreSQL connection URL such as postgres://novi:password@db.internal:5432/novi.",
+      );
+    }
+  }
+  const mode = databaseText ? "postgres" : "embedded";
+
+  const secretKeys: Buffer[] = [];
+  const keyText = env.NOVI_SECRET_KEY?.trim();
+  if (keyText) {
+    for (const [index, item] of list(keyText).entries()) {
+      const key = decodeSecretKey(item);
+      if (key) secretKeys.push(key);
+      else
+        problems.push(
+          `NOVI_SECRET_KEY: key ${index + 1} is not 32 bytes in base64. Make one with \`openssl rand -base64 32\`.`,
+        );
+    }
+  } else if (mode === "postgres") {
+    problems.push(
+      "NOVI_SECRET_KEY is required with NOVI_DATABASE_URL: it encrypts data source passwords and other secrets. Make one with `openssl rand -base64 32` and keep it safe; without it those secrets cannot be read.",
+    );
+  }
+
+  const fileRoots = list(env.NOVI_FILE_ROOTS).map((root) => resolve(cwd, root));
+  const allowedHosts = list(env.NOVI_ALLOWED_HOSTS);
+  for (const item of allowedHosts) {
+    if (!isAddressOrNetwork(item) && !/^[A-Za-z0-9.*-]+(:\d+)?$/.test(item)) {
+      problems.push(
+        `NOVI_ALLOWED_HOSTS: "${item}" is not a host name, an address, or a network such as 10.0.0.0/8.`,
+      );
+    }
+  }
+  const trustedProxies = list(env.NOVI_TRUSTED_PROXIES);
+  for (const item of trustedProxies) {
+    if (!isAddressOrNetwork(item)) {
+      problems.push(
+        `NOVI_TRUSTED_PROXIES: "${item}" is not an address or a network such as 10.0.0.0/8.`,
+      );
+    }
+  }
+
+  const idleDays = read(
+    "NOVI_SESSION_IDLE_DAYS",
+    z.coerce.number().min(0.01).max(365),
+    7,
+    "it must be a number of days, up to 365.",
+  );
+  const absoluteDays = read(
+    "NOVI_SESSION_MAX_DAYS",
+    z.coerce.number().min(0.01).max(365),
+    30,
+    "it must be a number of days, up to 365.",
+  );
+  if (absoluteDays < idleDays) {
+    problems.push(
+      "NOVI_SESSION_MAX_DAYS must be at least NOVI_SESSION_IDLE_DAYS: a session cannot idle longer than it may last.",
+    );
+  }
+
+  const logLevel = read(
+    "NOVI_LOG_LEVEL",
+    z.enum(LOG_LEVELS),
+    "info",
+    `it must be one of ${LOG_LEVELS.join(", ")}.`,
+  );
+
+  if (problems.length > 0) throw new ConfigError(problems);
+  return {
+    mode,
+    port,
+    host,
+    site,
+    dataDir,
+    databaseUrl,
+    secretKeys,
+    fileRoots,
+    allowedHosts,
+    trustedProxies,
+    sessions: { idleMs: idleDays * DAY_MS, absoluteMs: absoluteDays * DAY_MS },
+    logLevel,
+  };
+}
