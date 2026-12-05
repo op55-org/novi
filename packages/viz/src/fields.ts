@@ -1,0 +1,206 @@
+import type { FieldDisplay as StoredDisplay, TimeUnit } from "@novi/core";
+import type { DisplayedKind, FieldDisplay, FieldRule } from "herceg/fields";
+import { displayOf } from "herceg/fields";
+import { family, isDimension, type VizColumn } from "./columns.ts";
+import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+
+/**
+ * Field rules: how each result column is named and its values written and
+ * colored, as Herceg field displays. A chart, a grid, and a tile given the
+ * same rules write a value alike on axes, in tooltips, legends, cells, and
+ * tiles. Rules are plain JSON, so they compare by value and travel as they
+ * are; formats are never closures.
+ *
+ * Each column's display is, from lowest to highest: a default from its type,
+ * semantic type, and unit; the display its field's metadata gives
+ * (`ResultColumn.display`); and what a person set in the chart's settings.
+ */
+
+/** What a person set for one column in a chart's settings. */
+export interface ColumnSettings {
+  /** The column's name where the chart names it; its display name by default. */
+  title?: string | undefined;
+  /** How its values are written and colored, as a Herceg field display. */
+  display?: StoredDisplay | undefined;
+}
+
+/** A display that could not be used for a column, and why. */
+export interface DisplayIssue {
+  column: string;
+  /** Where it came from: the field's metadata or the chart's settings. */
+  source: "metadata" | "settings";
+  message: string;
+}
+
+/** The kind of Herceg field a column becomes (see `toHercegTable`). */
+export function fieldKind(column: Pick<VizColumn, "baseType">): DisplayedKind {
+  switch (family(column)) {
+    case "number":
+      return "number";
+    case "temporal":
+      return "time";
+    default:
+      return "category";
+  }
+}
+
+/** Times written per truncation unit: a month reads "Jan 2026", a day "Jan 5, 2026". */
+const UNIT_FORMATS: Record<TimeUnit, string> = {
+  minute: "%b %-d, %Y %H:%M",
+  hour: "%b %-d, %Y %H:00",
+  day: "%b %-d, %Y",
+  week: "%b %-d, %Y",
+  month: "%b %Y",
+  quarter: "Q%q %Y",
+  year: "%Y",
+};
+
+/** The format of a time column's values: by its unit, or as a day for dates. */
+export function timeFormat(column: Pick<VizColumn, "unit" | "baseType">): string | undefined {
+  if (column.unit !== undefined) return UNIT_FORMATS[column.unit];
+  if (column.baseType === "date") return UNIT_FORMATS.day;
+  return undefined;
+}
+
+/** A column's display before its metadata and settings: from what it is. */
+export function defaultDisplay(column: VizColumn): FieldDisplay {
+  const display: FieldDisplay = { label: column.displayName };
+  const kind = fieldKind(column);
+  if (kind === "time") {
+    const format = timeFormat(column);
+    if (format !== undefined) display.format = { time: format };
+    return display;
+  }
+  if (kind === "category") {
+    if (column.baseType === "boolean") {
+      display.mappings = [
+        { value: TRUE_LABEL, text: "Yes" },
+        { value: FALSE_LABEL, text: "No" },
+      ];
+    }
+    if (column.semanticType === "email") {
+      display.link = { url: ["mailto:", { value: true }] };
+    }
+    return display;
+  }
+  switch (column.semanticType) {
+    case "currency":
+      display.format = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+      break;
+    case "percentage":
+      display.format = { style: "percent", maximumFractionDigits: 1 };
+      break;
+    case "key":
+    case "foreign-key":
+    case "postal-code":
+      display.format = { useGrouping: false, maximumFractionDigits: 0 };
+      break;
+    case "latitude":
+    case "longitude":
+      display.format = { maximumFractionDigits: 4 };
+      break;
+    default:
+      if (column.binning === undefined && isDimension(column) && column.baseType === "integer") {
+        // Years, codes, and counts people group by: "2026", not "2,026".
+        display.format = { useGrouping: false, maximumFractionDigits: 0 };
+      } else if (column.baseType === "integer" && column.kind !== "aggregation") {
+        display.format = { maximumFractionDigits: 0 };
+      }
+  }
+  return display;
+}
+
+/** Whether a display is one Herceg takes for a field of this kind. */
+function check(display: StoredDisplay, name: string, kind: DisplayedKind): string | undefined {
+  try {
+    displayOf([{ match: name, ...(display as FieldDisplay) }], { field: name, kind });
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * The field rules for a result's columns and the chart's per-column
+ * settings. Displays Herceg refuses for a column's kind (a format on text,
+ * thresholds on times) are left out and reported, so one stale setting
+ * never keeps a chart from drawing.
+ */
+export function fieldRules(
+  columns: readonly VizColumn[],
+  columnSettings?: Readonly<Record<string, ColumnSettings | undefined>>,
+): FieldRule[] {
+  return fieldRulesWithIssues(columns, columnSettings).rules;
+}
+
+/** `fieldRules`, with what was left out and why. */
+export function fieldRulesWithIssues(
+  columns: readonly VizColumn[],
+  columnSettings?: Readonly<Record<string, ColumnSettings | undefined>>,
+): { rules: FieldRule[]; issues: DisplayIssue[] } {
+  const rules: FieldRule[] = [];
+  const issues: DisplayIssue[] = [];
+  for (const column of columns) {
+    const kind = fieldKind(column);
+    rules.push({ match: column.name, ...defaultDisplay(column) });
+    if (column.display !== undefined) {
+      const problem = check(column.display, column.name, kind);
+      if (problem === undefined)
+        rules.push({ match: column.name, ...(column.display as FieldDisplay) });
+      else issues.push({ column: column.name, source: "metadata", message: problem });
+    }
+    const own = columnSettings?.[column.name];
+    if (own?.display !== undefined) {
+      const problem = check(own.display, column.name, kind);
+      if (problem === undefined)
+        rules.push({ match: column.name, ...(own.display as FieldDisplay) });
+      else issues.push({ column: column.name, source: "settings", message: problem });
+    }
+    if (own?.title !== undefined && own.title.trim() !== "") {
+      rules.push({ match: column.name, label: own.title });
+    }
+  }
+  return { rules, issues };
+}
+
+/** Writing a column's values as every surface writes them, for tiles and descriptions. */
+export interface ValueWriter {
+  /** The column's name for people. */
+  readonly label: string;
+  /** A value of the column as its display writes it (mappings, format, missing text). */
+  text(value: number | string | null): string;
+  /** A value computed from the column's values (a total, a change) in its format. */
+  amount(value: number): string;
+}
+
+/** A writer of `column`'s values through `rules`, in a locale and time zone. */
+export function valueWriter(
+  rules: readonly FieldRule[],
+  column: VizColumn,
+  settings: { locale?: string | undefined; timeZone?: string | undefined },
+): ValueWriter {
+  const kind = fieldKind(column);
+  const displayed = displayOf(rules, { field: column.name, kind }, settings);
+  return {
+    label: displayed.label,
+    text: (value) => displayed.text(value),
+    amount: (value) => displayed.format(value),
+  };
+}
+
+/** The label `rules` give a column: what people call it. */
+export function labelOf(rules: readonly FieldRule[], column: VizColumn): string {
+  return displayOf(rules, { field: column.name, kind: fieldKind(column) }).label;
+}
+
+/** The format the rules end with for a column, if any: what its axis writes ticks in. */
+export function formatOf(
+  rules: readonly FieldRule[],
+  name: string,
+): Exclude<FieldDisplay["format"], false> {
+  let format: FieldDisplay["format"];
+  for (const rule of rules) {
+    if (rule.match === name && rule.format !== undefined) format = rule.format;
+  }
+  return format === false ? undefined : format;
+}

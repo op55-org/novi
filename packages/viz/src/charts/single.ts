@@ -1,0 +1,122 @@
+import type { FieldDisplay, FieldRule } from "herceg/fields";
+import { displayOf } from "herceg/fields";
+import { columnNamed, isMeasure, isNumber, type VizColumn } from "../columns.ts";
+import type { BuildInput } from "../contracts.ts";
+import { fieldKind, formatOf } from "../fields.ts";
+import type { PanelControl } from "../panel.ts";
+import { type CommonSettings, columnTitle, readCommon, type SettingsReader } from "../settings.ts";
+import type { HercegTable } from "../table.ts";
+
+/**
+ * What the visualizations of one number share: number, trend, progress,
+ * and gauge each show one value of a column, named and written as the
+ * column's display says.
+ */
+export interface SingleSettings extends CommonSettings {
+  /** The column whose value is shown. */
+  value: string | null;
+  /** The words under the number; the column's name by default. */
+  label: string;
+  /** Write large numbers short ("1.2M"): always, never, or where the card is narrow. */
+  compact: "auto" | "on" | "off";
+}
+
+/** The number to show by default: the first measure, else the first number. */
+export function defaultValue(columns: readonly VizColumn[]): string | null {
+  return (columns.find(isMeasure) ?? columns.find(isNumber))?.name ?? null;
+}
+
+export function readSingle(reader: SettingsReader, columns: readonly VizColumn[]): SingleSettings {
+  const common = readCommon(reader);
+  const value = reader.column("value", isNumber, () => defaultValue(columns));
+  return {
+    ...common,
+    value,
+    label: reader.text("label", columnTitle(columns, common.columns, value)),
+    compact: reader.choice("compact", ["auto", "on", "off"] as const, "auto"),
+  };
+}
+
+export const singleControls = (): PanelControl[] => [
+  {
+    kind: "column",
+    key: "value",
+    label: "Number",
+    accepts: { families: ["number"] },
+    min: 1,
+    max: 1,
+  },
+  { kind: "text", key: "label", label: "Label" },
+  {
+    kind: "choice",
+    key: "compact",
+    label: "Large numbers",
+    options: [
+      { value: "auto", label: "Short when the card is narrow" },
+      { value: "on", label: "Always short (1.2M)" },
+      { value: "off", label: "Always in full" },
+    ],
+  },
+];
+
+/** A number field's value at a row, null where missing. */
+export function numberAt(table: HercegTable, field: string, row: number): number | null {
+  if (row < 0 || row >= table.length) return null;
+  const value = table.numbers(field)[row] ?? Number.NaN;
+  return Number.isNaN(value) ? null : value;
+}
+
+/** A format of a field display: Intl options, or a pattern. */
+type FormatSpec = Exclude<NonNullable<FieldDisplay["format"]>, false>;
+
+/** Intl formats are compacted in place; patterns (durations, units) are written in full. */
+function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
+  const compact = {
+    notation: "compact",
+    maximumFractionDigits: 1,
+    minimumFractionDigits: 0,
+  } as const;
+  if (format === undefined) return compact;
+  if (typeof format !== "object") return undefined;
+  const keys = Object.keys(format);
+  if (keys.some((key) => ["number", "time", "duration", "si", "binary"].includes(key)))
+    return undefined;
+  if ("style" in format && format.style === "percent") return undefined;
+  return { ...format, ...compact } as FormatSpec;
+}
+
+/** A column's value written in full and short, as tiles show it. */
+export function writeValue(
+  input: Pick<BuildInput<unknown>, "fields" | "context" | "result">,
+  rules: readonly FieldRule[],
+  column: VizColumn,
+  value: number | null,
+): { text: string; compact: string } {
+  const settings = { locale: input.context.locale, timeZone: input.result.timeZone };
+  const kind = fieldKind(column);
+  const full = displayOf(rules, { field: column.name, kind }, settings).text(value);
+  const format = compactFormat(formatOf(rules, column.name));
+  const compact =
+    format === undefined
+      ? full
+      : displayOf(rules, { field: column.name, kind }, { ...settings, format }).text(value);
+  return { text: full, compact };
+}
+
+/** The text to show, by the `compact` setting and the card's width. */
+export function chosenText(
+  written: { text: string; compact: string },
+  compact: SingleSettings["compact"],
+  width: number,
+): string {
+  if (compact === "on") return written.compact;
+  if (compact === "off") return written.text;
+  return written.text.length > Math.max(6, Math.floor(width / 28)) ? written.compact : written.text;
+}
+
+/** Rules with a person's label for the shown column. */
+export function withLabel(rules: readonly FieldRule[], column: string, label: string): FieldRule[] {
+  return label.trim() === "" ? [...rules] : [...rules, { match: column, label }];
+}
+
+export { columnNamed };
