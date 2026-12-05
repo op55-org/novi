@@ -27,6 +27,7 @@ import {
 import { useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
+import { failureReason } from "../runs.ts";
 import { expectedType } from "../shape.ts";
 import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
@@ -71,6 +72,7 @@ export const QuestionCard = memo(function QuestionCard({
     useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
     () => runner.snapshot(card.id),
   );
+  const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const onClick = useCallback(
     (event: VisualizationClickEvent) => actions.click(card.id, event),
     [actions, card.id],
@@ -119,6 +121,9 @@ export const QuestionCard = memo(function QuestionCard({
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
   const refused = isNoviError(failure) && failure.code === "forbidden";
+  // The page says a failure every card shares once; this card stays quiet.
+  const quiet =
+    failure !== undefined && shared !== null && failureReason(failure) === shared.reason;
 
   const menu: MenuEntry[] = [];
   if (!editing) {
@@ -212,6 +217,12 @@ export const QuestionCard = memo(function QuestionCard({
             )
           }
         />
+      </div>
+    );
+  } else if (quiet) {
+    body = (
+      <div className="dash-card__state">
+        <p className="dash-card__quiet">{t("Could not run")}</p>
       </div>
     );
   } else if (refused) {

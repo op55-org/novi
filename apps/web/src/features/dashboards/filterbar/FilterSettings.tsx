@@ -8,6 +8,7 @@ import {
   Field,
   FieldSet,
   IconButton,
+  Notice,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -99,7 +100,7 @@ export function FilterSettings({
           />
           <Button
             size="compact"
-            variant="danger"
+            variant="quiet"
             icon={<Trash2 aria-hidden />}
             className="dash-drawer__end"
             onClick={() => {
@@ -113,9 +114,9 @@ export function FilterSettings({
       }
     >
       {error ? (
-        <p className="dash-drawer__error" role="alert">
+        <Notice tone="danger" role="alert">
           {error}
-        </p>
+        </Notice>
       ) : null}
       <Field label={t("Name")}>
         <TextField

@@ -64,13 +64,6 @@
   margin-left: auto;
 }
 
-.dash__banner {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  background: var(--mimosa-wash);
-  border-radius: var(--radius-control);
-}
-
 /* -- The filter bar -------------------------------------------------------------------- */
 
 .dash-filters {
@@ -168,8 +161,7 @@
 }
 
 .dash-filter__calendar {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
 }
 
 .dash-filter__choices {
@@ -410,6 +402,10 @@
   overflow: auto;
 }
 
+.dash-card__quiet {
+  color: var(--ink-2);
+}
+
 .dash-card__status {
   position: absolute;
   right: var(--space-3);
@@ -602,14 +598,6 @@
 
 .dash-drawer__end {
   margin-left: auto;
-}
-
-.dash-drawer__error {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  background: var(--danger-wash);
-  border-radius: var(--radius-control);
-  color: var(--ink);
 }
 
 .dash-wiring {

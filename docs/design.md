@@ -273,8 +273,12 @@ A question is shown, and edited, as a sentence of parts:
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or break out by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
-  dashboard. A card whose question the person may not see says so, without
-  its title.
+  dashboard. When every card failed for one reason (the server cannot be
+  reached), the page says it once above the cards, with one Retry, and
+  each card says only "Could not run". A card whose question the person
+  may not see says so, without its title.
+- One filled button: **Save** while editing. A destructive choice beside
+  it (removing a filter, discarding changes) is a plain button.
 
 ## Words
 

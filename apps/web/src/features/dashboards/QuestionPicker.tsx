@@ -103,7 +103,7 @@ export function QuestionPicker({
             {items.length === 0 ? (
               <p className="dash-picker__none">
                 {search === ""
-                  ? t("Search for a question by its name.")
+                  ? t("No recent questions.")
                   : t("No questions match “{search}”.", { search })}
               </p>
             ) : null}

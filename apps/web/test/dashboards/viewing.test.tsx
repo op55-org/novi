@@ -131,6 +131,28 @@ describe("viewing a dashboard", () => {
     expect(within(orders).getByText("29,521")).toBeDefined();
   });
 
+  it("says a failure every card shares once, above quiet cards, and retries them all", async () => {
+    const api = shop();
+    api.answer = () => ({ code: "unavailable", message: "The data source could not be reached." });
+    openDashboard(api);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(orders).getByText("Could not run")).toBeDefined());
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain("The data source could not be reached.");
+    expect(within(orders).queryByRole("button", { name: "Retry" })).toBeNull();
+    // No trail above the title: it would only repeat it.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumbs" })).toBeNull();
+
+    const before = api.runs.length;
+    const retry = alerts[0] ? within(alerts[0]).getByRole("button", { name: "Retry" }) : null;
+    if (!retry) throw new Error("No Retry beside the message.");
+    await userEvent.click(retry);
+    expect((await nextRun(api, before))?.cardIds).toEqual(
+      [ORDERS, BROKEN, BY_STATUS, CUSTOMERS].sort(),
+    );
+  });
+
   it("refreshes every card past the cache", async () => {
     const api = shop();
     openDashboard(api);

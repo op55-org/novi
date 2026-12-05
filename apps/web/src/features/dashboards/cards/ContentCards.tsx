@@ -109,7 +109,7 @@ export const TextCard = memo(function TextCard({ card, editing, onPlace }: Conte
           maxLength={20_000}
           autoFocus
           data-autofocus=""
-          placeholder={t("Write here. **Bold**, _italic_, - lists, [links](https://…)")}
+          placeholder={t("**Bold**, _italic_, - lists, [links](https://…)")}
           onChange={(event) =>
             dispatch({
               type: "change-card",

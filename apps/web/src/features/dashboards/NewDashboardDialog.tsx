@@ -79,9 +79,6 @@ export function NewDashboardDialog({
         onOpenChange(next);
       }}
       title={t("New dashboard")}
-      description={t(
-        "A dashboard brings questions together on one page, with filters for all of them.",
-      )}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
