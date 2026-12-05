@@ -1,0 +1,151 @@
+import { call, col, lit } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  builtinFunctions,
+  columnLabel,
+  columnType,
+  commonType,
+  compatible,
+  expandCall,
+  exprText,
+  foreignKeyLabel,
+  formatNumber,
+  formatTimeText,
+  hasErrors,
+  humanize,
+  literalProblem,
+  literalType,
+  ordered,
+  outputColumns,
+  partAt,
+  pathWithin,
+  rawRole,
+  relativeText,
+  resolve,
+  resolveTableExpression,
+} from "../src/index.ts";
+import { metadata, orders, ordersQuery } from "./fixtures.ts";
+
+describe("types", () => {
+  it("reads a column's type with how it stores times", () => {
+    expect(columnType({ baseType: "string", temporalStorage: "iso-text" })).toBe("datetime");
+    expect(columnType({ baseType: "integer", temporalStorage: "epoch-ms" })).toBe("datetime");
+    expect(columnType({ baseType: "string", temporalStorage: "date" })).toBe("date");
+    expect(columnType({ baseType: "decimal", temporalStorage: null })).toBe("decimal");
+  });
+
+  it("types constants and checks dates", () => {
+    expect(literalType(lit(1))).toBe("integer");
+    expect(literalType(lit(1.5))).toBe("float");
+    expect(literalType(lit(null))).toBe("unknown");
+    expect(literalType(lit("2026-01-01", "date"))).toBe("date");
+    expect(literalProblem(lit("2026-02-29", "date"))).toBe(
+      '"2026-02-29" is not a date (YYYY-MM-DD).',
+    );
+    expect(literalProblem(lit("2028-02-29", "date"))).toBeUndefined();
+    expect(literalProblem(lit("2026-01-01T25:00", "datetime"))).toBe(
+      '"2026-01-01T25:00" is not a date and time.',
+    );
+    expect(literalProblem(lit("2026-01-01T10:00:00+02:00", "datetime"))).toBeUndefined();
+    expect(literalProblem(lit(3, "date"))).toBe("A date or time must be written as text.");
+  });
+
+  it("knows which types fit together", () => {
+    expect(commonType("integer", "decimal")).toBe("decimal");
+    expect(commonType("integer", "float")).toBe("float");
+    expect(commonType("date", "datetime")).toBe("datetime");
+    expect(commonType("string", "integer")).toBeUndefined();
+    expect(commonType("unknown", "boolean")).toBe("boolean");
+    expect(compatible("unknown", "json")).toBe(true);
+    expect(compatible("string", "date")).toBe(false);
+    expect(ordered("boolean")).toBe(false);
+    expect(ordered("date")).toBe(true);
+  });
+});
+
+describe("words", () => {
+  it("makes display names", () => {
+    expect(humanize("created_at")).toBe("Created at");
+    expect(humanize("userId")).toBe("User id");
+    expect(foreignKeyLabel("Product ID")).toBe("Product");
+    expect(foreignKeyLabel("ID")).toBe("ID");
+    expect(columnLabel({ displayName: "Category", prefix: "Product" })).toBe("Product → Category");
+    expect(formatNumber(1234567.5)).toBe("1,234,567.5");
+    expect(formatTimeText("2026-03-05")).toBe("March 5, 2026");
+    expect(formatTimeText("2026-03-05T14:30:00Z")).toBe("March 5, 2026 at 14:30");
+    expect(formatTimeText("2026-04-01", "quarter")).toBe("Q2 2026");
+    expect(formatTimeText("2026-03-02", "week")).toBe("the week of March 2, 2026");
+    expect(formatTimeText("soon")).toBe("soon");
+    expect(relativeText({ direction: "last", amount: 1, unit: "day", includeCurrent: true })).toBe(
+      "the last day, including today",
+    );
+    expect(
+      relativeText({ direction: "current", amount: 1, unit: "quarter", includeCurrent: false }),
+    ).toBe("this quarter");
+  });
+
+  it("writes expressions with their functions' words", () => {
+    const resolved = resolve(
+      ordersQuery({
+        custom: [
+          { name: "a", expr: call("*", [call("+", [col("total"), lit(1)]), lit(2)]) },
+          { name: "b", expr: call("concat", [col("status"), lit("!")]) },
+          { name: "c", expr: call("time-part", [col("created_at")], { part: "day-of-week" }) },
+          {
+            name: "d",
+            expr: call("case", [call(">", [col("total"), lit(1)]), lit("big"), lit("small")]),
+          },
+        ],
+      }),
+      metadata,
+    );
+    expect(resolved.stages[0]!.custom.map((named) => exprText(named.expr))).toEqual([
+      "(Total + 1) × 2",
+      'Status + "!"',
+      "Created at: Day of week",
+      '"big" if Total > 1, else "small"',
+    ]);
+  });
+
+  it("decides roles from types and keys", () => {
+    expect(rawRole("integer", null, { primaryKey: true, foreignKey: null })).toBe("dimension");
+    expect(rawRole("float", "latitude")).toBe("dimension");
+    expect(rawRole("decimal", "currency")).toBe("measure");
+    expect(rawRole("boolean", null)).toBe("dimension");
+  });
+});
+
+describe("the resolved form", () => {
+  it("gives output columns, parts by reference, and expansions", () => {
+    const query = ordersQuery({
+      aggregations: [{ name: "c", expr: call("count-if", [call(">", [col("total"), lit(1)])]) }],
+    });
+    const resolved = resolve(query, metadata);
+    expect(outputColumns(resolved).map((column) => column.name)).toEqual(["c"]);
+    expect(partAt(query, { stage: 0, clause: "aggregations", index: 0 })).toEqual(
+      query.stages[0]!.aggregations![0],
+    );
+    const aggregation = resolved.stages[0]!.aggregations[0]!.expr;
+    const expansion =
+      aggregation.kind === "call" ? expandCall(aggregation, builtinFunctions()) : undefined;
+    expect(expansion && exprText(expansion)).toBe("Count of 1 if Total > 1");
+  });
+
+  it("resolves a row policy against a table's columns, hidden ones included", () => {
+    const policy = resolveTableExpression(call("=", [col("secret"), lit("x")]), orders);
+    expect(policy.diagnostics).toEqual([]);
+    expect(
+      resolveTableExpression(call("=", [col("nope"), lit("x")]), orders).diagnostics.map(
+        (d) => d.code,
+      ),
+    ).toEqual(["unknown-column"]);
+  });
+
+  it("tells paths and errors apart", () => {
+    expect(pathWithin("stages[0].filters[1].args[0]", "stages[0].filters[1]")).toBe(true);
+    expect(pathWithin("stages[0].filters[10]", "stages[0].filters[1]")).toBe(false);
+    expect(
+      hasErrors([{ path: "", code: "unknown-column", message: "", severity: "warning" }]),
+    ).toBe(false);
+  });
+});

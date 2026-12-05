@@ -1,0 +1,170 @@
+import { call, col, lit } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import { drills, resolve } from "../src/index.ts";
+import { metadata, ordersQuery } from "./fixtures.ts";
+
+const MARCH = Date.parse("2026-03-01T00:00:00Z");
+
+const summary = ordersQuery({
+  filters: [call("not-null", [col("created_at")])],
+  breakouts: [
+    { name: "created_at_month", expr: call("time-bucket", [col("created_at")], { unit: "month" }) },
+    { name: "category", expr: col("category", { via: ["product_id"] }) },
+  ],
+  aggregations: [
+    { name: "sum_total", expr: call("sum", [col("total")]) },
+    { name: "paid", expr: call("count-if", [call("=", [col("status"), lit("paid")])]) },
+  ],
+});
+
+const valid = (query: Parameters<typeof resolve>[0] | undefined) => {
+  expect(query).toBeDefined();
+  expect(resolve(query as Parameters<typeof resolve>[0], metadata).diagnostics).toEqual([]);
+};
+
+describe("drills", () => {
+  it("offer filters, the rows behind a bar, a zoom, and breakdowns", () => {
+    const result = drills(
+      summary,
+      [
+        { column: "created_at_month", value: MARCH },
+        { column: "category", value: "Gadgets" },
+        { column: "sum_total", value: 120 },
+      ],
+      metadata,
+    );
+    expect(result.map((drill) => [drill.kind, drill.label])).toEqual([
+      ["filter", "Created at: Month is March 2026"],
+      ["filter", "Created at: Month is not March 2026"],
+      ["filter", "Created at: Month is before March 2026"],
+      ["filter", "Created at: Month is after March 2026"],
+      ["filter", "Product → Category is Gadgets"],
+      ["filter", "Product → Category is not Gadgets"],
+      ["filter", "Sum of Total is 120"],
+      ["filter", "Sum of Total is not 120"],
+      ["filter", "Sum of Total is less than 120"],
+      ["filter", "Sum of Total is more than 120"],
+      ["underlying", "See these Orders"],
+      ["zoom", "See this month by week"],
+      ["breakout", "Break out by…"],
+    ]);
+    for (const drill of result) {
+      if (drill.query) valid(drill.query);
+      for (const option of drill.options ?? []) valid(option.query);
+    }
+  });
+
+  it("filter a summary in a stage after it", () => {
+    const [equals] = drills(summary, [{ column: "sum_total", value: 120 }], metadata);
+    expect(equals?.query?.stages).toHaveLength(2);
+    expect(equals?.query?.stages[1]).toEqual({
+      filters: [call("=", [col("sum_total"), lit(120)])],
+    });
+  });
+
+  it("show the rows behind a bar, with the conditions of conditional summaries", () => {
+    const underlying = drills(
+      summary,
+      [
+        { column: "created_at_month", value: MARCH },
+        { column: "category", value: null },
+        { column: "paid", value: 3 },
+      ],
+      metadata,
+    ).find((drill) => drill.kind === "underlying");
+    expect(underlying?.query?.stages).toEqual([
+      {
+        filters: [
+          call("not-null", [col("created_at")]),
+          call("=", [
+            call("time-bucket", [col("created_at")], { unit: "month" }),
+            lit("2026-03-01T00:00:00.000Z", "datetime"),
+          ]),
+          call("is-null", [col("category", { via: ["product_id"] })]),
+          call("=", [col("status"), lit("paid")]),
+        ],
+      },
+    ]);
+  });
+
+  it("zoom a time bucket into the next finer unit, and a bin into smaller bins", () => {
+    const zoom = drills(summary, [{ column: "created_at_month", value: MARCH }], metadata).find(
+      (drill) => drill.kind === "zoom",
+    );
+    const stage = zoom?.query?.stages[0];
+    expect(stage?.breakouts?.[0]).toEqual({
+      name: "created_at_month",
+      expr: call("time-bucket", [col("created_at")], { unit: "week" }),
+    });
+    expect(stage?.filters?.at(-1)).toEqual(
+      call("=", [
+        call("time-bucket", [col("created_at")], { unit: "month" }),
+        lit("2026-03-01T00:00:00.000Z", "datetime"),
+      ]),
+    );
+
+    const bins = ordersQuery({
+      breakouts: [{ name: "total_bins", expr: call("bin", [col("total")], { width: 50 }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const binZoom = drills(bins, [{ column: "total_bins", from: 50, to: 100 }], metadata).find(
+      (d) => d.kind === "zoom",
+    );
+    expect(binZoom?.query?.stages[0]?.breakouts?.[0]?.expr).toEqual(
+      call("bin", [col("total")], { width: 5, origin: 0 }),
+    );
+    expect(binZoom?.query?.stages[0]?.filters).toEqual([
+      call("and", [call(">=", [col("total"), lit(50)]), call("<", [col("total"), lit(100)])]),
+    ]);
+    valid(binZoom?.query);
+  });
+
+  it("break a summary down by other columns, filtered to the click", () => {
+    const breakout = drills(summary, [{ column: "category", value: "Gadgets" }], metadata).find(
+      (drill) => drill.kind === "breakout",
+    );
+    const labels = breakout?.options?.map((option) => option.label) ?? [];
+    expect(labels).toContain("Status");
+    expect(labels).toContain("User → Name");
+    expect(labels).not.toContain("Product → Category");
+    expect(labels).not.toContain("ID");
+    const byStatus = breakout?.options?.find((option) => option.label === "Status");
+    expect(byStatus?.query.stages[0]?.breakouts).toEqual([{ name: "status", expr: col("status") }]);
+    expect(byStatus?.query.stages[0]?.filters?.at(-1)).toEqual(
+      call("=", [col("category", { via: ["product_id"] }), lit("Gadgets")]),
+    );
+  });
+
+  it("follow columns through later stages back to the summary that made them", () => {
+    const query = ordersQuery(
+      {
+        breakouts: [{ name: "status", expr: col("status") }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      },
+      { filters: [call(">", [col("count"), lit(1)])] },
+    );
+    const result = drills(query, [{ column: "status", value: "paid" }], metadata);
+    const underlying = result.find((drill) => drill.kind === "underlying");
+    expect(underlying?.query?.stages).toEqual([
+      { filters: [call("=", [col("status"), lit("paid")])] },
+    ]);
+    const filter = result.find((drill) => drill.kind === "filter");
+    expect(filter?.query?.stages[0]?.filters).toEqual([call("=", [col("status"), lit("paid")])]);
+  });
+
+  it("filter rows of an unsummarized question by a cell", () => {
+    const result = drills(ordersQuery(), [{ column: "status", value: "paid" }], metadata);
+    expect(result.map((drill) => drill.label)).toEqual(["Status is paid", "Status is not paid"]);
+  });
+
+  it("offer nothing for a broken question or an unknown column", () => {
+    expect(
+      drills(
+        ordersQuery({ filters: [call("=", [col("gone"), lit(1)])] }),
+        [{ column: "id", value: 1 }],
+        metadata,
+      ),
+    ).toEqual([]);
+    expect(drills(summary, [{ column: "nope", value: 1 }], metadata)).toEqual([]);
+  });
+});

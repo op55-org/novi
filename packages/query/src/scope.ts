@@ -1,0 +1,192 @@
+import type {
+  BaseType,
+  ColumnExpr,
+  CustomExpr,
+  FieldOrigin,
+  MetadataProvider,
+  OutputRef,
+  QueryColumn,
+  StructuredQuery,
+} from "@novi/core";
+import { foreignKeyOf, tableColumn } from "./columns.ts";
+import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
+import { type ResolveOptions, resolve } from "./resolve.ts";
+import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
+
+/**
+ * Scopes: the columns that may be used at a point of a query, grouped by
+ * where they come from. The builder's column pickers read this; the
+ * resolver applies the same rules, so the two cannot disagree.
+ */
+
+/** A point in a stage. Custom columns see those before them; a join's condition sees the joins up to it. */
+export type ScopePoint =
+  | "filters"
+  | "breakouts"
+  | "aggregations"
+  | "fields"
+  | "orderBy"
+  | { clause: "custom"; index: number }
+  | { clause: "joins"; index: number };
+
+/** A column offered at a point. */
+export interface ScopeEntry {
+  /** How an expression refers to it. */
+  ref: ColumnExpr | CustomExpr | OutputRef;
+  name: string;
+  /** Its own display name ("Category"). */
+  displayName: string;
+  /** Its display name with where it comes from ("Product → Category"). */
+  label: string;
+  baseType: BaseType;
+  semanticType: string | null;
+  /** `details` columns are offered but left out of a table's default columns. */
+  visibility: "visible" | "details";
+  field?: FieldOrigin | undefined;
+}
+
+export interface ScopeGroup {
+  /** Where the columns come from. */
+  kind: "input" | "join" | "via" | "custom" | "output";
+  /** The group's heading: "Orders", "Products", "Product", "Custom columns", "Summaries". */
+  displayName: string;
+  /** For `join` groups, the join's alias; for `via` groups, the foreign key followed. */
+  join?: string | undefined;
+  via?: string[] | undefined;
+  columns: ScopeEntry[];
+}
+
+/** The columns that may be used at `point` of stage `stage`, grouped by where they come from. */
+export function scope(
+  query: StructuredQuery,
+  stage: number,
+  point: ScopePoint,
+  metadata: MetadataProvider,
+  options?: ResolveOptions,
+): ScopeGroup[] {
+  return scopeOf(resolve(query, metadata, options), stage, point, metadata);
+}
+
+/** `scope` for a query already resolved. */
+export function scopeOf(
+  resolved: ResolvedQuery,
+  stageIndex: number,
+  point: ScopePoint,
+  metadata: MetadataProvider,
+): ScopeGroup[] {
+  const stage = resolved.stages[stageIndex];
+  if (!stage) return [];
+  if (point === "orderBy" && stage.grouped) {
+    return [
+      {
+        kind: "output",
+        displayName: "Groupings and summaries",
+        columns: stage.outputs.map((output) => outputEntry(output.column)),
+      },
+    ];
+  }
+  const groups: ScopeGroup[] = [
+    {
+      kind: "input",
+      displayName: inputName(resolved, stage),
+      columns: stage.inputColumns.flatMap(entry),
+    },
+  ];
+  const joinLimit =
+    typeof point === "object" && point.clause === "joins" ? point.index + 1 : stage.joins.length;
+  for (const join of stage.joins.slice(0, joinLimit)) {
+    groups.push({
+      kind: "join",
+      displayName: join.columns[0]?.prefix ?? humanize(join.alias),
+      join: join.alias,
+      columns: join.columns.flatMap(entry),
+    });
+  }
+  if (stageIndex === 0) groups.push(...viaGroups(stage, metadata));
+  const inJoins = typeof point === "object" && point.clause === "joins";
+  if (!inJoins) {
+    const customLimit =
+      typeof point === "object" && point.clause === "custom" ? point.index : stage.custom.length;
+    const custom = stage.custom.slice(0, customLimit);
+    if (custom.length > 0) {
+      groups.push({
+        kind: "custom",
+        displayName: "Custom columns",
+        columns: custom.map((named) => ({
+          ref: { type: "custom", name: named.name },
+          name: named.name,
+          displayName: named.displayName ?? humanize(named.name),
+          label: named.displayName ?? humanize(named.name),
+          baseType: named.expr.type,
+          semanticType: null,
+          visibility: "visible",
+        })),
+      });
+    }
+  }
+  return groups.filter((group) => group.columns.length > 0);
+}
+
+function inputName(resolved: ResolvedQuery, stage: ResolvedStage): string {
+  if (stage.index > 0) return "Previous step";
+  const source = resolved.source;
+  if (source.type === "table") return source.relation.displayName;
+  if (source.type === "question") return source.name;
+  return "Source";
+}
+
+function entry(column: ScopeColumn): ScopeEntry[] {
+  if (column.visibility === "hidden") return [];
+  return [
+    {
+      ref: column.ref,
+      name: column.name,
+      displayName: column.displayName,
+      label: columnLabel(column),
+      baseType: column.baseType,
+      semanticType: column.semanticType,
+      visibility: column.visibility,
+      field: column.field,
+    },
+  ];
+}
+
+function outputEntry(column: QueryColumn): ScopeEntry {
+  return {
+    ref: { type: "output", name: column.name },
+    name: column.name,
+    displayName: column.displayName,
+    label: column.displayName,
+    baseType: column.baseType,
+    semanticType: column.semanticType ?? null,
+    visibility: "visible",
+    field: column.field,
+  };
+}
+
+/** The tables one foreign key away from the first stage's input, each as a group. */
+function viaGroups(stage: ResolvedStage, metadata: MetadataProvider): ScopeGroup[] {
+  const groups: ScopeGroup[] = [];
+  for (const key of stage.inputColumns) {
+    if (key.visibility === "hidden") continue;
+    const target = foreignKeyOf(key, metadata);
+    if (!target) continue;
+    const relation = metadata.table({ schema: target.schema, table: target.table });
+    if (!relation) continue;
+    const prefix = foreignKeyLabel(key.displayName);
+    const columns = relation.columns.flatMap((info) =>
+      entry(
+        tableColumn(
+          info,
+          relation,
+          { kind: "via", path: [key.name] },
+          { type: "column", name: info.name, via: [key.name] },
+          `${key.name}__${info.name}`,
+          prefix,
+        ),
+      ),
+    );
+    groups.push({ kind: "via", displayName: prefix, via: [key.name], columns });
+  }
+  return groups;
+}

@@ -1,0 +1,412 @@
+import { call, col, custom, lit } from "@novi/core";
+import { expect, describe as group, it } from "vitest";
+import {
+  describe,
+  filterText,
+  functionsFor,
+  operatorsFor,
+  requiredMetadata,
+  resolve,
+  scope,
+  sentence,
+  slugify,
+  suggestName,
+  uniqueName,
+} from "../src/index.ts";
+import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
+
+group("describe", () => {
+  it("describes groupings, aggregations, units, fields, and roles", () => {
+    const columns = describe(
+      ordersQuery({
+        breakouts: [
+          {
+            name: "created_at_month",
+            expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+          },
+          { name: "category", expr: col("category", { via: ["product_id"] }) },
+          { name: "total_bins", expr: call("bin", [col("total")], { width: 50 }) },
+        ],
+        aggregations: [
+          { name: "sum_total", expr: call("sum", [col("total")]) },
+          { name: "count", expr: call("count", []) },
+          {
+            name: "avg_quantity",
+            expr: call("avg", [col("quantity")]),
+            displayName: "Average size",
+          },
+        ],
+      }),
+      metadata,
+    );
+    expect(columns).toEqual([
+      {
+        name: "created_at_month",
+        displayName: "Created at: Month",
+        baseType: "datetime",
+        kind: "breakout",
+        role: "dimension",
+        semanticType: "created-at",
+        unit: "month",
+        field: { schema: "public", table: "orders", column: "created_at" },
+      },
+      {
+        name: "category",
+        displayName: "Product → Category",
+        baseType: "string",
+        kind: "breakout",
+        role: "dimension",
+        semanticType: "category",
+        field: { schema: "public", table: "products", column: "category", via: ["product_id"] },
+      },
+      {
+        name: "total_bins",
+        displayName: "Total: bins of 50",
+        baseType: "decimal",
+        kind: "breakout",
+        role: "dimension",
+        semanticType: "currency",
+        binning: { width: 50, origin: 0 },
+        field: { schema: "public", table: "orders", column: "total" },
+        display: { format: { style: "currency", currency: "USD" } },
+      },
+      {
+        name: "sum_total",
+        displayName: "Sum of Total",
+        baseType: "decimal",
+        kind: "aggregation",
+        role: "measure",
+        semanticType: "currency",
+        display: { format: { style: "currency", currency: "USD" } },
+      },
+      {
+        name: "count",
+        displayName: "Count",
+        baseType: "integer",
+        kind: "aggregation",
+        role: "measure",
+      },
+      {
+        name: "avg_quantity",
+        displayName: "Average size",
+        baseType: "float",
+        kind: "aggregation",
+        role: "measure",
+        semanticType: "quantity",
+      },
+    ]);
+  });
+
+  it("gives raw columns roles from their types and keys", () => {
+    const columns = describe(ordersQuery(), metadata);
+    expect(columns.map((column) => [column.name, column.kind, column.role])).toEqual([
+      ["id", "raw", "dimension"],
+      ["product_id", "raw", "dimension"],
+      ["user_id", "raw", "dimension"],
+      ["total", "raw", "measure"],
+      ["quantity", "raw", "measure"],
+      ["status", "raw", "dimension"],
+      ["created_at", "raw", "dimension"],
+    ]);
+  });
+
+  it("keeps what a column is as it passes through later stages", () => {
+    const columns = describe(
+      ordersQuery(
+        {
+          breakouts: [
+            {
+              name: "created_at_week",
+              expr: call("time-bucket", [col("created_at")], { unit: "week" }),
+            },
+          ],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+        {
+          custom: [
+            { name: "doubled", expr: call("*", [col("count"), lit(2)]), displayName: "Doubled" },
+          ],
+        },
+      ),
+      metadata,
+    );
+    expect(columns).toMatchObject([
+      { name: "created_at_week", kind: "breakout", role: "dimension", unit: "week" },
+      { name: "count", kind: "aggregation", role: "measure" },
+      {
+        name: "doubled",
+        displayName: "Doubled",
+        kind: "raw",
+        role: "measure",
+        baseType: "integer",
+      },
+    ]);
+  });
+});
+
+group("scope", () => {
+  it("groups columns by where they come from, one foreign key away included", () => {
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "people",
+          source: { type: "table", schema: "public", table: "people" },
+          strategy: "left",
+          on: call("=", [col("user_id"), col("id", { join: "people" })]),
+        },
+      ],
+      custom: [
+        { name: "a", expr: lit(1) },
+        { name: "b", expr: lit(2) },
+      ],
+    });
+    const groups = scope(query, 0, "filters", metadata);
+    expect(groups.map((g) => [g.kind, g.displayName, g.columns.length])).toEqual([
+      ["input", "Orders", 8],
+      ["join", "People", 5],
+      ["via", "Product", 5],
+      ["via", "User", 5],
+      ["custom", "Custom columns", 2],
+    ]);
+    // Hidden columns are not offered; `details` ones are.
+    expect(groups[0]!.columns.map((c) => c.name)).toContain("note");
+    expect(groups[0]!.columns.map((c) => c.name)).not.toContain("secret");
+    expect(groups[2]!.columns[2]).toMatchObject({
+      ref: { type: "column", name: "category", via: ["product_id"] },
+      label: "Product → Category",
+    });
+    // A custom column sees only those before it; a join's condition, the joins up to it.
+    expect(
+      scope(query, 0, { clause: "custom", index: 1 }, metadata)
+        .at(-1)!
+        .columns.map((c) => c.name),
+    ).toEqual(["a"]);
+    expect(scope(query, 0, { clause: "joins", index: 0 }, metadata).map((g) => g.kind)).toEqual([
+      "input",
+      "join",
+      "via",
+      "via",
+    ]);
+  });
+
+  it("offers a summarized stage's outputs to its sort", () => {
+    const query = ordersQuery({
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const groups = scope(query, 0, "orderBy", metadata);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.columns.map((c) => c.ref)).toEqual([
+      { type: "output", name: "status" },
+      { type: "output", name: "count" },
+    ]);
+  });
+});
+
+group("sentence", () => {
+  it("reads a question as editable parts", () => {
+    const query = ordersQuery({
+      filters: [call("=", [col("status"), lit("Paid")])],
+      breakouts: [
+        {
+          name: "created_at_month",
+          expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+        },
+        { name: "category", expr: col("category", { via: ["product_id"] }) },
+      ],
+      aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+      orderBy: [{ by: { type: "output", name: "sum_total" }, direction: "desc" }],
+    });
+    const parts = sentence(query, metadata);
+    expect(parts.map((part) => part.text).join(" ")).toBe(
+      "Sum of Total from Orders by Created at: Month and Product → Category where Status is Paid , sorted by Sum of Total, largest first",
+    );
+    expect(
+      parts.filter((part) => part.kind !== "text").map((part) => [part.kind, part.path]),
+    ).toEqual([
+      ["measure", "stages[0].aggregations[0]"],
+      ["source", "source"],
+      ["grouping", "stages[0].breakouts[0]"],
+      ["grouping", "stages[0].breakouts[1]"],
+      ["filter", "stages[0].filters[0]"],
+      ["sort", "stages[0].orderBy[0]"],
+    ]);
+  });
+
+  it("reads later stages, limits, and unaggregated questions", () => {
+    const text = (query: Parameters<typeof sentence>[0]) =>
+      sentence(query, metadata)
+        .map((part) => part.text)
+        .join(" ");
+    expect(
+      text(
+        ordersQuery({
+          filters: [
+            call("time-relative", [col("created_at")], {
+              direction: "last",
+              amount: 30,
+              unit: "day",
+              includeCurrent: false,
+            }),
+          ],
+          limit: 10,
+        }),
+      ),
+    ).toBe("Orders where Created at is in the last 30 days , first 10 rows");
+    expect(
+      text(
+        ordersQuery(
+          {
+            aggregations: [{ name: "count", expr: call("count", []) }],
+            breakouts: [{ name: "status", expr: col("status") }],
+          },
+          { filters: [call(">", [col("count"), lit(1000)])] },
+        ),
+      ),
+    ).toBe("Count from Orders by Status , then where Count is more than 1,000");
+  });
+
+  it("writes filters in words", () => {
+    const words = (filter: Parameters<typeof call>[1][number]) =>
+      filterText(resolve(ordersQuery({ filters: [filter] }), metadata).stages[0]!.filters[0]!);
+    expect(words(call("in", [col("status"), lit("paid"), lit("pending"), lit("refunded")]))).toBe(
+      "Status is paid, pending, or refunded",
+    );
+    expect(words(call("is-empty", [col("status")]))).toBe("Status is empty");
+    expect(words(call(">", [col("created_at"), lit("2026-03-01", "date")]))).toBe(
+      "Created at is after March 1, 2026",
+    );
+    expect(
+      words(
+        call("=", [
+          call("time-bucket", [col("created_at")], { unit: "month" }),
+          lit("2026-03-01", "date"),
+        ]),
+      ),
+    ).toBe("Created at: Month is March 2026");
+    expect(words(call("contains", [col("status"), lit("PA")], { caseSensitive: true }))).toBe(
+      "Status contains PA (case sensitive)",
+    );
+    expect(
+      words(call("time-range", [col("created_at"), lit("2026-01-01", "date"), lit(null)])),
+    ).toBe("Created at is on or after January 1, 2026");
+    expect(words(call("between", [col("total"), lit(1), lit(10)]))).toBe(
+      "Total is between 1 and 10",
+    );
+    expect(
+      words(call("or", [call("=", [col("quantity"), lit(1)]), call("is-null", [col("quantity")])])),
+    ).toBe("Quantity is 1 or Quantity is missing");
+  });
+});
+
+group("listings", () => {
+  it("lists operators for a column's type", () => {
+    expect(operatorsFor("string").map((o) => o.fn)).toEqual([
+      "=",
+      "!=",
+      "in",
+      "not-in",
+      "is-null",
+      "not-null",
+      "is-empty",
+      "not-empty",
+      "contains",
+      "starts-with",
+      "ends-with",
+    ]);
+    expect(operatorsFor("datetime").find((o) => o.fn === "<")?.label).toBe("is before");
+    expect(operatorsFor("boolean").map((o) => o.fn)).toEqual([
+      "=",
+      "!=",
+      "in",
+      "not-in",
+      "is-null",
+      "not-null",
+    ]);
+  });
+
+  it("lists functions by type, kind, and what a dialect supports", () => {
+    const aggregates = functionsFor({ type: "decimal", kind: "aggregate" }).map((f) => f.name);
+    expect(aggregates).toContain("sum");
+    expect(aggregates).toContain("median");
+    expect(aggregates).not.toContain("count-if");
+    expect(functionsFor({ type: "string", kind: "aggregate" }).map((f) => f.name)).not.toContain(
+      "sum",
+    );
+    const supported = functionsFor({ kind: "aggregate", supports: new Set(["count", "sum"]) }).map(
+      (f) => f.name,
+    );
+    expect(supported).toEqual(["count", "sum"]);
+  });
+});
+
+group("names", () => {
+  it("makes names from expressions and display names", () => {
+    expect(suggestName(call("sum", [col("total")]))).toBe("sum_total");
+    expect(suggestName(call("count", []))).toBe("count");
+    expect(suggestName(call("count-distinct", [col("user_id")]))).toBe("count_distinct_user_id");
+    expect(suggestName(call("time-bucket", [col("created_at")], { unit: "month" }))).toBe(
+      "created_at_month",
+    );
+    expect(suggestName(col("category", { via: ["product_id"] }))).toBe("category");
+    expect(suggestName(lit(1), "Profit margin %")).toBe("profit_margin");
+    expect(suggestName(call("+", [col("a"), col("b")]))).toBe("expression");
+    expect(slugify("2nd Quarter")).toBe("_2nd_quarter");
+    expect(slugify("Ünïcode Größe")).toBe("unicode_gro_e");
+    expect(slugify("")).toBe("column");
+    expect(uniqueName("count", new Set(["count", "count_2"]))).toBe("count_3");
+  });
+});
+
+group("requiredMetadata", () => {
+  it("lists tables and questions, and tables reached through keys when metadata is given", () => {
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "q",
+          source: { type: "question", questionId: QUESTION },
+          strategy: "left",
+          on: call("=", [col("id"), col("category", { join: "q" })]),
+        },
+      ],
+      filters: [call("=", [col("country", { via: ["product_id", "vendor_id"] }), lit("US")])],
+    });
+    expect(requiredMetadata(query)).toEqual({
+      tables: [{ schema: "public", table: "orders" }],
+      questions: [QUESTION],
+    });
+    expect(requiredMetadata(query, metadata).tables).toEqual([
+      { schema: "public", table: "orders" },
+      { schema: "public", table: "products" },
+      { schema: "public", table: "vendors" },
+    ]);
+    expect(
+      requiredMetadata({
+        type: "native",
+        version: 1,
+        datasourceId: DATASOURCE,
+        text: "select 1 where {{f}}",
+        tags: [
+          {
+            name: "f",
+            kind: "field-filter",
+            type: "date-range",
+            field: { schema: "public", table: "orders", column: "created_at" },
+          },
+        ],
+      }),
+    ).toEqual({ tables: [{ schema: "public", table: "orders" }], questions: [] });
+  });
+
+  it("is used with custom columns that read foreign keys too", () => {
+    const query = ordersQuery({ custom: [{ name: "c", expr: col("name", { via: ["user_id"] }) }] });
+    expect(requiredMetadata(query, metadata).tables.map((t) => t.table)).toEqual([
+      "orders",
+      "people",
+    ]);
+    expect(
+      resolve(ordersQuery({ filters: [call("=", [custom("nope"), lit(1)])] }), metadata)
+        .diagnostics[0]?.code,
+    ).toBe("unknown-custom");
+  });
+});

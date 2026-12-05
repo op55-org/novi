@@ -1,0 +1,338 @@
+import { call, col, custom, lit } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  BUILTIN_FUNCTIONS,
+  binsFor,
+  createFunctionRegistry,
+  define,
+  formatPath,
+  param,
+  parsePath,
+  resolve,
+} from "../src/index.ts";
+import { MISSING_QUESTION, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
+
+const codes = (query: Parameters<typeof resolve>[0]) =>
+  resolve(query, metadata).diagnostics.map((d) => [d.path, d.code]);
+
+describe("paths", () => {
+  it("formats and parses paths into query documents", () => {
+    expect(formatPath(["stages", 0, "filters", 1, "args", 0])).toBe("stages[0].filters[1].args[0]");
+    expect(parsePath("stages[0].filters[1].args[0]")).toEqual([
+      "stages",
+      0,
+      "filters",
+      1,
+      "args",
+      0,
+    ]);
+    expect(parsePath("source")).toEqual(["source"]);
+    expect(parsePath("")).toEqual([]);
+    expect(parsePath("stages[x]")).toBeUndefined();
+    expect(parsePath("stages..a")).toBeUndefined();
+  });
+});
+
+describe("resolve", () => {
+  it("binds columns of the source, joins, foreign keys, and custom columns", () => {
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "people",
+          source: { type: "table", schema: "public", table: "people" },
+          strategy: "left",
+          on: call("=", [col("user_id"), col("id", { join: "people" })]),
+        },
+      ],
+      custom: [
+        { name: "double_total", expr: call("*", [col("total"), lit(2)]) },
+        { name: "quadruple", expr: call("*", [custom("double_total"), lit(2)]) },
+      ],
+      filters: [
+        call("=", [col("category", { via: ["product_id"] }), lit("Gadgets")]),
+        call("=", [col("country", { via: ["product_id", "vendor_id"] }), lit("US")]),
+        call(">", [custom("quadruple"), lit(10)]),
+        call("=", [col("active", { join: "people" }), lit(true)]),
+      ],
+    });
+    const resolved = resolve(query, metadata);
+    expect(resolved.diagnostics).toEqual([]);
+    const stage = resolved.stages[0]!;
+    expect(stage.via.map((via) => via.path)).toEqual([["product_id"], ["product_id", "vendor_id"]]);
+    expect(stage.via[1]!.key.name).toBe("vendor_id");
+    expect(stage.custom[1]!.expr.type).toBe("decimal");
+    // Default output: visible input columns, visible join columns, then custom columns.
+    expect(stage.outputs.map((output) => output.name)).toEqual([
+      "id",
+      "product_id",
+      "user_id",
+      "total",
+      "quantity",
+      "status",
+      "created_at",
+      "people__id",
+      "people__name",
+      "people__email",
+      "people__signed_up",
+      "people__active",
+      "double_total",
+      "quadruple",
+    ]);
+  });
+
+  it("deduplicates foreign-key joins by path", () => {
+    const query = ordersQuery({
+      fields: [
+        col("id"),
+        col("category", { via: ["product_id"] }),
+        col("title", { via: ["product_id"] }),
+        col("name", { via: ["user_id"] }),
+      ],
+    });
+    const resolved = resolve(query, metadata);
+    expect(resolved.diagnostics).toEqual([]);
+    expect(resolved.stages[0]!.via.map((via) => via.path)).toEqual([["product_id"], ["user_id"]]);
+    expect(resolved.stages[0]!.outputs.map((output) => output.name)).toEqual([
+      "id",
+      "product_id__category",
+      "product_id__title",
+      "user_id__name",
+    ]);
+  });
+
+  it("types expressions and calls", () => {
+    const query = ordersQuery({
+      custom: [
+        { name: "a", expr: call("+", [col("quantity"), lit(1)]) },
+        { name: "b", expr: call("/", [col("quantity"), lit(2)]) },
+        {
+          name: "c",
+          expr: call("time-bucket", [col("signed_up", { via: ["user_id"] })], { unit: "month" }),
+        },
+        { name: "d", expr: call("time-bucket", [col("created_at")], { unit: "day" }) },
+        {
+          name: "e",
+          expr: call("case", [call(">", [col("total"), lit(10)]), lit("big"), lit("small")]),
+        },
+        { name: "f", expr: call("coalesce", [col("quantity"), lit(0.5)]) },
+        { name: "g", expr: call("round", [col("total")]) },
+        { name: "h", expr: call("round", [col("total"), lit(1)]) },
+        { name: "i", expr: call("bin", [col("quantity")], { width: 5 }) },
+      ],
+    });
+    const resolved = resolve(query, metadata);
+    expect(resolved.diagnostics).toEqual([]);
+    expect(resolved.stages[0]!.custom.map((named) => named.expr.type)).toEqual([
+      "integer",
+      "float",
+      "date",
+      "datetime",
+      "string",
+      "float",
+      "integer",
+      "decimal",
+      "integer",
+    ]);
+  });
+
+  it("works out bins from the field's range", () => {
+    expect(binsFor(3, 487, 10)).toEqual({ width: 50, origin: 0 });
+    expect(binsFor(0.1, 0.9, 4)).toEqual({ width: 0.2, origin: 0 });
+    expect(binsFor(5, 5, 10)).toEqual({ width: 1, origin: 5 });
+    const resolved = resolve(
+      ordersQuery({
+        breakouts: [{ name: "total_bins", expr: call("bin", [col("total")], { count: 10 }) }],
+      }),
+      metadata,
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    expect(resolved.stages[0]!.outputs[0]!.column.binning).toEqual({ width: 50, origin: 0 });
+    const unknown = resolve(
+      ordersQuery({
+        breakouts: [{ name: "q", expr: call("bin", [col("quantity")], { count: 10 }) }],
+      }),
+      metadata,
+    );
+    expect(unknown.diagnostics.map((d) => d.code)).toEqual(["invalid-option"]);
+  });
+
+  it("reads a later stage's input from the stage before", () => {
+    const query = ordersQuery(
+      {
+        breakouts: [{ name: "status", expr: col("status") }],
+        aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+      },
+      {
+        filters: [call(">", [col("sum_total"), lit(100)])],
+        orderBy: [{ by: col("sum_total"), direction: "desc" }],
+        limit: 5,
+      },
+    );
+    const resolved = resolve(query, metadata);
+    expect(resolved.diagnostics).toEqual([]);
+    const second = resolved.stages[1]!;
+    expect(second.input).toEqual({ type: "stage", index: 0 });
+    expect(second.inputColumns.map((column) => column.name)).toEqual(["status", "sum_total"]);
+    expect(second.outputs.map((output) => [output.name, output.column.kind])).toEqual([
+      ["status", "breakout"],
+      ["sum_total", "aggregation"],
+    ]);
+  });
+
+  it("sorts a stage that groups by its groupings when it has no sort", () => {
+    const resolved = resolve(
+      ordersQuery({
+        breakouts: [
+          { name: "status", expr: col("status") },
+          { name: "quantity", expr: col("quantity") },
+        ],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      }),
+      metadata,
+    );
+    expect(resolved.stages[0]!.orderBy.map((order) => [order.expr.kind, order.implied])).toEqual([
+      ["output", true],
+      ["output", true],
+    ]);
+  });
+
+  it("reads a saved question as a source", () => {
+    const query = {
+      ...ordersQuery({
+        filters: [call(">", [col("sum_total"), lit(100)])],
+        breakouts: [{ name: "vendor", expr: col("name", { via: ["category"] }) }],
+      }),
+      source: { type: "question" as const, questionId: QUESTION },
+    };
+    const resolved = resolve(query, metadata);
+    // `category` is not a key, so it cannot be followed.
+    expect(resolved.diagnostics.map((d) => [d.path, d.code])).toEqual([
+      ["stages[0].breakouts[0].expr", "unknown-foreign-key"],
+    ]);
+    expect(resolved.source).toMatchObject({ type: "question", name: "Revenue by category" });
+  });
+});
+
+describe("diagnostics", () => {
+  it("reports what is broken, where, without throwing", () => {
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "p",
+          source: { type: "table", schema: "public", table: "nope" },
+          strategy: "left",
+          on: call("=", [col("product_id"), col("id", { join: "p" })]),
+        },
+      ],
+      custom: [
+        { name: "later", expr: custom("earlier") },
+        { name: "earlier", expr: lit(1) },
+      ],
+      filters: [
+        call("=", [col("missing"), lit(1)]),
+        call("frobnicate", [col("total")]),
+        call("contains", [col("total"), lit("x")]),
+        call("sum", [col("total")]),
+        col("total"),
+        call("=", [col("total")]),
+        call("time-bucket", [col("created_at")], { unit: "fortnight" }),
+        call("=", [col("x", { join: "nobody" }), lit(1)]),
+        call("=", [lit("2026-13-45", "date"), lit(1)]),
+        { type: "attribute", name: "region" },
+      ],
+      aggregations: [
+        { name: "bad", expr: col("total") },
+        { name: "nested", expr: call("sum", [call("count", [])]) },
+        { name: "outside", expr: call("+", [call("sum", [col("total")]), col("quantity")]) },
+      ],
+      orderBy: [{ by: { type: "output", name: "nothing" }, direction: "asc" }],
+    });
+    expect(codes(query)).toEqual([
+      ["stages[0].joins[0].source", "unknown-table"],
+      ["stages[0].custom[0].expr", "unknown-custom"],
+      ["stages[0].filters[0].args[0]", "unknown-column"],
+      ["stages[0].filters[1]", "unknown-function"],
+      ["stages[0].filters[2].args[0]", "type-mismatch"],
+      ["stages[0].filters[3]", "aggregate-not-allowed"],
+      ["stages[0].filters[3]", "type-mismatch"],
+      ["stages[0].filters[4]", "type-mismatch"],
+      ["stages[0].filters[5].args", "wrong-arguments"],
+      ["stages[0].filters[6].options", "invalid-option"],
+      ["stages[0].filters[6]", "type-mismatch"],
+      ["stages[0].filters[7].args[0]", "unknown-join"],
+      ["stages[0].filters[8].args[0]", "invalid-literal"],
+      ["stages[0].filters[9]", "attribute-not-allowed"],
+      ["stages[0].aggregations[0].expr", "aggregate-required"],
+      ["stages[0].aggregations[0].expr", "aggregate-required"],
+      ["stages[0].aggregations[1].expr.args[0]", "aggregate-not-allowed"],
+      ["stages[0].aggregations[2].expr.args[1]", "aggregate-required"],
+      ["stages[0].orderBy[0].by", "unknown-output"],
+    ]);
+  });
+
+  it("refuses foreign keys outside the first stage and repeated output names", () => {
+    const query = ordersQuery(
+      {
+        breakouts: [
+          { name: "status", expr: col("status") },
+          { name: "status", expr: col("quantity") },
+        ],
+      },
+      { filters: [call("=", [col("category", { via: ["product_id"] }), lit("x")])] },
+    );
+    expect(codes(query)).toEqual([
+      ["stages[0].breakouts[1]", "duplicate-name"],
+      ["stages[1].filters[0].args[0]", "via-not-allowed"],
+    ]);
+  });
+
+  it("marks a missing source once, not every column", () => {
+    const query = {
+      ...ordersQuery({ filters: [call("=", [col("anything"), lit(1)])] }),
+      source: { type: "question" as const, questionId: MISSING_QUESTION },
+    };
+    expect(codes(query)).toEqual([["source", "unknown-question"]]);
+  });
+
+  it("refuses a column list in a stage that groups, and invalid names", () => {
+    const query = ordersQuery({
+      fields: [col("id")],
+      aggregations: [{ name: "9lives", expr: call("count", []) }],
+    });
+    expect(codes(query)).toEqual([
+      ["stages[0].fields[0]", "invalid-clause"],
+      ["stages[0].aggregations[0].name", "invalid-name"],
+    ]);
+  });
+
+  it("reports functions the data source cannot run", () => {
+    const query = ordersQuery({
+      aggregations: [{ name: "median", expr: call("median", [col("total")]) }],
+    });
+    const resolved = resolve(query, metadata, { supports: new Set(["count", "sum"]) });
+    expect(resolved.diagnostics.map((d) => d.code)).toEqual(["unsupported-function"]);
+  });
+});
+
+describe("function registries", () => {
+  it("are instances that take new functions", () => {
+    const registry = createFunctionRegistry(BUILTIN_FUNCTIONS);
+    registry.register(
+      define({
+        name: "double",
+        category: "math",
+        displayName: "Double",
+        params: [param("value", "number")],
+        returns: "same",
+        expand: (c, build) => build.call("*", [c.args[0]!, build.literal(2)]),
+        expandsTo: ["*"],
+      }),
+    );
+    expect(() => registry.register(BUILTIN_FUNCTIONS[0]!)).toThrow();
+    const query = ordersQuery({ custom: [{ name: "d", expr: call("double", [col("quantity")]) }] });
+    expect(resolve(query, metadata).diagnostics.map((d) => d.code)).toEqual(["unknown-function"]);
+    const resolved = resolve(query, metadata, { functions: registry });
+    expect(resolved.diagnostics).toEqual([]);
+    expect(resolved.stages[0]!.custom[0]!.expr.type).toBe("integer");
+  });
+});

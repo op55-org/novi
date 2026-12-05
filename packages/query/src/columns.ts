@@ -1,0 +1,273 @@
+import type {
+  BaseType,
+  ColumnExpr,
+  ColumnInfo,
+  FieldDisplay,
+  FieldOrigin,
+  FieldRef,
+  MetadataProvider,
+  QueryColumn,
+  RelationInfo,
+  TimeUnit,
+} from "@novi/core";
+import { typeFamily } from "@novi/core";
+import { columnLabel, exprText, humanize } from "./display.ts";
+import type { Binning, From, ResolvedExpr, ResolvedNamed, ScopeColumn } from "./resolved.ts";
+import { columnType } from "./types.ts";
+
+/**
+ * Columns: the scope columns a stage can read, and the descriptions of the
+ * columns a stage returns (`QueryColumn`s, as `describe()` gives them).
+ */
+
+/** A column of a table, as a stage sees it. */
+export function tableColumn(
+  info: ColumnInfo,
+  relation: RelationInfo,
+  from: From,
+  ref: ColumnExpr,
+  outputName: string,
+  prefix?: string,
+): ScopeColumn {
+  const field: FieldOrigin = { schema: relation.schema, table: relation.name, column: info.name };
+  if (from.kind === "via") field.via = [...from.path];
+  return {
+    ref,
+    name: info.name,
+    outputName,
+    displayName: info.displayName,
+    prefix,
+    baseType: columnType(info),
+    semanticType: info.semanticType,
+    visibility: info.visibility,
+    from,
+    read: { type: "table", info },
+    field,
+    display: info.display ?? undefined,
+  };
+}
+
+/** A column of a subquery (a saved question, or the stage before), read by position. */
+export function describedColumn(
+  description: QueryColumn,
+  index: number,
+  from: From,
+  ref: ColumnExpr,
+  outputName: string,
+  prefix?: string,
+): ScopeColumn {
+  return {
+    ref,
+    name: description.name,
+    outputName,
+    displayName: description.displayName,
+    prefix,
+    baseType: description.baseType,
+    semanticType: description.semanticType ?? null,
+    visibility: "visible",
+    from,
+    read: { type: "position", index, description },
+    field: description.field,
+    display: description.display,
+  };
+}
+
+/** Semantic types of values people group by, whatever their base type. */
+const DIMENSION_SEMANTICS = new Set([
+  "key",
+  "foreign-key",
+  "category",
+  "name",
+  "title",
+  "email",
+  "url",
+  "image-url",
+  "latitude",
+  "longitude",
+  "country",
+  "region",
+  "city",
+  "postal-code",
+  "created-at",
+  "updated-at",
+  "birth-date",
+]);
+
+/** Semantic types an aggregate of the column keeps: a sum of amounts is still an amount. */
+const MEASURE_SEMANTICS = new Set(["currency", "percentage", "quantity", "score", "duration"]);
+
+/**
+ * Whether charts should group by a column or measure it: keys, foreign keys,
+ * categories, text, booleans, and times are dimensions; other numbers are
+ * measures.
+ */
+export function rawRole(
+  baseType: BaseType,
+  semanticType: string | null | undefined,
+  info?: Pick<ColumnInfo, "primaryKey" | "foreignKey">,
+): "dimension" | "measure" {
+  if (semanticType && DIMENSION_SEMANTICS.has(semanticType)) return "dimension";
+  if (info?.primaryKey || info?.foreignKey) return "dimension";
+  return typeFamily(baseType) === "number" ? "measure" : "dimension";
+}
+
+/** The column an expression reads unchanged, truncated, or binned; undefined otherwise. */
+export function underlyingColumn(expr: ResolvedExpr): ScopeColumn | undefined {
+  if (expr.kind === "column") return expr.column;
+  if (expr.kind === "custom") return underlyingColumn(expr.definition);
+  if (expr.kind === "call" && (expr.fn.name === "time-bucket" || expr.fn.name === "bin")) {
+    const arg = expr.args[0];
+    return arg ? underlyingColumn(arg) : undefined;
+  }
+  return undefined;
+}
+
+/** The truncation unit and bins an expression applies, if it is a `time-bucket` or `bin`. */
+function unitAndBinning(expr: ResolvedExpr): { unit?: TimeUnit; binning?: Binning } {
+  if (expr.kind === "custom") return unitAndBinning(expr.definition);
+  if (expr.kind !== "call") return {};
+  if (expr.fn.name === "time-bucket") return { unit: expr.options.unit as TimeUnit };
+  if (expr.fn.name === "bin" && expr.binning) return { binning: expr.binning };
+  return {};
+}
+
+/** What a column passed through from a subquery says it is, kept as it travels. */
+const passedThrough = (column: ScopeColumn): QueryColumn | undefined =>
+  column.read.type === "position" ? column.read.description : undefined;
+
+function withOptional(
+  column: QueryColumn,
+  extra: {
+    semanticType?: string | null | undefined;
+    unit?: TimeUnit | undefined;
+    binning?: Binning | undefined;
+    field?: FieldOrigin | undefined;
+    display?: FieldDisplay | null | undefined;
+    databaseType?: string | undefined;
+  },
+): QueryColumn {
+  if (extra.semanticType) column.semanticType = extra.semanticType;
+  if (extra.unit) column.unit = extra.unit;
+  if (extra.binning) column.binning = extra.binning;
+  if (extra.field) column.field = extra.field;
+  if (extra.display) column.display = extra.display;
+  if (extra.databaseType) column.databaseType = extra.databaseType;
+  return column;
+}
+
+/** The description of a grouping. */
+export function describeBreakout(named: ResolvedNamed): QueryColumn {
+  const column = underlyingColumn(named.expr);
+  const { unit, binning } = unitAndBinning(named.expr);
+  const plain = named.expr.kind === "column" || named.expr.kind === "custom";
+  return withOptional(
+    {
+      name: named.name,
+      displayName: named.displayName ?? exprText(named.expr),
+      baseType: named.expr.type,
+      kind: "breakout",
+      role: "dimension",
+    },
+    {
+      semanticType: column?.semanticType,
+      unit,
+      binning,
+      field: column?.field,
+      display: column?.display,
+      databaseType: plain && column ? passedThrough(column)?.databaseType : undefined,
+    },
+  );
+}
+
+/** The description of an aggregation. */
+export function describeAggregation(named: ResolvedNamed): QueryColumn {
+  const expr = named.expr;
+  let semanticType: string | undefined;
+  let display: FieldDisplay | undefined;
+  if (expr.kind === "call" && expr.fn.kind === "aggregate" && expr.args.length > 0) {
+    const column = expr.args[0] ? underlyingColumn(expr.args[0]) : undefined;
+    const keeps =
+      ["sum", "avg", "min", "max", "median", "percentile", "sum-if"].includes(expr.fn.name) &&
+      column !== undefined;
+    if (keeps && column) {
+      const temporal = typeFamily(column.baseType) === "temporal";
+      if (temporal || (column.semanticType && MEASURE_SEMANTICS.has(column.semanticType))) {
+        semanticType = column.semanticType ?? undefined;
+      }
+      display = column.display;
+    }
+  }
+  return withOptional(
+    {
+      name: named.name,
+      displayName: named.displayName ?? exprText(named.expr),
+      baseType: expr.type,
+      kind: "aggregation",
+      role: "measure",
+    },
+    { semanticType, display },
+  );
+}
+
+/** The description of a column an unaggregated stage returns. */
+export function describeField(
+  name: string,
+  expr: ResolvedExpr,
+  displayName: string | undefined,
+): QueryColumn {
+  if (expr.kind === "column") {
+    const column = expr.column;
+    const through = passedThrough(column);
+    const info = column.read.type === "table" ? column.read.info : undefined;
+    return withOptional(
+      {
+        name,
+        displayName: displayName ?? columnLabel(column),
+        baseType: column.baseType,
+        kind: through?.kind ?? "raw",
+        role: through?.role ?? rawRole(column.baseType, column.semanticType, info),
+      },
+      {
+        semanticType: column.semanticType,
+        unit: through?.unit,
+        binning: through?.binning,
+        field: column.field,
+        display: column.display,
+        databaseType: through?.databaseType,
+      },
+    );
+  }
+  const column = underlyingColumn(expr);
+  const { unit, binning } = unitAndBinning(expr);
+  return withOptional(
+    {
+      name,
+      displayName: displayName ?? (expr.kind === "custom" ? humanize(expr.name) : exprText(expr)),
+      baseType: expr.type,
+      kind: "raw",
+      role: unit || binning ? "dimension" : rawRole(expr.type, column?.semanticType),
+    },
+    {
+      semanticType: column?.semanticType,
+      unit,
+      binning,
+      field: column?.field,
+      display: column?.display,
+    },
+  );
+}
+
+/**
+ * The column a key refers to: from the table's metadata, or, for a column of
+ * a saved question or an earlier stage, from the field it comes from.
+ */
+export function foreignKeyOf(
+  column: ScopeColumn,
+  metadata: MetadataProvider,
+): FieldRef | undefined {
+  if (column.read.type === "table") return column.read.info.foreignKey ?? undefined;
+  const field = column.field;
+  if (!field) return undefined;
+  const table = metadata.table({ schema: field.schema, table: field.table });
+  return table?.columns.find((info) => info.name === field.column)?.foreignKey ?? undefined;
+}

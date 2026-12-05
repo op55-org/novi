@@ -1,0 +1,352 @@
+import type { StructuredQuery } from "@novi/core";
+import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
+import { builtinFunctions, resolve } from "@novi/query";
+import { describe, expect, it } from "vitest";
+import {
+  builtinDialects,
+  compile,
+  type Dialect,
+  duckdb,
+  mysql,
+  postgres,
+  sqlite,
+  supportedFunctions,
+  tryCompile,
+} from "../src/index.ts";
+import { relations, tableQuery } from "./fixtures.ts";
+
+/**
+ * The SQL each dialect writes, asserted as text. MySQL has no embedded
+ * engine, so these assertions are all that checks its SQL here.
+ */
+
+const mysqlMetadata = metadataFrom(
+  relations("postgres").map((relation) => ({
+    ...relation,
+    schema: "shop",
+    columns: relation.columns.map((column) =>
+      column.foreignKey
+        ? { ...column, foreignKey: { ...column.foreignKey, schema: "shop" } }
+        : column,
+    ),
+  })),
+);
+const pgMetadata = metadataFrom(relations("postgres"));
+
+const summary = (schema: string | null): StructuredQuery =>
+  ({
+    ...tableQuery("postgres", "orders", {
+      filters: [
+        call("=", [col("status"), lit("paid")]),
+        call("time-range", [
+          col("created_at"),
+          lit("2026-01-01T05:00:00.000Z", "datetime"),
+          lit(null),
+        ]),
+      ],
+      breakouts: [
+        {
+          name: "created_at_month",
+          expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+        },
+        { name: "category", expr: col("category", { via: ["product_id"] }) },
+      ],
+      aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+      orderBy: [{ by: { type: "output", name: "sum_total" }, direction: "desc" }],
+      limit: 10,
+    }),
+    source: { type: "table", schema, table: "orders" },
+  }) as StructuredQuery;
+
+const options = { reportTimeZone: "America/New_York", weekStart: 1 as const, maxRows: 2000 };
+
+describe("the SQL each dialect writes", () => {
+  it("PostgreSQL", () => {
+    const compiled = compile(resolve(summary("public"), pgMetadata), postgres, options);
+    expect(compiled.request.text).toBe(
+      [
+        'SELECT DATE_TRUNC(\'month\', (t0."created_at" AT TIME ZONE CAST($1 AS text))) AS c0, t1."category" AS c1, SUM(t0."total") AS c2',
+        'FROM "public"."orders" AS t0',
+        'LEFT JOIN "public"."products" AS t1 ON t0."product_id" = t1."id"',
+        'WHERE (t0."status" = CAST($2 AS text)) AND ((t0."created_at" >= CAST($3 AS timestamptz)))',
+        "GROUP BY 1, 2",
+        "ORDER BY c2 DESC NULLS LAST",
+        "LIMIT 10",
+      ].join("\n"),
+    );
+    expect(compiled.request.params).toEqual([
+      "America/New_York",
+      "paid",
+      "2026-01-01T05:00:00.000Z",
+    ]);
+    expect(compiled.decoding).toEqual([
+      { baseType: "datetime", time: "report-local" },
+      { baseType: "string" },
+      { baseType: "decimal" },
+    ]);
+    expect(compiled.columns.map((column) => column.name)).toEqual([
+      "created_at_month",
+      "category",
+      "sum_total",
+    ]);
+  });
+
+  it("MySQL", () => {
+    const compiled = compile(resolve(summary("shop"), mysqlMetadata), mysql, options);
+    expect(compiled.request.text).toBe(
+      [
+        "SELECT CAST(DATE_FORMAT(CONVERT_TZ(t0.`created_at`, '+00:00', ?), '%Y-%m-01') AS DATETIME(6)) AS c0, t1.`category` AS c1, SUM(t0.`total`) AS c2",
+        "FROM `shop`.`orders` AS t0",
+        "LEFT JOIN `shop`.`products` AS t1 ON t0.`product_id` = t1.`id`",
+        "WHERE (t0.`status` = ?) AND ((t0.`created_at` >= CAST(? AS DATETIME(6))))",
+        "GROUP BY 1, 2",
+        "ORDER BY (c2 IS NULL), c2 DESC",
+        "LIMIT 10",
+      ].join("\n"),
+    );
+    expect(compiled.request.params).toEqual([
+      "America/New_York",
+      "paid",
+      "2026-01-01 05:00:00.000",
+    ]);
+  });
+
+  it("MySQL: instants reach the driver as ISO text, and booleans as numbers", () => {
+    const query = {
+      ...tableQuery("postgres", "orders", {
+        filters: [call("=", [col("active", { via: ["user_id"] }), lit(true)])],
+        fields: [col("created_at"), col("total")],
+      }),
+      source: { type: "table", schema: "shop", table: "orders" },
+    } as StructuredQuery;
+    const compiled = compile(resolve(query, mysqlMetadata), mysql, { ...options, maxRows: 5 });
+    expect(compiled.request.text).toBe(
+      [
+        "SELECT DATE_FORMAT(t0.`created_at`, '%Y-%m-%dT%H:%i:%s.%fZ') AS c0, t0.`total` AS c1",
+        "FROM `shop`.`orders` AS t0",
+        "LEFT JOIN `shop`.`people` AS t1 ON t0.`user_id` = t1.`id`",
+        "WHERE (t1.`active` = ?)",
+        "LIMIT 5",
+      ].join("\n"),
+    );
+    expect(compiled.request.params).toEqual([1]);
+    expect(compiled.decoding[0]).toEqual({ baseType: "datetime", time: "instant" });
+  });
+
+  it("MySQL: text matching, division, weeks, and case-sensitive matches", () => {
+    const query = {
+      ...tableQuery("postgres", "events", {
+        custom: [
+          { name: "ratio", expr: call("/", [col("count"), col("amount")]) },
+          { name: "week", expr: call("time-bucket", [col("day")], { unit: "week" }) },
+        ],
+        filters: [
+          call("contains", [col("label"), lit("50%_off")]),
+          call("starts-with", [col("label"), lit("A")], { caseSensitive: true }),
+        ],
+        fields: [
+          { type: "custom", name: "ratio" },
+          { type: "custom", name: "week" },
+        ],
+      }),
+      source: { type: "table", schema: "shop", table: "events" },
+    } as StructuredQuery;
+    const compiled = compile(resolve(query, mysqlMetadata), mysql, {
+      ...options,
+      reportTimeZone: "UTC",
+    });
+    expect(compiled.request.text).toBe(
+      [
+        "SELECT (t0.`count` / NULLIF(t0.`amount`, 0)) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - ?, 7) DAY) AS DATETIME(6))) AS c1",
+        "FROM `shop`.`events` AS t0",
+        "WHERE (LOWER(t0.`label`) LIKE LOWER(?) ESCAPE '!') AND (CAST(t0.`label` AS BINARY) LIKE ? ESCAPE '!')",
+        "LIMIT 2000",
+      ].join("\n"),
+    );
+    expect(compiled.request.params).toEqual([1, "%50!%!_off%", "A%"]);
+  });
+
+  it("SQLite and DuckDB write the same query their own way", () => {
+    const sqliteText = compile(
+      resolve(summary(null), metadataFrom(relations("sqlite"))),
+      sqlite,
+      options,
+    ).request.text;
+    expect(sqliteText).toContain(
+      "NOVI_TO_ZONE(CAST(ROUND(UNIXEPOCH(t0.\"created_at\", 'subsec') * 1000) AS INTEGER), ?)",
+    );
+    expect(sqliteText).toContain("LIMIT 10");
+    const duckText = compile(
+      resolve(summary("main"), metadataFrom(relations("duckdb"))),
+      duckdb,
+      options,
+    ).request.text;
+    expect(duckText).toContain(
+      "DATE_TRUNC('month', TIMEZONE(CAST($1 AS VARCHAR), t0.\"created_at\"))",
+    );
+  });
+
+  it("writes a row limit as a checked whole number and every value as a parameter", () => {
+    const query = tableQuery("postgres", "orders", {
+      filters: [call("=", [col("total"), lit(12.5)]), call("=", [col("quantity"), lit(3)])],
+      limit: 7,
+    });
+    const compiled = compile(resolve(query, pgMetadata), postgres, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    expect(compiled.request.text).toContain("CAST($1 AS numeric)");
+    expect(compiled.request.text).toContain("CAST($2 AS bigint)");
+    expect(compiled.request.text.endsWith("LIMIT 7")).toBe(true);
+    expect(compiled.request.params).toEqual([12.5, 3]);
+    expect(() =>
+      compile(resolve(query, pgMetadata), postgres, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        maxRows: 1.5,
+      }),
+    ).toThrow();
+  });
+
+  it("splits long lists past the dialect's longest", () => {
+    const small: Dialect = { ...postgres, maxInList: 2 };
+    const query = tableQuery("postgres", "orders", {
+      filters: [call("in", [col("id"), lit(1), lit(2), lit(3)])],
+    });
+    const text = compile(resolve(query, pgMetadata), small, { reportTimeZone: "UTC", weekStart: 1 })
+      .request.text;
+    expect(text).toContain(
+      'WHERE (t0."id" IN (CAST($1 AS bigint), CAST($2 AS bigint)) OR t0."id" IN (CAST($3 AS bigint)))',
+    );
+  });
+});
+
+describe("what a dialect cannot do", () => {
+  const median = tableQuery("postgres", "orders", {
+    aggregations: [{ name: "median", expr: call("median", [col("total")]) }],
+  });
+
+  it("is a diagnostic, not wrong SQL", () => {
+    for (const dialect of [sqlite, mysql]) {
+      const result = tryCompile(resolve(median, pgMetadata), dialect, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.diagnostics).toEqual([
+          {
+            path: "stages[0].aggregations[0].expr",
+            code: "unsupported-function",
+            message: `${dialect.displayName} cannot compute Median.`,
+            severity: "error",
+          },
+        ]);
+      }
+      try {
+        compile(resolve(median, pgMetadata), dialect, { reportTimeZone: "UTC", weekStart: 1 });
+        expect.unreachable();
+      } catch (error) {
+        expect(isNoviError(error) && error.code).toBe("unsupported");
+      }
+    }
+  });
+
+  it("lists what each dialect supports for the builder", () => {
+    const functions = builtinFunctions();
+    expect(supportedFunctions(mysql, functions).has("median")).toBe(false);
+    expect(supportedFunctions(mysql, functions).has("stddev")).toBe(true);
+    expect(supportedFunctions(postgres, functions).size).toBe(functions.list().length);
+    expect(
+      builtinDialects()
+        .list()
+        .map((dialect) => dialect.id),
+    ).toEqual(["postgres", "sqlite", "duckdb", "mysql"]);
+  });
+
+  it("refuses full joins in MySQL, unresolved relative dates, and queries with errors", () => {
+    const join = {
+      ...tableQuery("postgres", "orders", {
+        joins: [
+          {
+            alias: "p",
+            source: { type: "table", schema: "shop", table: "products" },
+            strategy: "full",
+            on: call("=", [col("product_id"), col("id", { join: "p" })]),
+          },
+        ],
+      }),
+      source: { type: "table", schema: "shop", table: "orders" },
+    } as StructuredQuery;
+    const joined = tryCompile(resolve(join, mysqlMetadata), mysql, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    expect(joined.ok === false && joined.diagnostics.map((d) => d.path)).toEqual([
+      "stages[0].joins[0]",
+    ]);
+
+    const relative = tableQuery("postgres", "orders", {
+      filters: [
+        call("time-relative", [col("created_at")], {
+          direction: "last",
+          amount: 1,
+          unit: "day",
+          includeCurrent: false,
+        }),
+      ],
+    });
+    const unresolved = tryCompile(resolve(relative, pgMetadata), postgres, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    expect(unresolved.ok === false && unresolved.diagnostics.map((d) => d.code)).toEqual([
+      "unsupported-function",
+    ]);
+
+    const broken = tableQuery("postgres", "orders", {
+      filters: [call("=", [col("nope"), lit(1)])],
+    });
+    expect(() =>
+      compile(resolve(broken, pgMetadata), postgres, { reportTimeZone: "UTC", weekStart: 1 }),
+    ).toThrow("There is no column named nope here.");
+  });
+
+  it("refuses more values than the engine binds", () => {
+    const values = Array.from({ length: 70_000 }, (_, index) => lit(index));
+    const query = tableQuery("postgres", "orders", {
+      filters: [call("in", [col("id"), ...values])],
+    });
+    const result = tryCompile(resolve(query, pgMetadata), postgres, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    expect(result.ok === false && result.diagnostics[0]?.message).toMatch(
+      /uses 70000 values, more than PostgreSQL accepts/,
+    );
+  });
+
+  it("maps engine errors to Novi's codes without exposing their text", () => {
+    expect(
+      postgres.mapError({ code: "57014", message: "canceling statement due to statement timeout" })
+        .code,
+    ).toBe("query-timeout");
+    expect(postgres.mapError({ code: "08006", message: "connection failure" }).code).toBe(
+      "datasource-unavailable",
+    );
+    expect(
+      postgres.mapError({ code: "42P01", message: 'relation "x" does not exist' }),
+    ).toMatchObject({
+      code: "query-failed",
+      message: "The database could not run this query.",
+    });
+    expect(sqlite.mapError({ errcode: 9 }).code).toBe("query-cancelled");
+    expect(sqlite.mapError({ errcode: 14 }).code).toBe("datasource-unavailable");
+    expect(duckdb.mapError(new Error("INTERRUPT Error: Interrupted!")).code).toBe(
+      "query-cancelled",
+    );
+    expect(mysql.mapError({ errno: 3024 }).code).toBe("query-timeout");
+    expect(mysql.mapError({ errno: 1045 }).code).toBe("datasource-unavailable");
+    expect(mysql.mapError("weird").code).toBe("query-failed");
+  });
+});
