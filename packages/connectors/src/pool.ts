@@ -5,8 +5,13 @@ import type { RunControl } from "./run-control.ts";
 export interface PoolHooks<T> {
   /** Makes a new item (opens a thread, a connection). */
   create(): Promise<T>;
-  /** Discards an item that is not in use; must not throw. */
-  destroy(item: T): void;
+  /**
+   * Discards an item that is not in use; must not throw. When the item goes
+   * on working after this (a thread finishing the step it is in), it
+   * returns a promise that settles once it has really stopped, and the pool
+   * counts the item until then.
+   */
+  destroy(item: T): void | Promise<void>;
   /**
    * Stops the work on an item that is in use, when the pool closes; the item
    * is destroyed once it comes back. Must not throw.
@@ -20,8 +25,9 @@ const closedError = () => new NoviError("datasource-unavailable", "This data sou
 
 /**
  * A bounded set of items for one data source: at most `size` exist at once,
- * and callers wait in order for one to come back. Engines with their own pool
- * (PostgreSQL, MySQL) do not use it.
+ * counting those discarded that have not yet stopped, and callers wait in
+ * order for one to come back. Engines with their own pool (PostgreSQL,
+ * MySQL) do not use it.
  */
 export class ResourcePool<T> {
   readonly #size: number;
@@ -29,6 +35,8 @@ export class ResourcePool<T> {
   #idle: T[] = [];
   #all = new Set<T>();
   #creating = 0;
+  /** Items discarded that are still stopping; they count against the size. */
+  #stopping = 0;
   #waiting: { resolve: (item: T) => void; reject: (error: unknown) => void }[] = [];
   #closed = false;
   #drained: (() => void)[] = [];
@@ -47,7 +55,7 @@ export class ResourcePool<T> {
       if (this.#hooks.usable?.(item) ?? true) return item;
       this.#discard(item);
     }
-    if (this.#all.size + this.#creating < this.#size) return this.#create();
+    if (this.#count() < this.#size) return this.#create();
     return new Promise<T>((resolve, reject) => {
       const waiter = { resolve, reject };
       this.#waiting.push(waiter);
@@ -97,21 +105,40 @@ export class ResourcePool<T> {
     else this.#idle.push(item);
   }
 
+  /** Items that exist: in use, idle, being made, or still stopping. */
+  #count(): number {
+    return this.#all.size + this.#creating + this.#stopping;
+  }
+
+  /** How many discarded items have not yet stopped. */
+  get stopping(): number {
+    return this.#stopping;
+  }
+
   #discard(item: T): void {
     this.#all.delete(item);
-    this.#hooks.destroy(item);
+    const stopped = this.#hooks.destroy(item);
+    if (stopped !== undefined) {
+      this.#stopping++;
+      const gone = () => {
+        this.#stopping--;
+        this.#settleDrained();
+        this.#serveWaiting();
+      };
+      stopped.then(gone, gone);
+    }
     this.#settleDrained();
   }
 
   #settleDrained(): void {
-    if (this.#all.size === 0 && this.#creating === 0) {
+    if (this.#count() === 0) {
       for (const resolve of this.#drained.splice(0)) resolve();
     }
   }
 
   #serveWaiting(): void {
     if (this.#closed || this.#waiting.length === 0) return;
-    if (this.#all.size + this.#creating >= this.#size) return;
+    if (this.#count() >= this.#size) return;
     const waiter = this.#waiting.shift();
     if (waiter !== undefined) this.#create().then(waiter.resolve, waiter.reject);
   }
@@ -134,7 +161,7 @@ export class ResourcePool<T> {
 
   /** Resolves once every item is discarded, or after `ms` milliseconds; true if all were. */
   drained(ms: number): Promise<boolean> {
-    if (this.#all.size === 0 && this.#creating === 0) return Promise.resolve(true);
+    if (this.#count() === 0) return Promise.resolve(true);
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), ms);
       timer.unref();

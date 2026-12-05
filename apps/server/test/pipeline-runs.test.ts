@@ -33,6 +33,10 @@ import {
 const ENDLESS =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0";
 
+/** One step of several seconds: SQLite does not return to JavaScript until the count is done. */
+const LONG_STEP =
+  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) AS n FROM c";
+
 type Row = Record<string, string | number | null>;
 
 async function waitFor(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
@@ -270,7 +274,10 @@ describe("with the server's own limits", () => {
         return rows.length > 0;
       });
       expect(Date.now() - stopped).toBeLessThan(5000);
-      expect(world.server.services.pipeline.gate.running(`user:${adminId}`)).toBe(0);
+      // The place is given back once the stopped thread has exited.
+      await waitFor(
+        async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
+      );
       // The stopped worker was replaced: the source runs the next statement.
       const result = await runResult(world.clients.admin, runRoutes.question, {
         params: { id: world.ids.questions.byStatus },
@@ -278,6 +285,33 @@ describe("with the server's own limits", () => {
       });
       expect(result.rowCount).toBe(5);
     });
+  });
+
+  describe("a stopped SQLite run", () => {
+    it("keeps its place until its thread has exited, though it answers at once", async () => {
+      const adminId = (await world.clients.admin.me()).user.id;
+      const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
+        body: { query: world.native(LONG_STEP) },
+      });
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+      const first = new TextDecoder().decode((await reader.read()).value);
+      const runId = (JSON.parse(first.split("\n")[0] ?? "") as { runId: string }).runId;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await reader.cancel();
+      await waitFor(async () => {
+        const [row] = await world.server.services.db
+          .select()
+          .from(queryExecutions)
+          .where(eq(queryExecutions.id, runId));
+        return row?.errorCode === "query-cancelled";
+      });
+      // Answered, but SQLite is still in the step: the person's place stays taken.
+      const gate = world.server.services.pipeline.gate;
+      expect(gate.running(`user:${adminId}`)).toBe(1);
+      expect(gate.running(`source:${world.ids.source}`)).toBe(1);
+      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 60_000);
+      expect(gate.running(`source:${world.ids.source}`)).toBe(0);
+    }, 90_000);
   });
 
   describe("time zones", () => {

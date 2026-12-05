@@ -32,10 +32,13 @@ export class SqliteWorker {
     null;
   #stopped = false;
   version = "";
+  /** Settles once the thread has exited, which a stopped thread does only after the step it is in. */
+  readonly exited: Promise<void>;
 
   constructor() {
     this.#worker = new Worker(sqliteWorkerSource, { eval: true });
     this.#worker.unref();
+    this.exited = new Promise((resolve) => this.#worker.once("exit", () => resolve()));
     this.#worker.on("message", (reply: WorkerReply) => {
       const pending = this.#pending;
       this.#pending = null;
@@ -66,12 +69,15 @@ export class SqliteWorker {
   /**
    * Stops the thread. A request in flight fails at once. SQLite cannot be
    * interrupted from outside, so a step already running inside SQLite
-   * finishes before the thread exits; nothing waits for it.
+   * finishes before the thread exits: the promise returned (`exited`)
+   * settles then, and until it does the thread still counts.
    */
-  stop(): void {
-    if (this.#stopped) return;
-    this.#fail();
-    void this.#worker.terminate().catch(() => undefined);
+  stop(): Promise<void> {
+    if (!this.#stopped) {
+      this.#fail();
+      void this.#worker.terminate().catch(() => undefined);
+    }
+    return this.exited;
   }
 
   #fail(): void {

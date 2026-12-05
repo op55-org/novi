@@ -619,6 +619,8 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
   const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
     signal,
   });
+  // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
+  const lingering: Promise<void>[] = [];
   try {
     const { connection } = await services.connections.get(source.id);
     const started = performance.now();
@@ -627,6 +629,7 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
       signal,
       timeoutMs,
       maxBytes: limits.maxResultBytes,
+      lingering: (stopped) => lingering.push(stopped),
     });
     const collected = await collect(handle, {
       maxRows: statement.maxRows,
@@ -644,7 +647,8 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
     if (ttl > 0) cache.set(key, result, result.computedAt + ttl * 1000);
     return result;
   } finally {
-    release();
+    if (lingering.length === 0) release();
+    else void Promise.allSettled(lingering).then(release);
   }
 }
 

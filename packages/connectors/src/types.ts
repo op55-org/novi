@@ -153,6 +153,13 @@ export interface RunOptions {
    * row count.
    */
   maxBytes?: number | undefined;
+  /**
+   * Called when a stopped run's work goes on in the engine after the run has
+   * ended for the caller (SQLite finishes the step it is in): `stopped`
+   * settles once that work has really ended. The caller counts the run
+   * against its limits until then.
+   */
+  lingering?: ((stopped: Promise<void>) => void) | undefined;
 }
 
 /**

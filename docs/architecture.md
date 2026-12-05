@@ -364,8 +364,13 @@ A driver is an object registered under an id:
   measures it in its worker thread, so the server's thread never holds it.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
-  outside: a stopped run ends at once for the caller and its thread is
-  replaced, but the step already running finishes first.
+  outside: a stopped run ends at once for the caller, but its thread
+  finishes the step it is in (one step can be a whole sort or aggregate)
+  before it exits. Until it has exited, the thread still counts against
+  the source's "queries at once", and the run still holds its places for
+  its person and its source: stopping and restarting a query cannot grow
+  threads without bound, and a run stopped at its time limit can keep a
+  place past that limit for as long as the step takes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
 
