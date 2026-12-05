@@ -359,6 +359,23 @@ describe("resolveRelativeTimes", () => {
     ).toEqual(range("2026-01-01T05:00:00.000Z", "2026-03-01T05:00:00.000Z"));
   });
 
+  it("does not throw on a time at the edge of the calendar", () => {
+    // Before, a day the zone's offset could not be read for threw a RangeError.
+    const edge = lit("275760-09-13", "date");
+    expect(() => run(call("time-range", [at, edge, lit(null)]))).not.toThrow();
+    const month = call("time-bucket", [at], { unit: "month" });
+    const bucket = run(call("=", [month, edge]), "UTC");
+    expect(() =>
+      resolve(ordersQuery({ filters: [bucket as Parameters<typeof call>[1][number]] }), metadata),
+    ).not.toThrow();
+    expect(
+      resolve(
+        ordersQuery({ filters: [bucket as Parameters<typeof call>[1][number]] }),
+        metadata,
+      ).diagnostics.map((d) => d.code),
+    ).toEqual(["invalid-literal"]);
+  });
+
   it("turns days, local times, and now into instants", () => {
     expect(
       run(call("time-range", [at, lit("2026-03-08", "date"), lit("2026-03-08T12:00", "datetime")])),

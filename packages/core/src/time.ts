@@ -48,9 +48,13 @@ function formatter(timeZone: string): Intl.DateTimeFormat {
 
 const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;
 
-/** What `timeZone`'s wall clock reads at `epochMs`. */
+/**
+ * What `timeZone`'s wall clock reads at `epochMs`. An instant outside the
+ * range a Date holds reads as NaN in every part, so arithmetic on it gives
+ * NaN rather than throwing.
+ */
 export function zonedParts(epochMs: number, timeZone: string): ZonedParts {
-  if (timeZone === "UTC") {
+  if (timeZone === "UTC" || Number.isNaN(new Date(epochMs).getTime())) {
     const date = new Date(epochMs);
     return {
       year: date.getUTCFullYear(),

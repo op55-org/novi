@@ -56,7 +56,9 @@ export function resolveRelativeTimes(
   };
 }
 
-const iso = (epoch: number): string => new Date(epoch).toISOString();
+/** An instant as ISO 8601; one past the calendar a Date holds as text `resolve` reports as no time. */
+const iso = (epoch: number): string =>
+  Number.isNaN(new Date(epoch).getTime()) ? "beyond the calendar" : new Date(epoch).toISOString();
 const instant = (epoch: number | null): Expr =>
   epoch === null ? lit(null) : lit(iso(epoch), "datetime");
 
