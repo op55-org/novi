@@ -35,3 +35,4 @@ layers finished one at a time.
 | Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
 | Extensions | Loading third-party drivers and visualizations from packages named in configuration. |
 | Languages | Translations of the interface. |
+| Documentation | A documentation site for people who use and run Novi, published separately from the app (GitHub Pages), which the app's Help and "Learn more" links open. |

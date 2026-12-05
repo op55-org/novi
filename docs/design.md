@@ -40,8 +40,12 @@ Three people use Novi, and the first one sets the bar:
 5. **Nothing is lost.** Edits can be undone; leaving unsaved work asks
    first; destructive actions say what they destroy and can be reversed
    from the trash.
-6. **Say what will happen.** Buttons name their effect; permissions are
-   explained in sentences; errors say what went wrong and what to do.
+6. **Say what will happen.** Buttons name their effect; errors say what
+   went wrong and what to do; a destructive action says what it destroys
+   when it is confirmed.
+7. **Few words.** The app is not its own manual. A screen shows what it is
+   for by what is on it: a title, labels, controls, the data. Explanation
+   lives in the documentation ([How much to say](#how-much-to-say)).
 
 ## Color
 
@@ -199,10 +203,30 @@ A question is shown, and edited, as a sentence of parts:
 - Errors name the problem and the fix: "Novi could not reach the database
   at db.internal:5432. Check the host and port, and that this server may
   connect to it."
-- Empty screens invite: "No dashboards yet. Create one to bring your
-  questions together."
-- Permissions are written as sentences: "People in Sales can see saved
-  questions that use this data, but cannot build new ones."
+- Empty screens invite, in one line with one action: "No dashboards yet."
+  and **New dashboard**.
+- What a group may do is written as a sentence where it is set: "People in
+  Sales can see saved questions that use this data, but cannot build new
+  ones."
+
+### How much to say
+
+A cluttered screen is a failed one. Before adding words, remove some.
+
+| Rule | Means |
+| --- | --- |
+| A page has a title, not an introduction | No paragraph under a title saying what the page is for or how to use it. |
+| A label is enough | A control has a label, and a placeholder where the format helps. If a label needs a sentence to be understood, the label is wrong. Help under a control is the exception: a few words, only where the format cannot be guessed or a wrong value does harm. |
+| Space groups, headings do not | No headings inside a form, a panel, or a popover that fits on a screen. A heading is for a section someone would look for by name, one level deep. |
+| A callout is for now | Banners and notes are for what needs attention at this moment: an error, a warning about what is about to happen. Never for how the product works. |
+| Explain at the moment of need | What a choice means is said when it is being chosen, in a few words beside it or on the confirmation, not in advance for every choice on the screen. |
+| Once | A thing is said once per screen. Nothing on screen repeats what a title, a label, or a button already says. |
+| Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name. |
+
+Explanations, background, and how-to belong in the documentation site
+(planned, separate from the app). The app links to it from one Help entry,
+and from a "Learn more" link only where a decision has consequences a
+person cannot undo or see: who can read what, credentials, deleting.
 
 ## States
 
