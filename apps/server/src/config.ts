@@ -43,7 +43,11 @@ export interface Config {
   filesDir: string;
   /** Other directories file-based data sources may open (absolute), from `NOVI_FILE_ROOTS`. */
   fileRoots: string[];
-  /** Hosts and networks data sources may connect to; empty means any public address. */
+  /**
+   * The only hosts and networks data sources may connect to. Empty means any
+   * host, except the addresses drivers never connect to (cloud metadata
+   * services, link-local ranges).
+   */
   allowedHosts: string[];
   /** Addresses and networks of proxies whose forwarding headers are believed. */
   trustedProxies: string[];

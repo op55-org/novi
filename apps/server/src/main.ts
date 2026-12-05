@@ -57,7 +57,9 @@ async function runServer(config: Config, logger: Logger): Promise<void> {
 
   const setupUrl = await ensureSetupLink(novi.services);
   if (setupUrl) {
-    logger.info(
+    // A warning, so that it is still printed when the log level hides ordinary lines:
+    // the link is the only way into a new installation.
+    logger.warn(
       "Novi is not set up yet. Open the setup link to create the first administrator; it works once.",
       { setupUrl },
     );
