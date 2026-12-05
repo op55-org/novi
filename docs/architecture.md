@@ -446,7 +446,9 @@ chosen per column, never per value:
 A column's description says its stable name, display name, base type,
 semantic type, what made it (grouping, aggregation, neither), whether
 charts should group by it or measure it, the unit or bins it was put in,
-the field it came from, and how its values are written.
+whether its values add up (sums and counts do, averages do not; only such
+columns get totals), the field it came from, and how its values are
+written.
 
 Downloads do not go through this: they stream the database's own text for
 exact values.
@@ -479,14 +481,18 @@ the picker needs at once, and an implementation loaded when it is used.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, or a range for a time bucket
   or a bin); `drills` in `@novi/query` turns them into actions.
-- **Series colors are assigned by value**, so a series keeps its color when
-  a filter changes which series are present.
+- **Series colors are assigned by value**: each value hashes to a color of
+  Herceg's palette, and values that land on the same color take the next
+  free one, so the series present always differ (up to the palette's
+  eight). A series keeps its color when a filter changes which series are
+  present, unless it had stepped aside for a series the filter removed. A
+  color chosen in a chart's settings never moves.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 
 | Group | Visualizations |
 | --- | --- |
-| Tables | Table (Herceg grid), pivot table (one row field by one column field, of sums and counts) |
+| Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
 | Time and comparison | Line, area, bar, row, combo (bars and lines, two axes) |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
