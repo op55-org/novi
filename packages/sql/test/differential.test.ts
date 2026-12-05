@@ -1,8 +1,8 @@
 import type { BaseType, ColumnExpr, Expr, NamedExpr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom, typeFamily } from "@novi/core";
-import { describe as describeQuery, resolve } from "@novi/query";
+import { builtinFunctions, describe as describeQuery, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, supportedFunctions } from "../src/index.ts";
 import { type Engine, openEngines, run, tidy, type Value } from "./engines.ts";
 import { type EngineId, relations, tableQuery } from "./fixtures.ts";
 
@@ -163,7 +163,13 @@ describe("describe() against the engines", () => {
       for (const engine of engines) {
         const metadata = metadataFrom(relations(engine.id));
         const query = build(engine.id);
-        const resolved = resolve(query, metadata);
+        const supports = supportedFunctions(engine.dialect, builtinFunctions());
+        const resolved = resolve(query, metadata, { supports });
+        // An engine that cannot compute a measure is left out, as its data sources refuse it.
+        const unsupported = resolved.diagnostics.filter(
+          (diagnostic) => diagnostic.code === "unsupported-function",
+        );
+        if (unsupported.length > 0 && unsupported.length === resolved.diagnostics.length) continue;
         expect(resolved.diagnostics).toEqual([]);
         const columns = describeQuery(query, metadata);
         const compiled = compile(resolved, engine.dialect, {

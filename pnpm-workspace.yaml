@@ -8,8 +8,10 @@ catalog:
   "@herceg/react": file:./vendor/herceg-react-0.1.0.tgz
   herceg: file:./vendor/herceg-0.1.0.tgz
   "@types/node": ^22.20.7
+  "@types/pg": ^8.23.1
   "@types/react": ^19.3.3
   "@types/react-dom": ^19.3.0
+  pg: ^8.23.1
   react: ^19.3.1
   react-dom: ^19.3.1
   typescript: ^7.0.2

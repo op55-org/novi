@@ -3,7 +3,7 @@ import { call, col, lit } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Engine, openEngines } from "./engines.ts";
 import { tableQuery } from "./fixtures.ts";
-import { everywhere } from "./harness.ts";
+import { everywhere, supports } from "./harness.ts";
 
 /**
  * Functions that SQLite computes differently by itself (R6): case, matching
@@ -114,7 +114,8 @@ describe("variance", () => {
   it("does not cancel to nothing on values far from zero", async () => {
     const shifted = call("+", [col("amount"), lit(1_000_000_000)]);
     for (const fn of ["variance", "stddev"]) {
-      const rows = await everywhere(engines, (engine) =>
+      const offering = engines.filter((engine) => supports(engine, fn));
+      const rows = await everywhere(offering, (engine) =>
         tableQuery(engine, "events", { aggregations: [{ name: "v", expr: call(fn, [shifted]) }] }),
       );
       // Amounts 2.5, -2.5, 0, missing, 9: the sample variance is 73.25 / 3.

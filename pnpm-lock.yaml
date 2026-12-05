@@ -170,12 +170,18 @@ catalogs:
     '@types/node':
       specifier: ^22.20.7
       version: 22.20.7
+    '@types/pg':
+      specifier: ^8.23.1
+      version: 8.23.1
     '@types/react':
       specifier: ^19.3.3
       version: 19.3.3
     '@types/react-dom':
       specifier: ^19.3.0
       version: 19.3.0
+    pg:
+      specifier: ^8.23.1
+      version: 8.23.1
     react:
       specifier: ^19.3.1
       version: 19.3.1
@@ -239,7 +245,7 @@ importers:
         specifier: ^4.13.23
         version: 4.13.23
       pg:
-        specifier: ^8.23.1
+        specifier: 'catalog:'
         version: 8.23.1
       zod:
         specifier: 'catalog:'
@@ -252,7 +258,7 @@ importers:
         specifier: 'catalog:'
         version: 22.20.7
       '@types/pg':
-        specifier: ^8.23.1
+        specifier: 'catalog:'
         version: 8.23.1
       drizzle-kit:
         specifier: ^0.31.11
@@ -358,7 +364,7 @@ importers:
         specifier: ^3.26.1
         version: 3.26.1(@types/node@22.20.7)
       pg:
-        specifier: ^8.23.1
+        specifier: 'catalog:'
         version: 8.23.1
       pg-cursor:
         specifier: ^2.22.1
@@ -374,7 +380,7 @@ importers:
         specifier: 'catalog:'
         version: 22.20.7
       '@types/pg':
-        specifier: ^8.23.1
+        specifier: 'catalog:'
         version: 8.23.1
       '@types/pg-cursor':
         specifier: ^2.7.2
@@ -439,6 +445,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
+      '@types/pg':
+        specifier: 'catalog:'
+        version: 8.23.1
+      pg:
+        specifier: 'catalog:'
+        version: 8.23.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

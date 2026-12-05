@@ -1,7 +1,7 @@
-import { NoviError } from "@novi/core";
+import { NoviError, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
-import type { Compiled, Dialect, TextMatch } from "../dialect.ts";
-import { raw, type Sql, sql } from "../sql.ts";
+import type { ClockPart, Compiled, Dialect, TextMatch } from "../dialect.ts";
+import { raw, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
 
@@ -138,3 +138,62 @@ export function errorField(error: unknown, key: string): string | number | undef
 /** A value in the final select list, for engines whose drivers read every type as it is. */
 export const plainOutput = (dialect: Dialect, value: Compiled): Sql =>
   value.time === undefined ? value.sql : dialect.time.output(value.sql, value.time);
+
+/** The standard `EXTRACT` fields, for engines that read them as PostgreSQL does. */
+const EXTRACT_FIELDS: Record<ClockPart, string> = {
+  year: "YEAR",
+  quarter: "QUARTER",
+  month: "MONTH",
+  day: "DAY",
+  hour: "HOUR",
+  minute: "MINUTE",
+  second: "SECOND",
+  dow: "DOW",
+  doy: "DOY",
+};
+
+/**
+ * A part of a wall-clock time as a whole number, through `EXTRACT` (`DOW`
+ * counts from 0 for Sunday). Seconds are floored, whether the engine gives
+ * their fraction (PostgreSQL) or not (Redshift).
+ */
+export const extractPart = (local: Sql, part: ClockPart): Sql =>
+  part === "second"
+    ? sql`CAST(FLOOR(EXTRACT(SECOND FROM ${local})) AS integer)`
+    : sql`CAST(EXTRACT(${word(EXTRACT_FIELDS, part)} FROM ${local}) AS integer)`;
+
+const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
+  minute: "'minute'",
+  hour: "'hour'",
+  day: "'day'",
+  month: "'month'",
+  quarter: "'quarter'",
+  year: "'year'",
+};
+
+/** `DATE_TRUNC` to a unit other than the week, whose start the dialect decides. */
+export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
+  sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
+
+/** True division in `double precision`, missing when dividing by zero. */
+export const doubleDivide = (a: Sql, b: Sql): Sql =>
+  sql`(CAST(${a} AS double precision) / NULLIF(CAST(${b} AS double precision), 0))`;
+
+/**
+ * An error from an engine that reports PostgreSQL's SQLSTATE codes (`code`)
+ * as a Novi error: cancelled or timed out, unreachable, or failed. `cancel`
+ * decides between a timeout and a cancel for `57014`, from the message.
+ */
+export function sqlstateError(
+  error: unknown,
+  cancel: (message: string) => "query-timeout" | "query-cancelled",
+): NoviError {
+  const state = String(errorField(error, "code") ?? "");
+  const message = String(errorField(error, "message") ?? "");
+  const details = state === "" ? undefined : { sqlstate: state };
+  if (state === "57014") return engineError(cancel(message), error, details);
+  if (state.startsWith("08") || state.startsWith("28") || state === "57P01" || state === "57P03") {
+    return engineError("datasource-unavailable", error, details);
+  }
+  return engineError("query-failed", error, details);
+}

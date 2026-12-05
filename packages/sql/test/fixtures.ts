@@ -14,7 +14,7 @@ import { metadataFrom } from "@novi/core";
  * types differ only where engines differ (SQLite keeps times as text).
  */
 
-export type EngineId = "sqlite" | "duckdb" | "postgres" | "clickhouse";
+export type EngineId = "sqlite" | "duckdb" | "postgres" | "clickhouse" | "redshift";
 
 export const DATASOURCE = "0193a000-0000-7000-8000-000000000001";
 
@@ -25,6 +25,8 @@ export const SCHEMAS: Record<EngineId, string | null> = {
   postgres: "public",
   // A database of this test process's own: test files run side by side on one server.
   clickhouse: `novi_test_${process.pid}`,
+  // A schema of this test process's own, on PostgreSQL with stand-ins or on a real cluster.
+  redshift: `novi_test_${process.pid}`,
 };
 
 type ColumnSpec = {
@@ -42,25 +44,52 @@ export const INTEGER = {
   duckdb: "INTEGER",
   sqlite: "INTEGER",
   clickhouse: "Int32",
+  redshift: "integer",
 };
 const INT = INTEGER;
-const BIG = { postgres: "bigint", duckdb: "BIGINT", sqlite: "INTEGER", clickhouse: "Int64" };
-/** Text, in each engine. */
-export const TEXT = { postgres: "text", duckdb: "VARCHAR", sqlite: "TEXT", clickhouse: "String" };
+const BIG = {
+  postgres: "bigint",
+  duckdb: "BIGINT",
+  sqlite: "INTEGER",
+  clickhouse: "Int64",
+  redshift: "bigint",
+};
+/** Text, in each engine. Redshift's TEXT is VARCHAR(256), counted in bytes. */
+export const TEXT = {
+  postgres: "text",
+  duckdb: "VARCHAR",
+  sqlite: "TEXT",
+  clickhouse: "String",
+  redshift: "varchar(1024)",
+};
 const MONEY = {
   postgres: "numeric(10,2)",
   duckdb: "DECIMAL(10,2)",
   sqlite: "REAL",
   clickhouse: "Decimal(10, 2)",
+  redshift: "numeric(10,2)",
 };
 const FLOAT = {
   postgres: "double precision",
   duckdb: "DOUBLE",
   sqlite: "REAL",
   clickhouse: "Float64",
+  redshift: "double precision",
 };
-const BOOL = { postgres: "boolean", duckdb: "BOOLEAN", sqlite: "INTEGER", clickhouse: "Bool" };
-const DATE = { postgres: "date", duckdb: "DATE", sqlite: "TEXT", clickhouse: "Date" };
+const BOOL = {
+  postgres: "boolean",
+  duckdb: "BOOLEAN",
+  sqlite: "INTEGER",
+  clickhouse: "Bool",
+  redshift: "boolean",
+};
+const DATE = {
+  postgres: "date",
+  duckdb: "DATE",
+  sqlite: "TEXT",
+  clickhouse: "Date",
+  redshift: "date",
+};
 const DATE32 = { ...DATE, clickhouse: "Date32" };
 // ClickHouse: a zone-less column, which the server's own zone (not UTC) would read.
 const INSTANT = {
@@ -68,12 +97,14 @@ const INSTANT = {
   duckdb: "TIMESTAMPTZ",
   sqlite: "TEXT",
   clickhouse: "DateTime",
+  redshift: "timestamptz",
 };
 const LOCAL = {
   postgres: "timestamp",
   duckdb: "TIMESTAMP",
   sqlite: "TEXT",
   clickhouse: "DateTime64(3, 'UTC')",
+  redshift: "timestamp",
 };
 
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
@@ -126,7 +157,13 @@ export const TABLES: TableSpec[] = [
         name: "signed_up",
         type: "date",
         sql: DATE,
-        storage: { postgres: "date", duckdb: "date", sqlite: "date", clickhouse: "date" },
+        storage: {
+          postgres: "date",
+          duckdb: "date",
+          sqlite: "date",
+          clickhouse: "date",
+          redshift: "date",
+        },
       },
       { name: "active", type: "boolean", sql: BOOL },
     ],
@@ -155,6 +192,7 @@ export const TABLES: TableSpec[] = [
           duckdb: "instant",
           sqlite: "instant",
           clickhouse: "instant",
+          redshift: "instant",
         },
       },
     ],
@@ -178,7 +216,13 @@ export const TABLES: TableSpec[] = [
         name: "at_local",
         type: "datetime",
         sql: LOCAL,
-        storage: { postgres: "local", duckdb: "local", sqlite: "local", clickhouse: "local" },
+        storage: {
+          postgres: "local",
+          duckdb: "local",
+          sqlite: "local",
+          clickhouse: "local",
+          redshift: "local",
+        },
       },
       {
         name: "at_text",
@@ -189,6 +233,7 @@ export const TABLES: TableSpec[] = [
           duckdb: "iso-text",
           sqlite: "iso-text",
           clickhouse: "iso-text",
+          redshift: "iso-text",
         },
       },
       {
@@ -200,6 +245,7 @@ export const TABLES: TableSpec[] = [
           duckdb: "epoch-seconds",
           sqlite: "epoch-seconds",
           clickhouse: "epoch-seconds",
+          redshift: "epoch-seconds",
         },
       },
       {
@@ -211,13 +257,20 @@ export const TABLES: TableSpec[] = [
           duckdb: "epoch-ms",
           sqlite: "epoch-ms",
           clickhouse: "epoch-ms",
+          redshift: "epoch-ms",
         },
       },
       {
         name: "day",
         type: "date",
         sql: DATE32,
-        storage: { postgres: "date", duckdb: "date", sqlite: "date", clickhouse: "date" },
+        storage: {
+          postgres: "date",
+          duckdb: "date",
+          sqlite: "date",
+          clickhouse: "date",
+          redshift: "date",
+        },
       },
       { name: "label", type: "string", sql: TEXT },
       { name: "amount", type: "float", sql: FLOAT },

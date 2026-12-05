@@ -69,8 +69,12 @@ describe("custom columns built on each other", () => {
     // copy each definition into its uses and double its work at each level.
     expect(result.request.text.match(/OFFSET 0\)/g)).toHaveLength(30);
     // Order 1's total is 10.5. The stage lists its other custom columns after its fields.
+    // A stand-in's planner is not the engine's, so it shows nothing here.
     const started = performance.now();
-    const rows = await everywhere(engines, query);
+    const rows = await everywhere(
+      engines.filter((engine) => !engine.standIn),
+      query,
+    );
     expect(performance.now() - started).toBeLessThan(2000);
     expect(rows.map((row) => row[0])).toEqual([10.5 * 2 ** 29]);
   });

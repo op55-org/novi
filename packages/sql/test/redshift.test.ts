@@ -1,0 +1,392 @@
+import type { ColumnInfo, Expr, Stage } from "@novi/core";
+import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
+import { resolve } from "@novi/query";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { compile, lex, redshift } from "../src/index.ts";
+import { type Engine, openEngines } from "./engines.ts";
+import { DATASOURCE, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
+
+/**
+ * What must hold in Redshift statements themselves, beyond what the suites
+ * every engine runs check on PostgreSQL with stand-ins: Redshift's types
+ * for bound values, ranges on stored times, no syntax Redshift refuses on
+ * compute nodes, and the syntax PostgreSQL cannot parse (`APPROXIMATE`,
+ * `COLLATE(…)`), which only a run on a cluster verifies.
+ */
+
+const NY = "America/New_York";
+
+const compiled = (table: string, stage: Stage, zone = NY) =>
+  compile(
+    resolve(tableQuery("redshift", table, stage), metadataFrom(relations("redshift"))),
+    redshift,
+    { reportTimeZone: zone, sourceTimeZone: zone, weekStart: 1 },
+  ).request;
+
+const whereOf = (table: string, filter: Expr) => {
+  const request = compiled(table, { filters: [filter], fields: [col("id")] });
+  const where = request.text.split("\n").find((line) => line.startsWith("WHERE ")) ?? "";
+  return { where, params: request.params };
+};
+
+const range = (column: string, type: string) =>
+  `WHERE ((t0."${column}" >= CAST($1 AS ${type})) AND (t0."${column}" < CAST($2 AS ${type})))`;
+
+describe("Redshift statements", () => {
+  it("bind every value with a type Redshift holds it in", () => {
+    const request = compiled("orders", {
+      filters: [
+        call("=", [col("status"), lit("paid'); DROP TABLE orders; --")]),
+        call(">", [col("total"), lit(10.5)]),
+        call(">", [col("total"), lit(1e300)]),
+        call(">=", [col("created_at"), lit("2026-01-15T10:00:00Z", "datetime")]),
+        call("in", [col("quantity"), lit(1), lit(2)]),
+      ],
+      fields: [col("id")],
+    });
+    expect(request.text).not.toContain("DROP TABLE");
+    expect(request.text).toContain("CAST($1 AS VARCHAR(65535))");
+    expect(request.text).toContain("CAST($2 AS DECIMAL(3, 1))");
+    expect(request.text).toContain("CAST($3 AS DOUBLE PRECISION)");
+    expect(request.text).toContain("CAST($4 AS TIMESTAMPTZ)");
+    expect(request.text).toContain("CAST($5 AS BIGINT), CAST($6 AS BIGINT)");
+    expect(request.params).toEqual([
+      "paid'); DROP TABLE orders; --",
+      "10.5",
+      1e300,
+      "2026-01-15 10:00:00.000+00",
+      1,
+      2,
+    ]);
+  });
+
+  it("keep filters ranges of the stored column: a period, a day, and a clicked month bar", () => {
+    const period = (at: Expr) =>
+      call("time-range", [at, lit("2026-01-01", "date"), lit("2026-01-31", "date")]);
+    const day = (at: Expr) => call("=", [at, lit("2026-01-15", "date")]);
+    const bar = (at: Expr) =>
+      call("=", [
+        call("time-bucket", [at], { unit: "month" }),
+        lit("2026-01-01T05:00:00Z", "datetime"),
+      ]);
+    const cases: { table: string; column: string; type: string; bounds: unknown[][] }[] = [
+      {
+        table: "orders",
+        column: "created_at",
+        type: "TIMESTAMPTZ",
+        bounds: [
+          ["2026-01-01 05:00:00.000+00", "2026-01-31 05:00:00.000+00"],
+          ["2026-01-15 05:00:00.000+00", "2026-01-16 05:00:00.000+00"],
+          ["2026-01-01 05:00:00.000+00", "2026-02-01 05:00:00.000+00"],
+        ],
+      },
+      {
+        table: "events",
+        column: "at_local",
+        type: "TIMESTAMP",
+        bounds: [
+          ["2026-01-01 00:00:00.000", "2026-01-31 00:00:00.000"],
+          ["2026-01-15 00:00:00.000", "2026-01-16 00:00:00.000"],
+          ["2026-01-01 00:00:00.000", "2026-02-01 00:00:00.000"],
+        ],
+      },
+      {
+        table: "events",
+        column: "at_seconds",
+        type: "BIGINT",
+        bounds: [
+          [1767243600, 1769835600],
+          [1768453200, 1768539600],
+          [1767243600, 1769922000],
+        ],
+      },
+      {
+        table: "events",
+        column: "at_ms",
+        type: "BIGINT",
+        bounds: [
+          [1767243600000, 1769835600000],
+          [1768453200000, 1768539600000],
+          [1767243600000, 1769922000000],
+        ],
+      },
+      {
+        table: "events",
+        column: "day",
+        type: "DATE",
+        bounds: [["2026-01-01", "2026-01-31"], ["2026-01-15"], ["2026-01-01", "2026-02-01"]],
+      },
+    ];
+    for (const { table, column, type, bounds } of cases) {
+      [period, day, bar].forEach((filter, index) => {
+        const expected = bounds[index] as unknown[];
+        const where =
+          expected.length === 1
+            ? `WHERE (t0."${column}" = CAST($1 AS ${type}))`
+            : range(column, type);
+        expect({ column, index, ...whereOf(table, filter(col(column))) }).toEqual({
+          column,
+          index,
+          where,
+          params: expected,
+        });
+      });
+    }
+  });
+
+  it("read ISO text value by value, converting from UTC only", () => {
+    const { where } = whereOf("events", call("=", [col("at_text"), lit("2026-01-15", "date")]));
+    expect(where).toContain("CONVERT_TIMEZONE('UTC', CAST($");
+    expect(where).not.toMatch(/CONVERT_TIMEZONE\(CAST/);
+    expect(where).not.toContain("AT TIME ZONE");
+  });
+
+  it("make conditions true or false for every row without IS TRUE", () => {
+    const request = compiled("people", {
+      custom: [{ name: "inactive", expr: call("not", [col("active")]) }],
+      filters: [call("!=", [col("name"), lit("Bo")]), call("not", [col("active")])],
+      fields: [col("id"), { type: "custom", name: "inactive" } as never],
+    });
+    expect(request.text).not.toMatch(/IS (NOT )?TRUE/);
+    expect(request.text).toContain('(NOT COALESCE(t0."active", FALSE))');
+  });
+
+  it("use no function that runs only on the leader node or that Redshift lacks", () => {
+    const text = (fn: string, args: Expr[], options?: Record<string, unknown>) =>
+      call(fn, args, options as never);
+    const request = compiled("events", {
+      custom: [
+        { name: "a", expr: text("substring", [col("label"), lit(2), lit(3)]) },
+        { name: "b", expr: text("log", [col("amount")]) },
+        { name: "c", expr: text("concat", [col("label"), col("count"), col("amount")]) },
+        { name: "d", expr: text("round", [col("amount"), lit(1)]) },
+        { name: "e", expr: text("to-number", [col("label")]) },
+        { name: "g", expr: text("upper", [col("label")]) },
+      ],
+      breakouts: [
+        { name: "week", expr: text("time-bucket", [col("at_local")], { unit: "week" }) },
+        { name: "part", expr: text("time-part", [col("at_text")], { part: "day-of-week" }) },
+        // Whole-number division.
+        { name: "weeks", expr: text("time-part", [col("day")], { part: "week-of-year" }) },
+      ],
+      aggregations: [
+        { name: "median", expr: text("median", [col("amount")]) },
+        { name: "approx", expr: text("approx-distinct", [col("label")]) },
+        { name: "avg", expr: text("avg", [col("count")]) },
+        { name: "lengths", expr: text("max", [text("length", [{ type: "custom", name: "a" }])]) },
+      ],
+    });
+    for (const banned of [
+      /\bSUBSTR\(/i,
+      /\bLOG\(/i,
+      /\bNOW\(/i,
+      /\bCURRENT_TIMESTAMP\b/i,
+      /\bGENERATE_SERIES\b/i,
+      /\bDIV\(/i,
+      /IS (NOT )?DISTINCT FROM/i,
+      /FILTER \(WHERE/i,
+      /\bARRAY\b/i,
+      /\bVALUES\b/i,
+    ]) {
+      expect({ banned: String(banned), found: banned.test(request.text) }).toEqual({
+        banned: String(banned),
+        found: false,
+      });
+    }
+    // Redshift's own syntax, which PostgreSQL cannot parse and a cluster run verifies.
+    expect(request.text).toContain('APPROXIMATE COUNT(DISTINCT t0."label")');
+    expect(request.text).toContain(
+      'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CAST(t0."amount" AS DOUBLE PRECISION))',
+    );
+  });
+
+  it("match text with case by a case-sensitive collation, whatever the column's", () => {
+    const { where } = whereOf(
+      "products",
+      call("contains", [col("title"), lit("Gizmo")], { caseSensitive: true }),
+    );
+    expect(where).toContain(`COLLATE(CAST(t0."title" AS VARCHAR(65535)), 'case_sensitive') LIKE`);
+  });
+
+  it("write no backslash, which Redshift reads as an escape in every string", () => {
+    const request = compiled("products", {
+      custom: [
+        { name: "u", expr: call("upper", [col("title")]) },
+        { name: "l", expr: call("lower", [col("title")]) },
+      ],
+      filters: [call("contains", [col("title"), lit("100% _new_\\")])],
+      fields: [
+        col("id"),
+        { type: "custom", name: "u" } as never,
+        { type: "custom", name: "l" } as never,
+      ],
+    });
+    expect(request.text).not.toContain("\\");
+    expect(request.params).toContain("%100!% !_new!_\\%");
+  });
+
+  it("quote names as Redshift reads them", () => {
+    expect(redshift.quoteIdentifier("plain")).toBe('"plain"');
+    expect(redshift.quoteIdentifier('a"b')).toBe('"a""b"');
+    expect(redshift.quoteIdentifier("Mixed Case")).toBe('"Mixed Case"');
+  });
+
+  it("declare the settings their meaning depends on", () => {
+    expect(redshift.session?.settings).toEqual({
+      timezone: "UTC",
+      extra_float_digits: 0,
+      enable_numeric_rounding: "on",
+      enable_case_sensitive_identifier: "true",
+    });
+  });
+
+  it("find Redshift's placeholders and skip backslash-escaped quotes in native text", () => {
+    const { tokens } = lex(
+      "select 'it\\'s {{x}}', $1 /* a /* nested {{y}} */ comment */ from t where z = {{z}}",
+      redshift.syntax,
+    );
+    expect(tokens.filter((token) => token.kind === "tag")).toEqual([
+      expect.objectContaining({ name: "z" }),
+    ]);
+    expect(tokens.filter((token) => token.kind === "placeholder")).toEqual([
+      expect.objectContaining({ text: "$1" }),
+    ]);
+  });
+});
+
+describe("Redshift errors", () => {
+  const mapped = (fields: Record<string, unknown>) => {
+    const error = redshift.mapError?.(Object.assign(new Error(String(fields.message)), fields));
+    if (!isNoviError(error)) throw new Error("Not mapped to a NoviError.");
+    return { code: error.code, message: error.message };
+  };
+
+  it("say what stopped a run, from the fields the server sends", () => {
+    expect(mapped({ code: "57014", message: "Query (150) canceled on user's request" }).code).toBe(
+      "query-cancelled",
+    );
+    expect(
+      mapped({ code: "57014", message: "canceling statement due to statement timeout" }).code,
+    ).toBe("query-timeout");
+    expect(mapped({ code: "42501", message: "permission denied for relation orders" }).code).toBe(
+      "forbidden",
+    );
+    expect(mapped({ code: "08006", message: "Connection terminated unexpectedly" }).code).toBe(
+      "datasource-unavailable",
+    );
+    expect(mapped({ code: "42703", message: 'column "nope" does not exist' }).code).toBe(
+      "query-failed",
+    );
+  });
+
+  it("explain Redshift's rule for medians and percentiles of different values", () => {
+    const error = mapped({
+      code: "0A000",
+      message: "within group ORDER BY clauses for aggregate functions must be the same",
+    });
+    expect(error.code).toBe("query-failed");
+    expect(error.message).toMatch(/medians and percentiles of only one value/);
+  });
+});
+
+describe("Redshift's whole numbers, on the engine", () => {
+  // Each of Redshift's number types at its smallest and largest.
+  const LIMITS = {
+    s: ["-32768", "32767"],
+    i: ["-2147483648", "2147483647"],
+    b: ["-9223372036854775808", "9223372036854775807"],
+    d: ["-99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
+  };
+  const TYPES = { s: "smallint", i: "integer", b: "bigint", d: "numeric(38,0)" };
+  let engines: Engine[] = [];
+  let engine: Engine;
+  beforeAll(async () => {
+    engines = await openEngines();
+    engine = engines.find((candidate) => candidate.id === "redshift") as Engine;
+    await engine.create(
+      "limits",
+      [["id", "integer"], ...Object.entries(TYPES)],
+      [0, 1].map((row) => [row + 1, ...Object.values(LIMITS).map((pair) => pair[row] as string)]),
+    );
+  });
+  afterAll(async () => {
+    for (const each of engines) await each.close();
+  });
+
+  const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo => ({
+    name,
+    displayName: name,
+    baseType,
+    semanticType: null,
+    temporalStorage: null,
+    primaryKey: name === "id",
+    foreignKey: null,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+  });
+  const metadata = metadataFrom([
+    {
+      schema: SCHEMAS.redshift,
+      name: "limits",
+      displayName: "Limits",
+      columns: [
+        column("id", "integer"),
+        column("s", "integer"),
+        column("i", "integer"),
+        column("b", "integer"),
+        column("d", "decimal"),
+      ],
+    },
+  ]);
+  /** Each row's value of `expr`, as the engine's text: exact, past a double's precision. */
+  const values = async (expr: Expr): Promise<string[]> => {
+    const query = {
+      type: "structured" as const,
+      version: 1 as const,
+      datasourceId: DATASOURCE,
+      source: { type: "table" as const, schema: SCHEMAS.redshift, table: "limits" },
+      stages: [
+        {
+          custom: [{ name: "v", expr }],
+          fields: [custom("v")],
+          orderBy: [{ by: col("id"), direction: "asc" as const }],
+        },
+      ],
+    };
+    const compiled = compile(resolve(query, metadata), redshift, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    const rows = await engine.raw(compiled.request.text, compiled.request.params);
+    return rows.map((row) => String(row[0]));
+  };
+
+  it("adds, subtracts, multiplies, and negates SMALLINT and INTEGER columns without overflowing them", async () => {
+    expect(await values(call("+", [col("s"), col("s")]))).toEqual(["-65536", "65534"]);
+    expect(await values(call("+", [col("i"), col("i")]))).toEqual(["-4294967296", "4294967294"]);
+    expect(await values(call("-", [col("s"), lit(1)]))).toEqual(["-32769", "32766"]);
+    expect(await values(call("*", [col("s"), col("s")]))).toEqual(["1073741824", "1073676289"]);
+    expect(await values(call("*", [col("i"), col("i")]))).toEqual([
+      "4611686018427387904",
+      "4611686014132420609",
+    ]);
+    expect(await values(call("-", [col("s")]))).toEqual(["32768", "-32767"]);
+    expect(await values(call("-", [col("i")]))).toEqual(["2147483648", "-2147483647"]);
+    expect(await values(call("abs", [col("s")]))).toEqual(["32768", "32767"]);
+    expect(await values(call("abs", [col("i")]))).toEqual(["2147483648", "2147483647"]);
+  });
+
+  it("rounds whole-number columns past their type's range", async () => {
+    // With digits, round gives a double on every engine; without, a whole number.
+    expect(await values(call("round", [col("s"), lit(-1)]))).toEqual(["-32770", "32770"]);
+    expect(await values(call("round", [col("i"), lit(-1)]))).toEqual(["-2147483650", "2147483650"]);
+    expect(await values(call("round", [col("b")]))).toEqual([...LIMITS.b]);
+  });
+
+  it("fails, rather than wraps, where a result does not fit a BIGINT", async () => {
+    // A DECIMAL(38) past 38 digits fails on Redshift too; PostgreSQL widens it, so only a cluster shows it.
+    await expect(values(call("+", [col("b"), col("b")]))).rejects.toThrow(/out of range|overflow/i);
+    await expect(values(call("-", [col("b")]))).rejects.toThrow(/out of range|overflow/i);
+  });
+});

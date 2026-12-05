@@ -6,4 +6,5 @@ export { clickhouse } from "./clickhouse.ts";
 export { duckdb } from "./duckdb.ts";
 export { mysql } from "./mysql.ts";
 export { postgres } from "./postgres.ts";
+export { redshift } from "./redshift.ts";
 export { sqlite } from "./sqlite.ts";

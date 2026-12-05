@@ -10,6 +10,7 @@ export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export { duckdbDriver } from "./drivers/duckdb/driver.ts";
 export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
+export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { runLabel, type StopReason, stoppedError } from "./run-control.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";

@@ -19,6 +19,8 @@
     "@duckdb/node-api": "2.0.1-r.1",
     "@electric-sql/pglite": "0.6.1",
     "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "pg": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

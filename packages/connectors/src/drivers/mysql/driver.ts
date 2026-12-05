@@ -36,9 +36,15 @@ import type {
   RunRequest,
   SqlParam,
 } from "../../types.ts";
-import { readServerSettings, type ServerSettings, serverForm } from "../postgres/driver.ts";
+import {
+  readServerSettings,
+  type ServerFormOptions,
+  type ServerSettings,
+  serverForm,
+} from "../server-settings.ts";
 import { type MysqlField, mysqlColumnType, mysqlFieldType, mysqlValue } from "./types.ts";
 
+const FORM_OPTIONS: ServerFormOptions = { port: 3306 };
 const BATCH_SIZE = 2000;
 /** Rows the result stream reads ahead of the batch being made. */
 const READ_AHEAD = 64;
@@ -125,7 +131,7 @@ export function mysqlDriver(): Driver {
   return {
     id: "mysql",
     displayName: "MySQL / MariaDB (experimental)",
-    form: serverForm(3306),
+    form: serverForm(FORM_OPTIONS),
     capabilities: {
       structured: true,
       native: true,
@@ -139,7 +145,7 @@ export function mysqlDriver(): Driver {
       billsByRead: false,
     },
     async connect(config, context) {
-      return new MysqlConnection(readServerSettings(config, 3306), context);
+      return new MysqlConnection(readServerSettings(config, FORM_OPTIONS), context);
     },
   };
 }

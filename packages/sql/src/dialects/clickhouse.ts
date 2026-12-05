@@ -2,6 +2,7 @@ import { formatLocal, NoviError } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { upperTable } from "./case.ts";
 import {
   engineError,
   errorField,
@@ -145,55 +146,15 @@ function lower(text: Sql): Sql {
 
 /**
  * Uppercase one character to one, as the other engines do: Unicode's simple
- * uppercase mapping, character by character (`translateUTF8`).
- * ClickHouse's `upperUTF8` applies the full mapping, which makes `ß` two
- * letters and takes some 70 Greek letters and ligatures apart: too many to
- * set aside around it.
+ * uppercase mapping, character by character (`translateUTF8` with
+ * `upperTable`). ClickHouse's `upperUTF8` applies the full mapping, which
+ * makes `ß` two letters and takes some 70 Greek letters and ligatures apart:
+ * too many to set aside around it.
  */
 function upper(text: Sql): Sql {
   const table = upperTable();
   return sql`translateUTF8(${text}, ${quoted(table.from)}, ${quoted(table.to)})`;
 }
-
-let upperMapping: { from: string; to: string } | undefined;
-
-/**
- * Every letter with a simple uppercase, and that uppercase, from the
- * JavaScript engine's Unicode tables. Where Unicode's full mapping gives
- * several letters, the simple one is in `SIMPLE_UPPER` (`ß` becomes `ẞ`, as
- * PostgreSQL and DuckDB make it), or the letter stays as it is.
- */
-function upperTable(): { from: string; to: string } {
-  if (upperMapping !== undefined) return upperMapping;
-  let from = "";
-  let to = "";
-  // Letters with a case are in the first two planes.
-  for (let code = 0; code < 0x20000; code++) {
-    if (code >= 0xd800 && code < 0xe000) continue;
-    const char = String.fromCodePoint(code);
-    const mapped = SIMPLE_UPPER.get(char) ?? char.toUpperCase();
-    if (mapped === char || [...mapped].length !== 1) continue;
-    from += char;
-    to += mapped;
-  }
-  upperMapping = { from, to };
-  return upperMapping;
-}
-
-/** Letters whose full uppercase is several letters, but that have a simple one. */
-const SIMPLE_UPPER = new Map<string, string>([
-  ["ß", "ẞ"],
-  ["ᾳ", "ᾼ"],
-  ["ῃ", "ῌ"],
-  ["ῳ", "ῼ"],
-  // Greek letters with a subscript iota: ᾀ to ᾇ become ᾈ to ᾏ, and so on.
-  ...[0x1f80, 0x1f90, 0x1fa0].flatMap((start) =>
-    Array.from({ length: 8 }, (_, index): [string, string] => [
-      String.fromCodePoint(start + index),
-      String.fromCodePoint(start + 8 + index),
-    ]),
-  ),
-]);
 
 /** Unicode simple case folding, from `lower` (see `FOLD_FROM`). */
 function fold(text: Sql): Sql {
