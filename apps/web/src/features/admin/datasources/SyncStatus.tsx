@@ -49,6 +49,13 @@ export function syncWords(sync: SyncState, tableCount?: number, now = new Date()
             : t("Synced {when}", { when: when(sync.lastSyncedAt) }),
         detail: tableCount === undefined ? null : t("Found {count} tables.", { count: tableCount }),
       };
+    case "incomplete":
+      return {
+        tone: "neutral",
+        icon: <Clock aria-hidden />,
+        title: t("Sync incomplete"),
+        detail: sync.lastError,
+      };
     case "failed":
       return {
         tone: "danger",

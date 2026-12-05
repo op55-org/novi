@@ -12,6 +12,8 @@ import {
   querySchema,
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
+  syncProgressSchema,
+  syncSchemasSchema,
   userAttributesSchema,
   visualizationSchema,
 } from "@novi/core";
@@ -253,7 +255,7 @@ export const memberships = pgTable(
 // Data sources and their metadata
 // ---------------------------------------------------------------------------
 
-export const SYNC_STATUSES = ["pending", "running", "ok", "failed"] as const;
+export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
 
 export const dataSources = pgTable(
   "data_sources",
@@ -286,10 +288,20 @@ export const dataSources = pgTable(
     profiling: boolean("profiling").notNull().default(true),
     /** Raised whenever its data grants are replaced. */
     grantsRevision: integer("grants_revision").notNull().default(0),
+    /** The only schemas sync reads; null for every schema. */
+    schemas: document(syncSchemasSchema, "list of schemas")("schemas"),
     syncStatus: text("sync_status", { enum: SYNC_STATUSES }).notNull().default("pending"),
     syncStartedAt: at("sync_started_at"),
     lastSyncedAt: at("last_synced_at"),
     lastSyncError: text("last_sync_error"),
+    /**
+     * Counts the source's syncs from start to finish. Each table records the
+     * round it was last read in, so a sync that takes several passes knows
+     * what it has read.
+     */
+    syncRound: integer("sync_round").notNull().default(0),
+    /** While a round is unfinished, what it has read; null once it finished. */
+    syncProgress: document(syncProgressSchema.nullable(), "sync progress")("sync_progress"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -334,6 +346,8 @@ export const tables = pgTable(
     sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
+    /** The source's sync round that last read it (see `data_sources.sync_round`). */
+    seenRound: integer("seen_round"),
     /** Properties an administrator changed, which sync leaves alone. */
     edited: document(editedSchema, "list of edits")("edited").notNull(),
     /** What the last sync read from the database, to put an edit back to. */

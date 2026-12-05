@@ -108,7 +108,7 @@ The application database holds:
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership records whether a person or a sign-in provider gave it. |
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
-| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule). |
+| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
@@ -658,6 +658,22 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
+   - There is no limit on how many tables a source has. A sync reads in
+     passes of at most 10 minutes, page by page, each page in a
+     transaction of its own; when a pass runs out of time, the next one
+     starts within a minute and goes on where it stopped. Each table
+     records the sync that last read it.
+   - Drivers list each schema's tables together, so once a listing moves
+     past a schema, that schema was read in full. Only tables missing from
+     a schema read in full are marked inactive; when the listing ends, so
+     are tables of schemas no longer there or no longer chosen.
+   - A pass that stops early (its time ran out, it was stopped, or the
+     database failed after some tables were read) leaves the source
+     `incomplete`, saying what it has read and why it stopped; what it has
+     not read stays as it was. One that could not read anything is
+     `failed`.
+   - An administrator may limit a source to chosen schemas (`schemas`, for
+     engines whose tables live in schemas). Changing them starts a sync.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
@@ -686,7 +702,9 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit. Sync also records what it read
+declare. A sync never overwrites an edit: sync and edits each lock the rows
+they change and read them inside their transaction, so an edit committed
+at any moment is kept. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are

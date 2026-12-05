@@ -70,6 +70,7 @@ function syncState(row: SourceRow): SyncState {
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: row.lastSyncError,
+    progress: row.syncProgress,
   };
 }
 
@@ -134,6 +135,7 @@ function detail(
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
     profiling: row.profiling,
+    schemas: row.schemas,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -174,6 +176,17 @@ const nameTaken = (name: string) =>
     details: { field: "name" },
   });
 
+/** Refuses a choice of schemas for an engine whose tables live in none. */
+function checkSchemas(driver: Driver, schemas: readonly string[] | null | undefined): void {
+  if (schemas !== null && schemas !== undefined && !driver.capabilities.schemas) {
+    throw new NoviError(
+      "invalid-request",
+      `${driver.displayName} has no schemas to choose from: Novi reads all of its tables.`,
+      { details: { field: "schemas" } },
+    );
+  }
+}
+
 /** Seals each secret for this source and setting; null clears one. */
 function sealSecrets(
   services: Pick<Services, "secrets">,
@@ -201,11 +214,13 @@ export async function createDatasource(
     timeZone?: string | null;
     syncIntervalMinutes?: number;
     profiling?: boolean;
+    schemas?: string[] | null;
     access: "query" | "view" | "none";
   },
 ): Promise<DatasourceDetail> {
   const driver = requireDriver(services, input.engine);
   checkFormValue(driver.form, input.settings);
+  checkSchemas(driver, input.schemas);
   const { settings, secrets } = splitSecrets(driver.form, input.settings);
   const now = services.clock.now();
   const id = newId(now.getTime());
@@ -222,6 +237,7 @@ export async function createDatasource(
         syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
         // Profiling reads every table; where the engine bills by data read, it is asked for.
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
+        schemas: input.schemas ?? null,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
@@ -262,6 +278,7 @@ export async function updateDatasource(
     settingsVersion?: number;
     syncIntervalMinutes?: number;
     profiling?: boolean;
+    schemas?: string[] | null;
   },
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, ...fields } = changes;
@@ -274,6 +291,10 @@ export async function updateDatasource(
     if (!current) throw new NoviError("not-found", NOT_FOUND);
     const timeZoneChanged = fields.timeZone !== undefined && fields.timeZone !== current.timeZone;
     const changesConnection = fields.settings !== undefined || timeZoneChanged;
+    const schemasChanged =
+      fields.schemas !== undefined &&
+      JSON.stringify(fields.schemas) !== JSON.stringify(current.schemas);
+    if (schemasChanged) checkSchemas(requireDriver(services, current.engine), fields.schemas);
     if (changesConnection) {
       if (basedOn === undefined) {
         throw new NoviError(
@@ -312,6 +333,8 @@ export async function updateDatasource(
             ? { syncIntervalMinutes: fields.syncIntervalMinutes }
             : {}),
           ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
+          // Other schemas mean another round: the one under way is not finished for them.
+          ...(schemasChanged ? { schemas: fields.schemas ?? null, syncProgress: null } : {}),
           ...(connection ?? {}),
           ...(changesConnection
             ? { settingsVersion: sql`${dataSources.settingsVersion} + 1` }
@@ -323,7 +346,7 @@ export async function updateDatasource(
       if (isUniqueViolation(error) && fields.name !== undefined) throw nameTaken(fields.name);
       throw error;
     }
-    if (changesConnection) await queueSync(services, tx, id);
+    if (changesConnection || schemasChanged) await queueSync(services, tx, id);
     await audit(services, tx, actor, {
       action: "datasource.update",
       entityType: "datasource",

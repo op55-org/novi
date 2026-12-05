@@ -61,7 +61,28 @@ export const engineSchema = z.strictObject({
 });
 export type Engine = z.infer<typeof engineSchema>;
 
-export const SYNC_STATUSES = ["pending", "running", "ok", "failed"] as const;
+/**
+ * Where a source's sync stands: waiting, running, finished (`ok`), stopped
+ * before reading every table (`incomplete`: it continues on the next pass,
+ * and what it has not read yet is kept as it was), or `failed`.
+ */
+export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
+
+/**
+ * What an unfinished sync has read so far. Tables are read schema by
+ * schema; a sync marks tables as gone only in schemas it has read in full.
+ */
+export const syncProgressSchema = z.strictObject({
+  /** Tables read so far. */
+  tables: z.number().int().min(0),
+  /** Schemas read in full so far. */
+  schemas: z.number().int().min(0),
+  /** The last table read; the next pass goes on after it. */
+  through: z.strictObject({ schema: z.string().nullable(), name: z.string() }).nullable(),
+  /** Why the last pass stopped: its time ran out, it was stopped, or the database failed. */
+  stoppedBy: z.enum(["time-limit", "stopped", "error"]),
+});
+export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
 /** Where a data source's sync stands. */
 export const syncStateSchema = z.strictObject({
@@ -70,10 +91,29 @@ export const syncStateSchema = z.strictObject({
   startedAt: instantSchema.nullable(),
   /** When a sync last finished well. */
   lastSyncedAt: instantSchema.nullable(),
-  /** What went wrong the last time, written for an administrator. */
+  /**
+   * What went wrong the last time, or why an incomplete sync stopped,
+   * written for an administrator.
+   */
   lastError: z.string().nullable(),
+  /** While a sync has not read every table: what it has read. Null otherwise. */
+  progress: syncProgressSchema.nullable(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
+
+/** A schema an administrator limits a source to, by its name in the database. */
+const schemaNameSchema = z.string().min(1).max(255);
+
+/**
+ * The schemas Novi reads from a source: each named once; null for every
+ * schema. Only for engines whose tables live in schemas.
+ */
+export const syncSchemasSchema = z
+  .array(schemaNameSchema)
+  .min(1, "Choose at least one schema, or none to read them all.")
+  .max(1000)
+  .refine((names) => new Set(names).size === names.length, "Each schema is named once.")
+  .nullable();
 
 /** The sync a request to sync is answered with: queued now, or one already waiting or running. */
 export const syncRequestSchema = z.strictObject({
@@ -138,6 +178,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   syncIntervalMinutes: z.number().int(),
   /** Whether its tables are sampled for field profiles after each sync. */
   profiling: z.boolean(),
+  /** The only schemas Novi reads; null for every schema. */
+  schemas: z.array(z.string()).nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });
@@ -185,6 +227,8 @@ export const datasourceRoutes = {
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync; on when absent. */
       profiling: z.boolean().optional(),
+      /** The only schemas Novi reads; every schema when absent or null. */
+      schemas: syncSchemasSchema.optional(),
       access: initialAccessSchema,
     }),
     response: datasourceDetailSchema,
@@ -214,6 +258,11 @@ export const datasourceRoutes = {
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
+      /**
+       * The only schemas Novi reads; null for every schema. A change starts
+       * a sync; tables of schemas left out are marked as gone once it ends.
+       */
+      schemas: syncSchemasSchema.optional(),
     }),
     response: datasourceDetailSchema,
     summary:

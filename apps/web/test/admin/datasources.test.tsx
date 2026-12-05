@@ -219,6 +219,7 @@ describe("one data source", () => {
         startedAt: "2026-12-05T09:00:00.000Z",
         lastSyncedAt: null,
         lastError: "Novi could not open /data/shop.db: the file is not there.",
+        progress: null,
       },
     });
     api.seed(source);

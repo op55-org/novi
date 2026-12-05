@@ -112,7 +112,7 @@ export const datasource: DatasourceSummary = {
   engineName: "SQLite",
   engineAvailable: true,
   access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
-  sync: { status: "ok", startedAt: null, lastSyncedAt: null, lastError: null },
+  sync: { status: "ok", startedAt: null, lastSyncedAt: null, lastError: null, progress: null },
   capabilities: {
     structured: true,
     native: true,
