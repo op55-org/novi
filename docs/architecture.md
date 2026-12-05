@@ -731,8 +731,21 @@ groups themselves, and API responses carry what the person may do
 - Server state is cached by TanStack Query. An unsaved question lives in
   the URL, so drills and the back button work; editors keep a reducer with
   undo, whose edits are `@novi/query`'s.
+- Results are drawn by one component, `Visualization` in
+  `features/visualization`, with the picker and the settings panel beside
+  it. It draws every state (loading, failed, no rows, cut short, a
+  visualization that does not fit), fills its container from a 240 by 160
+  card to a page, and reports clicks and brushes through one callback.
+  Pages give it a run, the stored type, and sparse settings; everything
+  else comes from the registry the app provides at its root. Herceg and
+  each visualization's code load when a result is first drawn.
 - Results are kept out of React state: Herceg tables are cached by run id,
   and cards are memoized so layout changes do not redraw charts.
+- Development builds have galleries at `/dev/ui` (every component in every
+  state) and `/dev/visualizations` (every visualization at card and page
+  size, awkward results, every state, and timings of large results).
+  `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
+  `--strict` fails on console errors and warnings.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 

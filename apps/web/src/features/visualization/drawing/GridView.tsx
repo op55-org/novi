@@ -1,0 +1,176 @@
+import { Grid } from "@herceg/react/grid";
+import { PivotGrid } from "@herceg/react/grid/pivot";
+import type { ResultSet } from "@novi/core";
+import {
+  type GridDrawing,
+  gridCellClick,
+  gridModelOptions,
+  hercegTheme,
+  type PivotDrawing,
+  pivotCellClick,
+  pivotModelOptions,
+  toHercegTable,
+} from "@novi/viz";
+import { rowView } from "herceg";
+import { createGridModel, type GridEvents, type GridModelOptions } from "herceg/grid";
+import { createPivotGridModel } from "herceg/grid/pivot";
+import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { t } from "../../../i18n/index.ts";
+import type { ScreenRect, VisualizationClickEvent } from "../contracts.ts";
+import { focusedRect, pointAt } from "./anchor.ts";
+import { clickEvent } from "./clicks.ts";
+
+/** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
+const THEME = hercegTheme();
+
+interface GridViewProps<D> {
+  drawing: D;
+  result: ResultSet;
+  label: string | undefined;
+  onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  onRender: (() => void) | undefined;
+}
+
+/**
+ * Where a grid's click happened: the pointer's last press in the grid, or
+ * for the keyboard the cell it is on.
+ */
+function useClickPlace() {
+  const box = useRef<HTMLDivElement>(null);
+  const pressed = useRef<ScreenRect | null>(null);
+  const onPointerDownCapture = (event: PointerEvent) => {
+    pressed.current = pointAt(event.clientX, event.clientY);
+  };
+  const place = (cause: "pointer" | "keyboard"): ScreenRect => {
+    if (cause === "pointer" && pressed.current !== null) return pressed.current;
+    return box.current ? focusedRect(box.current) : pointAt(0, 0);
+  };
+  return { box, onPointerDownCapture, place };
+}
+
+/**
+ * A table drawing in Herceg's grid. The model is made once per result (and
+ * zone and locale) and kept: new settings change its columns, fields, and
+ * totals in place, so its sort and scroll stay. Rows are never rendered by
+ * React; the grid mounts only those in view.
+ */
+export function GridView({
+  drawing,
+  result,
+  label,
+  onClick,
+  onRender,
+}: GridViewProps<GridDrawing>) {
+  const table = toHercegTable(result);
+  const view = useMemo(() => rowView(table), [table]);
+  const options = useMemo(() => gridModelOptions(drawing, table, view), [drawing, table, view]);
+  const { timeZone, locale } = drawing;
+  // Made once per view, zone, and locale; later options are applied below.
+  const model = useMemo(() => {
+    const made = createGridModel(options);
+    madeWith.set(made, options);
+    return made;
+  }, [view, timeZone, locale]);
+
+  useLayoutEffect(() => {
+    if (madeWith.get(model) === options) return;
+    madeWith.set(model, options);
+    model.setColumns(options.columns);
+    model.update({ fields: options.fields, totals: options.totals ?? null });
+  }, [model, options]);
+
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  const handleCellClick = (event: GridEvents["cellClick"]) => {
+    if (onClick === undefined) return;
+    const click = gridCellClick(model, event);
+    if (click === undefined) return;
+    const reported = clickEvent(
+      "cell",
+      click,
+      { result, drawing },
+      () => place(event.cause),
+      event.cause,
+    );
+    if (reported) onClick(reported);
+  };
+
+  return (
+    <div className="viz-grid" ref={box} onPointerDownCapture={onPointerDownCapture}>
+      <Grid
+        model={model}
+        ariaLabel={label ?? t("Results")}
+        theme={THEME}
+        style={{ width: "100%", height: "100%" }}
+        onCellClick={onClick ? handleCellClick : undefined}
+        onRender={onRender ? () => onRender() : undefined}
+      />
+    </div>
+  );
+}
+
+/** The options a grid model was made with or last given. */
+const madeWith = new WeakMap<object, GridModelOptions>();
+
+/** Pivots a view was unmounted from, let go of in the next microtask unless mounted again. */
+const leaving = new Set<object>();
+
+/**
+ * A pivot drawing in Herceg's pivot grid: one grouping down, one across,
+ * the measures in the cells. The pivot follows a view of the result, and
+ * is let go of when the drawing changes or the grid leaves the page.
+ */
+export function PivotView({
+  drawing,
+  result,
+  label,
+  onClick,
+  onRender,
+}: GridViewProps<PivotDrawing>) {
+  const table = toHercegTable(result);
+  const options = useMemo(() => pivotModelOptions(drawing, table), [drawing, table]);
+  const model = useMemo(() => createPivotGridModel(options), [options]);
+  useEffect(() => {
+    // React's strict mode unmounts and mounts again at once: keep the pivot then.
+    leaving.delete(options);
+    return () => {
+      leaving.add(options);
+      queueMicrotask(() => {
+        if (!leaving.delete(options)) return;
+        options.data.dispose();
+      });
+    };
+  }, [options]);
+
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  const handleCellClick = (event: GridEvents["cellClick"]) => {
+    if (onClick === undefined) return;
+    const click = pivotCellClick(options.data, model, event);
+    if (click === undefined) return;
+    const reported = clickEvent(
+      "cell",
+      click,
+      { result, drawing },
+      () => place(event.cause),
+      event.cause,
+    );
+    if (reported) onClick(reported);
+  };
+
+  return (
+    <div
+      className="viz-grid"
+      data-kind="pivot"
+      ref={box}
+      onPointerDownCapture={onPointerDownCapture}
+    >
+      <PivotGrid
+        model={model}
+        ariaLabel={label ?? t("Results")}
+        theme={THEME}
+        style={{ width: "100%", height: "100%" }}
+        onCellClick={onClick ? handleCellClick : undefined}
+        onRender={onRender ? () => onRender() : undefined}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,361 @@
+import "./visualization.css";
+import type { Json, ResultSet } from "@novi/core";
+import type { StoredSettings, VizContext } from "@novi/viz";
+import { SearchX } from "lucide-react";
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { locale, t } from "../../i18n/index.ts";
+import { Button, cx, EmptyState, ErrorState, LinkButton } from "../../ui/index.ts";
+import type {
+  VisualizationClickEvent,
+  VisualizationRendered,
+  VisualizationRun,
+} from "./contracts.ts";
+import { VisualizationIcon } from "./icons.tsx";
+import { useDrawingModule, useImplementation } from "./loading.ts";
+import { useVisualizationRegistry } from "./registry.tsx";
+import { VisualizationSkeleton } from "./Skeleton.tsx";
+import { visualizationState } from "./state.ts";
+
+export interface VisualizationProps {
+  /** The state of the query's run, as the page knows it. The visualization never fetches. */
+  run: VisualizationRun;
+  /** The stored visualization: a registered id, or "auto" to choose from the result. */
+  type: string;
+  /** The stored settings: sparse, only what someone changed. */
+  settings: StoredSettings;
+  /** Shows the result as its table instead, with the settings' column titles and formats. */
+  showTable?: boolean;
+  /** The question's name: the drawing's accessible name. */
+  label?: string;
+  /**
+   * A click on a chart's item, a table's or pivot's cell, or a tile, or a
+   * brush across a time axis: what it stands for and where. Without it,
+   * nothing is clickable and time axes do not brush.
+   */
+  onClick?: (event: VisualizationClickEvent) => void;
+  /** Runs the query again, offered where the run failed. */
+  onRetry?: () => void;
+  /**
+   * Stores another visualization, offered where the one chosen does not fit
+   * the result. Without it the way out changes only what this view shows.
+   */
+  onTypeChange?: (type: string) => void;
+  /** Downloads every row, offered where the result was cut short. */
+  onDownload?: () => void;
+  /** What the "No rows match" state says under its title: the filters that caused it. */
+  emptyDescription?: ReactNode;
+  /** The drawing is on screen: each frame Herceg draws, and each tile drawn. */
+  onRender?: (rendered: VisualizationRendered) => void;
+  className?: string;
+}
+
+/**
+ * A result, drawn. Resolves the stored settings against the result with
+ * the registry, loads the visualization's implementation and the drawing
+ * code when first needed, and draws a chart, a table, a pivot table, or a
+ * tile filling its container at any size. Every state of docs/design.md
+ * ("States") is its own: loading, failed, no rows, cut short, and a
+ * visualization that does not fit the result.
+ *
+ * Results stay out of React state: the Herceg table is made once per run
+ * and shared, and a change of layout around this component (same props)
+ * does not draw again.
+ */
+export const Visualization = memo(function Visualization({
+  run,
+  type,
+  settings,
+  showTable = false,
+  label,
+  onClick,
+  onRetry,
+  onTypeChange,
+  onDownload,
+  emptyDescription,
+  onRender,
+  className,
+}: VisualizationProps) {
+  const registry = useVisualizationRegistry();
+  // Shown from the misfit state when the page gives no way to store a type: this view only.
+  const [shown, setShown] = useState<{ instead: string; type: string } | null>(null);
+  const chosen = shown !== null && shown.instead === type ? shown.type : type;
+  // The run's parts, so a page passing a new object for the same run draws nothing again.
+  const runResult = run.status === "failed" ? undefined : run.result;
+  const runError = run.status === "failed" ? run.error : undefined;
+  const status = run.status;
+  // The run is read by its parts: a page may make a new run object with the same parts.
+  const state = useMemo(
+    () => visualizationState({ run, type: chosen, registry, showTable }),
+    [status, runResult, runError, chosen, registry, showTable],
+  );
+
+  const body = useRef<HTMLDivElement>(null);
+  const size = useBoxSize(body);
+  const module = useDrawingModule();
+  // Loaded as soon as the type is known, while the query may still run.
+  const wanted = state.kind === "draw" ? state.type : state.kind === "loading" ? state.type : null;
+  const implementation = useImplementation(registry, wanted);
+  const drawnSettings = useMemo(
+    () => (showTable ? tableSettings(settings) : settings),
+    [showTable, settings],
+  );
+
+  const result = state.kind === "loading" || state.kind === "error" ? null : state.result;
+  const timeZone = result?.timeZone;
+  const outcome = useMemo(() => {
+    if (state.kind !== "draw" || module.status !== "ready" || implementation.status !== "ready") {
+      return null;
+    }
+    if (size === null || timeZone === undefined) return null;
+    const context: VizContext = {
+      timeZone,
+      locale: locale(),
+      width: size.width,
+      height: size.height,
+      mode: "interactive",
+      theme: "auto",
+    };
+    return module.value.draw(
+      implementation.value,
+      state.type,
+      state.result,
+      drawnSettings,
+      context,
+      state.stats,
+    );
+  }, [state, module, implementation, drawnSettings, size, timeZone]);
+
+  const drawnKind = outcome?.status === "drawn" ? outcome.drawn.drawing.kind : undefined;
+  const drawnType = state.kind === "draw" ? state.type : undefined;
+  const latestOnRender = useRef(onRender);
+  latestOnRender.current = onRender;
+  const rendered = useCallback(() => {
+    if (drawnKind !== undefined && drawnType !== undefined) {
+      latestOnRender.current?.({ type: drawnType, kind: drawnKind });
+    }
+  }, [drawnKind, drawnType]);
+
+  const showInstead = (next: string) => {
+    if (onTypeChange) onTypeChange(next);
+    else setShown({ instead: type, type: next });
+  };
+
+  let content: ReactNode;
+  let truncated = false;
+  switch (state.kind) {
+    case "loading":
+      content = <VisualizationSkeleton type={state.type} />;
+      break;
+    case "error":
+      content = (
+        <div className="viz-state">
+          <ErrorState
+            size="compact"
+            title={t("This question could not run")}
+            error={state.error}
+            onRetry={onRetry}
+          />
+        </div>
+      );
+      break;
+    case "empty":
+      content = (
+        <div className="viz-state">
+          <EmptyState
+            size="compact"
+            icon={<SearchX />}
+            title={t("No rows match")}
+            description={
+              emptyDescription ??
+              t("The question ran and found nothing. Its filters may leave every row out.")
+            }
+          />
+        </div>
+      );
+      break;
+    case "misfit":
+      content = (
+        <Misfit
+          name={state.name}
+          reason={state.reason}
+          alternative={state.alternative}
+          stored={onTypeChange !== undefined}
+          onChoose={showInstead}
+        />
+      );
+      break;
+    case "draw": {
+      const failed =
+        module.status === "failed"
+          ? module
+          : implementation.status === "failed"
+            ? implementation
+            : null;
+      if (failed !== null) {
+        content = (
+          <div className="viz-state">
+            <ErrorState
+              size="compact"
+              title={t("Novi could not load this visualization")}
+              error={failed.error}
+              onRetry={failed.retry}
+            />
+          </div>
+        );
+      } else if (outcome === null) {
+        content = <VisualizationSkeleton type={state.type} />;
+      } else if (outcome.status === "unsupported") {
+        const definition = registry.get(state.type);
+        content = (
+          <Misfit
+            name={definition?.name ?? state.type}
+            reason={outcome.reason}
+            alternative={null}
+            stored={onTypeChange !== undefined}
+            onChoose={showInstead}
+          />
+        );
+      } else if (outcome.status === "failed") {
+        content = (
+          <div className="viz-state">
+            <ErrorState
+              size="compact"
+              title={t("Novi could not draw this visualization")}
+              error={outcome.error}
+            />
+          </div>
+        );
+      } else if (module.status === "ready") {
+        const { DrawingView } = module.value;
+        truncated = outcome.drawn.drawing.truncated;
+        content = (
+          <DrawingView
+            drawn={outcome.drawn}
+            result={state.result}
+            label={label}
+            onClick={onClick}
+            onRender={rendered}
+          />
+        );
+      }
+      break;
+    }
+  }
+
+  const busy = state.kind !== "loading" && state.kind !== "error" && state.busy;
+  return (
+    <div
+      className={cx("viz", className)}
+      data-state={state.kind}
+      data-busy={busy ? "" : undefined}
+      aria-busy={busy || state.kind === "loading" || undefined}
+    >
+      <div className="viz__body" ref={body}>
+        {content}
+      </div>
+      {truncated && result !== null ? <Truncated result={result} onDownload={onDownload} /> : null}
+    </div>
+  );
+});
+
+/** The settings a table view of any visualization keeps: its columns' titles and formats. */
+function tableSettings(settings: StoredSettings): StoredSettings {
+  const columns: Json | undefined = settings.columns;
+  return columns === undefined ? {} : { columns };
+}
+
+/** "Showing the first 2,000 rows", and a way to download them all where the page has one. */
+function Truncated({
+  result,
+  onDownload,
+}: {
+  result: ResultSet;
+  onDownload: (() => void) | undefined;
+}) {
+  return (
+    <p className="viz__footer" role="note">
+      <span>{t("Showing the first {count} rows", { count: result.rowCount })}</span>
+      {onDownload ? <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton> : null}
+    </p>
+  );
+}
+
+/** A visualization that cannot draw this result: why, and one click to one that can. */
+function Misfit({
+  name,
+  reason,
+  alternative,
+  stored,
+  onChoose,
+}: {
+  name: string;
+  reason: string;
+  alternative: { id: string; name: string; icon: string } | null;
+  /** Whether choosing stores the visualization (the page can), or only shows it here. */
+  stored: boolean;
+  onChoose: (type: string) => void;
+}) {
+  return (
+    <div className="viz-state">
+      <EmptyState
+        size="compact"
+        icon={<VisualizationIcon name={alternative?.icon ?? "table"} />}
+        title={t("{name} does not fit these results", { name })}
+        description={reason}
+        action={
+          alternative ? (
+            <Button
+              variant="primary"
+              icon={<VisualizationIcon name={alternative.icon} />}
+              onClick={() => onChoose(alternative.id)}
+            >
+              {stored
+                ? t("Use {name}", { name: alternative.name })
+                : t("Show as {name}", { name: alternative.name })}
+            </Button>
+          ) : null
+        }
+      />
+    </div>
+  );
+}
+
+/**
+ * The size of a box in CSS pixels, read before the first paint and
+ * followed as it changes; null until known (a box not in the page).
+ */
+function useBoxSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const read = (width: number, height: number) => {
+      const next = { width: Math.round(width), height: Math.round(height) };
+      if (next.width <= 0 || next.height <= 0) return;
+      setSize((current) =>
+        current !== null && current.width === next.width && current.height === next.height
+          ? current
+          : next,
+      );
+    };
+    const rect = element.getBoundingClientRect();
+    read(rect.width, rect.height);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      if (box) read(box.width, box.height);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return size;
+}

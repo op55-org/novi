@@ -1,0 +1,368 @@
+/*
+ * The settings panel (VisualizationSettings.tsx): sections of controls from
+ * a definition's panel. It reads well from 320 px wide, beside the chart on
+ * the question page and in a drawer on a dashboard.
+ */
+
+.viz-panel {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.viz-panel__issues {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--mimosa-wash);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.viz-panel__issues > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+
+.viz-panel__issues-title {
+  font-weight: 650;
+}
+
+.viz-panel__issues ul {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.viz-panel__section {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.viz-panel__section:first-of-type {
+  border-top: 0;
+}
+
+.viz-panel__heading {
+  font: var(--text-heading);
+}
+
+.viz-panel__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.viz-panel__toggle > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.viz-swatch__color > svg {
+  width: 14px;
+  height: 14px;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%));
+}
+
+.viz-entry__toggle > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-2);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.viz-panel__toggle[data-state="open"] > svg {
+  transform: rotate(90deg);
+}
+
+.viz-panel__toggle--small {
+  min-height: 32px;
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.viz-panel__controls {
+  display: grid;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+}
+
+.viz-panel__more > .viz-panel__controls {
+  padding: var(--space-2) 0 0;
+}
+
+/* One setting: its name with a mark once changed, a way back, the control, help. */
+.viz-setting {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.viz-setting__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.viz-setting__head > .ui-button {
+  flex: none;
+  margin: -2px 0;
+}
+
+.viz-setting__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink);
+  font: var(--text-body);
+  font-weight: 650;
+}
+
+.viz-setting--toggle .ui-choice {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Changed: the marker's dot, mimosa (docs/design.md, "Color"). */
+.viz-setting__mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--mimosa);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 25%, transparent);
+}
+
+.viz-setting__help {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.viz-setting__segments {
+  width: 100%;
+}
+
+.viz-setting__segments > .ui-segmented__option {
+  flex: 1;
+  justify-content: center;
+}
+
+/* Several columns, in order. */
+.viz-columns {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.viz-columns__list {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.viz-columns__item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 2px 0 var(--space-3);
+}
+
+.viz-columns__item + .viz-columns__item {
+  border-top: 1px solid var(--line);
+}
+
+.viz-columns__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Swatches of the palette. */
+.viz-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.viz-swatch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.viz-swatch > input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viz-swatch__color {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-chip);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+  color: #ffffff;
+}
+
+.viz-swatch--auto {
+  padding-right: 6px;
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.viz-swatch--auto .viz-swatch__color {
+  width: 22px;
+  height: 22px;
+  margin: 1px;
+}
+
+.viz-swatch__text {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.viz-swatch > input:checked + .viz-swatch__color,
+.viz-swatch--auto:has(input:checked) {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.viz-swatch > input:focus-visible + .viz-swatch__color {
+  box-shadow: var(--focus-ring);
+}
+
+.viz-swatch__dot {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+/* Bands, thresholds: rows of a number, a color, and a remove button. */
+.viz-bands {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.viz-bands__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+/* A column's format. */
+.viz-format {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.viz-format__field {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.viz-format__thresholds {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.viz-format__thresholds > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.viz-format__thresholds > .viz-format__field {
+  width: 100%;
+}
+
+/* Settings repeated per series or per column: rows that open. */
+.viz-entries {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.viz-entry + .viz-entry {
+  border-top: 1px solid var(--line);
+}
+
+.viz-entry__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.viz-entry__toggle:hover {
+  background: var(--stone-2);
+}
+
+.viz-entry__toggle[data-state="open"] > svg {
+  transform: rotate(90deg);
+}
+
+.viz-entry__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz-entry__controls {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-4);
+}

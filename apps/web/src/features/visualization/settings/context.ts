@@ -1,0 +1,29 @@
+import type { Json, ResultSet } from "@novi/core";
+import type { SeriesInfo, StoredSettings } from "@novi/viz";
+import type { SettingPath } from "../sparse.ts";
+
+/** What every control of the panel reads and writes through. */
+export interface PanelContext {
+  result: ResultSet;
+  /** The settings as stored: sparse. */
+  stored: StoredSettings;
+  /** The complete settings the visualization draws with, from `resolve`. */
+  resolved: unknown;
+  /** The series drawn, for settings repeated per series. */
+  series: readonly SeriesInfo[];
+  set: (path: SettingPath, value: Json) => void;
+  reset: (path: SettingPath) => void;
+}
+
+/** The value at a path of resolved settings (plain objects), or undefined. */
+export function resolvedAt(resolved: unknown, path: SettingPath): unknown {
+  let value = resolved;
+  for (const key of path) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/** A choice's value as the strings selects and radio buttons hold. */
+export const token = (value: string | number | boolean | null): string => JSON.stringify(value);
