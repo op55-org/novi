@@ -232,22 +232,63 @@ const adminTableModelRoute = createRoute({
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
+/** The people, groups, permissions, and settings screens, loaded when one of their routes is opened. */
+const people = () => import("../features/admin/people/index.ts");
+const groups = () => import("../features/admin/groups/index.ts");
+const permissions = () => import("../features/admin/permissions/index.ts");
+const settings = () => import("../features/admin/settings/index.ts");
+
+/** An id in the address's search, as the server makes them; anything else is dropped. */
+const idSearch = (id: unknown): string | undefined =>
+  typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
+
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "people",
-  component: () => <AdminAreaPage area="people" />,
+  component: lazyRouteComponent(people, "PeoplePage"),
+});
+
+const adminPersonRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "people/$id",
+  component: lazyRouteComponent(people, "PersonPage"),
 });
 
 const adminGroupsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "groups",
-  component: () => <AdminAreaPage area="groups" />,
+  component: lazyRouteComponent(groups, "GroupsPage"),
+});
+
+const adminGroupRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "groups/$id",
+  component: lazyRouteComponent(groups, "GroupPage"),
 });
 
 const adminPermissionsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "permissions",
-  component: () => <AdminAreaPage area="permissions" />,
+  validateSearch: (search: { source?: string } & SearchSchemaInput) => ({
+    source: idSearch(search.source),
+  }),
+  component: lazyRouteComponent(permissions, "DataPermissionsPage"),
+});
+
+const adminCollectionPermissionsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "permissions/collections",
+  component: lazyRouteComponent(permissions, "CollectionPermissionsPage"),
+});
+
+const adminAccessRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "permissions/access",
+  validateSearch: (search: { person?: string; source?: string } & SearchSchemaInput) => ({
+    person: idSearch(search.person),
+    source: idSearch(search.source),
+  }),
+  component: lazyRouteComponent(permissions, "AccessPage"),
 });
 
 const adminSignInRoute = createRoute({
@@ -259,7 +300,7 @@ const adminSignInRoute = createRoute({
 const adminSettingsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "settings",
-  component: () => <AdminAreaPage area="settings" />,
+  component: lazyRouteComponent(settings, "SettingsPage"),
 });
 
 /** Any other path, shown inside the app so the way back is at hand. */
@@ -319,8 +360,12 @@ const routeTree = rootRoute.addChildren([
       adminSourceModelRoute,
       adminTableModelRoute,
       adminPeopleRoute,
+      adminPersonRoute,
       adminGroupsRoute,
+      adminGroupRoute,
       adminPermissionsRoute,
+      adminCollectionPermissionsRoute,
+      adminAccessRoute,
       adminSignInRoute,
       adminSettingsRoute,
     ]),

@@ -1,0 +1,388 @@
+import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openApp, refuse } from "../harness.tsx";
+import { collection, FakePeopleNovi } from "./fake.ts";
+import { choose, grantsSent, warehouse } from "./helpers.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("data permissions", () => {
+  it("says each group's access as a sentence, with what differs under it", async () => {
+    const { api } = warehouse();
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const level = within(list).getByRole("combobox", { name: "What Everyone may do on Warehouse" });
+    expect(level.textContent).toBe("can see saved questions");
+    expect(
+      within(list).getByRole("combobox", { name: "What Analysts may do on Warehouse" }).textContent,
+    ).toBe("cannot see anything");
+    // Customers differs for Everyone, and is Support's only grant.
+    expect(
+      within(list).getByRole("combobox", { name: "What Everyone may do on Customers" }).textContent,
+    ).toBe("cannot see anything");
+    expect(
+      within(list).getByRole("combobox", { name: "What Support may do on Customers" }).textContent,
+    ).toBe("can see saved questions");
+    expect(within(list).getByText(/can do everything/).textContent).toBe(
+      "Administrators can do everything",
+    );
+  });
+
+  it("changes levels on the source, a table, and SQL, lists them, and saves them together", async () => {
+    const user = userEvent.setup();
+    const { api, analysts, source, orders } = warehouse();
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+
+    await choose(user, "What Analysts may do on Warehouse", "can build questions and write SQL");
+    expect(
+      screen.getByText("Analysts can build questions and write SQL on Warehouse. Not saved yet."),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Add an exception for Analysts" }));
+    const panel = await screen.findByRole("dialog", { name: "An exception for Analysts" });
+    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(await screen.findByRole("option", { name: "Orders" }));
+    await choose(user, "What Analysts may do there", "can see saved questions");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    expect(
+      screen.getByRole("combobox", { name: "What Analysts may do on Orders" }).textContent,
+    ).toBe("can see saved questions");
+
+    const bar = screen.getByRole("region", { name: "Changes not saved" });
+    expect(within(bar).getByText("2 changes not saved")).toBeTruthy();
+    await user.click(within(bar).getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 2 changes?" });
+    expect(
+      within(review)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Analysts can build questions and write SQL on Warehouse.",
+      "Analysts can see saved questions on Orders.",
+    ]);
+    expect(api.callsTo("PUT", /permissions/)).toHaveLength(0);
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Changes not saved" })).toBeNull(),
+    );
+    const sent = grantsSent(api);
+    expect(sent).toContainEqual({
+      groupId: analysts.id,
+      datasourceId: source.id,
+      scope: { kind: "source" },
+      level: "query",
+      native: true,
+    });
+    expect(sent).toContainEqual({
+      groupId: analysts.id,
+      datasourceId: source.id,
+      scope: { kind: "table", tableId: orders },
+      level: "view",
+    });
+    expect(api.callsTo("PUT", /permissions/).at(-1)?.body?.revision).toBe(0);
+    expect(api.dataGrants.get(source.id)?.revision).toBe(1);
+  });
+
+  it("puts a table back under the source's grant, and discards changes with a way back", async () => {
+    const user = userEvent.setup();
+    const { api, customers } = warehouse();
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await user.click(
+      screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "What Everyone may do on Customers" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(
+      await screen.findByRole("combobox", { name: "What Everyone may do on Customers" }),
+    ).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("combobox", { name: "What Everyone may do on Customers" }),
+      ).toBeNull(),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    expect(within(review).getByText("Everyone follows the wider grant on Customers.")).toBeTruthy();
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+    expect(
+      grantsSent(api).some(
+        (grant) =>
+          grant.scope.kind === "table" &&
+          grant.scope.tableId === customers &&
+          grant.groupId === EVERYONE_GROUP_ID,
+      ),
+    ).toBe(false);
+  });
+
+  it("limits a table's rows by a person's attribute, and says when another group lifts it", async () => {
+    const user = userEvent.setup();
+    const { api, support, customers } = warehouse();
+    api.addPerson(
+      { name: "Lena Kovač", email: "lena@example.com", attributes: { country: "Italy" } },
+      ["Support"],
+    );
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+
+    await user.click(
+      screen.getByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    expect(within(editor).getByRole("combobox", { name: "Condition" }).textContent).toBe(
+      "is the person's",
+    );
+    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
+    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+
+    const phrase = await screen.findByRole("button", {
+      name: "Rows of Support on Customers: Country is the person's country",
+    });
+    expect(phrase).toBeTruthy();
+    expect(screen.queryByText(/Does nothing/)).toBeNull();
+
+    // Analysts see every row of every table; for Lena, if she joins them, the policy does nothing.
+    await choose(user, "What Analysts may do on Warehouse", "can build questions");
+    expect(
+      await screen.findByText(
+        "Does nothing for people also in Analysts, which sees every row of Customers.",
+      ),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 2 changes?" });
+    expect(within(review).getByText("Support sees only some rows of Customers.")).toBeTruthy();
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+    expect(grantsSent(api)).toContainEqual({
+      groupId: support.id,
+      datasourceId: expect.any(String),
+      scope: { kind: "table", tableId: customers },
+      level: "view",
+      rowPolicy: {
+        type: "call",
+        fn: "=",
+        args: [
+          { type: "column", name: "country" },
+          { type: "attribute", name: "country" },
+        ],
+      },
+    });
+  });
+
+  it("says a policy does nothing at all when Everyone sees every row", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    held.grants = held.grants.map((grant) =>
+      grant.groupId === support.id
+        ? {
+            ...grant,
+            rowPolicy: {
+              type: "call",
+              fn: "=",
+              args: [
+                { type: "column", name: "country" },
+                { type: "literal", value: "Italy" },
+              ],
+            },
+          }
+        : grant,
+    );
+    openApp("/admin/permissions", api);
+    expect(
+      await screen.findByRole("button", { name: "Rows of Support on Customers: Country is Italy" }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
+    );
+    expect(
+      await screen.findByText("Does nothing: Everyone sees every row of Customers."),
+    ).toBeTruthy();
+    expect(customers).toBeTruthy();
+  });
+
+  it("keeps changes on top of a save someone else got ahead of", async () => {
+    const user = userEvent.setup();
+    const { api, analysts, support, source } = warehouse();
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Analysts may do on Warehouse", "can build questions");
+
+    // Meanwhile someone else gives Support the whole source.
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    api.dataGrants.set(source.id, {
+      revision: held.revision + 1,
+      grants: [
+        ...held.grants,
+        { groupId: support.id, datasourceId: source.id, scope: { kind: "source" }, level: "view" },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Save 1 change?" })).getByRole("button", {
+        name: "Save changes",
+      }),
+    );
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else saved these permissions",
+    });
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByRole("combobox", { name: "What Support may do on Warehouse" }).textContent,
+    ).toBe("can see saved questions");
+    expect(
+      screen.getByRole("combobox", { name: "What Analysts may do on Warehouse" }).textContent,
+    ).toBe("can build questions");
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Save 1 change?" })).getByRole("button", {
+        name: "Save changes",
+      }),
+    );
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(2));
+    expect(api.callsTo("PUT", /permissions/).at(-1)?.body?.revision).toBe(1);
+    const sent = grantsSent(api);
+    expect(sent).toContainEqual(
+      expect.objectContaining({ groupId: support.id, scope: { kind: "source" }, level: "view" }),
+    );
+    expect(sent).toContainEqual(
+      expect.objectContaining({ groupId: analysts.id, scope: { kind: "source" }, level: "query" }),
+    );
+  });
+
+  it("asks before leaving with changes not saved", async () => {
+    const user = userEvent.setup();
+    const { api } = warehouse();
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
+    await user.click(screen.getByRole("link", { name: "Collections" }));
+    expect(await screen.findByRole("alertdialog", { name: "Leave without saving?" })).toBeTruthy();
+  });
+
+  it("shows the server's refusal of a save in the list of changes", async () => {
+    const user = userEvent.setup();
+    const { api } = warehouse();
+    api.interrupts.push({
+      method: "PUT",
+      path: /permissions\/data/,
+      answer: () =>
+        refuse(400, "invalid-request", "A grant names a table that is not in this data source."),
+    });
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Everyone may do on Warehouse", "can build questions");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    expect(
+      await within(review).findByText("A grant names a table that is not in this data source."),
+    ).toBeTruthy();
+  });
+});
+
+describe("collection permissions", () => {
+  it("changes the top collection and one under it, and saves them", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const finance = api.group("Finance");
+    const reports = "01a24000-0000-7000-8000-00000000d001";
+    api.collections.push(collection(reports, "Finance reports"));
+    api.content.grants = [
+      { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "view" },
+    ];
+    openApp("/admin/permissions/collections", api);
+
+    await screen.findByRole("list", { name: "Groups on collections" });
+    expect(
+      screen.getByRole("combobox", { name: "What Everyone may do in Our analytics" }).textContent,
+    ).toBe("can see");
+    await user.click(screen.getByRole("button", { name: "Add an exception for Finance" }));
+    const panel = await screen.findByRole("dialog", { name: "An exception for Finance" });
+    await user.click(within(panel).getByRole("button", { name: "Collection" }));
+    await user.click(await screen.findByRole("option", { name: "Finance reports" }));
+    await choose(user, "What Finance may do there", "can edit");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    expect(within(review).getByText("Finance can edit Finance reports.")).toBeTruthy();
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.content.revision).toBe(1));
+    expect(api.content.grants).toContainEqual({
+      groupId: finance.id,
+      collectionId: reports,
+      level: "edit",
+    });
+  });
+});
+
+describe("what one person may do", () => {
+  it("shows each table, its rows, and the groups that give it, reached from a person's page", async () => {
+    const user = userEvent.setup();
+    const { api } = warehouse();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Support"]);
+    const held = api.dataGrants.get(api.sources[0]?.id ?? "");
+    if (!held) throw new Error("No grants");
+    held.grants = held.grants.map((grant) =>
+      grant.scope.kind === "table" && grant.level === "view"
+        ? {
+            ...grant,
+            rowPolicy: {
+              type: "call",
+              fn: "=",
+              args: [
+                { type: "column", name: "country" },
+                { type: "attribute", name: "country" },
+              ],
+            },
+          }
+        : grant,
+    );
+    openApp(`/admin/people/${lena.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "What can they do?" }));
+
+    const table = await screen.findByRole("table", {
+      name: "What Lena Kovač may do with each table",
+    });
+    const row = (name: string) =>
+      within(table).getByRole("rowheader", { name }).closest("tr")?.textContent;
+    expect(row("Orders")).toBe("Orderscan see saved questionsAllEveryone");
+    expect(row("Customers")).toBe("Customerscan see saved questionsLimited by SupportSupport");
+    expect(screen.getByText("On all of Warehouse: cannot see anything.")).toBeTruthy();
+    expect(screen.getByText("In Everyone and Support")).toBeTruthy();
+  });
+
+  it("finds a person to explain, by name", async () => {
+    const user = userEvent.setup();
+    const { api } = warehouse();
+    api.addPerson({ name: "Marko Petrović", email: "marko@example.com" }, ["Analysts"]);
+    openApp("/admin/permissions/access", api);
+    await user.type(await screen.findByRole("searchbox", { name: "Search people" }), "marko");
+    await user.click(await screen.findByRole("button", { name: /Marko Petrović/ }));
+    expect(
+      await screen.findByRole("table", { name: "What Marko Petrović may do with each table" }),
+    ).toBeTruthy();
+  });
+});

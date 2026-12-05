@@ -1,0 +1,24 @@
+/* Groups: the list and one group's members. */
+
+.groups-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* People to add to a group: a list of checkboxes, a part at a time. */
+.groups-picker {
+  display: grid;
+  gap: var(--space-2);
+  max-height: min(50vh, 420px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.groups-picker__none {
+  color: var(--ink-2);
+}
