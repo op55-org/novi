@@ -170,7 +170,6 @@ const FORM: FormSpec = {
       ],
     },
     {
-      title: "Security",
       controls: [
         {
           key: "tls",
@@ -194,7 +193,6 @@ const FORM: FormSpec = {
       ],
     },
     {
-      title: "Limits",
       controls: [
         {
           key: "settings",

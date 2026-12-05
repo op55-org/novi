@@ -106,7 +106,6 @@ export function serverForm(defaultPort: number): FormSpec {
         ],
       },
       {
-        title: "Security",
         controls: [
           {
             key: "tls",
@@ -129,7 +128,6 @@ export function serverForm(defaultPort: number): FormSpec {
         ],
       },
       {
-        title: "Limits",
         controls: [
           {
             key: "maxConnections",

@@ -414,7 +414,8 @@ In short:
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
-`advanced`. What each setting means goes in the engine's section of
+`advanced`. Sections group settings by space alone: leave out their
+`title` and `description`, since a form has no headings inside it. What each setting means goes in the engine's section of
 `docs/running.md`.
 
 ### The dialect
