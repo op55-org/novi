@@ -1,0 +1,143 @@
+/*
+ * The editor's grid: the grid library's items, guide, and handles, drawn
+ * with Novi's tokens. A card being dragged casts the only shadow; the guide
+ * is where it will land.
+ */
+
+.dash-edit-grid {
+  position: relative;
+  min-width: 0;
+}
+
+.dash-edit-grid .react-grid-layout {
+  position: relative;
+  transition: height var(--duration) var(--ease);
+}
+
+.dash-edit-grid .react-grid-item {
+  display: flex;
+  transition:
+    transform var(--duration) var(--ease),
+    width var(--duration) var(--ease),
+    height var(--duration) var(--ease);
+}
+
+.dash-edit-grid__item > .dash-card {
+  width: 100%;
+}
+
+.dash-edit-grid .react-grid-item.react-draggable-dragging {
+  z-index: 3;
+  transition: none;
+  will-change: transform;
+}
+
+.dash-edit-grid .react-grid-item.react-draggable-dragging .dash-card {
+  box-shadow: var(--shadow-popover);
+}
+
+.dash-edit-grid .react-grid-item.resizing {
+  z-index: 2;
+  transition: none;
+}
+
+/* The guide: where the card will land. */
+.dash-edit-grid .react-grid-item.react-grid-placeholder {
+  z-index: 1;
+  background: var(--mimosa-wash);
+  border: 2px dashed var(--mimosa);
+  border-radius: var(--radius-card);
+  transition-duration: 100ms;
+  user-select: none;
+}
+
+.dash-edit-grid .react-grid-item.react-grid-placeholder.placeholder-resizing {
+  transition: none;
+}
+
+/* Handles: the corner and the right and bottom edges. */
+.dash-edit-grid .react-resizable-handle {
+  position: absolute;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.dash-edit-grid .react-grid-item:hover > .react-resizable-handle,
+.dash-edit-grid .react-grid-item:focus-within > .react-resizable-handle,
+.dash-edit-grid .react-grid-item.resizing > .react-resizable-handle {
+  opacity: 1;
+}
+
+.dash-edit-grid .react-resizable-handle-se {
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  cursor: se-resize;
+}
+
+.dash-edit-grid .react-resizable-handle-se::after {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  content: "";
+  border-right: 2px solid var(--ink-2);
+  border-bottom: 2px solid var(--ink-2);
+}
+
+.dash-edit-grid .react-resizable-handle-e {
+  top: 20px;
+  right: -4px;
+  bottom: 20px;
+  width: 10px;
+  cursor: ew-resize;
+}
+
+.dash-edit-grid .react-resizable-handle-s {
+  right: 20px;
+  bottom: -4px;
+  left: 20px;
+  height: 10px;
+  cursor: ns-resize;
+}
+
+.dash-edit-grid .react-resizable-handle-e::after,
+.dash-edit-grid .react-resizable-handle-s::after {
+  position: absolute;
+  content: "";
+  background: var(--mimosa);
+  border-radius: 2px;
+  opacity: 0;
+}
+
+.dash-edit-grid .react-resizable-handle-e::after {
+  top: 50%;
+  right: 3px;
+  width: 4px;
+  height: 32px;
+  transform: translateY(-50%);
+}
+
+.dash-edit-grid .react-resizable-handle-s::after {
+  bottom: 3px;
+  left: 50%;
+  width: 32px;
+  height: 4px;
+  transform: translateX(-50%);
+}
+
+.dash-edit-grid .react-resizable-handle-e:hover::after,
+.dash-edit-grid .react-resizable-handle-s:hover::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-edit-grid .react-grid-layout,
+  .dash-edit-grid .react-grid-item,
+  .dash-edit-grid .react-resizable-handle {
+    transition: none;
+  }
+}

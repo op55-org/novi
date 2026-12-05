@@ -1,0 +1,703 @@
+/*
+ * A dashboard: its name and actions, its filter bar, its tabs, and its cards
+ * on a 24-column grid. Quiet chrome: the data is the color. Viewing and
+ * editing share every size, so entering the editor moves nothing.
+ */
+
+.dash {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.dash[data-full-screen] {
+  padding: var(--space-5);
+  overflow: auto;
+  background: var(--stone-0);
+}
+
+/* -- Name and actions ----------------------------------------------------------------- */
+
+.dash__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-height: 40px;
+}
+
+.dash__name {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--text-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name's field takes the name's place exactly, so nothing moves. */
+.dash__name--field {
+  height: 40px;
+  padding: 0 var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+}
+
+.dash__name--field:hover {
+  border-color: var(--line);
+}
+
+.dash__name--field:focus-visible {
+  border-color: var(--line);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.dash__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.dash__banner {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--mimosa-wash);
+  border-radius: var(--radius-control);
+}
+
+/* -- The filter bar -------------------------------------------------------------------- */
+
+.dash-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dash-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(360px, 100%);
+  height: var(--control-height);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-body);
+  cursor: pointer;
+}
+
+.dash-filter:hover {
+  border-color: var(--ink-3);
+}
+
+.dash-filter:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.dash-filter[data-state="open"] {
+  border-color: var(--bay);
+}
+
+.dash-filter[data-set] {
+  background: var(--bay-wash);
+  border-color: transparent;
+}
+
+.dash-filter[data-missing] {
+  border-color: var(--mimosa);
+  box-shadow: inset 0 0 0 1px var(--mimosa);
+}
+
+.dash-filter__name {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.dash-filter[data-set] .dash-filter__name {
+  color: var(--ink);
+}
+
+.dash-filter__value {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-filter__icon,
+.dash-filter__alert {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.dash-filter__alert {
+  color: var(--ink);
+}
+
+/* A filter's default, in its settings: the same button, as wide as the field. */
+.dash-filter--field {
+  width: 100%;
+  max-width: none;
+}
+
+.dash-filter--field .dash-filter__value {
+  font-weight: 400;
+}
+
+.dash-filter__popover {
+  width: min(340px, calc(100vw - var(--space-4)));
+}
+
+.dash-filter__form,
+.dash-filter__calendar {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dash-filter__calendar {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.dash-filter__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dash-filter__choices--grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dash-filter__choices--grid > button {
+  justify-content: flex-start;
+}
+
+.dash-filter__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.dash-filter__error {
+  margin: 0;
+  color: var(--danger);
+}
+
+/* On a phone: the filters in a sheet. */
+.dash-sheet {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dash-sheet > button:first-child {
+  justify-self: start;
+}
+
+.dash-sheet__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-sheet__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-1);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font: var(--text-body);
+  text-align: left;
+}
+
+.dash-sheet__value {
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* -- Tabs ------------------------------------------------------------------------------- */
+
+.dash-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.dash-tabs:empty {
+  display: none;
+}
+
+.dash-tabs__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.dash-tabs__tab {
+  display: flex;
+  align-items: center;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+
+.dash-tabs__tab[data-current] {
+  border-bottom-color: var(--mimosa);
+}
+
+.dash-tabs__tab > button[role="tab"] {
+  height: 36px;
+  padding: 0 var(--space-3);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  color: var(--ink-2);
+  font: var(--text-body);
+  cursor: pointer;
+}
+
+.dash-tabs__tab[data-current] > button[role="tab"] {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.dash-tabs__tab > button[role="tab"]:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+/* -- The grid ----------------------------------------------------------------------------- */
+
+.dash__grid {
+  min-width: 0;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--dash-columns), minmax(0, 1fr));
+  grid-auto-rows: var(--dash-row);
+  gap: var(--dash-gap);
+}
+
+/* Placed by its box, which the page sets as --dash-x, --dash-y (from 1), --dash-w, and --dash-h. */
+.dash-grid__item {
+  display: flex;
+  grid-column: var(--dash-x) / span var(--dash-w);
+  grid-row: var(--dash-y) / span var(--dash-h);
+  min-width: 0;
+  min-height: 0;
+}
+
+.dash-skeleton {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* -- Cards ------------------------------------------------------------------------------- */
+
+.dash-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.dash-card:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.dash-card__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-2) 0 var(--space-4);
+}
+
+.dash-card__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--text-heading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The card's buttons show on hover or focus; on touch screens they always show. */
+.dash-card__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+
+.dash-card__actions:has([data-state="open"]) {
+  opacity: 1;
+}
+
+.dash-card:hover .dash-card__actions,
+.dash-card:focus-within .dash-card__actions,
+.dash-card[data-editing] .dash-card__actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dash-card__actions {
+    opacity: 1;
+  }
+}
+
+.dash-card__body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.dash-card__body > .viz {
+  flex: 1;
+  min-height: 0;
+}
+
+.dash-card__state {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dash-card__status {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-2);
+  left: var(--space-3);
+  display: flex;
+  pointer-events: none;
+  font: var(--text-small);
+}
+
+.dash-card__status .run-status {
+  padding: 2px var(--space-2);
+  background: var(--stone-1);
+  border-radius: var(--radius-chip);
+}
+
+/* A text card: words, top-aligned, scrolling when long. */
+.dash-card__text {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-1);
+  overflow: auto;
+}
+
+.dash-card[data-kind="text"]:not([data-editing]) .dash-card__body {
+  padding-top: var(--space-4);
+}
+
+.dash-card__text-field {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+}
+
+/* A heading: no frame while viewing, the title's type. */
+.dash-card--heading {
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+
+.dash-card--heading .dash-card__header {
+  min-height: 100%;
+  padding: 0 var(--space-1);
+}
+
+.dash-card--heading[data-editing] {
+  border: 1px dashed var(--line);
+}
+
+.dash-card__heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--text-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-card__heading-field {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-title);
+}
+
+.dash-card__heading-field:hover {
+  border-color: var(--line);
+}
+
+.dash-card__heading-field:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.dash-card__link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.dash-card__link > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.dash-card[data-kind="link"]:not([data-editing]) .dash-card__body {
+  padding-top: var(--space-3);
+}
+
+/* -- Editing --------------------------------------------------------------------------------- */
+
+.dash[data-editing] .dash-card__header {
+  cursor: grab;
+}
+
+/*
+ * A card without a title (text, a link) gets its header while editing over
+ * its top edge, so its words stay where they were.
+ */
+.dash-card[data-editing][data-untitled] .dash-card__header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  min-height: 36px;
+  padding-top: var(--space-1);
+}
+
+.dash-card[data-editing][data-untitled]:has(.dash-card__text-field) .dash-card__body {
+  padding-top: 40px;
+}
+
+.dash[data-editing] .dash-card__header:active {
+  cursor: grabbing;
+}
+
+.dash-empty-edit {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-card);
+}
+
+/* -- Drawers ---------------------------------------------------------------------------------- */
+
+.dash-drawer {
+  position: fixed;
+  top: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - var(--space-5)));
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
+}
+
+.dash-drawer__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.dash-drawer__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--text-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-drawer__body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  overflow-y: auto;
+}
+
+.dash-drawer__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.dash-drawer__end {
+  margin-left: auto;
+}
+
+.dash-drawer__error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--danger-wash);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+}
+
+.dash-wiring {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dash-wiring__none {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* -- Choosing a saved question ---------------------------------------------------------------- */
+
+.dash-picker {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dash-picker__list {
+  max-height: min(420px, 60vh);
+  padding: 0;
+  overflow-y: auto;
+}
+
+.dash-picker__row {
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.dash-picker__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.dash-picker__icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dash-picker__none {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--ink-2);
+}
+
+/* -- Phones: one column in reading order --------------------------------------------------------- */
+
+@media (max-width: 639px) {
+  .dash-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .dash-grid__item {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .dash-grid__item[data-phone-height="small"] {
+    height: 160px;
+  }
+
+  .dash-grid__item[data-phone-height="medium"] {
+    height: 300px;
+  }
+
+  .dash-grid__item[data-phone-height="large"] {
+    height: 420px;
+  }
+
+  .dash-grid__item[data-phone-height="auto"] .dash-card {
+    min-height: 56px;
+  }
+
+  .dash__name {
+    font: var(--text-title);
+  }
+
+  .dash-skeleton {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-card__actions {
+    transition: none;
+  }
+}

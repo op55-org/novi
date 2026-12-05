@@ -1,0 +1,560 @@
+import type {
+  CardOverrides,
+  CardQuestion,
+  CardWiring,
+  Dashboard,
+  Parameter,
+  ParameterTarget,
+  Tab,
+} from "@novi/core";
+import { newId } from "@novi/core";
+import { sameExpr } from "@novi/query";
+import {
+  type DashboardDraft,
+  type DraftCard,
+  draftOf,
+  type QuestionCard,
+  sameDraft,
+} from "./document.ts";
+import { type Box, clampBox, firstFreeSpot, isPacked, packUp, withoutOverlaps } from "./layout.ts";
+
+/**
+ * Editing a dashboard: one draft of its document, changed by the actions
+ * below, with undo and redo for every change. The draft is saved whole;
+ * `saved` is what was last read or saved, so the page knows whether there
+ * is anything to save, and `revision` is what saving sends.
+ */
+export interface EditorState {
+  /** The dashboard as last read or saved. */
+  saved: DashboardDraft;
+  /** The revision `saved` is at. */
+  revision: number;
+  /** Earlier drafts, oldest first. */
+  past: DashboardDraft[];
+  present: DashboardDraft;
+  /** Drafts undone, the next one to redo last. */
+  future: DashboardDraft[];
+  /** Set while consecutive changes of this kind merge into one step (typing a name). */
+  merging: string | null;
+  /**
+   * Whether the cards are kept packed to the top, as they were when editing
+   * started: then a gap a change leaves closes. A dashboard laid out with
+   * gaps keeps them.
+   */
+  packed: boolean;
+}
+
+/** A card to add, before it has a place. */
+export type NewCard =
+  | { kind: "question"; questionId: string; question: CardQuestion; wiring?: CardWiring[] }
+  | { kind: "text"; text: string }
+  | { kind: "heading"; text: string }
+  | { kind: "link"; url: string; title?: string };
+
+/** What changes on a card, by kind. */
+export type CardChange =
+  | { kind: "overrides"; overrides: CardOverrides }
+  | { kind: "text"; text: string }
+  | { kind: "link"; url: string; title: string | undefined };
+
+export type EditorAction =
+  /** Cards moved or resized: their new boxes, by id. */
+  | { type: "layout"; boxes: readonly (Box & { id: string })[] }
+  /** A card added in the first free space of a tab, at `size`. `id` is made by the caller. */
+  | {
+      type: "add-card";
+      id: string;
+      tabId: string | null;
+      card: NewCard;
+      size: { w: number; h: number };
+    }
+  | { type: "change-card"; id: string; change: CardChange; merge?: string }
+  /** A question card shows another question; `wiring` is what still fits it. */
+  | {
+      type: "replace-question";
+      id: string;
+      questionId: string;
+      question: CardQuestion;
+      wiring: CardWiring[];
+    }
+  | { type: "duplicate-card"; id: string; newId: string }
+  | { type: "remove-card"; id: string }
+  | { type: "add-tab"; id: string; name: string; firstName: string }
+  | { type: "rename-tab"; id: string; name: string }
+  | { type: "move-tab"; id: string; to: number }
+  /** Removes a tab; its cards go to `destination`, or are removed when it is null. */
+  | { type: "remove-tab"; id: string; destination: string | null }
+  /** A filter added, wired to the cards given. */
+  | { type: "add-parameter"; parameter: Parameter; wiring: ReadonlyMap<string, ParameterTarget> }
+  | {
+      type: "change-parameter";
+      id: string;
+      change: Partial<Omit<Parameter, "id" | "type">>;
+      merge?: string;
+    }
+  /** Wires a filter to a card, or unwires it (`target` null). */
+  | { type: "wire"; parameterId: string; cardId: string; target: ParameterTarget | null }
+  | { type: "move-parameter"; id: string; to: number }
+  | { type: "remove-parameter"; id: string }
+  | { type: "rename"; name: string; merge?: string }
+  | { type: "undo" }
+  | { type: "redo" }
+  /** Saved: what the server returned becomes the dashboard as saved, and the draft. */
+  | { type: "saved"; dashboard: Dashboard }
+  /** Someone else saved first: their dashboard with these changes on top of it. */
+  | { type: "rebase"; dashboard: Dashboard }
+  /** Puts the draft back to the dashboard as saved, or as someone else saved it. */
+  | { type: "discard"; dashboard?: Dashboard };
+
+/** How many steps undo keeps. */
+const HISTORY_LIMIT = 100;
+
+export function initialEditor(dashboard: Dashboard): EditorState {
+  const draft = draftOf(dashboard);
+  return {
+    saved: draft,
+    revision: dashboard.revision,
+    past: [],
+    present: draft,
+    future: [],
+    merging: null,
+    packed: packedDraft(draft),
+  };
+}
+
+/** Whether every tab's cards are packed to the top. */
+export function packedDraft(draft: DashboardDraft): boolean {
+  return tabGroups(draft.cards).every((cards) => isPacked(cards));
+}
+
+function tabGroups(cards: readonly DraftCard[]): DraftCard[][] {
+  const byTab = new Map<string | null, DraftCard[]>();
+  for (const card of cards) byTab.set(card.tabId, [...(byTab.get(card.tabId) ?? []), card]);
+  return [...byTab.values()];
+}
+
+/** The draft with its cards packed to the top, tab by tab. */
+function pack(draft: DashboardDraft): DashboardDraft {
+  const moved = new Map<string, DraftCard>();
+  for (const cards of tabGroups(draft.cards))
+    for (const card of packUp(cards)) moved.set(card.id, card);
+  let changed = false;
+  const cards = draft.cards.map((card) => {
+    const next = moved.get(card.id) ?? card;
+    if (next.y !== card.y) changed = true;
+    return next;
+  });
+  return changed ? { ...draft, cards } : draft;
+}
+
+/** Layout changes keep a packed dashboard packed. */
+const LAYOUT_ACTIONS = new Set<EditorAction["type"]>([
+  "layout",
+  "add-card",
+  "duplicate-card",
+  "remove-card",
+  "remove-tab",
+]);
+
+/** The editor's reducer: every action, then a packed dashboard packed again after a layout change. */
+export function editorReducer(state: EditorState, action: EditorAction): EditorState {
+  const next = reduce(state, action);
+  if (!next.packed || next === state || !LAYOUT_ACTIONS.has(action.type)) return next;
+  const packedPresent = pack(next.present);
+  return packedPresent === next.present ? next : { ...next, present: packedPresent };
+}
+
+/** Whether the draft holds changes that are not saved. */
+export function isDirty(state: EditorState): boolean {
+  return !sameDraft(state.present, state.saved);
+}
+
+function step(state: EditorState, present: DashboardDraft, merge?: string): EditorState {
+  if (present === state.present) return state;
+  if (merge !== undefined && state.merging === merge) {
+    return { ...state, present };
+  }
+  return {
+    ...state,
+    past: [...state.past, state.present].slice(-HISTORY_LIMIT),
+    present,
+    future: [],
+    merging: merge ?? null,
+  };
+}
+
+const mapCards = (
+  draft: DashboardDraft,
+  change: (card: DraftCard) => DraftCard,
+): DashboardDraft => ({ ...draft, cards: draft.cards.map(change) });
+
+/** The cards a new card must not overlap: those on its tab. */
+const onTab = (draft: DashboardDraft, tabId: string | null) =>
+  draft.tabs.length === 0 ? draft.cards : draft.cards.filter((card) => card.tabId === tabId);
+
+function placed(draft: DashboardDraft, tabId: string | null, size: { w: number; h: number }) {
+  const spot = firstFreeSpot(onTab(draft, tabId), size.w, size.h);
+  return clampBox({ ...spot, w: size.w, h: size.h });
+}
+
+function reduce(state: EditorState, action: EditorAction): EditorState {
+  const draft = state.present;
+  switch (action.type) {
+    case "layout": {
+      const boxes = new Map(action.boxes.map((box) => [box.id, clampBox(box)]));
+      let changed = false;
+      const next = mapCards(draft, (card) => {
+        const box = boxes.get(card.id);
+        if (!box || (box.x === card.x && box.y === card.y && box.w === card.w && box.h === card.h))
+          return card;
+        changed = true;
+        return { ...card, ...box };
+      });
+      return changed ? step(state, next) : state;
+    }
+    case "add-card": {
+      const tabId = draft.tabs.length === 0 ? null : (action.tabId ?? draft.tabs[0]?.id ?? null);
+      const box = placed(draft, tabId, action.size);
+      const base = { id: action.id, tabId, ...box };
+      const card: DraftCard =
+        action.card.kind === "question"
+          ? {
+              ...base,
+              kind: "question",
+              questionId: action.card.questionId,
+              question: action.card.question,
+              overrides: {},
+              wiring: action.card.wiring ?? [],
+            }
+          : action.card.kind === "link"
+            ? {
+                ...base,
+                kind: "link",
+                url: action.card.url,
+                ...(action.card.title ? { title: action.card.title } : {}),
+              }
+            : { ...base, kind: action.card.kind, text: action.card.text };
+      return step(state, { ...draft, cards: [...draft.cards, card] });
+    }
+    case "change-card": {
+      const next = mapCards(draft, (card) => {
+        if (card.id !== action.id) return card;
+        const change = action.change;
+        if (change.kind === "overrides" && card.kind === "question") {
+          return { ...card, overrides: cleanOverrides({ ...card.overrides, ...change.overrides }) };
+        }
+        if (change.kind === "text" && (card.kind === "text" || card.kind === "heading")) {
+          return { ...card, text: change.text };
+        }
+        if (change.kind === "link" && card.kind === "link") {
+          const { title: _title, ...rest } = card;
+          return change.title
+            ? { ...rest, url: change.url, title: change.title }
+            : { ...rest, url: change.url };
+        }
+        return card;
+      });
+      return step(
+        state,
+        next,
+        action.merge === undefined ? undefined : `card:${action.id}:${action.merge}`,
+      );
+    }
+    case "replace-question": {
+      const next = mapCards(draft, (card) =>
+        card.id === action.id && card.kind === "question"
+          ? {
+              ...card,
+              questionId: action.questionId,
+              question: action.question,
+              wiring: action.wiring,
+              // The title was this question's; the next one brings its own.
+              overrides: cleanOverrides({ ...card.overrides, title: undefined }),
+            }
+          : card,
+      );
+      return step(state, next);
+    }
+    case "duplicate-card": {
+      const card = draft.cards.find((candidate) => candidate.id === action.id);
+      if (!card) return state;
+      const box = placed(draft, card.tabId, { w: card.w, h: card.h });
+      const copy: DraftCard = { ...structuredClone(card), id: action.newId, ...box };
+      return step(state, { ...draft, cards: [...draft.cards, copy] });
+    }
+    case "remove-card":
+      return step(state, { ...draft, cards: draft.cards.filter((card) => card.id !== action.id) });
+    case "add-tab": {
+      if (draft.tabs.length === 0) {
+        // The cards so far go on a first tab, so the new one starts empty.
+        const first = { id: newId(), name: action.firstName };
+        return step(state, {
+          ...draft,
+          tabs: [first, { id: action.id, name: action.name }],
+          cards: draft.cards.map((card) => ({ ...card, tabId: first.id })),
+        });
+      }
+      return step(state, { ...draft, tabs: [...draft.tabs, { id: action.id, name: action.name }] });
+    }
+    case "rename-tab": {
+      const name = action.name.trim();
+      if (name === "") return state;
+      return step(state, {
+        ...draft,
+        tabs: draft.tabs.map((tab) => (tab.id === action.id ? { ...tab, name } : tab)),
+      });
+    }
+    case "move-tab":
+      return step(state, { ...draft, tabs: moved(draft.tabs, action.id, action.to) });
+    case "remove-tab": {
+      const tabs = draft.tabs.filter((tab) => tab.id !== action.id);
+      if (tabs.length === draft.tabs.length) return state;
+      const leaving = draft.cards.filter((card) => card.tabId === action.id);
+      const staying = draft.cards.filter((card) => card.tabId !== action.id);
+      if (tabs.length === 0) {
+        // The last tab goes, not what is on it: the dashboard is left without tabs.
+        return step(state, {
+          ...draft,
+          tabs: [],
+          cards: draft.cards.map((card) => ({ ...card, tabId: null })),
+        });
+      }
+      const destination = action.destination;
+      if (destination === null || !tabs.some((tab) => tab.id === destination)) {
+        return step(state, { ...draft, tabs, cards: staying });
+      }
+      // Its cards go under the destination's, keeping their arrangement.
+      const top = staying
+        .filter((card) => card.tabId === destination)
+        .reduce((bottom, card) => Math.max(bottom, card.y + card.h), 0);
+      const offset = leaving.reduce(
+        (least, card) => Math.min(least, card.y),
+        Number.POSITIVE_INFINITY,
+      );
+      const arriving = leaving.map((card) => ({
+        ...card,
+        tabId: destination,
+        y: top + card.y - (Number.isFinite(offset) ? offset : 0),
+      }));
+      return step(state, { ...draft, tabs, cards: [...staying, ...arriving] });
+    }
+    case "add-parameter": {
+      const cards = mapCards(draft, (card) => {
+        const target = action.wiring.get(card.id);
+        if (card.kind !== "question" || !target) return card;
+        return { ...card, wiring: [...card.wiring, { parameterId: action.parameter.id, target }] };
+      }).cards;
+      return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
+    }
+    case "change-parameter": {
+      const next = {
+        ...draft,
+        parameters: draft.parameters.map((parameter) =>
+          parameter.id === action.id
+            ? cleanParameter({ ...parameter, ...action.change })
+            : parameter,
+        ),
+      };
+      return step(
+        state,
+        next,
+        action.merge === undefined ? undefined : `parameter:${action.id}:${action.merge}`,
+      );
+    }
+    case "wire": {
+      const next = mapCards(draft, (card) => {
+        if (card.id !== action.cardId || card.kind !== "question") return card;
+        const others = card.wiring.filter((wire) => wire.parameterId !== action.parameterId);
+        const current = card.wiring.find((wire) => wire.parameterId === action.parameterId);
+        if (action.target === null) return current ? { ...card, wiring: others } : card;
+        if (current && sameExpr(current.target, action.target)) return card;
+        // A wire keeps its place among the card's wires, so a change of target is one change.
+        const wire = { parameterId: action.parameterId, target: action.target };
+        return {
+          ...card,
+          wiring: current
+            ? card.wiring.map((existing) => (existing === current ? wire : existing))
+            : [...card.wiring, wire],
+        };
+      });
+      return sameDraft(next, draft) ? state : step(state, next);
+    }
+    case "move-parameter":
+      return step(state, { ...draft, parameters: moved(draft.parameters, action.id, action.to) });
+    case "remove-parameter":
+      return step(state, {
+        ...draft,
+        parameters: draft.parameters.filter((parameter) => parameter.id !== action.id),
+        cards: mapCards(draft, (card) =>
+          card.kind === "question"
+            ? { ...card, wiring: card.wiring.filter((wire) => wire.parameterId !== action.id) }
+            : card,
+        ).cards,
+      });
+    case "rename": {
+      if (action.name === draft.name) return state;
+      return step(
+        state,
+        { ...draft, name: action.name },
+        action.merge === undefined ? undefined : `name:${action.merge}`,
+      );
+    }
+    case "undo": {
+      const previous = state.past[state.past.length - 1];
+      if (previous === undefined) return state;
+      return {
+        ...state,
+        past: state.past.slice(0, -1),
+        present: previous,
+        future: [...state.future, state.present],
+        merging: null,
+      };
+    }
+    case "redo": {
+      const next = state.future[state.future.length - 1];
+      if (next === undefined) return state;
+      return {
+        ...state,
+        past: [...state.past, state.present],
+        present: next,
+        future: state.future.slice(0, -1),
+        merging: null,
+      };
+    }
+    case "saved":
+      return initialEditor(action.dashboard);
+    case "rebase": {
+      const theirs = draftOf(action.dashboard);
+      const merged = rebase(state.saved, state.present, theirs);
+      return {
+        saved: theirs,
+        revision: action.dashboard.revision,
+        past: [...state.past, state.present].slice(-HISTORY_LIMIT),
+        present: merged,
+        future: [],
+        merging: null,
+        packed: state.packed && packedDraft(merged),
+      };
+    }
+    case "discard":
+      return action.dashboard
+        ? initialEditor(action.dashboard)
+        : { ...state, past: [], present: state.saved, future: [], merging: null };
+  }
+}
+
+/** Overrides without the ones put back to the question's own. */
+function cleanOverrides(overrides: CardOverrides): CardOverrides {
+  const next: CardOverrides = {};
+  const title = overrides.title?.trim();
+  if (title) next.title = title;
+  if (overrides.visualization) next.visualization = overrides.visualization;
+  return next;
+}
+
+/** A parameter without settings given as nothing. */
+function cleanParameter(parameter: Parameter): Parameter {
+  const next: Parameter = { ...parameter };
+  if (next.default === undefined || next.default === null) delete next.default;
+  if (!next.multiple) delete next.multiple;
+  if (!next.required) delete next.required;
+  if (next.operator === undefined) delete next.operator;
+  return next;
+}
+
+/** A list with one entry, by id, moved to an index. */
+function moved<T extends { id: string }>(list: readonly T[], id: string, to: number): T[] {
+  const from = list.findIndex((entry) => entry.id === id);
+  if (from === -1) return [...list];
+  const next = [...list];
+  const [entry] = next.splice(from, 1);
+  if (entry === undefined) return [...list];
+  next.splice(Math.min(Math.max(0, to), next.length), 0, entry);
+  return next;
+}
+
+/**
+ * My changes (from `base` to `mine`) on top of `theirs`: every card, tab,
+ * and filter I added, changed, or removed is added, changed, or removed in
+ * theirs; everything I did not touch is as they left it. Where we both
+ * changed the same thing, mine wins: the person is still editing and sees
+ * the result before saving. Cards that now overlap are moved down.
+ */
+export function rebase(
+  base: DashboardDraft,
+  mine: DashboardDraft,
+  theirs: DashboardDraft,
+): DashboardDraft {
+  const tabs = mergeById(base.tabs, mine.tabs, theirs.tabs);
+  const parameters = mergeById(base.parameters, mine.parameters, theirs.parameters);
+  const tabIds = new Set(tabs.map((tab) => tab.id));
+  const parameterIds = new Set(parameters.map((parameter) => parameter.id));
+  const cards = mergeById(base.cards, mine.cards, theirs.cards).map((card): DraftCard => {
+    const tabId =
+      tabs.length === 0
+        ? null
+        : card.tabId !== null && tabIds.has(card.tabId)
+          ? card.tabId
+          : (tabs[0]?.id ?? null);
+    const placedCard = { ...card, tabId };
+    if (placedCard.kind !== "question") return placedCard;
+    return {
+      ...placedCard,
+      wiring: placedCard.wiring.filter((wire) => parameterIds.has(wire.parameterId)),
+    } satisfies QuestionCard;
+  });
+  return {
+    name: mine.name !== base.name ? mine.name : theirs.name,
+    description: mine.description !== base.description ? mine.description : theirs.description,
+    parameters,
+    tabs,
+    cards: withoutOverlapsByTab(cards),
+  };
+}
+
+/** A three-way merge of lists by id, keeping theirs' order and adding mine's new entries at the end. */
+function mergeById<T extends { id: string }>(
+  base: readonly T[],
+  mine: readonly T[],
+  theirs: readonly T[],
+): T[] {
+  const inBase = new Map(base.map((entry) => [entry.id, entry]));
+  const inMine = new Map(mine.map((entry) => [entry.id, entry]));
+  const result: T[] = [];
+  for (const entry of theirs) {
+    const before = inBase.get(entry.id);
+    const now = inMine.get(entry.id);
+    if (before && !now) continue; // I removed it.
+    if (before && now && !sameExpr(before, now))
+      result.push(now); // I changed it.
+    else result.push(entry);
+  }
+  const kept = new Set(result.map((entry) => entry.id));
+  for (const entry of mine) {
+    if (!inBase.has(entry.id) && !kept.has(entry.id))
+      result.push(entry); // I added it.
+    else if (
+      inBase.has(entry.id) &&
+      !kept.has(entry.id) &&
+      !theirs.some((other) => other.id === entry.id)
+    ) {
+      // They removed what I changed: mine stays.
+      if (!sameExpr(inBase.get(entry.id), entry)) result.push(entry);
+    }
+  }
+  return result;
+}
+
+function withoutOverlapsByTab(cards: DraftCard[]): DraftCard[] {
+  const byTab = new Map<string | null, DraftCard[]>();
+  for (const card of cards) byTab.set(card.tabId, [...(byTab.get(card.tabId) ?? []), card]);
+  const moved = new Map<string, DraftCard>();
+  for (const list of byTab.values())
+    for (const card of withoutOverlaps(list)) moved.set(card.id, card);
+  return cards.map((card) => moved.get(card.id) ?? card);
+}
+
+/** The tabs a draft has, for a tab removal's choice of where its cards go. */
+export function otherTabs(draft: DashboardDraft, id: string): Tab[] {
+  return draft.tabs.filter((tab) => tab.id !== id);
+}
