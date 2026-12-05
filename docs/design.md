@@ -162,8 +162,8 @@ A question is shown, and edited, as a sentence of parts:
   (another measure, grouping, or filter) once there is one.
 - Connecting words (`from`, `by`, `where`, `and`) are plain text, written
   by the app.
-- The sentence is the question's default name and what a card's subtitle
-  shows, so a chart always says what it measures.
+- The sentence is the question's default name, so a chart always says
+  what it measures.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
@@ -174,18 +174,26 @@ A question is shown, and edited, as a sentence of parts:
 
 ## Dashboards
 
-- **Viewing** is the default. Cards have a title, an optional subtitle, and
-  the chart; a card's menu appears on hover or focus.
-- **Editing** is a mode with its own bar: Add (chart, text, heading,
-  filter), layout by drag and resize on a visible grid, and
-  **Save** / **Discard**. Nothing changes for other people until Save.
-- **Filters** sit in a bar under the title. Adding one asks what to filter
-  by, then shows which cards it applies to, already wired where it can be.
+- **Viewing** is the default. Cards have a title and the chart, at their
+  final size before any answer; a card's menu appears on hover or focus,
+  and how old a cached answer is shows there too. An empty dashboard says
+  "Nothing here yet." and offers "Add a question".
+- **Editing** is the same page: nothing moves. The header's actions become
+  Undo, Redo, **Add** (a saved question, a new question, text, a heading,
+  a link, a tab), **Discard**, and **Save**; cards are dragged by their
+  header and resized from a corner or edge, with a guide where they land.
+  Nothing changes for other people until Save.
+- **Filters** sit in a bar under the title, each a button that says its
+  value; on a phone they are one button that opens a sheet. Adding one
+  asks only its kind; it is named and wired at once, and its settings show
+  card by card the column it filters, "Not filtered", or "No matching
+  column".
 - **Clicking a chart** opens a small menu at the point clicked: filter this
-  dashboard by the value, see the rows, zoom in, or break out by another
-  field.
+  dashboard by the value first, then, for people who may build questions,
+  see the rows, zoom in, or break out by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
-  dashboard.
+  dashboard. A card whose question the person may not see says so, without
+  its title.
 
 ## Words
 
