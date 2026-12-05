@@ -10,6 +10,7 @@ import {
 import type { VisualizationClickEvent } from "../contracts.ts";
 import { ChartView } from "./ChartView.tsx";
 import { DrawBoundary } from "./DrawFailure.tsx";
+import { ElementView } from "./ElementView.tsx";
 import { GridView, PivotView } from "./GridView.tsx";
 import { TileView } from "./TileView.tsx";
 
@@ -56,13 +57,15 @@ export function draw(
 export interface DrawingViewProps {
   drawn: Drawn;
   result: ResultSet;
+  /** The box's size, which the drawing was made for. */
+  size: { width: number; height: number };
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
 }
 
-/** A drawing on screen: a chart, a grid, a pivot, or a tile. */
-export function DrawingView({ drawn, result, label, onClick, onRender }: DrawingViewProps) {
+/** A drawing on screen: a chart, a grid, a pivot, a tile, or an element the visualization draws. */
+export function DrawingView({ drawn, result, size, label, onClick, onRender }: DrawingViewProps) {
   const { drawing } = drawn;
   const common = { result, label, onClick, onRender };
   return (
@@ -73,8 +76,16 @@ export function DrawingView({ drawn, result, label, onClick, onRender }: Drawing
         <GridView drawing={drawing} {...common} />
       ) : drawing.kind === "pivot" ? (
         <PivotView drawing={drawing} {...common} />
-      ) : (
+      ) : drawing.kind === "tile" ? (
         <TileView drawing={drawing} {...common} />
+      ) : (
+        <ElementView
+          key={drawn.type}
+          drawing={drawing}
+          settings={drawn.settings}
+          size={size}
+          {...common}
+        />
       )}
     </DrawBoundary>
   );

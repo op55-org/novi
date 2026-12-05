@@ -7,7 +7,6 @@ import {
   isTemporal,
   type VizColumn,
 } from "./columns.ts";
-import type { BuiltinId } from "./definitions.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 import { nestedNames, shapeOf } from "./suitability.ts";
 
@@ -33,7 +32,7 @@ const MAX_AUTO_SERIES = 12;
  * | Two groupings of names otherwise, or with several numbers | Pivot |
  * | Anything else | Table |
  */
-export function autoVisualization(columns: readonly VizColumn[], stats: ResultStats): BuiltinId {
+export function autoVisualization(columns: readonly VizColumn[], stats: ResultStats): string {
   const shape = shapeOf(columns, stats);
   if (!shape.summary || shape.measures.length === 0) return "table";
   const { dimensions, measures } = shape;

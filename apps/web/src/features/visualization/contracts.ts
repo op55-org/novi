@@ -53,5 +53,5 @@ export interface VisualizationClickEvent {
 export interface VisualizationRendered {
   /** The visualization drawn: the one chosen, or the one "auto" chose. */
   type: string;
-  kind: "chart" | "grid" | "pivot" | "tile";
+  kind: "chart" | "grid" | "pivot" | "tile" | "element";
 }

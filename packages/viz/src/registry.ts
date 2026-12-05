@@ -4,6 +4,7 @@ import {
   type Suitability,
   VISUALIZATION_GROUPS,
   type VisualizationDefinition,
+  type VisualizationGroup,
   type VisualizationImplementation,
 } from "./contracts.ts";
 import type { ResultStats } from "./stats.ts";
@@ -25,6 +26,12 @@ export interface VisualizationRegistry {
   /** Every visualization, in the order registered. */
   list(): VisualizationDefinition[];
   /**
+   * The groups the visualizations are in, in the picker's order: the
+   * built-in groups first, then groups definitions brought, in the order
+   * they were first registered.
+   */
+  groups(): VisualizationGroup[];
+  /**
    * Every visualization with its fit to a result: those that fit, best
    * first (ties in the picker's group order), then those that do not.
    */
@@ -33,11 +40,21 @@ export interface VisualizationRegistry {
   load(id: string): Promise<VisualizationImplementation>;
 }
 
+/**
+ * A registry holding `definitions`, which a page or a test can add to
+ * with `register`.
+ */
 export function createVisualizationRegistry(
   definitions: Iterable<VisualizationDefinition> = [],
 ): VisualizationRegistry {
   const byId = new Map<string, VisualizationDefinition>();
   const loading = new Map<string, Promise<VisualizationImplementation>>();
+  // Groups by id in the picker's order: the built-in ones, then new ones as they come.
+  const groups = new Map<string, VisualizationGroup>(
+    VISUALIZATION_GROUPS.map((group) => [group.id, group]),
+  );
+  const groupOrder = (definition: VisualizationDefinition) =>
+    [...groups.keys()].indexOf(definition.group.id);
 
   const registry: VisualizationRegistry = {
     register(definition) {
@@ -54,12 +71,16 @@ export function createVisualizationRegistry(
         );
       }
       byId.set(definition.id, definition);
+      // A group is named by its first definition; a built-in group keeps its own label.
+      if (!groups.has(definition.group.id)) groups.set(definition.group.id, definition.group);
     },
     get: (id) => byId.get(id),
     list: () => [...byId.values()],
+    groups() {
+      const used = new Set([...byId.values()].map((definition) => definition.group.id));
+      return [...groups.values()].filter((group) => used.has(group.id));
+    },
     ranked(columns, stats) {
-      const order = (definition: VisualizationDefinition) =>
-        VISUALIZATION_GROUPS.indexOf(definition.group);
       return [...byId.values()]
         .map((definition, index) => ({
           definition,
@@ -75,7 +96,7 @@ export function createVisualizationRegistry(
           ) {
             return b.suitability.score - a.suitability.score;
           }
-          return order(a.definition) - order(b.definition) || a.index - b.index;
+          return groupOrder(a.definition) - groupOrder(b.definition) || a.index - b.index;
         })
         .map(({ definition, suitability }) => ({ definition, suitability }));
     },

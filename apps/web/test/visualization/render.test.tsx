@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { EVERY_VISUALIZATION, sample } from "../../src/features/dev/visualizationSamples.ts";
+import { sample, showcaseOf } from "../../src/features/dev/visualizationSamples.ts";
 import {
   Visualization,
   type VisualizationRendered,
@@ -12,19 +12,18 @@ describe("every visualization", () => {
   useBoxes();
   const console = useConsoleRecorder();
 
-  it("is registered and has a sample in the gallery", () => {
-    const sampled = new Set(EVERY_VISUALIZATION.map((entry) => entry.type));
-    expect([...sampled].sort()).toEqual(
-      registry
-        .list()
-        .map((definition) => definition.id)
-        .sort(),
-    );
+  const showcases = registry
+    .list()
+    .map((definition) => [definition.id, showcaseOf(definition)] as const);
+
+  it("has a sample in the gallery for every registered visualization", () => {
+    expect(showcases.filter(([, showcase]) => showcase === undefined)).toEqual([]);
   });
 
-  it.each(EVERY_VISUALIZATION.map((entry) => [entry.type, entry] as const))(
+  it.each(showcases)(
     "%s draws its sample without console errors or warnings",
     async (_type, entry) => {
+      if (entry === undefined) throw new Error("No sample fits it.");
       const result = sample(entry.sample)?.result();
       if (result === undefined) throw new Error(`No sample ${entry.sample}.`);
       const run: VisualizationRun = { status: "done", result };

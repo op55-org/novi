@@ -1,6 +1,6 @@
 import "./visualization.css";
 import type { Json, ResultSet } from "@novi/core";
-import type { StoredSettings, VizContext } from "@novi/viz";
+import type { StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
 import { SearchX } from "lucide-react";
 import {
   memo,
@@ -144,6 +144,9 @@ export const Visualization = memo(function Visualization({
     }
   }, [drawnKind, drawnType]);
 
+  const skeletonOf = (drawn: string | null) =>
+    (drawn === null ? undefined : registry.get(drawn)?.skeleton) ?? "bars";
+
   const showInstead = (next: string) => {
     if (onTypeChange) onTypeChange(next);
     else setShown({ instead: type, type: next });
@@ -153,7 +156,7 @@ export const Visualization = memo(function Visualization({
   let truncated = false;
   switch (state.kind) {
     case "loading":
-      content = <VisualizationSkeleton type={state.type} />;
+      content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
       break;
     case "error":
       content = (
@@ -212,7 +215,7 @@ export const Visualization = memo(function Visualization({
           </div>
         );
       } else if (outcome === null) {
-        content = <VisualizationSkeleton type={state.type} />;
+        content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
       } else if (outcome.status === "unsupported") {
         const definition = registry.get(state.type);
         content = (
@@ -242,6 +245,7 @@ export const Visualization = memo(function Visualization({
             drawn={outcome.drawn}
             result={state.result}
             label={label}
+            size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
             onRender={rendered}
           />
@@ -299,7 +303,7 @@ function Misfit({
 }: {
   name: string;
   reason: string;
-  alternative: { id: string; name: string; icon: string } | null;
+  alternative: Pick<VisualizationDefinition, "id" | "name" | "icon"> | null;
   /** Whether choosing stores the visualization (the page can), or only shows it here. */
   stored: boolean;
   onChoose: (type: string) => void;
@@ -308,14 +312,14 @@ function Misfit({
     <div className="viz-state">
       <EmptyState
         size="compact"
-        icon={<VisualizationIcon name={alternative?.icon ?? "table"} />}
+        icon={<VisualizationIcon icon={alternative?.icon ?? []} />}
         title={t("{name} does not fit these results", { name })}
         description={reason}
         action={
           alternative ? (
             <Button
               variant="primary"
-              icon={<VisualizationIcon name={alternative.icon} />}
+              icon={<VisualizationIcon icon={alternative.icon} />}
               onClick={() => onChoose(alternative.id)}
             >
               {stored

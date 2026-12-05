@@ -2,6 +2,7 @@ import type { ResultSet } from "@novi/core";
 import {
   autoVisualization,
   type ResultStats,
+  TABLE_VISUALIZATION,
   type VisualizationDefinition,
   type VisualizationRegistry,
 } from "@novi/viz";
@@ -78,12 +79,15 @@ export function visualizationState({
   if (run.status === "failed") return { kind: "error", error: run.error };
   const result = run.result;
   if (result === undefined) {
-    return { kind: "loading", type: showTable ? "table" : type === "auto" ? null : type };
+    return {
+      kind: "loading",
+      type: showTable ? TABLE_VISUALIZATION : type === "auto" ? null : type,
+    };
   }
   const busy = run.status === "running";
   if (result.rowCount === 0) return { kind: "empty", result, busy };
   const stats = statsOf(result);
-  const drawn = showTable ? "table" : drawnType(registry, type, result, stats);
+  const drawn = showTable ? TABLE_VISUALIZATION : drawnType(registry, type, result, stats);
   const definition = registry.get(drawn);
   const fit = definition?.suitability(result.columns, stats);
   if (definition === undefined || fit === undefined || !fit.fits) {

@@ -44,10 +44,17 @@
 .viz-chart,
 .viz-grid,
 .viz-tile,
+.viz-element,
 .viz-state,
 .viz-skeleton {
   position: absolute;
   inset: 0;
+}
+
+/* A visualization that draws itself: its own content, kept in its box. */
+.viz-element {
+  margin: 0;
+  overflow: hidden;
 }
 
 /* Charts: Herceg's figure, with Novi's focus ring in place of the browser's. */

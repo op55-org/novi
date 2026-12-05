@@ -53,8 +53,23 @@ export interface PivotCellClick {
   measure?: string | undefined;
 }
 
+/**
+ * A click on part of a self-drawn visualization (`ElementDrawing`): the
+ * values its renderer says the part stands for.
+ */
+export interface ElementClick {
+  kind: "element";
+  values: readonly ClickedValue[];
+}
+
 /** Any click a drawing reports, by the kind of drawing it was on. */
-export type VisualizationClick = ChartClick | CellClick | TileClick | BrushClick | PivotCellClick;
+export type VisualizationClick =
+  | ChartClick
+  | CellClick
+  | TileClick
+  | BrushClick
+  | PivotCellClick
+  | ElementClick;
 
 /** What a click is read against: the result and what was drawn of it. */
 export interface DrawingContext {
@@ -78,6 +93,7 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
  * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping |
+ * | A self-drawn part | What its renderer says, of the columns the result has |
  */
 export function clickedValues(click: VisualizationClick, context: DrawingContext): ClickedValue[] {
   if ("kind" in click) {
@@ -92,6 +108,10 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
         return brushValues(click, context);
       case "pivot-cell":
         return pivotValues(click, context);
+      case "element": {
+        const names = new Set(context.result.columns.map((column) => column.name));
+        return click.values.filter((value) => names.has(value.column));
+      }
     }
   }
   const target = "target" in click ? click.target : undefined;

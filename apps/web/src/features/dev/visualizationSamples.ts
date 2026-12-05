@@ -5,7 +5,7 @@ import {
   type ResultSet,
   zonedToEpoch,
 } from "@novi/core";
-import type { StoredSettings } from "@novi/viz";
+import { resultStats, type StoredSettings, type VisualizationDefinition } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
 
 /**
@@ -132,12 +132,19 @@ export const SHOP: readonly Sample[] = [
   },
 ];
 
-/** Every registered visualization, on the sample that shows it best, with settings people set. */
-export const EVERY_VISUALIZATION: readonly {
+/** A visualization drawn in the gallery: on which sample, with what settings people set. */
+export interface Showcase {
   type: string;
   sample: string;
   settings?: StoredSettings;
-}[] = [
+}
+
+/**
+ * The samples that show built-in visualizations best, with settings people
+ * set. A visualization not listed is drawn on the shop's sample it fits
+ * best (`showcaseOf`), so one added needs nothing here.
+ */
+export const EVERY_VISUALIZATION: readonly Showcase[] = [
   { type: "table", sample: "orders" },
   { type: "pivot", sample: "category-status" },
   { type: "number", sample: "total-revenue" },
@@ -603,4 +610,22 @@ export const LARGE: readonly (Sample & { type: string; change: StoredSettings })
 /** A sample by key, among all the gallery's. */
 export function sample(key: string): Sample | undefined {
   return [...SHOP, ...AWKWARD, ...LARGE].find((entry) => entry.key === key);
+}
+
+/**
+ * How the gallery shows a visualization: as listed in `EVERY_VISUALIZATION`,
+ * or else on the shop's sample it fits best; undefined where it fits none.
+ */
+export function showcaseOf(definition: VisualizationDefinition): Showcase | undefined {
+  const listed = EVERY_VISUALIZATION.find((entry) => entry.type === definition.id);
+  if (listed) return listed;
+  let best: { key: string; score: number } | undefined;
+  for (const entry of SHOP) {
+    const result = entry.result();
+    const fit = definition.suitability(result.columns, resultStats(result));
+    if (fit.fits && (best === undefined || fit.score > best.score)) {
+      best = { key: entry.key, score: fit.score };
+    }
+  }
+  return best && { type: definition.id, sample: best.key };
 }

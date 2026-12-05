@@ -1,254 +1,68 @@
-import type { VisualizationDefinition, VisualizationImplementation } from "./contracts.ts";
-import {
-  barFit,
-  boxPlotFit,
-  candlestickFit,
-  comboFit,
-  funnelFit,
-  gaugeFit,
-  heatmapFit,
-  histogramFit,
-  lineFit,
-  mapFit,
-  numberFit,
-  pieFit,
-  pivotFit,
-  progressFit,
-  radarFit,
-  rowFit,
-  sankeyFit,
-  scatterFit,
-  sunburstFit,
-  tableFit,
-  treemapFit,
-  trendFit,
-} from "./suitability.ts";
+import type { VisualizationDefinition } from "./contracts.ts";
+import { area } from "./visualizations/area/definition.ts";
+import { bar } from "./visualizations/bar/definition.ts";
+import { boxplot } from "./visualizations/boxplot/definition.ts";
+import { candlestick } from "./visualizations/candlestick/definition.ts";
+import { combo } from "./visualizations/combo/definition.ts";
+import { funnel } from "./visualizations/funnel/definition.ts";
+import { gauge } from "./visualizations/gauge/definition.ts";
+import { heatmap } from "./visualizations/heatmap/definition.ts";
+import { histogram } from "./visualizations/histogram/definition.ts";
+import { line } from "./visualizations/line/definition.ts";
+import { map } from "./visualizations/map/definition.ts";
+import { number } from "./visualizations/number/definition.ts";
+import { pie } from "./visualizations/pie/definition.ts";
+import { pivot } from "./visualizations/pivot/definition.ts";
+import { progress } from "./visualizations/progress/definition.ts";
+import { radar } from "./visualizations/radar/definition.ts";
+import { row } from "./visualizations/row/definition.ts";
+import { sankey } from "./visualizations/sankey/definition.ts";
+import { scatter } from "./visualizations/scatter/definition.ts";
+import { sunburst } from "./visualizations/sunburst/definition.ts";
+import { table } from "./visualizations/table/definition.ts";
+import { treemap } from "./visualizations/treemap/definition.ts";
+import { trend } from "./visualizations/trend/definition.ts";
 
 /**
- * The built-in visualizations: what the picker needs at once, and each
- * implementation behind a dynamic import, so the web app loads a chart's
- * code when the chart is first used. Ids are stored in questions and never
- * change.
+ * The built-in visualizations, in the picker's order within each group.
+ * Each one is a folder of `visualizations/`: its definition (what the
+ * picker needs at once) and its implementation (loaded when it is first
+ * used). Adding one is its folder and a line here; ids are stored in
+ * questions and never change.
  */
+const BUILTIN: readonly VisualizationDefinition[] = [
+  table,
+  pivot,
+  number,
+  trend,
+  gauge,
+  progress,
+  line,
+  area,
+  bar,
+  row,
+  combo,
+  pie,
+  funnel,
+  treemap,
+  sunburst,
+  scatter,
+  histogram,
+  boxplot,
+  heatmap,
+  sankey,
+  radar,
+  candlestick,
+  map,
+];
 
-/** An implementation, as `load` gives it: erased to the settings every implementation shares. */
-const loaded = <S>(implementation: VisualizationImplementation<S>): VisualizationImplementation =>
-  implementation as VisualizationImplementation;
+/** The ids of the built-in visualizations. */
+export const BUILTIN_IDS: readonly string[] = BUILTIN.map((definition) => definition.id);
 
-/** The ids of the built-in visualizations, in the picker's order within each group. */
-export const BUILTIN_IDS = [
-  "table",
-  "pivot",
-  "number",
-  "trend",
-  "gauge",
-  "progress",
-  "line",
-  "area",
-  "bar",
-  "row",
-  "combo",
-  "pie",
-  "funnel",
-  "treemap",
-  "sunburst",
-  "scatter",
-  "histogram",
-  "boxplot",
-  "heatmap",
-  "sankey",
-  "radar",
-  "candlestick",
-  "map",
-] as const;
-export type BuiltinId = (typeof BUILTIN_IDS)[number];
+/** The visualization a result's table view draws: the result as its rows. */
+export const TABLE_VISUALIZATION = "table";
 
 /** Fresh definitions of every built-in visualization, for a registry to hold. */
 export function builtinVisualizations(): VisualizationDefinition[] {
-  return [
-    {
-      id: "table",
-      name: "Table",
-      icon: "table",
-      group: "tables",
-      suitability: tableFit,
-      load: async () => loaded((await import("./charts/table.ts")).implementation),
-    },
-    {
-      id: "pivot",
-      name: "Pivot table",
-      icon: "table-2",
-      group: "tables",
-      suitability: pivotFit,
-      load: async () => loaded((await import("./charts/pivot.ts")).implementation),
-    },
-    {
-      id: "number",
-      name: "Number",
-      icon: "hash",
-      group: "numbers",
-      suitability: numberFit,
-      load: async () => loaded((await import("./charts/number.ts")).implementation),
-    },
-    {
-      id: "trend",
-      name: "Trend",
-      icon: "trending-up",
-      group: "numbers",
-      suitability: trendFit,
-      load: async () => loaded((await import("./charts/trend.ts")).implementation),
-    },
-    {
-      id: "gauge",
-      name: "Gauge",
-      icon: "gauge",
-      group: "numbers",
-      suitability: gaugeFit,
-      load: async () => loaded((await import("./charts/gauge.ts")).implementation),
-    },
-    {
-      id: "progress",
-      name: "Progress",
-      icon: "goal",
-      group: "numbers",
-      suitability: progressFit,
-      load: async () => loaded((await import("./charts/progress.ts")).implementation),
-    },
-    {
-      id: "line",
-      name: "Line",
-      icon: "chart-line",
-      group: "time-and-comparison",
-      suitability: (columns, stats) => lineFit(columns, stats),
-      load: async () => loaded((await import("./charts/line.ts")).implementation),
-    },
-    {
-      id: "area",
-      name: "Area",
-      icon: "chart-area",
-      group: "time-and-comparison",
-      suitability: (columns, stats) => lineFit(columns, stats, true),
-      load: async () => loaded((await import("./charts/area.ts")).implementation),
-    },
-    {
-      id: "bar",
-      name: "Bar",
-      icon: "chart-column",
-      group: "time-and-comparison",
-      suitability: barFit,
-      load: async () => loaded((await import("./charts/bar.ts")).implementation),
-    },
-    {
-      id: "row",
-      name: "Row",
-      icon: "chart-bar",
-      group: "time-and-comparison",
-      suitability: rowFit,
-      load: async () => loaded((await import("./charts/row.ts")).implementation),
-    },
-    {
-      id: "combo",
-      name: "Combo",
-      icon: "chart-no-axes-combined",
-      group: "time-and-comparison",
-      suitability: comboFit,
-      load: async () => loaded((await import("./charts/combo.ts")).implementation),
-    },
-    {
-      id: "pie",
-      name: "Pie",
-      icon: "chart-pie",
-      group: "part-of-whole",
-      suitability: pieFit,
-      load: async () => loaded((await import("./charts/pie.ts")).implementation),
-    },
-    {
-      id: "funnel",
-      name: "Funnel",
-      icon: "funnel",
-      group: "part-of-whole",
-      suitability: funnelFit,
-      load: async () => loaded((await import("./charts/funnel.ts")).implementation),
-    },
-    {
-      id: "treemap",
-      name: "Treemap",
-      icon: "layout-dashboard",
-      group: "part-of-whole",
-      suitability: (columns, stats) => treemapFit(columns, stats),
-      load: async () => loaded((await import("./charts/treemap.ts")).implementation),
-    },
-    {
-      id: "sunburst",
-      name: "Sunburst",
-      icon: "sun",
-      group: "part-of-whole",
-      suitability: sunburstFit,
-      load: async () => loaded((await import("./charts/sunburst.ts")).implementation),
-    },
-    {
-      id: "scatter",
-      name: "Scatter",
-      icon: "chart-scatter",
-      group: "distribution-and-relation",
-      suitability: scatterFit,
-      load: async () => loaded((await import("./charts/scatter.ts")).implementation),
-    },
-    {
-      id: "histogram",
-      name: "Histogram",
-      icon: "chart-column-big",
-      group: "distribution-and-relation",
-      suitability: histogramFit,
-      load: async () => loaded((await import("./charts/distribution.ts")).histogramImplementation),
-    },
-    {
-      id: "boxplot",
-      name: "Box plot",
-      icon: "align-vertical-space-around",
-      group: "distribution-and-relation",
-      suitability: boxPlotFit,
-      load: async () => loaded((await import("./charts/distribution.ts")).boxPlotImplementation),
-    },
-    {
-      id: "heatmap",
-      name: "Heatmap",
-      icon: "grid-3x3",
-      group: "distribution-and-relation",
-      suitability: heatmapFit,
-      load: async () => loaded((await import("./charts/distribution.ts")).heatmapImplementation),
-    },
-    {
-      id: "sankey",
-      name: "Sankey",
-      icon: "waypoints",
-      group: "flow-and-other",
-      suitability: sankeyFit,
-      load: async () => loaded((await import("./charts/flow.ts")).sankeyImplementation),
-    },
-    {
-      id: "radar",
-      name: "Radar",
-      icon: "radar",
-      group: "flow-and-other",
-      suitability: radarFit,
-      load: async () => loaded((await import("./charts/flow.ts")).radarImplementation),
-    },
-    {
-      id: "candlestick",
-      name: "Candlestick",
-      icon: "chart-candlestick",
-      group: "flow-and-other",
-      suitability: candlestickFit,
-      load: async () => loaded((await import("./charts/flow.ts")).candlestickImplementation),
-    },
-    {
-      id: "map",
-      name: "Map of points",
-      icon: "map-pin",
-      group: "flow-and-other",
-      suitability: mapFit,
-      load: async () => loaded((await import("./charts/map.ts")).implementation),
-    },
-  ];
+  return BUILTIN.map((definition) => ({ ...definition }));
 }

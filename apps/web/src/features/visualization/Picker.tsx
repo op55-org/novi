@@ -1,11 +1,6 @@
 import "./picker.css";
 import type { ResultSet } from "@novi/core";
-import {
-  type Suitability,
-  VISUALIZATION_GROUPS,
-  type VisualizationDefinition,
-  type VisualizationGroup,
-} from "@novi/viz";
+import type { Suitability, VisualizationDefinition, VisualizationGroup } from "@novi/viz";
 import { Sparkles } from "lucide-react";
 import { type KeyboardEvent, useId, useMemo, useRef } from "react";
 import { t } from "../../i18n/index.ts";
@@ -23,24 +18,6 @@ export interface VisualizationPickerProps {
   /** Called with the type chosen; settings are the page's to keep. */
   onValueChange: (type: string) => void;
   className?: string;
-}
-
-/** The picker's groups, named as people would. */
-function groupTitle(group: VisualizationGroup): string {
-  switch (group) {
-    case "tables":
-      return t("Tables");
-    case "numbers":
-      return t("Numbers");
-    case "time-and-comparison":
-      return t("Time and comparison");
-    case "part-of-whole":
-      return t("Part of a whole");
-    case "distribution-and-relation":
-      return t("Distribution and relation");
-    case "flow-and-other":
-      return t("Flow and other");
-  }
 }
 
 interface Entry {
@@ -67,28 +44,32 @@ export function VisualizationPicker({
   const id = useId();
 
   const { groups, automatic } = useMemo(() => {
-    if (result === undefined) {
-      const byGroup = new Map<VisualizationGroup, Entry[]>();
-      for (const group of VISUALIZATION_GROUPS) byGroup.set(group, []);
-      for (const definition of registry.list()) {
-        byGroup.get(definition.group)?.push({ definition, suitability: null });
+    // The registry's groups: the built-in ones in their order, then any a definition brought.
+    const known = new Map(registry.groups().map((group) => [group.id, group]));
+    const collect = (entries: Iterable<Entry>) => {
+      const byGroup = new Map<string, Entry[]>();
+      for (const entry of entries) {
+        const list = byGroup.get(entry.definition.group.id) ?? [];
+        list.push(entry);
+        byGroup.set(entry.definition.group.id, list);
       }
-      return {
-        groups: [...byGroup].filter(([, entries]) => entries.length > 0),
-        automatic: null,
-      };
+      return [...byGroup].map(([groupId, list]): [VisualizationGroup, Entry[]] => [
+        known.get(groupId) ?? { id: groupId, label: groupId },
+        list,
+      ]);
+    };
+    if (result === undefined) {
+      const order = [...known.keys()];
+      const listed = collect(
+        registry.list().map((definition) => ({ definition, suitability: null })),
+      );
+      listed.sort(([a], [b]) => order.indexOf(a.id) - order.indexOf(b.id));
+      return { groups: listed, automatic: null };
     }
     const stats = statsOf(result);
-    const ranked = registry.ranked(result.columns, stats);
     // Groups in the order of their best member; members in ranked order.
-    const byGroup = new Map<VisualizationGroup, Entry[]>();
-    for (const { definition, suitability } of ranked) {
-      const entries = byGroup.get(definition.group) ?? [];
-      entries.push({ definition, suitability });
-      byGroup.set(definition.group, entries);
-    }
     return {
-      groups: [...byGroup],
+      groups: collect(registry.ranked(result.columns, stats)),
       automatic: registry.get(automaticType(registry, result, stats)) ?? null,
     };
   }, [registry, result]);
@@ -161,7 +142,7 @@ export function VisualizationPicker({
             <span className="viz-picker__name">{t("Automatic")}</span>
             {automatic ? (
               <span className="viz-picker__now">
-                <VisualizationIcon name={automatic.icon} />
+                <VisualizationIcon icon={automatic.icon} />
                 {automatic.name}
               </span>
             ) : null}
@@ -169,14 +150,19 @@ export function VisualizationPicker({
         </div>
       </fieldset>
       {groups.map(([group, entries]) => {
-        const titleId = `${id}-${group}`;
+        const titleId = `${id}-${group.id}`;
         const focusable =
           entries.find((entry) => entry.definition.id === chosen)?.definition.id ??
           entries[0]?.definition.id;
         return (
-          <fieldset key={group} className="viz-picker__group" data-group aria-labelledby={titleId}>
+          <fieldset
+            key={group.id}
+            className="viz-picker__group"
+            data-group
+            aria-labelledby={titleId}
+          >
             <h3 className="viz-picker__title" id={titleId}>
-              {groupTitle(group)}
+              {t(group.label)}
             </h3>
             <div className="viz-picker__items">
               {entries.map(({ definition, suitability }) => (
@@ -228,7 +214,7 @@ function Item({
       onClick={onChoose}
       onKeyDown={onKeyDown}
     >
-      <VisualizationIcon name={definition.icon} />
+      <VisualizationIcon icon={definition.icon} />
       <span className="viz-picker__name">{definition.name}</span>
     </button>
   );

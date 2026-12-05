@@ -7,7 +7,9 @@ import {
   createVisualizationRegistry,
   type Drawing,
   drawWith,
+  GROUPS,
   resultStats,
+  VISUALIZATION_GROUPS,
   type VisualizationDefinition,
 } from "../src/index.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
@@ -88,8 +90,8 @@ describe("the registry", () => {
     const plugin: VisualizationDefinition = {
       id: "plugin-bullet",
       name: "Bullet",
-      icon: "chart-bar",
-      group: "numbers",
+      icon: [["rect", { x: "4", y: "10", width: "16", height: "4" }]],
+      group: GROUPS.numbers,
       suitability: () => ({ fits: true, score: 0.2 }),
       load: async () => {
         loads += 1;
@@ -105,10 +107,12 @@ describe("the registry", () => {
     await expect(own.load("missing")).rejects.toThrow(/missing/);
   });
 
-  it("are each in one of the picker's groups, with an icon", () => {
+  it("are each in one of the picker's built-in groups, with a name and an icon", () => {
+    const groups = new Set(VISUALIZATION_GROUPS);
     for (const definition of builtinVisualizations()) {
-      expect(definition.icon, definition.id).toMatch(/^[a-z0-9-]+$/);
+      expect(groups.has(definition.group), definition.id).toBe(true);
       expect(definition.name.length, definition.id).toBeGreaterThan(0);
+      expect(definition.icon.length, definition.id).toBeGreaterThan(0);
     }
   });
 });

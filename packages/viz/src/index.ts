@@ -4,18 +4,30 @@
  */
 
 export { autoVisualization } from "./auto.ts";
+// What a visualization's definition and implementation are written with.
+export {
+  axisTitle,
+  baseOptions,
+  categoryValues,
+  isSmall,
+  legendOption,
+  requireColumn,
+  valueAxisFormat,
+} from "./charts/common.ts";
 export {
   type BrushClick,
   type CellClick,
   type ChartClick,
   clickedValues,
   type DrawingContext,
+  type ElementClick,
   type PivotCellClick,
   type TileClick,
   type VisualizationClick,
 } from "./click.ts";
 export { chosenColor, colorScale, isColor, seriesColors, seriesSlots } from "./colors.ts";
 export {
+  columnNamed,
   family,
   isAdditive,
   isBinned,
@@ -23,6 +35,7 @@ export {
   isLatitude,
   isLongitude,
   isMeasure,
+  isNumber,
   isTemporal,
   type VizColumn,
 } from "./columns.ts";
@@ -30,7 +43,17 @@ export type {
   BuildInput,
   ChartDrawing,
   Drawing,
+  DrawingColors,
+  DrawingElement,
+  ElementClickReport,
+  ElementDrawing,
+  ElementInput,
+  ElementRenderer,
+  ElementView,
   GridDrawing,
+  IconAttribute,
+  IconElement,
+  IconShape,
   MarkInfo,
   NumberTile,
   PivotDrawing,
@@ -38,20 +61,24 @@ export type {
   Resolved,
   SeriesInfo,
   SettingIssue,
+  SkeletonShape,
   StoredSettings,
   Suitability,
   TileDrawing,
   TrendTile,
   VisualizationDefinition,
   VisualizationGroup,
+  VisualizationIcon,
   VisualizationImplementation,
   VizContext,
 } from "./contracts.ts";
-export { VISUALIZATION_GROUPS } from "./contracts.ts";
-export { BUILTIN_IDS, type BuiltinId, builtinVisualizations } from "./definitions.ts";
+export { GROUPS, VISUALIZATION_GROUPS } from "./contracts.ts";
+export { BUILTIN_IDS, builtinVisualizations, TABLE_VISUALIZATION } from "./definitions.ts";
 export {
   chartToSVG,
   type Drawn,
+  drawingToSVG,
+  drawsAsImage,
   drawVisualization,
   drawWith,
   type VisualizationChoice,
@@ -93,10 +120,32 @@ export {
   type VisualizationRegistry,
 } from "./registry.ts";
 export type { SeriesSettings } from "./settings.ts";
+export {
+  axesSection,
+  type CommonSettings,
+  columnsSection,
+  columnTitle,
+  legendControl,
+  readAxes,
+  readCommon,
+  SettingsReader,
+  titleSection,
+} from "./settings.ts";
 export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from "./stats.ts";
+export {
+  distinct,
+  fit,
+  misfit,
+  NEEDS_GROUPING,
+  NEEDS_NUMBER,
+  type Shape,
+  shapeOf,
+  zeroOrMore,
+} from "./suitability.ts";
 export { type HercegTable, toHercegTable } from "./table.ts";
 export {
   type Appearance,
+  drawingColors,
   hercegTheme,
   PALETTE_SIZE,
   paletteColor,

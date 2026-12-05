@@ -30,7 +30,7 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 | --- | --- |
 | Ease first | Someone who has never written SQL can go from a table to a saved chart on a dashboard. Defaults are chosen for them; advanced options appear only when asked for. |
 | Breadth of data | Many database engines behind one driver contract, with SQL written per dialect by one compiler. |
-| Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is one file. |
+| Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is its own folder and one registration, and a chart Herceg does not draw can draw itself ([Adding a chart type](extending.md#adding-a-chart-type)). |
 | Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
 | Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
 | Self-hosted | One process and one container. An embedded database for trying it; PostgreSQL for production. |
@@ -539,10 +539,15 @@ exact values.
 
 A visualization is a definition registered under an id, in two parts: what
 the picker needs at once, and an implementation loaded when it is used.
+Each built-in one is a folder of `packages/viz/src/visualizations/` with
+both parts, listed in `definitions.ts`; one from outside the package is
+registered with the same call. The web app knows visualizations from the
+registry alone. [Adding a chart type](extending.md#adding-a-chart-type)
+says how.
 
 | Member | Does |
 | --- | --- |
-| `id`, `name`, `icon`, `group` | Shown in the picker. |
+| `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with references to columns that no longer exist dropped. |
@@ -551,10 +556,13 @@ the picker needs at once, and an implementation loaded when it is used.
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
   a chart adapts when its query changes instead of breaking.
-- **`build` returns a drawing**: Herceg chart options, a grid, a pivot, or
-  a tile (a number, a trend, a progress bar, drawn by Novi). Definitions
-  call Herceg's own functions (`line`, `bar`, ...), so anything Herceg can
-  draw, a definition can.
+- **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
+  tile (a number, a trend, a progress bar, drawn by Novi), or an element
+  the visualization draws itself (mounted with the result, its settings,
+  size, colors, and a click callback; updated; destroyed; and written as
+  SVG for exports where it can be). Definitions call Herceg's own
+  functions (`line`, `bar`, ...), so anything Herceg can draw, a
+  definition can, and anything else it can draw itself.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -808,7 +816,7 @@ proxy in front, new versions, backups, and AWS.
 | --- | --- | --- |
 | A database engine | A dialect and a driver | The dialect and driver registries |
 | A function in the expression language | Its signature, and each dialect's SQL or an expansion | The function registry |
-| A chart type | A visualization definition | The visualization registry |
+| A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
 | A sign-in method | A provider of one of the three shapes | The provider registry |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
@@ -832,8 +840,14 @@ packages named in configuration is on the [roadmap](roadmap.md).
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
   separation.
-- `viz`: each definition builds valid Herceg options for fixture results.
-- `web`: tests of reducers and the settings panel; browser tests of the
+- `viz`: every visualization runs the conformance tests from its own test
+  file (it fits and misfits, resolves, keeps and drops settings, and draws
+  as Herceg or its renderer accepts); a visualization defined in a test
+  file proves one can be added from outside.
+- `web`: tests of reducers, the settings panel, the picker, every state,
+  and the click contract; every registered visualization drawn in happy-dom
+  without console errors; two visualizations defined in a test file and
+  registered, listed, configured, drawn, and clicked; browser tests of the
   main flows.
 - Engines without an embedded form (MySQL, and PostgreSQL's own driver
   behaviour: TLS, pooling, cancellation) need a database server, which
