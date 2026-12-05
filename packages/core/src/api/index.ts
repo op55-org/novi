@@ -12,5 +12,6 @@ export * from "./metadata.ts";
 export * from "./people.ts";
 export * from "./permissions.ts";
 export * from "./questions.ts";
+export * from "./runs.ts";
 export * from "./search.ts";
 export * from "./settings.ts";

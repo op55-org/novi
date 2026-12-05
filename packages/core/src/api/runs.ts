@@ -1,0 +1,123 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { parameterValuesSchema, querySchema, structuredQuerySchema } from "../query.ts";
+import { runEventSchema } from "../result.ts";
+import { defineRoute } from "../route.ts";
+import { idParamsSchema } from "./common.ts";
+
+/**
+ * Running queries. There are three ways to run one, and they are separate
+ * routes with separate rules (see "Running a query" in the architecture):
+ *
+ * | Route | Runs | Needs |
+ * | --- | --- | --- |
+ * | `questions/:id/run` | A saved question exactly as saved, with values for its own parameters | `view` on its collection and on the data it reads |
+ * | `dashboards/:id/run` | Cards' questions, with the dashboard's filters through each card's wiring | `view` on the dashboard; each card is then judged as its question |
+ * | `queries/run` | A query the client sends (the builder, the SQL editor, a drill) | `query` on every table it reads; `native` on the source for SQL |
+ *
+ * Runs answer with a stream of `RunEvent`s, one JSON object per line
+ * (`application/x-ndjson`): `started`, a `heartbeat` every few seconds while
+ * the data source works, then `result` or `error`. A dashboard's stream
+ * carries each card's events under its card id (`key`), results in the
+ * order they finish, and ends with `done`. Closing the connection cancels
+ * what is still running. Whatever goes wrong once a run has been accepted is
+ * an `error` event, never a failed response.
+ */
+
+/** A value a filter widget offers: what it filters by, and what to show if not the value itself. */
+export const filterValueSchema = z.strictObject({
+  value: z.union([z.string(), z.number(), z.boolean()]),
+  label: z.string().optional(),
+});
+export type FilterValue = z.infer<typeof filterValueSchema>;
+
+/** The values a filter widget offers, in order, without missing values. */
+export const filterValuesSchema = z.strictObject({
+  values: z.array(filterValueSchema),
+  /** Whether there are more values than were listed: narrow them with a search. */
+  truncated: z.boolean(),
+});
+export type FilterValues = z.infer<typeof filterValuesSchema>;
+
+/** What a filter widget asks for: values containing `search` (ignoring case), at most `limit`. */
+const valuesRequestShape = {
+  search: z.string().trim().max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(1000).optional(),
+};
+
+/** A statement as the data source receives it: its text, and the values bound to its placeholders. */
+export const sqlStatementSchema = z.strictObject({
+  text: z.string(),
+  params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+});
+export type SqlStatement = z.infer<typeof sqlStatementSchema>;
+
+export const runRoutes = {
+  question: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/run",
+    params: idParamsSchema,
+    body: z.strictObject({
+      /** Values for a native question's tags, by tag name. A structured question takes none. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "Runs a saved question as saved. Needs `view` on its collection and on what it reads; streams `RunEvent`s.",
+  }),
+  dashboard: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/run",
+    params: idParamsSchema,
+    body: z.strictObject({
+      /** The question cards to run, such as those in view. */
+      cardIds: z.array(idSchema).min(1).max(500),
+      /** The filters' values, by parameter id. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "Runs dashboard cards with the dashboard's filters. Needs `view` on the dashboard; a card whose question the person may not see fails alone with `forbidden`.",
+  }),
+  adHoc: defineRoute({
+    method: "POST",
+    path: "/api/v1/queries/run",
+    body: z.strictObject({
+      query: querySchema,
+      /** Values for a native query's tags, by tag name. A structured query takes none. */
+      parameters: parameterValuesSchema.optional(),
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "Runs a query the client composed. Needs `query` on every table it reads, and `native` for SQL; streams `RunEvent`s.",
+  }),
+  sql: defineRoute({
+    method: "POST",
+    path: "/api/v1/queries/sql",
+    body: z.strictObject({ query: structuredQuerySchema }),
+    response: sqlStatementSchema,
+    summary:
+      "The statement a structured query compiles to, for “View the SQL” and “Convert to SQL”. Needs `native` on its data source.",
+  }),
+  fieldValues: defineRoute({
+    method: "GET",
+    path: "/api/v1/fields/:id/values",
+    params: idParamsSchema,
+    query: z.strictObject(valuesRequestShape),
+    response: filterValuesSchema,
+    summary:
+      "Distinct values of a field, for filter widgets while building. Needs `query` on its table; the person's row policies apply.",
+  }),
+  parameterValues: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/parameters/:parameterId/values",
+    params: z.strictObject({ id: idSchema, parameterId: z.string().min(1).max(64) }),
+    body: z.strictObject(valuesRequestShape),
+    response: filterValuesSchema,
+    summary:
+      "The values a dashboard filter offers, from the columns it is wired to on cards the person may see; their row policies apply.",
+  }),
+};

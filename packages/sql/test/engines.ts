@@ -2,15 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
-import { parseTime } from "@novi/core";
-import {
-  type Dialect,
-  duckdb,
-  postgres,
-  SQLITE_ZONE_FUNCTIONS,
-  type SqlParam,
-  sqlite,
-} from "../src/index.ts";
+import { parseTime, SQLITE_ZONE_FUNCTIONS } from "@novi/core";
+import { type Dialect, duckdb, postgres, type SqlParam, sqlite } from "../src/index.ts";
 import { type EngineId, SCHEMAS, TABLES } from "./fixtures.ts";
 
 /**

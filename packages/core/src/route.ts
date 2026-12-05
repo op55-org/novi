@@ -15,6 +15,8 @@ import type { z } from "zod";
  *
  * A route answers with `response` and status 200, or with an `ErrorBody` and
  * the status of its code. Bodies are JSON unless `stream` says otherwise.
+ * A streaming route also answers with status 200 once its request is
+ * accepted; what goes wrong after that arrives as values in the stream.
  */
 export interface RouteContract<
   Params extends z.ZodType = z.ZodType,
@@ -32,6 +34,12 @@ export interface RouteContract<
   /** The JSON body. */
   body?: Body;
   response: Response;
+  /**
+   * How the answer is sent when it is not one JSON body: `ndjson` is
+   * `application/x-ndjson`, one `response` value per line, written as each
+   * is ready.
+   */
+  stream?: "ndjson" | undefined;
   /** Who may call it; the server refuses others before the handler runs. `user` when absent. */
   access?: "public" | "user" | "admin";
   /** One line saying what the route does, for the API reference. */

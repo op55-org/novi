@@ -1,5 +1,4 @@
 import type { TimeUnit } from "@novi/core";
-import { formatLocal, parseTime } from "@novi/core";
 import { likePattern, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -18,7 +17,7 @@ import {
  * wall-clock times are text (`YYYY-MM-DD HH:MM:SS.sss`). In UTC everything is
  * done with SQLite's own date functions; in another zone two functions
  * converting between instants and wall-clock times must be registered on the
- * connection (see `SQLITE_ZONE_FUNCTIONS`).
+ * connection (`SQLITE_ZONE_FUNCTIONS` in `@novi/core`; the SQLite driver does).
  */
 
 /** The text form of wall-clock times, which sorts as it reads. */
@@ -50,27 +49,6 @@ const TRUNC_FORMATS: Record<Exclude<TimeUnit, "week" | "quarter">, string> = {
 };
 
 const milliseconds = (seconds: Sql): Sql => sql`CAST(ROUND(${seconds} * 1000) AS INTEGER)`;
-
-/**
- * Functions the SQLite connection needs when a report or source zone is not
- * UTC, as plain functions of their arguments. A driver registers them with
- * `database.function(name, { deterministic: true }, fn)`.
- *
- * - `novi_to_zone(epochMs, zone)`: the wall-clock time in `zone`, as `YYYY-MM-DD HH:MM:SS.sss`.
- * - `novi_from_zone(text, zone)`: the instant (epoch milliseconds) at which
- *   `zone`'s clock reads `text`; text with an offset is read as that instant.
- */
-export const SQLITE_ZONE_FUNCTIONS = {
-  novi_to_zone(epochMs: unknown, zone: unknown): string | null {
-    if (typeof epochMs !== "number" && typeof epochMs !== "bigint") return null;
-    if (typeof zone !== "string") return null;
-    return spaced(formatLocal(Number(epochMs), zone));
-  },
-  novi_from_zone(text: unknown, zone: unknown): number | null {
-    if (typeof text !== "string" || typeof zone !== "string") return null;
-    return parseTime(text, zone);
-  },
-} as const;
 
 const functions: Record<string, FunctionWriter> = {
   ...without(STANDARD_FUNCTIONS, "stddev", "variance"),

@@ -286,7 +286,7 @@ Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | In a report or source zone other than UTC, two functions registered on each connection: `novi_to_zone(epochMs, zone)`, the zone's wall-clock time as `YYYY-MM-DD HH:MM:SS.sss` (core's `formatLocal`), and `novi_from_zone(text, zone)`, the instant in epoch milliseconds (core's `parseTime`). `SQLITE_ZONE_FUNCTIONS` in `@novi/sql` implements them. |
+| SQLite | In a report or source zone other than UTC, two functions registered on each connection: `novi_to_zone(epochMs, zone)`, the zone's wall-clock time as `YYYY-MM-DD HH:MM:SS.sss` (core's `formatLocal`), and `novi_from_zone(text, zone)`, the instant in epoch milliseconds (core's `parseTime`). `SQLITE_ZONE_FUNCTIONS` in `@novi/core` implements them from the same code as `time.ts`, and the SQLite driver registers them on every connection. |
 | MySQL | The server's time zone tables, for named report and source zones. |
 
 ## Time
