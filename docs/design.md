@@ -210,8 +210,10 @@ stairs, and Novi turns a cell of a table into a point.
   on narrow windows and hides on phones behind a menu button.
 - **New** is the one filled button in the sidebar: a question, a SQL query,
   a dashboard, or a collection.
-- The header holds where you are (breadcrumbs) and search. Page actions sit
-  at the right of the page's own title row, the primary one last.
+- The header holds the trail back (breadcrumbs) and search. A trail shows
+  only when it has somewhere to go back to: a page one level down shows
+  none, since its title already says where you are. Page actions sit at
+  the right of the page's own title row, the primary one last.
 - Content is left-aligned on a 12-column grid with a 1200 px reading
   measure for lists and forms; dashboards and questions use the full width.
 - Every page starts with the same title row: its title, its subject's own

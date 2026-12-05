@@ -90,6 +90,12 @@ describe("adding a data source from nothing", () => {
     expect(screen.getByText("2 tables")).toBeTruthy();
   }, 20_000);
 
+  it("shows the trail back to Admin above an admin page", async () => {
+    openApp("/admin/datasources", new FakeNovi());
+    const trail = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    expect(within(trail).getByRole("link", { name: "Admin" })).toBeTruthy();
+  });
+
   it("shows an error the server ties to a setting beside it, and offers no way around it", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
