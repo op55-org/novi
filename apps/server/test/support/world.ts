@@ -88,7 +88,11 @@ const TABLES: FakeTable[] = [
       { name: "total", baseType: "decimal" },
     ],
     foreignKeys: [
-      { column: "customer_id", references: { schema: "public", table: "customers", column: "id" } },
+      {
+        column: "customer_id",
+        references: { schema: "public", table: "customers", column: "id" },
+        enforced: true,
+      },
     ],
   },
   {

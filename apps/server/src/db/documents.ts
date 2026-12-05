@@ -58,10 +58,13 @@ export const foundTableSchema = z.strictObject({
 });
 export type FoundTable = z.infer<typeof foundTableSchema>;
 
-/** The same for a field: its comment, how it stores times, and its declared key. */
+/**
+ * The same for a field: its comment, how it stores times, and its declared
+ * key with whether the database checks it (absent when not recorded).
+ */
 export const foundFieldSchema = z.strictObject({
   description: z.string().nullable().optional(),
   temporalStorage: temporalStorageSchema.nullable().optional(),
-  foreignKey: fieldRefSchema.nullable().optional(),
+  foreignKey: fieldRefSchema.extend({ enforced: z.boolean().optional() }).nullable().optional(),
 });
 export type FoundField = z.infer<typeof foundFieldSchema>;

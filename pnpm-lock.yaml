@@ -342,6 +342,9 @@ importers:
 
   packages/connectors:
     dependencies:
+      '@clickhouse/client':
+        specifier: ^1.25.0
+        version: 1.25.0
       '@duckdb/node-api':
         specifier: 2.0.1-r.1
         version: 2.0.1-r.1
@@ -541,6 +544,10 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@clickhouse/client@1.25.0':
+    resolution: {integrity: sha512-sxoCDlA8iOEGpGrJzl9SeNvG7II6e5kSeo0JI4Mru2QhwhjydWuDEE55ryZg3vIJ0CSJ1bhn9+Xtnuvf1BZT/w==}
+    engines: {node: '>=20'}
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
@@ -2936,6 +2943,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.10':
     optional: true
+
+  '@clickhouse/client@1.25.0': {}
 
   '@drizzle-team/brocli@0.10.2': {}
 

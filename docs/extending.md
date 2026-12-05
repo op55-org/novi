@@ -5,6 +5,7 @@ of addition: the files to write, the contract of each part, and the tests
 that prove it works.
 
 - [Adding a chart type](#adding-a-chart-type)
+- [Adding a data source engine](#adding-a-data-source-engine)
 
 ## Adding a chart type
 
@@ -330,3 +331,186 @@ public API, and registered:
   from outside registers itself and changes nothing.
 - A kind of drawing beyond the five, or a new control kind for the panel,
   changes the contracts and the web app.
+
+## Adding a data source engine
+
+An engine is a **driver** (`packages/connectors`) that connects, lists
+tables, and runs statements, and, when it speaks SQL, a **dialect**
+(`packages/sql`) that writes the compiler's SQL for it. The server, the
+query pipeline, sync, and the web app know an engine from the registry
+alone; nothing else names it. One rule decides what an engine offers:
+**the same meaning on every engine, or not offered.** A function the
+dialect cannot write with the meaning its definition states is left out,
+and the builder does not offer it there.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, connection form, capabilities, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
+| `packages/connectors/src/index.ts` | One export. |
+| `packages/sql/src/dialects/<id>.ts` | The dialect. |
+| `packages/sql/src/dialects/index.ts` | One export. |
+| `apps/server/src/engines.ts` | One entry in `builtinEngines()`: `{ driver: clickhouseDriver(), dialect: clickhouse }`. |
+| `packages/connectors/test/<id>.test.ts` | The engine's case for the conformance suite, and its own behaviour. |
+| `packages/sql/test/engines.ts`, `fixtures.ts`, `dialects.ts`, `clock.test.ts`, `extension.test.ts` | An `open` function that starts the engine, its column types for the fixture tables, its dialect in `DIALECTS`, its types for the clock tables, and its id among the writers of the function added from outside. Adding the id to `EngineId` in `fixtures.ts` makes the type checker list every table of types to fill. |
+| `packages/sql/test/<id>.test.ts` | What must hold in its statements as text: parameter types, quoting, declared settings. |
+
+An engine from outside the repository writes the same two parts anywhere
+and passes them to the server:
+
+```ts
+import { builtinEngines } from "./engines.ts";
+import { startNovi } from "./start.ts";
+
+await startNovi({ engines: [...builtinEngines(), { driver: myDriver(), dialect: myDialect }] });
+```
+
+`apps/server/test/engines.test.ts` does this with a toy engine defined in
+the test file: it is listed with its form, added as a data source, synced,
+and queried through the real pipeline.
+
+### The driver
+
+The contract and its rules are written beside its types
+(`packages/connectors/src/types.ts`); the conformance suite checks them.
+In short:
+
+- **One statement, reading only.** Refuse a second statement and what
+  writes, where the driver can tell. `capabilities.readOnly` says how the
+  engine itself keeps a run from writing: a rolled-back read-only
+  transaction, a read-only connection, the engine's read-only mode per
+  statement (ClickHouse's `readonly = 2`), or none.
+- **Values are bound, never written into text.** An engine with typed
+  parameters takes each value's type from `RunRequest.kinds`.
+- **A run has an identity in the engine**: `RunOptions.runId` as the
+  statement's id, label, or comment, and `RunHandle.engineId` saying what
+  the engine called it.
+- **Limits are stated, and the engine enforces what it can**, never
+  cutting a result short of what Novi's own limit keeps. A limit the
+  engine applies by cutting the result silently must be replaced with
+  Novi's; one that fails the statement may be left to the administrator.
+- **Cancelling works at every point**, and `capabilities.cancellation`
+  says how firmly: `confirmed` only when the engine is told to stop the
+  statement and answers.
+- **An error after rows began ends the result with that error**, never as
+  a complete result.
+- **What a run read** comes from the engine (`RunHandle.read`).
+- **Keys as the engine keeps them**: `primaryKey` only when the engine
+  enforces it; a sort key that is not unique is `sortKey`.
+- **No connection is left behind**, and none returns to the pool with
+  session state.
+- **Every connection goes through the `ConnectContext`**: `resolveHost`
+  for every address it connects to (so `NOVI_ALLOWED_HOSTS` and the
+  refused ranges hold on each new socket), `resolveFile` for files, and the
+  dialect's `session` applied exactly.
+- **Errors in words a person can act on**: a `NoviError` with a code, a
+  message that says what to do, and the database's own message in
+  `details`, never a password.
+
+The connection form has a label for each setting and a placeholder where
+the format helps. Help under a control is the exception, a few words
+where a wrong value does harm; settings most people never change are
+`advanced`. What each setting means goes in the engine's section of
+`docs/running.md`.
+
+### The dialect
+
+The contract is `Dialect` in `packages/sql/src/dialect.ts`, and
+[Architecture: The compiler](architecture.md#the-compiler) lists what a dialect
+covers. What most often needs care:
+
+- **Functions** (`functions`): each one written with the meaning its
+  definition states, including what a missing argument gives. One it
+  cannot write that way is left out.
+- **Time** (`time`): how each way of storing time reads (`time.read`),
+  which of them sort as their times do (`time.ordered`, so filters stay
+  ranges of the stored column), truncation and arithmetic in a zone, and
+  `nativeTime` when the engine's type names do not say which hold
+  instants.
+- **Settings the meaning depends on** (`session.settings`): the driver
+  sends them with every statement or sets them on every connection, so a
+  user's profile cannot change what an answer means.
+- **Native text** (`syntax`): how strings, names, comments, and the
+  engine's own placeholders are written, so template tags inside them are
+  never taken for tags.
+- **Errors** (`mapError`): codes for timeouts, cancellation, missing
+  objects, and refused access.
+
+### Differences to look for
+
+What ClickHouse taught: each row is a question to ask of a new engine,
+with ClickHouse's answer and what Novi does about it.
+
+| Ask | ClickHouse | Novi |
+| --- | --- | --- |
+| What fills the missing side of an outer join? | The type's default (0, empty text) | `join_use_nulls = 1` |
+| What does an aggregate give over no rows? | 0 for a sum | The `-OrNull` forms, and `aggregate_functions_null_for_empty = 0` so the profile cannot change it |
+| Do integers wrap? | `Int64` wraps | Sums and differences in `Int128`, products in `Int256` |
+| How are halves rounded? | Floats half to even | Floats rounded through `Decimal128`, half away from zero |
+| What does dividing by zero give? | Infinity or an error | `divide` returns missing |
+| Does `NULL` match in `IN`? | Depends on `transform_null_in` | Set to 0 |
+| Which case mappings? | `upperUTF8` differs from Unicode's simple mappings on some letters | `translateUTF8` with a table built from Unicode's simple mappings |
+| Is length in bytes or characters? | `length` counts bytes | `lengthUTF8`, `substringUTF8` |
+| Which text parses as a number? | `toFloat64OrNull` takes forms other engines refuse | The grammar checked with `match` first |
+| Is variance numerically stable? | `varSamp` is not | `varSampStable`, missing below two values |
+| Is an exact distinct count exact? | `count(DISTINCT)` follows `count_distinct_implementation` | `uniqExact` for exact, `uniq` for approximate |
+| Which types hold instants, which wall-clock times? | `DateTime` holds instants whatever its zone; nothing holds a wall clock | Local columns read as their wall clock in UTC |
+| Does the session's zone change answers? | Parsing and printing follow it | `session_timezone = 'UTC'`, and every conversion names its zone |
+| What happens to wall-clock times a clock change skips? | `toUTCTimestamp` reads them differently from other engines | Corrected in the dialect |
+| Can a setting turn a failure into part of the data? | `*_overflow_mode = 'break'`, `skip_unavailable_shards`, `limit` | All set so a statement fails instead |
+| Do aliases leak into other clauses? | Yes, and a duplicate alias is refused | Pinned with `prefer_column_name_to_alias = 0`; compiled aliases (`c0`, `c1`) never meet a column, which is always qualified |
+| How are parameters written? | `{p1:Type}`, with `Nullable(T)` for a missing value | `kinds` gives each its type |
+| How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
+| Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
+| Can an error arrive after rows? | Yes, inside a successful response | The driver reads it from the stream and fails the result |
+| How is a statement stopped? | `KILL QUERY` by query id | Sent on cancel; the run's id is the query id |
+| What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
+| Which limits cut silently? | Result limits with `break` | Novi's limits replace the profile's for results |
+| Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
+
+### The suites and how to run them
+
+Every suite runs on every engine it can start. Embedded engines (SQLite,
+DuckDB, PGlite for PostgreSQL) start in the test process; ClickHouse
+starts from its single-file binary (`scripts/clickhouse-test-server.mjs`,
+the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
+`tmp/engines/clickhouse`. Without it, its tests are skipped with a message
+saying so.
+
+| Suite | File | Holds the engine to |
+| --- | --- | --- |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection, one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
+| Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
+| Text | `packages/sql/test/text.test.ts` | Case, matching that ignores case, and variance, alike everywhere. |
+| Time | `packages/sql/test/time.test.ts`, `clock.test.ts` | Buckets on the report zone's calendar, every way of storing time, week starts, and clock changes against `time.ts`. |
+| Storage | `packages/sql/test/storage.test.ts` | Filters on stored times stay ranges of the column; the engine's plan shows them used, where the test can read it. |
+| Queries | `packages/sql/test/queries.test.ts` | Joins, stages, saved questions, row policies, sorting, limits. |
+| Differential | `packages/sql/test/differential.test.ts` | Generated queries: the columns `describe()` promises, and every engine's values agreeing. |
+| Injection | `packages/sql/test/injection.test.ts` | Names and values cannot change a statement's structure. |
+| Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
+| SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
+| Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way. |
+
+```sh
+export NOVI_TEST_CLICKHOUSE=/path/to/clickhouse    # optional: ClickHouse's suites
+pnpm --filter @novi/connectors test                # the drivers
+pnpm --filter @novi/sql test                       # the dialects, on every engine
+pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
+pnpm --filter @novi/server exec vitest run test/engines.test.ts          # registration
+```
+
+An engine that cannot run here (MySQL) is checked as SQL text only, and
+says so in its status until it runs against a server.
+
+### What to document
+
+- `docs/architecture.md`: its row in the drivers table with its status;
+  what it needs of the server in the engine requirements (version,
+  settings, functions, and every difference the dialect works around);
+  its column in the table of filters that reach the storage.
+- `docs/running.md`: a subsection of "Connecting data sources" with the
+  version and ports, each setting of its form with its default and
+  meaning, the exact statements that make an account that can only read,
+  what the account's settings must allow, and how to store times in it.

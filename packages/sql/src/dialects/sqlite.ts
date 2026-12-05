@@ -105,10 +105,12 @@ export const sqlite: Dialect = {
   maxInList: 32_766,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
-  connectionFunctions: [
-    ...Object.keys(SQLITE_FUNCTIONS.scalar),
-    ...Object.keys(SQLITE_FUNCTIONS.aggregate),
-  ],
+  session: {
+    functions: [
+      ...Object.keys(SQLITE_FUNCTIONS.scalar),
+      ...Object.keys(SQLITE_FUNCTIONS.aggregate),
+    ],
+  },
   quoteIdentifier: quoteWith('"'),
   bind(_index, value, type) {
     switch (type) {

@@ -75,6 +75,17 @@ export const fieldRefSchema = z.object({
 });
 export type FieldRef = z.infer<typeof fieldRefSchema>;
 
+/**
+ * A field's reference to another table's column: whether the database or an
+ * administrator declared it, and, for one the database declares, whether it
+ * checks it. One an administrator declared is never checked by the database.
+ */
+export const fieldForeignKeySchema = fieldRefSchema.extend({
+  declaredBy: z.enum(["database", "admin"]),
+  enforced: z.boolean().optional(),
+});
+export type FieldForeignKey = z.infer<typeof fieldForeignKeySchema>;
+
 /** What a sample of a field's values looked like, for defaults: filter widgets, binning, semantic types. */
 export const fingerprintSchema = z.object({
   /** How many distinct values the sample held; null when not counted. */
@@ -117,9 +128,15 @@ export const fieldSchema = z.object({
   /** Its place among the table's columns, from 0. */
   position: z.number().int(),
   nullable: z.boolean(),
+  /** Part of the table's primary key, which the database enforces as unique. */
   primaryKey: z.boolean(),
+  /**
+   * Part of a primary key the table declares and the database does not
+   * enforce (warehouses): shown as a key, never trusted to be unique.
+   */
+  declaredPrimaryKey: z.boolean(),
   /** The column this one refers to, and whether the database or an admin said so. */
-  foreignKey: fieldRefSchema.extend({ declaredBy: z.enum(["database", "admin"]) }).nullable(),
+  foreignKey: fieldForeignKeySchema.nullable(),
   visibility: fieldVisibilitySchema,
   display: fieldDisplaySchema.nullable(),
   fingerprint: fingerprintSchema.nullable(),
@@ -149,6 +166,10 @@ export const tableSchema = z.object({
   active: z.boolean(),
   /** A rough row count, when the engine gives one cheaply. */
   rowEstimate: z.number().nullable(),
+  /** The columns the database partitions it by, in order; empty when none. */
+  partitionKey: z.array(z.string()),
+  /** The columns the database keeps it sorted by, in order; empty when none. */
+  sortKey: z.array(z.string()),
   /**
    * What an administrator changed, which sync leaves alone; the rest is what
    * sync found. Sent to administrators only.
@@ -171,6 +192,11 @@ export const columnInfoSchema = z.object({
   baseType: baseTypeSchema,
   semanticType: semanticTypeSchema.nullable(),
   temporalStorage: temporalStorageSchema.nullable(),
+  /**
+   * Part of a primary key the database enforces as unique. A key it only
+   * declares is not one here: nothing that relies on uniqueness (the
+   * warning that a join repeats rows) may trust it.
+   */
   primaryKey: z.boolean(),
   foreignKey: fieldRefSchema.nullable(),
   visibility: fieldVisibilitySchema,

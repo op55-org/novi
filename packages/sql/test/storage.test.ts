@@ -2,9 +2,10 @@ import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TemporalStorage }
 import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { builtinDialects, compile, type Dialect } from "../src/index.ts";
+import { compile, type Dialect } from "../src/index.ts";
+import { DIALECTS, dialect as dialectById } from "./dialects.ts";
 import { type Engine, openEngines, run } from "./engines.ts";
-import { DATASOURCE, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, INTEGER, SCHEMAS, TEXT } from "./fixtures.ts";
 
 /**
  * Filters on stored times stay ranges of the stored column, so an engine can
@@ -115,7 +116,7 @@ function whereOf(dialect: Dialect, name: string, filter: Expr): string {
 }
 
 describe("filters on stored times", () => {
-  for (const dialect of builtinDialects().list()) {
+  for (const dialect of DIALECTS) {
     for (const spec of STORAGES) {
       const covered = dialect.time.ordered.has(spec.storage);
       if (!covered) continue;
@@ -141,7 +142,7 @@ describe("filters on stored times", () => {
   }
 
   it("keep a coarse range on a local column beside the exact condition near a clock change", () => {
-    for (const dialect of builtinDialects().list()) {
+    for (const dialect of DIALECTS) {
       if (!dialect.time.ordered.has("local")) continue;
       const stored = `t0.${dialect.quoteIdentifier("local")}`;
       // 06:30 UTC on 1 November is 01:30 EST, a reading New York's clock shows twice.
@@ -159,16 +160,16 @@ describe("filters on stored times", () => {
 
   it("are converted where the stored text may not sort as its time does", () => {
     // ISO text everywhere, and SQLite's text instants and readings: R1 first.
-    for (const dialect of builtinDialects().list()) {
+    for (const dialect of DIALECTS) {
       for (const spec of STORAGES) {
         if (dialect.time.ordered.has(spec.storage)) continue;
         const where = whereOf(dialect, spec.storage, filters(spec.name)[0]?.[1] as Expr);
         expect(where).toContain(dialect.quoteIdentifier(spec.name));
       }
     }
-    expect(builtinDialects().get("sqlite")?.time.ordered.has("instant")).toBe(false);
+    expect(dialectById("sqlite").time.ordered.has("instant")).toBe(false);
     for (const id of ["postgres", "duckdb", "mysql"]) {
-      expect(builtinDialects().get(id)?.time.ordered.has("iso-text")).toBe(false);
+      expect(dialectById(id).time.ordered.has("iso-text")).toBe(false);
     }
   });
 });
@@ -223,6 +224,105 @@ describe("on the engines", () => {
     }
   });
 
+  it("ClickHouse reads only the parts and granules a filter on a stored time needs", async (context) => {
+    const clickhouse = engines.find((engine) => engine.id === "clickhouse");
+    if (clickhouse === undefined) {
+      context.skip();
+      return;
+    }
+    const schema = SCHEMAS.clickhouse as string;
+    // A minute a row from October to February: a partition a month, sorted by time.
+    const minutes = 200_000;
+    await clickhouse.raw(
+      `CREATE TABLE \`${schema}\`.\`times\` (\`id\` UInt64, \`instant\` DateTime('UTC'))
+       ENGINE = MergeTree PARTITION BY toYYYYMM(\`instant\`) ORDER BY (\`instant\`, \`id\`)
+       SETTINGS index_granularity = 1024`,
+      [],
+    );
+    await clickhouse.raw(
+      `INSERT INTO \`${schema}\`.\`times\` SELECT number, toDateTime('2025-10-01 00:00:00', 'UTC') + number * 60 FROM numbers(${minutes})`,
+      [],
+    );
+    const relation: RelationInfo = {
+      schema,
+      name: "times",
+      displayName: "Times",
+      columns: [column("id", "integer", null), column("instant", "datetime", "instant")],
+    };
+    const metadata = metadataFrom([relation]);
+    const cases: [string, Expr, number, number][] = [
+      // Label, filter, the first instant it keeps, and the first it does not (New York's days).
+      [
+        "previous 7 days",
+        call("time-relative", [col("instant")], {
+          direction: "last",
+          amount: 7,
+          unit: "day",
+          includeCurrent: false,
+        }),
+        Date.parse("2026-01-13T05:00:00Z"),
+        Date.parse("2026-01-20T05:00:00Z"),
+      ],
+      [
+        "is on a day",
+        call("=", [col("instant"), lit("2026-01-15", "date")]),
+        Date.parse("2026-01-15T05:00:00Z"),
+        Date.parse("2026-01-16T05:00:00Z"),
+      ],
+      [
+        "a clicked month bar",
+        call("=", [
+          call("time-bucket", [col("instant")], { unit: "month" }),
+          lit("2025-12-01T05:00:00Z", "datetime"),
+        ]),
+        Date.parse("2025-12-01T05:00:00Z"),
+        Date.parse("2026-01-01T05:00:00Z"),
+      ],
+    ];
+    for (const [label, filter, from, to] of cases) {
+      const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
+      const compiled = compile(resolve(query, metadata), clickhouse.dialect, {
+        reportTimeZone: NY,
+        sourceTimeZone: NY,
+        weekStart: 1,
+      });
+      const rows = await run(clickhouse, compiled.request, compiled.decoding, {
+        reportTimeZone: NY,
+        sourceTimeZone: NY,
+      });
+      const kept = (to - from) / 60_000;
+      expect({ label, rows: rows.length }).toEqual({ label, rows: kept });
+      const plan = (
+        await clickhouse.raw(
+          `EXPLAIN indexes = 1 ${compiled.request.text}`,
+          compiled.request.params,
+        )
+      )
+        .map((row) => String(row[0]))
+        .join("\n");
+      // The parts' time ranges and the sort key are both used, on the bare column.
+      const keysOf = (index: string) =>
+        /Keys:\s*\n\s*(\S+)/.exec(plan.split(new RegExp(`\\n\\s*${index}\\n`))[1] ?? "")?.[1];
+      expect({ label, minMax: keysOf("Min-Max"), primary: keysOf("PrimaryKey") }).toEqual({
+        label,
+        minMax: "instant",
+        primary: "instant",
+      });
+      // What is read in the end: the parts of the months the range touches, and
+      // about the granules of 1,024 rows its rows are in, of 196.
+      const read = /Parts: (\d+) \| Granules: (\d+)/.exec(plan);
+      const months = new Date(to - 1).getUTCMonth() === new Date(from).getUTCMonth() ? 1 : 2;
+      expect({ label, parts: Number(read?.[1]) }).toEqual({ label, parts: months });
+      const granules = Number(read?.[2]);
+      expect({ label, granules }).toEqual({
+        label,
+        granules: expect.toBeOneOf(
+          Array.from({ length: 3 }, (_, extra) => Math.ceil(kept / 1024) + extra),
+        ),
+      });
+    }
+  });
+
   it("read ISO text value by value, each the instant it names (R1)", async () => {
     const texts = [
       "2026-03-08T06:30:00Z",
@@ -248,14 +348,14 @@ describe("on the engines", () => {
     ];
     for (const engine of engines) {
       const schema = SCHEMAS[engine.id];
-      const table = schema === null ? '"texts"' : `"${schema}"."texts"`;
-      await engine.raw(`CREATE TABLE ${table} ("id" INTEGER, "text" TEXT)`, []);
-      for (const [index, text] of texts.entries()) {
-        await engine.raw(
-          `INSERT INTO ${table} VALUES (${index + 1}, ${text === null ? "NULL" : `'${text}'`})`,
-          [],
-        );
-      }
+      await engine.create(
+        "texts",
+        [
+          ["id", INTEGER[engine.id]],
+          ["text", TEXT[engine.id]],
+        ],
+        texts.map((text, index) => [index + 1, text]),
+      );
       const relation: RelationInfo = {
         schema,
         name: "texts",

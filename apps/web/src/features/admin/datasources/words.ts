@@ -45,6 +45,10 @@ export function readOnlySentence(readOnly: EngineCapabilities["readOnly"]): stri
       return t(
         "Novi also opens this kind of database read-only, so nothing can be written through Novi.",
       );
+    case "statement":
+      return t(
+        "Novi also runs every query in this kind of database's read-only mode, so nothing can be written through Novi.",
+      );
     case "none":
       return t(
         "This kind of database cannot be told to only read, so an account that can only read is what keeps its data safe.",

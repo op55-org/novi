@@ -555,8 +555,13 @@ describe("with the server's own limits", () => {
         errorCode: null,
       });
       expect(row?.queryHash).toMatch(/^[0-9a-f]{64}$/);
+      // SQLite does not say what a statement read.
+      expect(row).toMatchObject({ rowsRead: null, bytesRead: null, bytesBilled: null });
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
+          "bytesBilled",
+          "bytesRead",
+          "rowsRead",
           "cacheHit",
           "context",
           "dashboardId",

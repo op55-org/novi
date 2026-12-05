@@ -16,6 +16,8 @@ export interface LexerSyntax {
   dollarQuotes: boolean;
   /** Identifier quotes: `"…"`, `` `…` ``, `[…]`. */
   identifiers: readonly ('"' | "`" | "[")[];
+  /** A backslash escapes the next character inside `"…"` and `` `…` `` names (ClickHouse). */
+  identifierBackslash?: boolean | undefined;
   /** `--` starts a comment only before a space (MySQL). */
   dashCommentNeedsSpace: boolean;
   /** `#` starts a comment (MySQL). */
@@ -29,6 +31,8 @@ export interface LexerSyntax {
     dollarNumber: boolean;
     /** `:name`, `@name`, `$name` */
     named: readonly (":" | "@" | "$")[];
+    /** `{name:Type}` (ClickHouse) */
+    braces?: boolean | undefined;
   };
 }
 
@@ -58,6 +62,7 @@ const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
 const DOLLAR_NUMBER = /\$\d+/y;
 const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
 const QUESTION = /\?\d*/y;
+const BRACES = /\{\s*[A-Za-z_][A-Za-z0-9_]*\s*:[^}]*\}?/y;
 
 /** Splits native text into SQL text, statement separators, tags, optional-clause markers, and placeholders. */
 export function lex(
@@ -169,7 +174,7 @@ export function lex(
 
     // Quoted identifiers.
     if ((char === '"' || char === "`") && syntax.identifiers.includes(char)) {
-      const end = quotedEnd(text, i, char, false);
+      const end = quotedEnd(text, i, char, syntax.identifierBackslash === true);
       keep(i, end);
       i = end;
       continue;
@@ -186,6 +191,7 @@ export function lex(
     const placeholder =
       (char === "?" && syntax.placeholders.question ? matchAt(QUESTION, i) : null) ??
       (char === "$" && syntax.placeholders.dollarNumber ? matchAt(DOLLAR_NUMBER, i) : null) ??
+      (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
       !(char === ":" && (next === ":" || previous === ":")) &&

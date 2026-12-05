@@ -1,4 +1,4 @@
-import type { ColumnDecoding, Json, QueryColumn, WeekStart } from "@novi/core";
+import type { ColumnDecoding, Json, ParamKind, QueryColumn, WeekStart } from "@novi/core";
 import { NoviError } from "@novi/core";
 import { type Diagnostic, hasErrors, outputColumns, type ResolvedQuery } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
@@ -27,7 +27,8 @@ export interface CompileOptions extends StatementOptions {
 
 /** A statement ready for a driver, and how to read what it returns. */
 export interface CompiledQuery {
-  request: { kind: "sql"; text: string; params: SqlParam[] };
+  /** The statement, its parameters, and the kind of each parameter (see `ParamKind`). */
+  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
   /** The columns, as `describe()` gives them; results match them by position. */
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
@@ -110,7 +111,7 @@ function compileStatement(
   });
   return {
     ok: true,
-    request: { kind: "sql", text: rendered.text, params: rendered.params },
+    request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
     columns,
     decoding,
   };

@@ -1,10 +1,79 @@
-import type { BaseType, FormSpec, FormValue, TemporalStorage } from "@novi/core";
+import type {
+  BaseType,
+  FormSpec,
+  FormValue,
+  ParamKind,
+  SessionNeeds,
+  TemporalStorage,
+} from "@novi/core";
 
 /**
  * The driver contract: what a data source engine implements, and what the
  * server calls. A driver is registered under an id; `connect` opens a pool
  * for one data source.
+ *
+ * Rules every driver keeps, which the conformance suite
+ * (`test/support/conformance.ts`) checks:
+ *
+ * - **One statement, reading only.** `run` takes one statement and refuses
+ *   more, and refuses what writes where it can tell. `capabilities.readOnly`
+ *   says how firmly the engine itself keeps a run from writing; the account
+ *   in the connection form is the last layer.
+ * - **Values are bound, never written into text.** A driver whose engine
+ *   binds values declares `binds`; one whose engine takes only text runs
+ *   native queries without tags, and the server refuses everything else.
+ *   `RunRequest.kinds` says what each value is, so an engine with typed
+ *   parameters declares them from what the compiler knew.
+ * - **A run has an identity in the engine.** `RunOptions.runId` is given to
+ *   the engine as the statement's id, label, or comment where it has one,
+ *   and `RunHandle.engineId` says what the engine called it.
+ * - **Limits are stated, and the engine enforces what it can.** The time,
+ *   row, and byte limits of `RunOptions` (and the most a statement may read)
+ *   are also set as the engine's own where it has them
+ *   (`capabilities.limits` says which). An engine's limit never cuts a
+ *   result short of what Novi's limit would keep: a row limit is set above
+ *   the rows asked for, a byte limit at a margin above Novi's measure.
+ *   Whatever the engine does, `collect` enforces Novi's limits on what
+ *   arrives.
+ * - **Cancelling works at every point**: before a run's columns have
+ *   arrived (the promise of `run` rejects), while rows arrive, and when the
+ *   caller stops reading early (`return()` on `batches`), which stops the
+ *   rest of the work in the engine where the engine can be stopped.
+ *   `capabilities.cancellation` says how firmly; nothing promises more.
+ * - **A result cut short by an error never looks complete.** An error that
+ *   arrives after rows did ends `batches` with that error.
+ * - **What a run read** is reported where the engine says
+ *   (`RunHandle.read`): while it runs, and its totals once it ends.
+ * - **Keys are reported as the engine keeps them.** `primaryKey` marks only
+ *   a key the engine enforces as unique; a key it only declares is
+ *   `declaredPrimaryKey`, and a sort key that is not unique is neither
+ *   (it is `sortKey`).
+ * - **No connection is left behind** by a run that ends, fails, or is
+ *   stopped, and connections return to the pool with their session reset.
  */
+
+/**
+ * How cancelling a run reaches the engine:
+ *
+ * | Value | Means |
+ * | --- | --- |
+ * | `confirmed` | The engine is told to stop the statement and confirms it stopped (the statement fails as cancelled, or the engine answers the request to stop it). |
+ * | `disconnect` | The connection running it is destroyed, and the engine is expected to stop when it notices. |
+ * | `abandon` | Novi stops waiting for the statement; the engine may run it to its end. |
+ */
+export type Cancellation = "confirmed" | "disconnect" | "abandon";
+
+/** The run limits an engine enforces itself, besides Novi's own on what arrives. */
+export interface EngineLimits {
+  /** A time limit for the statement (`RunOptions.timeoutMs`, with a margin). */
+  time: boolean;
+  /** A limit on the rows of the result (`RunOptions.maxRows`). */
+  rows: boolean;
+  /** A limit on the bytes of the result (`RunOptions.maxBytes`). */
+  bytes: boolean;
+  /** A limit on the data a statement reads (`RunOptions.maxReadBytes`). */
+  read: boolean;
+}
 
 export interface DriverCapabilities {
   /** Whether it runs SQL compiled from structured queries. */
@@ -15,14 +84,29 @@ export interface DriverCapabilities {
   schemas: boolean;
   /** Whether it reports foreign keys. */
   foreignKeys: boolean;
-  /** Whether cancelling a run stops the work in the database. */
-  cancellation: boolean;
+  /** How cancelling a run reaches the engine. */
+  cancellation: Cancellation;
   /**
    * How firmly it keeps a run from writing: each statement in a read-only
    * transaction that is rolled back; a connection the engine opened
-   * read-only; or not at all (the credentials are then the only limit).
+   * read-only; each statement in the engine's own read-only mode, which
+   * refuses writes and changes to its schema whatever the account may do;
+   * or not at all (the credentials are then the only limit).
    */
-  readOnly: "transaction" | "connection" | "none";
+  readOnly: "transaction" | "connection" | "statement" | "none";
+  /**
+   * Whether the engine takes bound values. Without them, only native
+   * queries without tags run: Novi never writes a value into a statement's
+   * text to make up for it.
+   */
+  binds: boolean;
+  /** Which of a run's limits the engine itself enforces. */
+  limits: EngineLimits;
+  /**
+   * Whether the engine bills by the data a statement reads. Profiling is
+   * then off by default for its data sources.
+   */
+  billsByRead: boolean;
 }
 
 /** What the operator allows connections to reach. The server supplies it; drivers must use it. */
@@ -43,6 +127,20 @@ export interface ConnectContext {
    * values are converted from. `UTC` unless the data source says otherwise.
    */
   sourceTimeZone: string;
+  /**
+   * What the engine's dialect needs on every connection or statement:
+   * functions to register, settings to send. The driver applies exactly
+   * this, and refuses (in `test`, and in `run`) a name it does not know.
+   */
+  session: SessionNeeds;
+  /**
+   * A folder of this data source's own under Novi's data directory, for
+   * drivers that let an engine write temporary files (DuckDB's spill
+   * space). Each call makes it if needed and returns its path; it is
+   * removed when the data source is deleted. Absent where the server has
+   * none to give.
+   */
+  workDirectory?: (() => Promise<string>) | undefined;
 }
 
 export interface Driver {
@@ -50,8 +148,6 @@ export interface Driver {
   id: string;
   /** Its name in the list of engines ("PostgreSQL"). */
   displayName: string;
-  /** The id of the dialect in `@novi/sql` that writes its SQL; null if it takes no SQL. */
-  dialect: string | null;
   /** The connection form. Controls of kind `secret` are stored encrypted. */
   form: FormSpec;
   capabilities: DriverCapabilities;
@@ -79,12 +175,14 @@ export interface Connection {
    * - More than one statement is refused (`invalid-query`), and so is a
    *   statement that would write or change the session, where the driver
    *   can tell (`capabilities.readOnly` says how firmly it can).
-   * - Aborting `options.signal` stops the work in the database, or destroys
-   *   the connection, and ends `batches` with a `NoviError` of code
-   *   `query-cancelled`. `timeoutMs` does the same with `query-timeout`.
+   * - Aborting `options.signal` stops the work in the database as
+   *   `capabilities.cancellation` says, and ends the run with a `NoviError`
+   *   of code `query-cancelled`: the promise rejects when it comes before
+   *   the columns, `batches` ends with it after. `timeoutMs` does the same
+   *   with `query-timeout`.
    * - Not finishing `batches` must not leak: the caller calls `return()` on
    *   the iterator (as `for await` does on `break`), which releases the
-   *   connection.
+   *   connection and stops what is left of the statement in the engine.
    */
   run(request: RunRequest, options: RunOptions): Promise<RunHandle>;
   /** Releases the pool. Runs in flight are cancelled. */
@@ -106,7 +204,18 @@ export interface IntrospectedColumn {
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
   nullable: boolean;
+  /**
+   * Part of the table's primary key, which the engine enforces as unique.
+   * Only such a key is trusted to match one row (the query library's
+   * warning that a join repeats rows relies on it).
+   */
   primaryKey: boolean;
+  /**
+   * Part of a primary key the table declares and the engine does not
+   * enforce (warehouses): it may hold repeats, so it is shown as declared
+   * and never trusted as unique.
+   */
+  declaredPrimaryKey: boolean;
   /** From 0, in the table's own order. */
   position: number;
   /** The column's comment in the database, if it has one. */
@@ -126,25 +235,59 @@ export interface IntrospectedTable {
   foreignKeys: {
     column: string;
     references: { schema: string | null; table: string; column: string };
+    /** Whether the engine checks that each value exists in the referenced column. */
+    enforced: boolean;
   }[];
+  /**
+   * The columns the engine partitions the table by, in the order its
+   * partition key reads them; empty when it has none or does not say.
+   */
+  partitionKey: string[];
+  /**
+   * The columns the engine keeps the table sorted by (a sort key,
+   * clustering, or index order), in order; empty when it has none or does
+   * not say. Filters on its first columns read the least.
+   */
+  sortKey: string[];
 }
 
-/** A parameter of a statement. Times are bound as ISO 8601 text, which the SQL casts. */
+/** A parameter of a statement, in the form the dialect bound it (see `ParamKind`). */
 export type SqlParam = string | number | boolean | null;
 
 /**
  * What to run. `sql` is a statement with positional parameters in the
- * dialect's placeholder style. Engines that are not SQL define kinds of
- * their own.
+ * dialect's placeholder style, and the kind of each (`kinds[i]` for
+ * `params[i]`), so an engine with typed parameters declares each from what
+ * the compiler knew rather than from the value. Engines that are not SQL
+ * define kinds of their own.
  */
 export type RunRequest =
-  | { kind: "sql"; text: string; params: readonly SqlParam[] }
+  | {
+      kind: "sql";
+      text: string;
+      params: readonly SqlParam[];
+      kinds: readonly ParamKind[];
+    }
   | { kind: string; [key: string]: unknown };
 
 export interface RunOptions {
+  /**
+   * Novi's id for the run. The driver gives it to the engine as the
+   * statement's id, label, or comment where the engine has one, so an
+   * administrator finds the run in the engine's own log, and cancelling
+   * reaches exactly that statement.
+   */
+  runId: string;
   signal: AbortSignal;
   /** Stop after this long, in milliseconds. */
   timeoutMs: number;
+  /**
+   * At most this many rows are wanted; unlimited when absent. Where the
+   * engine has a result limit that stops rather than fails, the driver sets
+   * it to at least this, so the engine stops producing rows Novi would not
+   * keep. Rows past it may still arrive: `collect` keeps only what it may.
+   */
+  maxRows?: number | undefined;
   /**
    * About how many bytes (as `valueBytes` counts them) the run may still
    * read; unlimited when absent. A value larger than what remains is not
@@ -153,6 +296,13 @@ export interface RunOptions {
    * row count.
    */
   maxBytes?: number | undefined;
+  /**
+   * The most data the statement may read in the engine, in bytes as the
+   * engine counts them; unlimited when absent. Only engines that enforce
+   * it (`capabilities.limits.read`) use it: the statement then fails rather
+   * than read more.
+   */
+  maxReadBytes?: number | undefined;
   /**
    * Called when a stopped run's work goes on in the engine after the run has
    * ended for the caller (SQLite finishes the step it is in): `stopped`
@@ -202,15 +352,33 @@ export interface RunColumn {
   baseType: BaseType;
 }
 
+/**
+ * What a statement has read in the engine, by the engine's own account. One
+ * shape for every engine; what an engine does not say is null.
+ */
+export interface RunRead {
+  /** Rows read from tables. */
+  rows: number | null;
+  /** Bytes read from tables, as the engine counts them (uncompressed, for most). */
+  bytes: number | null;
+  /** Bytes the engine bills for, where it bills by data read. */
+  billedBytes: number | null;
+  /** True once the statement has ended and these are its totals. */
+  final: boolean;
+}
+
 export interface RunHandle {
   columns: RunColumn[];
   /** Rows in order, each an array in the columns' order. */
   batches: AsyncIterable<DriverValue[][]>;
-}
-
-/** The drivers a server offers. */
-export interface DriverRegistry {
-  register(driver: Driver): void;
-  get(id: string): Driver | undefined;
-  list(): Driver[];
+  /**
+   * What the engine calls the statement (its query id, statement id, or
+   * the label it shows); null where it names none.
+   */
+  engineId: string | null;
+  /**
+   * What the statement has read so far, while it runs, and its totals once
+   * `batches` has ended (`final`). Absent where the engine does not say.
+   */
+  read?: (() => RunRead) | undefined;
 }

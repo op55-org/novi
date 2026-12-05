@@ -12,7 +12,7 @@ import {
   sqlite,
 } from "../src/index.ts";
 import { type Engine, openEngines, run } from "./engines.ts";
-import { DATASOURCE, type EngineId, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
+import { DATASOURCE, type EngineId, relations, SCHEMAS, TEXT, tableQuery } from "./fixtures.ts";
 
 /**
  * Injection: names and values people or databases supply cannot change a
@@ -66,18 +66,10 @@ let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
   for (const engine of engines) {
-    const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
-    const name =
-      SCHEMAS[engine.id] === null
-        ? quote(HOSTILE_TABLE)
-        : `${quote(SCHEMAS[engine.id] as string)}.${quote(HOSTILE_TABLE)}`;
-    await engine.raw(
-      `CREATE TABLE ${name} (${HOSTILE_COLUMNS.map((c) => `${quote(c)} TEXT`).join(", ")})`,
-      [],
-    );
-    await engine.raw(
-      `INSERT INTO ${name} VALUES (${HOSTILE_COLUMNS.map((_, i) => (engine.id === "sqlite" ? "?" : `$${i + 1}`)).join(", ")})`,
-      HOSTILE_COLUMNS.map((c) => `value of ${c}`),
+    await engine.create(
+      HOSTILE_TABLE,
+      HOSTILE_COLUMNS.map((c) => [c, TEXT[engine.id]]),
+      [HOSTILE_COLUMNS.map((c) => `value of ${c}`)],
     );
   }
 });

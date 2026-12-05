@@ -5,6 +5,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  type RunRead,
   stoppedError,
 } from "@novi/connectors";
 import {
@@ -16,6 +17,7 @@ import {
   NoviError,
   newId,
   type ParameterValues,
+  type ParamKind,
   type Query,
   type QueryColumn,
   RESULT_VERSION,
@@ -33,7 +35,14 @@ import {
   rawRole,
   resolveRelativeTimes,
 } from "@novi/query";
-import { compile, type Dialect, type NestedQuestion, renderNative, type SqlParam } from "@novi/sql";
+import {
+  compile,
+  type Dialect,
+  type NestedQuestion,
+  renderNative,
+  type SqlParam,
+  templateTags,
+} from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
@@ -162,7 +171,7 @@ export interface RunDatasource {
 
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
-  request: { kind: "sql"; text: string; params: SqlParam[] };
+  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
   /** For a structured query, the columns as `describe()` gives them; null for SQL. */
   columns: QueryColumn[] | null;
   decoding: ColumnDecoding[] | null;
@@ -214,6 +223,8 @@ export interface RunContext {
   result: ResultSet | null;
   /** For a download: the rows written. */
   downloaded: number | null;
+  /** What a download's statement read in the engine, where the engine says. */
+  downloadRead: RunRead | null;
   error: NoviError | null;
 }
 
@@ -268,6 +279,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     cacheHit: false,
     result: null,
     downloaded: null,
+    downloadRead: null,
     error: null,
   };
 }
@@ -413,8 +425,11 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       const { connection } = await services.connections.get(source.id);
       checkTime(context);
       return connection.run(statement.request, {
+        runId: context.runId,
         signal,
         timeoutMs: Math.max(1, context.deadline - Date.now()),
+        // One more than kept, so a file cut by the limit is known to be.
+        maxRows: statement.maxRows + 1,
         maxBytes: limits.downloadMaxBytes,
         lingering: (stopped) => lingering.push(stopped),
       });
@@ -441,6 +456,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         if (finished) return;
         finished = true;
         context.downloaded = rows;
+        context.downloadRead = handle.read?.() ?? null;
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
         await record(context);
@@ -511,8 +527,9 @@ async function load(context: RunContext): Promise<void> {
     .where(eq(dataSources.id, query.datasourceId));
   if (!source) throw new NoviError("not-found", "The data source this reads no longer exists.");
   context.datasource = source;
-  const driver = services.drivers.get(source.engine);
-  if (!driver) {
+  const engine = services.engines.get(source.engine);
+  const driver = engine?.driver;
+  if (!engine || !driver) {
     throw new NoviError(
       "unsupported",
       `This server has no driver for the engine "${source.engine}". It may have been removed from this build.`,
@@ -526,9 +543,25 @@ async function load(context: RunContext): Promise<void> {
         : "This data source does not take SQL.",
     );
   }
-  const dialect = driver.dialect === null ? undefined : services.dialects.get(driver.dialect);
+  const dialect = engine.dialect;
   if (!dialect)
     throw new NoviError("unsupported", "Novi cannot write queries for this data source's engine.");
+  // Values are bound, never written into a statement's text: an engine that
+  // takes no bound values runs only native queries without tags.
+  if (!driver.capabilities.binds) {
+    if (query.type === "structured") {
+      throw new NoviError(
+        "unsupported",
+        "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
+      );
+    }
+    if (templateTags(query.text, dialect).names.length > 0) {
+      throw new NoviError(
+        "unsupported",
+        "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",
+      );
+    }
+  }
   context.driver = driver;
   context.dialect = dialect;
 
@@ -692,7 +725,12 @@ async function compileStatement(context: RunContext): Promise<void> {
       }
     })();
     context.statement = {
-      request: { kind: "sql", text: rendered.text, params: rendered.params },
+      request: {
+        kind: "sql",
+        text: rendered.text,
+        params: rendered.params,
+        kinds: rendered.kinds,
+      },
       columns: null,
       decoding: null,
       maxRows: prepared.maxRows,
@@ -839,8 +877,11 @@ async function executeStatement(
       checkTime(context);
       const timeoutMs = Math.max(1, context.deadline - Date.now());
       return connection.run(statement.request, {
+        runId: context.runId,
         signal,
         timeoutMs,
+        // One more than kept, so a result cut by the limit is known to be.
+        maxRows: statement.maxRows + 1,
         maxBytes: limits.maxResultBytes,
         lingering: (stopped) => lingering.push(stopped),
       });
@@ -857,6 +898,7 @@ async function executeStatement(
     hold.shrink(collected.bytes);
     const result: CachedResult = {
       collected,
+      read: handle.read?.() ?? null,
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
     };
@@ -976,6 +1018,9 @@ async function record(context: RunContext): Promise<void> {
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
+      // What the engine read for this run; a run answered by the cache or by
+      // another run's execution read nothing of its own.
+      ...readTotals(context.cacheHit ? null : (context.executed?.read ?? context.downloadRead)),
     });
     await rememberColumns(context);
   } catch (error) {
@@ -990,6 +1035,19 @@ async function record(context: RunContext): Promise<void> {
       error,
     });
   }
+}
+
+/** What a run read, as its `query_executions` columns; nothing where the engine did not say. */
+function readTotals(read: RunRead | null): {
+  rowsRead: number | null;
+  bytesRead: number | null;
+  bytesBilled: number | null;
+} {
+  return {
+    rowsRead: read?.rows ?? null,
+    bytesRead: read?.bytes ?? null,
+    bytesBilled: read?.billedBytes ?? null,
+  };
 }
 
 // ---------------------------------------------------------------------------

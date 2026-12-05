@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createDriverRegistry, createSampleDatabase, sqliteDriver } from "@novi/connectors";
+import { createSampleDatabase, sqliteDriver } from "@novi/connectors";
 import {
   attr,
   call,
@@ -31,6 +31,7 @@ import {
   type StructuredQuery,
   userRoutes,
 } from "@novi/core";
+import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import { createTestServer, makeGroup, ORIGIN, type TestClient, type TestServer } from "./server.ts";
@@ -125,7 +126,7 @@ export async function buildSampleWorld(
   await createSampleDatabase(path, { now: CLOCK_START.getTime() });
   const sample = new DatabaseSync(path, { readOnly: true });
   const server = await createTestServer({
-    drivers: createDriverRegistry([sqliteDriver()]),
+    engines: [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
   });
   const admin = await server.setupAdmin();

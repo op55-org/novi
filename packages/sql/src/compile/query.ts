@@ -21,7 +21,7 @@ import {
   resolveTableExpression,
   type ScopeColumn,
 } from "@novi/query";
-import type { Compiled, TimeRep } from "../dialect.ts";
+import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { type ColumnReader, ExprCompiler, type Statement } from "./expr.ts";
@@ -330,7 +330,7 @@ export class QueryCompiler {
       columns: columns.map((column, index) => ({
         alias: `c${index}`,
         type: column.baseType,
-        time: nativeTime(column),
+        time: nativeTime(column, this.statement.dialect),
       })),
     };
   }
@@ -653,9 +653,11 @@ export class QueryCompiler {
   }
 }
 
-/** How a native question's time column reads, from the type its driver reported. */
-function nativeTime(column: QueryColumn): TimeRep | undefined {
+/** How a native question's time column reads, from the type its driver reported (`Dialect.nativeTime`). */
+function nativeTime(column: QueryColumn, dialect: Dialect): TimeRep | undefined {
   if (column.baseType === "date") return "date";
   if (column.baseType !== "datetime") return undefined;
-  return /time zone|tz/i.test(column.databaseType ?? "") ? "instant" : "source-local";
+  const type = column.databaseType ?? "";
+  if (dialect.nativeTime !== undefined) return dialect.nativeTime(type);
+  return /time zone|tz/i.test(type) ? "instant" : "source-local";
 }

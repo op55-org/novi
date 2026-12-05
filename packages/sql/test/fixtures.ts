@@ -14,7 +14,7 @@ import { metadataFrom } from "@novi/core";
  * types differ only where engines differ (SQLite keeps times as text).
  */
 
-export type EngineId = "sqlite" | "duckdb" | "postgres";
+export type EngineId = "sqlite" | "duckdb" | "postgres" | "clickhouse";
 
 export const DATASOURCE = "0193a000-0000-7000-8000-000000000001";
 
@@ -23,26 +23,58 @@ export const SCHEMAS: Record<EngineId, string | null> = {
   sqlite: null,
   duckdb: "main",
   postgres: "public",
+  // A database of this test process's own: test files run side by side on one server.
+  clickhouse: `novi_test_${process.pid}`,
 };
 
 type ColumnSpec = {
   name: string;
   type: BaseType;
-  /** The engine's type for PostgreSQL and DuckDB, and for SQLite. */
-  sql: { postgres: string; duckdb: string; sqlite: string };
+  /** The engine's type in each engine (ClickHouse's is made `Nullable` but for `id`). */
+  sql: Record<EngineId, string>;
   storage?: Partial<Record<EngineId, TemporalStorage>>;
   info?: Partial<ColumnInfo>;
 };
 
-const INT = { postgres: "integer", duckdb: "INTEGER", sqlite: "INTEGER" };
-const BIG = { postgres: "bigint", duckdb: "BIGINT", sqlite: "INTEGER" };
-const TEXT = { postgres: "text", duckdb: "VARCHAR", sqlite: "TEXT" };
-const MONEY = { postgres: "numeric(10,2)", duckdb: "DECIMAL(10,2)", sqlite: "REAL" };
-const FLOAT = { postgres: "double precision", duckdb: "DOUBLE", sqlite: "REAL" };
-const BOOL = { postgres: "boolean", duckdb: "BOOLEAN", sqlite: "INTEGER" };
-const DATE = { postgres: "date", duckdb: "DATE", sqlite: "TEXT" };
-const INSTANT = { postgres: "timestamptz", duckdb: "TIMESTAMPTZ", sqlite: "TEXT" };
-const LOCAL = { postgres: "timestamp", duckdb: "TIMESTAMP", sqlite: "TEXT" };
+/** A whole number, in each engine. */
+export const INTEGER = {
+  postgres: "integer",
+  duckdb: "INTEGER",
+  sqlite: "INTEGER",
+  clickhouse: "Int32",
+};
+const INT = INTEGER;
+const BIG = { postgres: "bigint", duckdb: "BIGINT", sqlite: "INTEGER", clickhouse: "Int64" };
+/** Text, in each engine. */
+export const TEXT = { postgres: "text", duckdb: "VARCHAR", sqlite: "TEXT", clickhouse: "String" };
+const MONEY = {
+  postgres: "numeric(10,2)",
+  duckdb: "DECIMAL(10,2)",
+  sqlite: "REAL",
+  clickhouse: "Decimal(10, 2)",
+};
+const FLOAT = {
+  postgres: "double precision",
+  duckdb: "DOUBLE",
+  sqlite: "REAL",
+  clickhouse: "Float64",
+};
+const BOOL = { postgres: "boolean", duckdb: "BOOLEAN", sqlite: "INTEGER", clickhouse: "Bool" };
+const DATE = { postgres: "date", duckdb: "DATE", sqlite: "TEXT", clickhouse: "Date" };
+const DATE32 = { ...DATE, clickhouse: "Date32" };
+// ClickHouse: a zone-less column, which the server's own zone (not UTC) would read.
+const INSTANT = {
+  postgres: "timestamptz",
+  duckdb: "TIMESTAMPTZ",
+  sqlite: "TEXT",
+  clickhouse: "DateTime",
+};
+const LOCAL = {
+  postgres: "timestamp",
+  duckdb: "TIMESTAMP",
+  sqlite: "TEXT",
+  clickhouse: "DateTime64(3, 'UTC')",
+};
 
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
 
@@ -94,7 +126,7 @@ export const TABLES: TableSpec[] = [
         name: "signed_up",
         type: "date",
         sql: DATE,
-        storage: { postgres: "date", duckdb: "date", sqlite: "date" },
+        storage: { postgres: "date", duckdb: "date", sqlite: "date", clickhouse: "date" },
       },
       { name: "active", type: "boolean", sql: BOOL },
     ],
@@ -118,7 +150,12 @@ export const TABLES: TableSpec[] = [
         name: "created_at",
         type: "datetime",
         sql: INSTANT,
-        storage: { postgres: "instant", duckdb: "instant", sqlite: "instant" },
+        storage: {
+          postgres: "instant",
+          duckdb: "instant",
+          sqlite: "instant",
+          clickhouse: "instant",
+        },
       },
     ],
     rows: [
@@ -141,31 +178,46 @@ export const TABLES: TableSpec[] = [
         name: "at_local",
         type: "datetime",
         sql: LOCAL,
-        storage: { postgres: "local", duckdb: "local", sqlite: "local" },
+        storage: { postgres: "local", duckdb: "local", sqlite: "local", clickhouse: "local" },
       },
       {
         name: "at_text",
         type: "datetime",
         sql: TEXT,
-        storage: { postgres: "iso-text", duckdb: "iso-text", sqlite: "iso-text" },
+        storage: {
+          postgres: "iso-text",
+          duckdb: "iso-text",
+          sqlite: "iso-text",
+          clickhouse: "iso-text",
+        },
       },
       {
         name: "at_seconds",
         type: "datetime",
         sql: BIG,
-        storage: { postgres: "epoch-seconds", duckdb: "epoch-seconds", sqlite: "epoch-seconds" },
+        storage: {
+          postgres: "epoch-seconds",
+          duckdb: "epoch-seconds",
+          sqlite: "epoch-seconds",
+          clickhouse: "epoch-seconds",
+        },
       },
       {
         name: "at_ms",
         type: "datetime",
         sql: BIG,
-        storage: { postgres: "epoch-ms", duckdb: "epoch-ms", sqlite: "epoch-ms" },
+        storage: {
+          postgres: "epoch-ms",
+          duckdb: "epoch-ms",
+          sqlite: "epoch-ms",
+          clickhouse: "epoch-ms",
+        },
       },
       {
         name: "day",
         type: "date",
-        sql: DATE,
-        storage: { postgres: "date", duckdb: "date", sqlite: "date" },
+        sql: DATE32,
+        storage: { postgres: "date", duckdb: "date", sqlite: "date", clickhouse: "date" },
       },
       { name: "label", type: "string", sql: TEXT },
       { name: "amount", type: "float", sql: FLOAT },

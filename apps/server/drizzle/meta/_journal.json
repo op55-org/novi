@@ -36,6 +36,13 @@
       "when": 1796500772604,
       "tag": "0004_found_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796507262503,
+      "tag": "0005_engine_contract",
+      "breakpoints": true
     }
   ]
 }

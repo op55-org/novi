@@ -1,0 +1,529 @@
+import { formatLocal, NoviError } from "@novi/core";
+import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import {
+  engineError,
+  errorField,
+  FOLD_FROM,
+  FOLD_KEEP,
+  FOLD_TO,
+  ISO_LOCAL,
+  ISO_ZONED,
+  limitClause,
+  NUMBER_GRAMMAR,
+  nullsLast,
+  quoted,
+  scaleOf,
+  spaced,
+} from "./common.ts";
+
+/**
+ * ClickHouse 24.3 and later, with the analyzer; written and tested against
+ * 26.11. Its defaults differ from standard SQL in ways that change answers,
+ * so the dialect declares the settings its SQL relies on (`SETTINGS`), and
+ * the driver sends them with every statement.
+ *
+ * Time values are typed by what they are:
+ *
+ * | Kind | ClickHouse value |
+ * | --- | --- |
+ * | `instant` | A `DateTime` or `DateTime64` of any zone: ClickHouse stores an instant, and the zone only changes how it reads. |
+ * | `source-local`, `report-local` | A `DateTime64(3)` without a zone, read on UTC (`session_timezone`), whose reading is the wall-clock time. |
+ * | `date` | A `Date` or `Date32`. |
+ *
+ * A column stored as `local` is read on UTC too: its UTC reading is the
+ * wall-clock time (see "Connecting ClickHouse" in docs/running.md).
+ *
+ * Text is compared byte for byte; ignoring case is Unicode simple case
+ * folding, as on every engine. Whole numbers are added, subtracted, and
+ * summed as 128-bit integers and multiplied as 256-bit ones, so they do not
+ * wrap around as ClickHouse's 64-bit arithmetic does.
+ */
+
+/**
+ * The settings every statement runs with. Each keeps an answer the same as
+ * on other engines, whatever the user's settings profile says:
+ *
+ * - `join_use_nulls`: an outer join's unmatched columns are missing, not
+ *   zero or empty text; `join_default_strictness` and
+ *   `any_join_distinct_right_table_keys`: a join keeps every match.
+ * - `transform_null_in`: `IN` never matches a missing value.
+ * - `aggregate_functions_null_for_empty` and
+ *   `empty_result_for_aggregation_by_empty_set`: aggregates are written with
+ *   `OrNull` where they must be missing over no rows, and a total over no
+ *   rows is one row.
+ * - `enable_analyzer`, `enable_positional_arguments`,
+ *   `prefer_column_name_to_alias`: names and `GROUP BY 1, 2` read as written.
+ * - `session_timezone`: values without a zone read on UTC.
+ * - `limit`, `offset`, `extremes`: nothing is cut from or added to a result.
+ * - the `*_overflow_mode` settings: a profile limit fails a statement
+ *   rather than cutting its answer short. (The driver sets the result
+ *   limits itself.)
+ * - `skip_unavailable_shards`: a cluster's answer is never partial.
+ */
+const SETTINGS = {
+  join_use_nulls: 1,
+  join_default_strictness: "ALL",
+  any_join_distinct_right_table_keys: 0,
+  transform_null_in: 0,
+  aggregate_functions_null_for_empty: 0,
+  empty_result_for_aggregation_by_empty_set: 0,
+  enable_analyzer: 1,
+  enable_positional_arguments: 1,
+  prefer_column_name_to_alias: 0,
+  session_timezone: "UTC",
+  limit: 0,
+  offset: 0,
+  extremes: 0,
+  read_overflow_mode: "throw",
+  timeout_overflow_mode: "throw",
+  group_by_overflow_mode: "throw",
+  sort_overflow_mode: "throw",
+  set_overflow_mode: "throw",
+  join_overflow_mode: "throw",
+  distinct_overflow_mode: "throw",
+  transfer_overflow_mode: "throw",
+  skip_unavailable_shards: 0,
+} as const;
+
+const zone = (name: string): Sql => param(name, "zone");
+
+/**
+ * A date and time as a `DateTime64(3)` without a zone: the same instant,
+ * read on UTC. ClickHouse's own conversions of wall-clock time refuse a
+ * value whose type names a zone.
+ */
+const plain = (value: Sql): Sql => sql`toDateTime64(${value}, 3, '')`;
+
+/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+function fromLocal(local: Sql, name: string): Sql {
+  const reading = plain(local);
+  if (name === "UTC") return reading;
+  // `toUTCTimestamp` reads a reading the zone shows twice as the first
+  // instant, but one it skips with the offset after the change. The reading
+  // the result shows again is then off by the gap, which is added back.
+  const instant = sql`toUTCTimestamp(${reading}, ${zone(name)})`;
+  const shown = sql`fromUTCTimestamp(${instant}, ${zone(name)})`;
+  return sql`addMilliseconds(${instant}, toUnixTimestamp64Milli(${reading}) - toUnixTimestamp64Milli(${shown}))`;
+}
+
+const PARTS: Record<Exclude<ClockPart, "dow">, string> = {
+  year: "toYear",
+  quarter: "toQuarter",
+  month: "toMonth",
+  day: "toDayOfMonth",
+  hour: "toHour",
+  minute: "toMinute",
+  second: "toSecond",
+  doy: "toDayOfYear",
+};
+
+const INTERVALS = {
+  minute: "INTERVAL 1 MINUTE",
+  hour: "INTERVAL 1 HOUR",
+  day: "INTERVAL 1 DAY",
+  month: "INTERVAL 1 MONTH",
+  quarter: "INTERVAL 1 QUARTER",
+  year: "INTERVAL 1 YEAR",
+} as const;
+
+const ADD = { hour: "addHours", day: "addDays", month: "addMonths" } as const;
+
+/** Whether text matches a pattern (RE2, which reads `ISO_LOCAL` and the like as every engine does). */
+const matches = (text: Sql, pattern: string): Sql => sql`match(${text}, ${quoted(pattern)})`;
+
+/**
+ * Lowercase one character to one, as the other engines do. ClickHouse's
+ * `lowerUTF8` applies Unicode's full mapping, which differs from the simple
+ * one only for `İ` (two characters), and reads `Σ` at the end of a word as
+ * `ς`; those two are mapped to their simple lowercase before it.
+ */
+function lower(text: Sql): Sql {
+  return sql`lowerUTF8(translateUTF8(${text}, 'İΣ', 'iσ'))`;
+}
+
+/**
+ * Uppercase one character to one, as the other engines do: Unicode's simple
+ * uppercase mapping, character by character (`translateUTF8`).
+ * ClickHouse's `upperUTF8` applies the full mapping, which makes `ß` two
+ * letters and takes some 70 Greek letters and ligatures apart: too many to
+ * set aside around it.
+ */
+function upper(text: Sql): Sql {
+  const table = upperTable();
+  return sql`translateUTF8(${text}, ${quoted(table.from)}, ${quoted(table.to)})`;
+}
+
+let upperMapping: { from: string; to: string } | undefined;
+
+/**
+ * Every letter with a simple uppercase, and that uppercase, from the
+ * JavaScript engine's Unicode tables. Where Unicode's full mapping gives
+ * several letters, the simple one is in `SIMPLE_UPPER` (`ß` becomes `ẞ`, as
+ * PostgreSQL and DuckDB make it), or the letter stays as it is.
+ */
+function upperTable(): { from: string; to: string } {
+  if (upperMapping !== undefined) return upperMapping;
+  let from = "";
+  let to = "";
+  // Letters with a case are in the first two planes.
+  for (let code = 0; code < 0x20000; code++) {
+    if (code >= 0xd800 && code < 0xe000) continue;
+    const char = String.fromCodePoint(code);
+    const mapped = SIMPLE_UPPER.get(char) ?? char.toUpperCase();
+    if (mapped === char || [...mapped].length !== 1) continue;
+    from += char;
+    to += mapped;
+  }
+  upperMapping = { from, to };
+  return upperMapping;
+}
+
+/** Letters whose full uppercase is several letters, but that have a simple one. */
+const SIMPLE_UPPER = new Map<string, string>([
+  ["ß", "ẞ"],
+  ["ᾳ", "ᾼ"],
+  ["ῃ", "ῌ"],
+  ["ῳ", "ῼ"],
+  // Greek letters with a subscript iota: ᾀ to ᾇ become ᾈ to ᾏ, and so on.
+  ...[0x1f80, 0x1f90, 0x1fa0].flatMap((start) =>
+    Array.from({ length: 8 }, (_, index): [string, string] => [
+      String.fromCodePoint(start + index),
+      String.fromCodePoint(start + 8 + index),
+    ]),
+  ),
+]);
+
+/** Unicode simple case folding, from `lower` (see `FOLD_FROM`). */
+function fold(text: Sql): Sql {
+  const kept = sql`translateUTF8(${text}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)})`;
+  return sql`translateUTF8(${lower(kept)}, ${quoted(FOLD_FROM)}, ${quoted(FOLD_TO)})`;
+}
+
+/** Whether `text` holds `needle` where asked; byte for byte, so `%` and `_` are themselves. */
+function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
+  const haystack = caseSensitive ? text : fold(text);
+  const pattern = caseSensitive ? needle.sql : fold(needle.sql);
+  switch (where) {
+    case "contains":
+      return sql`(position(${haystack}, ${pattern}) > 0)`;
+    case "starts":
+      return sql`startsWith(${haystack}, ${pattern})`;
+    case "ends":
+      return sql`endsWith(${haystack}, ${pattern})`;
+  }
+}
+
+const integers = (args: readonly Compiled[]): boolean =>
+  args.every((arg) => arg.type === "integer");
+
+/**
+ * Whole numbers as `type`, so arithmetic on them cannot wrap around; other
+ * numbers as they are.
+ */
+function widened(args: readonly Compiled[], type: "Int128" | "Int256"): Sql[] {
+  if (!integers(args)) return args.map((arg) => arg.sql);
+  return args.map((arg) => sql`${raw(`to${type}`)}(${arg.sql})`);
+}
+
+const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
+
+/** An aggregate that is missing over no rows, as on other engines. */
+const orNull =
+  (name: string, keepTime = false): FunctionWriter =>
+  (context) => {
+    const value = first(context);
+    return {
+      sql: sql`${raw(name)}OrNull(${value.sql})`,
+      type: context.call.type,
+      time: keepTime ? value.time : undefined,
+    };
+  };
+
+/** The sample variance, stable far from zero; missing for fewer than two values. */
+const variance =
+  (root: boolean): FunctionWriter =>
+  (context) => {
+    const value = sql`toFloat64(${first(context).sql})`;
+    const stable = root ? sql`stddevSampStable(${value})` : sql`varSampStable(${value})`;
+    return { sql: sql`if(count(${value}) > 1, ${stable}, NULL)`, type: "float" };
+  };
+
+/** A quantile between values (as `PERCENTILE_CONT`); missing over no rows. */
+const quantile =
+  (fraction: Sql): FunctionWriter =>
+  (context) => ({
+    sql: sql`quantileExactInclusiveOrNull(${fraction})(toFloat64(${first(context).sql}))`,
+    type: "float",
+  });
+
+const functions: Record<string, FunctionWriter> = {
+  ...STANDARD_FUNCTIONS,
+  lower: (context) => ({ sql: lower(first(context).sql), type: "string" }),
+  upper: (context) => ({ sql: upper(first(context).sql), type: "string" }),
+  length: (context) => ({ sql: sql`lengthUTF8(${first(context).sql})`, type: "integer" }),
+  substring: (context) => {
+    // Characters, not bytes; a start before the first character counts
+    // positions before it, as in SQL (ClickHouse counts from the end).
+    const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
+    // `greatest` skips a missing argument; `if` keeps it missing.
+    const from = sql`toInt64(${start.sql})`;
+    const begin = sql`if(${from} < 1, 1, ${from})`;
+    if (length === undefined) {
+      return { sql: sql`substringUTF8(${text.sql}, ${begin})`, type: "string" };
+    }
+    const end = sql`(${from} + toInt64(${length.sql}))`;
+    const count = sql`if(${end} < ${begin}, 0, ${end} - ${begin})`;
+    return { sql: sql`substringUTF8(${text.sql}, ${begin}, ${count})`, type: "string" };
+  },
+  replace: (context) => {
+    const [text, find, replacement] = context.args as [Compiled, Compiled, Compiled];
+    return { sql: sql`replaceAll(${text.sql}, ${find.sql}, ${replacement.sql})`, type: "string" };
+  },
+  concat: (context) => ({
+    sql: sql`concat(${join(
+      context.args.map((arg) => sql`ifNull(toString(${arg.sql}), '')`),
+      ", ",
+    )})`,
+    type: "string",
+  }),
+  "+": (context) => ({
+    sql: sql`(${join(widened(context.args, "Int128"), " + ")})`,
+    type: context.call.type,
+  }),
+  "-": (context) => {
+    const parts = widened(context.args, "Int128");
+    return {
+      sql: parts.length === 1 ? sql`(- ${parts[0] as Sql})` : sql`(${join(parts, " - ")})`,
+      type: context.call.type,
+    };
+  },
+  "*": (context) => ({
+    sql: sql`(${join(widened(context.args, "Int256"), " * ")})`,
+    type: context.call.type,
+  }),
+  "count-distinct": (context) => ({ sql: sql`uniqExact(${first(context).sql})`, type: "integer" }),
+  "approx-distinct": (context) => ({ sql: sql`uniq(${first(context).sql})`, type: "integer" }),
+  sum: (context) => {
+    const value = first(context);
+    const summed = value.type === "integer" ? sql`toInt128(${value.sql})` : value.sql;
+    return { sql: sql`sumOrNull(${summed})`, type: context.call.type };
+  },
+  avg: orNull("avg"),
+  min: orNull("min", true),
+  max: orNull("max", true),
+  variance: variance(false),
+  stddev: variance(true),
+  median: quantile(raw("0.5")),
+  percentile: (context) => quantile(param(Number(context.call.options.p), "number"))(context),
+  "to-number": (context) => {
+    const value = first(context);
+    if (value.type !== "string") return { sql: sql`toFloat64(${value.sql})`, type: "float" };
+    const number = sql`toFloat64OrNull(trimBoth(${value.sql}, ${quoted(" \t\r\n")}))`;
+    // Beyond the range of a double, the text reads as infinity.
+    return {
+      sql: sql`if(${matches(value.sql, NUMBER_GRAMMAR)} AND isFinite(${number}), ${number}, NULL)`,
+      type: "float",
+    };
+  },
+  round: (context) => {
+    // Decimals round halves away from zero; doubles round them to even. A
+    // double is first written as the shortest decimal that reads back as
+    // it, which is how it shows, and rounded as that decimal.
+    const value = first(context);
+    const digits = raw(String(roundDigits(context)));
+    if (value.type !== "float") {
+      return { sql: sql`round(${value.sql}, ${digits})`, type: context.call.type };
+    }
+    const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
+    return {
+      sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
+      type: context.call.type,
+    };
+  },
+  "to-text": (context) => {
+    const value = first(context);
+    // Instants as their UTC reading, whatever zone their type names.
+    const text =
+      value.time === "instant" ? sql`toString(${value.sql}, 'UTC')` : sql`toString(${value.sql})`;
+    return { sql: text, type: "string" };
+  },
+};
+
+/** The ClickHouse type of a parameter of `kind`, for a value that is present. */
+function paramType(kind: Parameters<Dialect["bind"]>[2], value: unknown): string {
+  switch (kind) {
+    case "text":
+    case "zone":
+      return "String";
+    case "integer":
+      return "Int64";
+    case "number":
+      return "Float64";
+    case "exact":
+      return `Decimal(38, ${Math.min(38, scaleOf(value as string))})`;
+    case "boolean":
+      return "Bool";
+    case "date":
+      return "Date32";
+    case "local":
+      return "DateTime64(3)";
+    case "instant":
+      return "DateTime64(3, 'UTC')";
+  }
+}
+
+/** ClickHouse error codes, by what they mean for a person. */
+const TIMEOUT = new Set([159, 160]);
+const CANCELLED = new Set([394]);
+const TOO_MUCH_READ = new Set([158, 307, 396]);
+const UNAVAILABLE = new Set([81, 192, 193, 194, 195, 210, 279, 516]);
+const FORBIDDEN = new Set([497]);
+
+export const clickhouse: Dialect = {
+  id: "clickhouse",
+  displayName: "ClickHouse",
+  // Each parameter is a node of the statement's syntax tree; ClickHouse
+  // refuses trees of more than 50,000 nodes by default.
+  maxParams: 20_000,
+  maxInList: 10_000,
+  joinStrategies: new Set(["left", "inner", "right", "full"]),
+  functions,
+  quoteIdentifier(name) {
+    if (name.includes("\u0000")) {
+      throw new NoviError(
+        "invalid-query",
+        "A table or column name contains a character that cannot be written.",
+      );
+    }
+    // ClickHouse reads backslash escapes inside quoted names.
+    return `\`${name.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``;
+  },
+  bind(index, value, type) {
+    // Typed query parameters: `{p1:Int64}`. The driver sends the value of
+    // `{pN:…}` as the statement's parameter `pN`; a missing value needs a
+    // `Nullable` type.
+    const name = `p${index}`;
+    const typed = paramType(type, value);
+    const text = `{${name}:${value === null ? `Nullable(${typed})` : typed}}`;
+    if (value === null) return { text, value };
+    switch (type) {
+      case "local":
+        return { text, value: spaced(String(value)) };
+      case "instant":
+        return { text, value: spaced(formatLocal(value as number, "UTC")) };
+      default:
+        return { text, value };
+    }
+  },
+  time: {
+    read(column, storage, context) {
+      switch (storage) {
+        case "instant":
+          return { sql: column, time: "instant" };
+        case "local":
+          return { sql: plain(column), time: "source-local" };
+        case "date":
+          return { sql: column, time: "date" };
+        case "iso-text": {
+          const local = matches(column, ISO_LOCAL);
+          const zoned = matches(column, ISO_ZONED);
+          if (context.type === "date") {
+            return {
+              sql: sql`if(${local} OR ${zoned}, toDate32OrNull(substring(${column}, 1, 10)), NULL)`,
+              time: "date",
+            };
+          }
+          // ClickHouse's parser reads `Z` but not `z`.
+          const offset = sql`parseDateTime64BestEffortOrNull(replaceRegexpOne(${column}, 'z$', 'Z'), 3, 'UTC')`;
+          const reading = fromLocal(
+            sql`parseDateTime64BestEffortOrNull(${column}, 3, '')`,
+            context.sourceZone,
+          );
+          return {
+            sql: sql`multiIf(${zoned}, ${offset}, ${local}, ${reading}, NULL)`,
+            time: "instant",
+          };
+        }
+        case "epoch-seconds":
+          return { sql: sql`toDateTime64(${column}, 3, 'UTC')`, time: "instant" };
+        case "epoch-ms":
+          return { sql: sql`fromUnixTimestamp64Milli(toInt64(${column}), 'UTC')`, time: "instant" };
+      }
+    },
+    ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    toLocal: (instant, name) =>
+      name === "UTC" ? plain(instant) : sql`fromUTCTimestamp(${plain(instant)}, ${zone(name)})`,
+    fromLocal,
+    dateToLocal: (date) => sql`toDateTime64(${date}, 3, '')`,
+    localToDate: (local) => sql`toDate32(${local})`,
+    truncate(local, unit, weekStart) {
+      if (unit !== "week") return sql`toStartOfInterval(${local}, ${word(INTERVALS, unit)})`;
+      const back = sql`toInt64((toDayOfWeek(${local}, 2) + 7 - ${weekStart}) % 7)`;
+      return sql`subtractDays(toStartOfInterval(${local}, INTERVAL 1 DAY), ${back})`;
+    },
+    // `toDayOfWeek` in mode 2 counts from 0 for Sunday.
+    part: (local, part) =>
+      part === "dow"
+        ? sql`toInt64(toDayOfWeek(${local}, 2))`
+        : sql`toInt64(${word(PARTS, part)}(${local}))`,
+    addLocal: (local, amount, unit) => sql`${word(ADD, unit)}(${local}, toInt64(${amount}))`,
+    addMinutes: (instant, minutes) => sql`addMinutes(${instant}, toInt64(${minutes}))`,
+    epochSeconds: (value) => sql`(toUnixTimestamp64Milli(toDateTime64(${value}, 3)) / 1000)`,
+    now: () => raw("now64(3)"),
+    // Instants as their UTC reading, wall-clock times as their reading:
+    // text, so the zone in a value's type never changes how it reads.
+    output: (value, time) => (time === "date" ? value : sql`toString(${value}, 'UTC')`),
+  },
+  orderKey: nullsLast,
+  divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
+  intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
+  truncate: (value) => sql`trunc(${value})`,
+  toInteger: (value) => sql`toInt64(${value})`,
+  textMatch,
+  joinText: (parts) => sql`concat(${join(parts, ", ")})`,
+  output(value) {
+    if (value.time !== undefined) return clickhouse.time.output(value.sql, value.time);
+    // Conditions are 0 or 1 in ClickHouse; the driver reads `Bool` as true or false.
+    if (value.type === "boolean") return sql`toBool(${value.sql})`;
+    return value.sql;
+  },
+  limit: limitClause,
+  mapError(error) {
+    const code = Number(errorField(error, "code") ?? Number.NaN);
+    const details = Number.isNaN(code) ? undefined : { code: String(code) };
+    if (TIMEOUT.has(code)) return engineError("query-timeout", error, details);
+    if (CANCELLED.has(code)) return engineError("query-cancelled", error, details);
+    if (UNAVAILABLE.has(code)) return engineError("datasource-unavailable", error, details);
+    if (FORBIDDEN.has(code)) {
+      return new NoviError(
+        "forbidden",
+        "The database user Novi signs in with may not read this. Ask the database's administrator to grant it.",
+        details === undefined ? { cause: error } : { cause: error, details },
+      );
+    }
+    if (TOO_MUCH_READ.has(code)) {
+      return new NoviError(
+        "query-failed",
+        "This query reads more data than this data source allows. Narrow it with filters, or ask an administrator to raise the limit.",
+        details === undefined ? { cause: error } : { cause: error, details },
+      );
+    }
+    return engineError("query-failed", error, details);
+  },
+  syntax: {
+    strings: [{ quote: "'", backslash: true }],
+    escapeStrings: false,
+    dollarQuotes: true,
+    identifiers: ['"', "`"],
+    identifierBackslash: true,
+    dashCommentNeedsSpace: false,
+    hashComments: true,
+    nestedBlockComments: true,
+    placeholders: { question: false, dollarNumber: false, named: [], braces: true },
+  },
+  defaultTemporalStorage: "instant",
+  session: { settings: SETTINGS },
+  nativeTime: () => "instant",
+};

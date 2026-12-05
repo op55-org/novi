@@ -40,6 +40,7 @@ function field(name: string, baseType: BaseType, extra: Partial<Field> = {}): Fi
     position: fieldNumber,
     nullable: true,
     primaryKey: false,
+    declaredPrimaryKey: false,
     foreignKey: null,
     visibility: "visible",
     display: null,
@@ -69,6 +70,8 @@ function table(name: string, displayName: string, fields: Field[]): TableMetadat
     visible: true,
     active: true,
     rowEstimate: 1000,
+    partitionKey: [],
+    sortKey: [],
     fields,
     access: { level: "query", rowsLimited: false },
   };

@@ -1,4 +1,4 @@
-import { type FormSpec, NoviError } from "@novi/core";
+import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -25,6 +25,7 @@ const BUSY_TIMEOUT_MS = 5000;
 /** Tables described per page of `introspect`. */
 const PAGE_SIZE = 100;
 
+/** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
   sections: [
     {
@@ -33,7 +34,6 @@ const form: FormSpec = {
           key: "path",
           kind: "text",
           label: "Database file",
-          help: "The full path of the SQLite file on Novi's server, such as /data/shop.db. It must be in a folder the server's operator allows. Novi opens it read-only.",
           placeholder: "/data/shop.db",
           required: true,
         },
@@ -41,7 +41,6 @@ const form: FormSpec = {
           key: "maxConnections",
           kind: "number",
           label: "Queries at once",
-          help: "How many queries may read the file at the same time. Each runs in a background thread of its own.",
           min: 1,
           max: 16,
           integer: true,
@@ -61,7 +60,6 @@ export function sqliteDriver(): Driver {
   return {
     id: "sqlite",
     displayName: "SQLite",
-    dialect: "sqlite",
     form,
     capabilities: {
       structured: true,
@@ -71,8 +69,11 @@ export function sqliteDriver(): Driver {
       // A stopped run ends at once and its thread is replaced, but SQLite
       // cannot be interrupted from outside: a step already running finishes
       // in the old thread before it exits.
-      cancellation: false,
+      cancellation: "disconnect",
       readOnly: "connection",
+      binds: true,
+      limits: { time: false, rows: false, bytes: false, read: false },
+      billsByRead: false,
     },
     async connect(config, context) {
       const path = requiredText(config, "path", "Enter the path of the SQLite file.");
@@ -81,6 +82,17 @@ export function sqliteDriver(): Driver {
         max: 16,
         label: "Queries at once",
       });
+      const missing = (context.session.functions ?? []).filter(
+        (name) =>
+          !Object.hasOwn(SQLITE_FUNCTIONS.scalar, name) &&
+          !Object.hasOwn(SQLITE_FUNCTIONS.aggregate, name),
+      );
+      if (missing.length > 0) {
+        throw new NoviError(
+          "unsupported",
+          `The SQLite driver cannot register the functions its dialect needs: ${missing.join(", ")}.`,
+        );
+      }
       return new SqliteConnection(path, size, context);
     },
   };
@@ -145,6 +157,7 @@ class SqliteConnection implements Connection {
             type: "open",
             path: real,
             busyTimeoutMs: BUSY_TIMEOUT_MS,
+            functions: context.session.functions ?? [],
           });
           if (opened.type === "opened") worker.version = opened.version;
           return worker;
@@ -285,7 +298,7 @@ class SqliteConnection implements Connection {
       },
       translate,
     };
-    return { columns, batches: new BatchStream(source, control, first) };
+    return { columns, batches: new BatchStream(source, control, first), engineId: null };
   }
 
   async close(): Promise<void> {
@@ -309,6 +322,7 @@ function introspected(table: WorkerTable): IntrospectedTable {
         temporalStorage: type.temporalStorage,
         nullable: !column.notNull && column.primaryKey === 0,
         primaryKey: column.primaryKey > 0,
+        declaredPrimaryKey: false,
         position,
         description: null,
       };
@@ -320,8 +334,12 @@ function introspected(table: WorkerTable): IntrospectedTable {
             {
               column: key.column,
               references: { schema: null, table: key.table, column: key.references },
+              // SQLite checks keys only on connections that turn the check on.
+              enforced: false,
             },
           ],
     ),
+    partitionKey: [],
+    sortKey: [],
   };
 }

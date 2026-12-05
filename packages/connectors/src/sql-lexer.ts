@@ -20,6 +20,10 @@ export interface LexerDialect {
   bracketNames: boolean;
   /** `` `name` `` quotes a name (SQLite, MySQL). */
   backtickNames: boolean;
+  /** A backslash escapes the next character in quoted names too (ClickHouse). */
+  backslashInNames?: boolean | undefined;
+  /** `#` starts a comment, and `--` needs no space after it (ClickHouse). */
+  hashComments?: boolean | undefined;
 }
 
 export const SQLITE_LEXER: LexerDialect = {
@@ -132,7 +136,7 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
       (char === "-" &&
         next === "-" &&
         (!dialect.mysqlComments || /\s|^$/.test(text[i + 2] ?? ""))) ||
-      (dialect.mysqlComments && char === "#")
+      ((dialect.mysqlComments || dialect.hashComments === true) && char === "#")
     ) {
       const end = text.indexOf("\n", i);
       i = end < 0 ? n : end + 1;
@@ -184,14 +188,18 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
       continue;
     }
     if (char === '"') {
-      const end = quoted(i, '"', dialect.backslashEscapes === "always");
+      const end = quoted(
+        i,
+        '"',
+        dialect.backslashEscapes === "always" || dialect.backslashInNames === true,
+      );
       // MySQL reads "..." as a string unless ANSI_QUOTES is on; either way it is not a keyword.
       push(dialect.mysqlComments ? "string" : "name", text.slice(i, end));
       i = end;
       continue;
     }
     if (char === "`" && dialect.backtickNames) {
-      const end = quoted(i, "`", false);
+      const end = quoted(i, "`", dialect.backslashInNames === true);
       push("name", text.slice(i, end));
       i = end;
       continue;

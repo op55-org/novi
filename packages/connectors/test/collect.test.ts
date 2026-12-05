@@ -32,7 +32,7 @@ function fakeHandle(columns: RunColumn[], batches: DriverValue[][][], failAt?: n
       return { done: true, value: undefined };
     },
   };
-  const handle: RunHandle = { columns, batches: iterator };
+  const handle: RunHandle = { columns, batches: iterator, engineId: null };
   return { handle, state };
 }
 

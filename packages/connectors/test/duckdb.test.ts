@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
@@ -12,6 +12,7 @@ import {
   type IntrospectedTable,
 } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 const FIXTURE = `
 CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL);
@@ -86,6 +87,7 @@ describeConformance(
     schema: "main",
     comments: true,
     wideDecimals: true,
+    createdAt: "local",
     stopWithinMs: 1500,
     failures: [
       {
@@ -130,7 +132,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     collect(
       await connection.run(
         { kind: "sql", text, params: [] },
-        { signal: new AbortController().signal, timeoutMs: 10_000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
       ),
       limits,
     );
@@ -212,7 +214,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     try {
       const handle = await source.run(
         { kind: "sql", text: "SELECT region FROM sales ORDER BY region", params: [] },
-        { signal: new AbortController().signal, timeoutMs: 5000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
       );
       const result = await collect(handle, limits);
       expect([0, 1].map((row) => valueAt(result.columns[0]?.data ?? [], row))).toEqual([
@@ -222,11 +224,84 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
       await expect(
         source.run(
           { kind: "sql", text: "CREATE TABLE t AS SELECT 1", params: [] },
-          { signal: new AbortController().signal, timeoutMs: 5000 },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
         ),
       ).rejects.toMatchObject({ code: "invalid-query" });
     } finally {
       await source.close();
+    }
+  });
+});
+
+describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, () => {
+  const work = join(base, "work");
+  const spilling = createConnectContext({
+    fileRoots: [root],
+    workDirectory: async () => {
+      mkdirSync(work, { recursive: true });
+      return work;
+    },
+  });
+  /** Distinct values of more rows than 128 MB of memory can count at once. */
+  const HEAVY = "SELECT count(DISTINCT i) AS n FROM range(30000000) t(i)";
+  const limits = { maxRows: 10, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+  const run = async (connection: Connection, text: string) =>
+    collect(
+      await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 100_000 },
+      ),
+      limits,
+    );
+
+  it("fails such a query without it, which is the default", async () => {
+    const connection = await duckdbDriver().connect({ path, memoryLimitMb: 128 }, spilling);
+    try {
+      await expect(run(connection, HEAVY)).rejects.toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(/more memory/),
+      });
+      expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("finishes it with the option on, within its own cap, and empties the folder", async () => {
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, "left-over.tmp"), "from before");
+    const connection = await duckdbDriver().connect(
+      { path, memoryLimitMb: 128, spill: true, spillLimitGb: 3 },
+      spilling,
+    );
+    try {
+      const capped = await run(
+        connection,
+        "SELECT current_setting('max_temp_directory_size') AS cap, current_setting('temp_directory') AS dir",
+      );
+      // DuckDB shows 3 GB (decimal) in binary units.
+      expect(valueAt(capped.columns[0]?.data ?? [], 0)).toBe("2.7 GiB");
+      expect(valueAt(capped.columns[1]?.data ?? [], 0)).toBe(work);
+      // Emptied when the source opened.
+      expect(readdirSync(work)).not.toContain("left-over.tmp");
+      const result = await run(connection, HEAVY);
+      expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(30_000_000);
+    } finally {
+      await connection.close();
+    }
+    expect(readdirSync(work)).toEqual([]);
+  });
+
+  it("uses no disk when the server gives the source no folder", async () => {
+    const connection = await duckdbDriver().connect(
+      { path, memoryLimitMb: 128, spill: true },
+      createConnectContext({ fileRoots: [root] }),
+    );
+    try {
+      const dir = await run(connection, "SELECT current_setting('temp_directory') AS dir");
+      expect(valueAt(dir.columns[0]?.data ?? [], 0)).toBe("");
+    } finally {
+      await connection.close();
     }
   });
 });
