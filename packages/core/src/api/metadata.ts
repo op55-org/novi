@@ -2,11 +2,13 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { idSchema } from "../ids.ts";
 import {
+  fieldEditSchema,
   fieldRefSchema,
   fieldSchema,
   fieldVisibilitySchema,
   type RelationInfo,
   type TableWithFields,
+  tableEditSchema,
   tableWithFieldsSchema,
   temporalStorageSchema,
 } from "../metadata.ts";
@@ -64,6 +66,9 @@ export function toRelationInfo(table: TableWithFields): RelationInfo {
   };
 }
 
+const TABLE_EDIT_COUNT = tableEditSchema.options.length;
+const FIELD_EDIT_COUNT = fieldEditSchema.options.length;
+
 export const metadataRoutes = {
   tables: defineRoute({
     method: "GET",
@@ -82,9 +87,16 @@ export const metadataRoutes = {
       displayName: entityNameSchema.optional(),
       description: descriptionSchema.optional(),
       visible: z.boolean().optional(),
+      /**
+       * Properties to put back to what sync found. They are no longer the
+       * administrator's, so later syncs set them again. A property cannot be
+       * both changed and put back.
+       */
+      reset: z.array(tableEditSchema).max(TABLE_EDIT_COUNT).optional(),
     }),
     response: tableMetadataSchema,
-    summary: "Changes how a table is presented. A sync never overwrites these edits.",
+    summary:
+      "Changes how a table is presented, or puts properties back to what sync found. A sync never overwrites these edits.",
   }),
   updateField: defineRoute({
     method: "PATCH",
@@ -100,8 +112,11 @@ export const metadataRoutes = {
       temporalStorage: temporalStorageSchema.nullable().optional(),
       /** A key the database does not declare; null removes an administrator's key. */
       foreignKey: fieldRefSchema.nullable().optional(),
+      /** Properties to put back to what sync found, as for tables. */
+      reset: z.array(fieldEditSchema).max(FIELD_EDIT_COUNT).optional(),
     }),
     response: fieldSchema,
-    summary: "Changes what Novi says about a field. A sync never overwrites these edits.",
+    summary:
+      "Changes what Novi says about a field, or puts properties back to what sync found. A sync never overwrites these edits.",
   }),
 };

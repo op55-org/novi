@@ -1,4 +1,10 @@
-import { type Json, jsonSchema, NoviError } from "@novi/core";
+import {
+  fieldRefSchema,
+  type Json,
+  jsonSchema,
+  NoviError,
+  temporalStorageSchema,
+} from "@novi/core";
 import { customType } from "drizzle-orm/pg-core";
 import { z } from "zod";
 
@@ -41,3 +47,21 @@ export const jsonObjectSchema: z.ZodType<Record<string, Json>> = z.record(z.stri
 
 /** A list of property names, for what an administrator has edited. */
 export const editedSchema = z.array(z.string().max(64)).max(64);
+
+/**
+ * What the last sync read from the database for a table's properties that
+ * come from there, so an administrator's edit can be put back. A key that is
+ * absent has not been read since this was first recorded.
+ */
+export const foundTableSchema = z.strictObject({
+  description: z.string().nullable().optional(),
+});
+export type FoundTable = z.infer<typeof foundTableSchema>;
+
+/** The same for a field: its comment, how it stores times, and its declared key. */
+export const foundFieldSchema = z.strictObject({
+  description: z.string().nullable().optional(),
+  temporalStorage: temporalStorageSchema.nullable().optional(),
+  foreignKey: fieldRefSchema.nullable().optional(),
+});
+export type FoundField = z.infer<typeof foundFieldSchema>;

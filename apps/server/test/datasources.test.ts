@@ -334,6 +334,120 @@ describe("sync", () => {
   });
 });
 
+describe("putting edits back", () => {
+  it("tells administrators which values they changed, and nobody else", async () => {
+    const orders = byName(await tablesOf(admin), "orders");
+    expect(orders.edited).toEqual(["displayName", "description"]);
+    const status = orders.fields.find((field) => field.name === "status")!;
+    expect(status.edited).toEqual(["displayName", "semanticType", "visibility"]);
+    expect(orders.fields.find((field) => field.name === "id")?.edited).toEqual([]);
+
+    const seen = byName(await tablesOf(member), "orders");
+    expect(seen).not.toHaveProperty("edited");
+    expect(seen.fields.every((field) => !("edited" in field))).toBe(true);
+  });
+
+  it("puts a table's values back to what sync found, one at a time", async () => {
+    server.fake.tables = [
+      { ...ORDERS, description: "Checkouts, from the shop's database." },
+      CUSTOMERS,
+      SALARIES,
+    ];
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+    const orders = byName(await tablesOf(admin), "orders");
+    // The administrator's description holds through the sync.
+    expect(orders.description).toBe("One row per checkout.");
+
+    const named = await admin.ok(metadataRoutes.updateTable, {
+      params: { id: orders.id },
+      body: { reset: ["displayName"] },
+    });
+    expect(named).toMatchObject({
+      displayName: "Orders",
+      description: "One row per checkout.",
+      edited: ["description"],
+    });
+    const described = await admin.ok(metadataRoutes.updateTable, {
+      params: { id: orders.id },
+      body: { reset: ["description"], visible: false },
+    });
+    expect(described).toMatchObject({
+      description: "Checkouts, from the shop's database.",
+      visible: false,
+      edited: ["visible"],
+    });
+    const shown = await admin.ok(metadataRoutes.updateTable, {
+      params: { id: orders.id },
+      body: { reset: ["visible"] },
+    });
+    expect(shown).toMatchObject({ visible: true, edited: [] });
+  });
+
+  it("puts a field's values back, inferring its meaning again", async () => {
+    const orders = byName(await tablesOf(admin), "orders");
+    const status = orders.fields.find((field) => field.name === "status")!;
+    const restored = await admin.ok(metadataRoutes.updateField, {
+      params: { id: status.id },
+      body: { reset: ["displayName", "semanticType", "visibility"] },
+    });
+    expect(restored).toMatchObject({
+      displayName: "Status",
+      semanticType: "category",
+      visibility: "visible",
+      edited: [],
+    });
+
+    const created = orders.fields.find((field) => field.name === "created_at")!;
+    const customer = orders.fields.find((field) => field.name === "customer_id")!;
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: created.id },
+      body: { temporalStorage: "local", display: { format: { time: "%Y-%m-%d" } } },
+    });
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: {
+        foreignKey: { schema: "hr", table: "salaries", column: "id" },
+        semanticType: "category",
+      },
+    });
+    const storage = await admin.ok(metadataRoutes.updateField, {
+      params: { id: created.id },
+      body: { reset: ["temporalStorage", "display"] },
+    });
+    expect(storage).toMatchObject({ temporalStorage: "instant", display: null, edited: [] });
+    const key = await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: { reset: ["foreignKey", "semanticType"] },
+    });
+    expect(key).toMatchObject({
+      foreignKey: { schema: "public", table: "customers", column: "id", declaredBy: "database" },
+      semanticType: "foreign-key",
+      edited: [],
+    });
+  });
+
+  it("refuses to change and put back the same value at once", async () => {
+    const orders = byName(await tablesOf(admin), "orders");
+    await admin.fails(
+      metadataRoutes.updateTable,
+      { params: { id: orders.id }, body: { displayName: "Sales", reset: ["displayName"] } },
+      "invalid-request",
+    );
+    server.fake.tables = [ORDERS, CUSTOMERS, SALARIES];
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+  });
+
+  it("counts a source's tables for administrators only", async () => {
+    const [source] = (await admin.ok(datasourceRoutes.list, {})).datasources;
+    expect(source?.tableCount).toBe(3);
+    expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).tableCount).toBe(3);
+    const [seen] = (await member.ok(datasourceRoutes.list, {})).datasources;
+    expect(seen).not.toHaveProperty("tableCount");
+  });
+});
+
 describe("testing connections", () => {
   it("says what to check when unsaved settings fail", async () => {
     const error = await admin.fails(

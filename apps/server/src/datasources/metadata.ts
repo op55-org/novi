@@ -2,11 +2,15 @@ import {
   baseTypeSchema,
   type Field,
   type FieldDisplay,
+  type FieldEdit,
   type FieldRef,
   type FieldVisibility,
+  fieldEditSchema,
   NoviError,
+  type TableEdit,
   type TableMetadata,
   type TemporalStorage,
+  tableEditSchema,
   temporalStorageSchema,
 } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -15,6 +19,7 @@ import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
  * Metadata as people see it: the active tables of a source that their data
@@ -49,11 +54,23 @@ export function describeField(row: FieldRow): Field {
   };
 }
 
+/** The properties of a list of edits that this version knows, in their schema's order. */
+function knownEdits<T extends string>(edited: readonly string[], known: readonly T[]): T[] {
+  return known.filter((property) => edited.includes(property));
+}
+
+/** A field as administrators see it: with what they changed. */
+export function describeFieldForAdmin(row: FieldRow): Field {
+  return { ...describeField(row), edited: knownEdits(row.edited, fieldEditSchema.options) };
+}
+
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
   access: TableMetadata["access"],
+  forAdmin: boolean,
 ): TableMetadata {
+  const describe = forAdmin ? describeFieldForAdmin : describeField;
   return {
     id: row.id,
     datasourceId: row.datasourceId,
@@ -65,8 +82,9 @@ function describeTable(
     visible: row.visible,
     active: row.active,
     rowEstimate: row.rowEstimate,
-    fields: fieldRows.sort((a, b) => a.position - b.position).map(describeField),
+    fields: fieldRows.sort((a, b) => a.position - b.position).map((field) => describe(field)),
     access,
+    ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
 }
 
@@ -117,7 +135,7 @@ export async function sourceMetadata(
   );
   const seen = new Set(visible.map(({ row }) => JSON.stringify([row.schema, row.name])));
   return visible.map(({ row, access }) =>
-    shownTo(describeTable(row, byTable.get(row.id) ?? [], access), seen),
+    shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
   );
 }
 
@@ -154,9 +172,37 @@ export async function advanceMetadataGeneration(
     .where(eq(dataSources.id, datasourceId));
 }
 
-const withEdits = (current: readonly string[], changed: readonly string[]) => [
-  ...new Set([...current, ...changed]),
-];
+/**
+ * The list of edits after a change: what was changed joins it, and what was
+ * put back leaves it. A property cannot be both.
+ */
+function nextEdits(
+  current: readonly string[],
+  changed: readonly string[],
+  reset: readonly string[],
+) {
+  const both = changed.filter((property) => reset.includes(property));
+  if (both.length > 0) {
+    throw new NoviError(
+      "invalid-request",
+      "A property cannot be changed and put back to what sync found at once.",
+      { details: { field: both[0] ?? null } },
+    );
+  }
+  return [...new Set([...current, ...changed])].filter((property) => !reset.includes(property));
+}
+
+/**
+ * What sync would have written for a table's properties: the humanized
+ * name, the database's comment, and shown.
+ */
+function syncedTable(row: TableRow, reset: readonly TableEdit[]) {
+  return {
+    ...(reset.includes("displayName") ? { displayName: humanize(row.name) } : {}),
+    ...(reset.includes("description") ? { description: row.found.description ?? null } : {}),
+    ...(reset.includes("visible") ? { visible: true } : {}),
+  };
+}
 
 /** An administrator's changes to how a table is presented, which sync then leaves alone. */
 export async function updateTable(
@@ -164,17 +210,25 @@ export async function updateTable(
   checker: AccessChecker,
   actor: Actor,
   id: string,
-  changes: { displayName?: string; description?: string | null; visible?: boolean },
+  input: {
+    displayName?: string;
+    description?: string | null;
+    visible?: boolean;
+    reset?: TableEdit[];
+  },
 ): Promise<TableMetadata> {
+  const { reset = [], ...changes } = input;
   const [current] = await services.db.select().from(tables).where(eq(tables.id, id));
   if (!current) throw new NoviError("not-found", "There is no such table.");
   const changed = Object.keys(changes);
+  const edited = nextEdits(current.edited, changed, reset);
   const row = await services.db.transaction(async (tx) => {
     const [updated] = await tx
       .update(tables)
       .set({
         ...changes,
-        edited: withEdits(current.edited, changed),
+        ...syncedTable(current, reset),
+        edited,
         updatedAt: services.clock.now(),
       })
       .where(eq(tables.id, id))
@@ -184,7 +238,7 @@ export async function updateTable(
       action: "table.update",
       entityType: "table",
       entityId: id,
-      details: { changed },
+      details: { changed, reset },
     });
     return updated!;
   });
@@ -193,10 +247,66 @@ export async function updateTable(
     schema: row.schema,
   });
   const byTable = await fieldsOf(services.db, [row.id]);
-  return describeTable(row, byTable.get(row.id) ?? [], {
-    level: access.level,
-    rowsLimited: access.rows !== "all",
-  });
+  return describeTable(
+    row,
+    byTable.get(row.id) ?? [],
+    { level: access.level, rowsLimited: access.rows !== "all" },
+    true,
+  );
+}
+
+/**
+ * What sync would have written for a field's properties: the humanized
+ * name, the database's comment, storage, and key as the last sync read
+ * them, the semantic type inferred from the name, type, and the database's
+ * keys, shown everywhere, and no display.
+ *
+ * A field last synced before Novi kept what sync read has no record of
+ * the database's storage or key: its storage stays as it is and an
+ * administrator's key goes, and the next sync, no longer held back by the
+ * edit, sets both from the database.
+ */
+function syncedField(row: FieldRow, reset: readonly FieldEdit[]) {
+  const found = row.found;
+  const declared =
+    found.foreignKey !== undefined
+      ? found.foreignKey
+      : row.foreignKey?.declaredBy === "database"
+        ? row.foreignKey
+        : null;
+  const baseType = baseTypeSchema.safeParse(row.baseType);
+  return {
+    ...(reset.includes("displayName") ? { displayName: humanize(row.name) } : {}),
+    ...(reset.includes("description") ? { description: found.description ?? null } : {}),
+    ...(reset.includes("visibility") ? { visibility: "visible" as const } : {}),
+    ...(reset.includes("display") ? { display: null } : {}),
+    ...(reset.includes("temporalStorage") && found.temporalStorage !== undefined
+      ? { temporalStorage: found.temporalStorage }
+      : {}),
+    ...(reset.includes("foreignKey")
+      ? {
+          foreignKey:
+            declared === null
+              ? null
+              : {
+                  schema: declared.schema,
+                  table: declared.table,
+                  column: declared.column,
+                  declaredBy: "database" as const,
+                },
+        }
+      : {}),
+    ...(reset.includes("semanticType")
+      ? {
+          semanticType: inferSemanticType({
+            name: row.name,
+            baseType: baseType.success ? baseType.data : "unknown",
+            primaryKey: row.primaryKey,
+            foreignKey: declared !== null,
+          }),
+        }
+      : {}),
+  };
 }
 
 /** An administrator's changes to what Novi says about a field, which sync then leaves alone. */
@@ -204,7 +314,7 @@ export async function updateField(
   services: Services,
   actor: Actor,
   id: string,
-  changes: {
+  input: {
     displayName?: string;
     description?: string | null;
     semanticType?: string | null;
@@ -212,16 +322,20 @@ export async function updateField(
     display?: FieldDisplay | null;
     temporalStorage?: TemporalStorage | null;
     foreignKey?: FieldRef | null;
+    reset?: FieldEdit[];
   },
 ): Promise<Field> {
+  const { reset = [], ...changes } = input;
   const [current] = await services.db.select().from(fields).where(eq(fields.id, id));
   if (!current) throw new NoviError("not-found", "There is no such field.");
   const { foreignKey, ...rest } = changes;
   const changed = Object.keys(changes);
+  const edited = nextEdits(current.edited, changed, reset);
   const row = await services.db.transaction(async (tx) => {
     const [updated] = await tx
       .update(fields)
       .set({
+        ...syncedField(current, reset),
         ...rest,
         ...(foreignKey !== undefined
           ? {
@@ -229,7 +343,7 @@ export async function updateField(
                 foreignKey === null ? null : { ...foreignKey, declaredBy: "admin" as const },
             }
           : {}),
-        edited: withEdits(current.edited, changed),
+        edited,
         updatedAt: services.clock.now(),
       })
       .where(eq(fields.id, id))
@@ -243,9 +357,9 @@ export async function updateField(
       action: "field.update",
       entityType: "field",
       entityId: id,
-      details: { changed },
+      details: { changed, reset },
     });
     return updated!;
   });
-  return describeField(row);
+  return describeFieldForAdmin(row);
 }

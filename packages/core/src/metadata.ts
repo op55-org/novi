@@ -46,6 +46,27 @@ export const temporalStorageSchema = z.enum([
 ]);
 export type TemporalStorage = z.infer<typeof temporalStorageSchema>;
 
+/**
+ * The properties of a table an administrator can change. Sync leaves a
+ * changed one alone until the administrator puts it back.
+ */
+export const TABLE_EDITS = ["displayName", "description", "visible"] as const;
+export const tableEditSchema = z.enum(TABLE_EDITS);
+export type TableEdit = z.infer<typeof tableEditSchema>;
+
+/** The same for fields. */
+export const FIELD_EDITS = [
+  "displayName",
+  "description",
+  "semanticType",
+  "visibility",
+  "display",
+  "temporalStorage",
+  "foreignKey",
+] as const;
+export const fieldEditSchema = z.enum(FIELD_EDITS);
+export type FieldEdit = z.infer<typeof fieldEditSchema>;
+
 /** A column another one refers to. */
 export const fieldRefSchema = z.object({
   schema: z.string().nullable(),
@@ -104,6 +125,11 @@ export const fieldSchema = z.object({
   fingerprint: fingerprintSchema.nullable(),
   /** False once a sync no longer finds the column. */
   active: z.boolean(),
+  /**
+   * What an administrator changed, which sync leaves alone; the rest is what
+   * sync found. Sent to administrators only.
+   */
+  edited: z.array(fieldEditSchema).optional(),
 });
 export type Field = z.infer<typeof fieldSchema>;
 
@@ -123,6 +149,11 @@ export const tableSchema = z.object({
   active: z.boolean(),
   /** A rough row count, when the engine gives one cheaply. */
   rowEstimate: z.number().nullable(),
+  /**
+   * What an administrator changed, which sync leaves alone; the rest is what
+   * sync found. Sent to administrators only.
+   */
+  edited: z.array(tableEditSchema).optional(),
 });
 export type Table = z.infer<typeof tableSchema>;
 

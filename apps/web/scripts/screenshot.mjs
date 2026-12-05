@@ -12,8 +12,8 @@
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
 //   --strict          console errors and warnings fail the run, as page errors do
-//   --script <file>   read routes and their steps from a file (see below), after
-//                     any given on the command line
+//   --script <file>   read routes and their steps from a file as well (see
+//                     below), after any given on the command line
 //
 // A route may carry steps after `|`, run in order before the shot:
 //   "/dev/ui|click=text=Open a menu|wait=300"
@@ -24,19 +24,28 @@
 //          style=<css> (adds a style sheet, e.g. to unstick sticky bars),
 //          element=<selector> (shoots that element, not the page),
 //          name=<label> (names the file instead of a hash of the steps),
-//          shot=<label> (shoots the window now, as <label>-<size>-<theme>.png,
-//          and carries on: a walkthrough shoots each state it passes),
+//          shot=<label> (shoots the page now, as <route>-<label>, and carries
+//            on: a walkthrough shoots each state it passes; a route with
+//            shot= steps is not shot again at its end),
+//          goto=<path> (opens another page of the app),
+//          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          eval=<javascript> (runs in the page, awaited),
-//          offline=<url glob> (requests to it fail, as with no network),
-//          delay=<url glob>=<ms> (requests to it wait that long first),
-//          online=<url glob> (undoes offline= or delay= for it)
+//          api-fail=<glob> (requests whose URL matches fail as if the server
+//            could not be reached), api-hold=<glob> (they never get an
+//            answer, to shoot a page loading), delay=<glob>=<ms> (they wait
+//            that long first), online=<glob> (undoes one of these for that
+//            glob), api-reset (undoes them all),
+//          sign-in=<email>::<password> (signs in as someone else from here on)
 //
-// A script file holds routes and steps for long walkthroughs: a line that
-// starts with "/" is a route, the indented lines under it are its steps,
-// and lines starting with "#" are comments. Selectors are Playwright's
-// (role=button[name="Save"], text=Orders, css).
+// A script file holds routes and steps for long walkthroughs. A line that is
+// not indented starts a route (and may carry steps after `|`); the indented
+// lines under it are its steps, one per line or several joined by `|`; lines
+// starting with "#" are comments. Selectors are Playwright's
+// (role=button[name="Save"], text=Orders, css). `${NAME}` anywhere in a route
+// or step is replaced by the environment variable NAME, for paths and
+// accounts that differ between machines.
 //
-//   node scripts/screenshot.mjs --base http://localhost:5283 \
+//   node scripts/screenshot.mjs --base http://localhost:5283 --viewport-only \
 //     --script scripts/walkthroughs/question.txt --sizes desktop,narrow
 //
 // A whole page taller than about 16,000 pixels does not come out whole:
@@ -120,11 +129,21 @@ function readScript(path) {
   for (const raw of readFileSync(path, "utf8").split("\n")) {
     const line = raw.trimEnd();
     if (line.trim() === "" || line.trim().startsWith("#")) continue;
-    if (line.startsWith("/")) specs.push([line.trim()]);
-    else if (specs.length > 0) specs[specs.length - 1].push(line.trim());
-    else throw new Error(`${path}: a step before any route: ${line.trim()}`);
+    if (!/^\s/.test(line)) specs.push(line.trim());
+    else if (specs.length === 0)
+      throw new Error(`${path}: a step before any route: ${line.trim()}`);
+    else specs[specs.length - 1] += `|${line.trim().replace(/^\|/, "")}`;
   }
-  return specs.map((spec) => spec.join("|"));
+  return specs;
+}
+
+/** A route with each `${NAME}` replaced by that environment variable. */
+function withEnvironment(spec) {
+  return spec.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+    const value = process.env[name];
+    if (value === undefined) throw new Error(`The route needs the environment variable ${name}.`);
+    return value;
+  });
 }
 
 /** Starts `vite preview` of the built app and resolves with its URL and a way to stop it. */
@@ -179,17 +198,36 @@ async function expectNone(page, selector) {
   }
 }
 
+/** Splits `a::b` into its two parts. */
+function pair(value, step) {
+  const at = value.indexOf("::");
+  if (at === -1) throw new Error(`${step} needs two parts separated by ::.`);
+  return [value.slice(0, at), value.slice(at + 2)];
+}
+
 /**
  * Runs a route's steps; returns the selector of the element to shoot, if a
- * step names one. `shoot(label)` takes a `shot=` step's picture.
+ * step names one. `shoot(label)` takes a picture of the page as it is.
  */
-async function runSteps(page, steps, shoot) {
+async function runSteps(page, steps, { base, shoot }) {
   let element = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
     const value = at === -1 ? "" : step.slice(at + 1);
-    if (name === "click") await page.locator(value).first().click();
+    if (name === "shot") await shoot(value);
+    // Not waiting for the network to settle: a held request never does.
+    else if (name === "goto") await page.goto(`${base}${value}`, { waitUntil: "load" });
+    else if (name === "fill") {
+      const [selector, text] = pair(value, "fill");
+      await page.locator(selector).first().fill(text.replaceAll("\\n", "\n"));
+    } else if (name === "api-fail") await page.route(value, (route) => route.abort("failed"));
+    else if (name === "api-hold") await page.route(value, () => {});
+    else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
+    else if (name === "sign-in") {
+      const [email, password] = pair(value, "sign-in");
+      await signInAs(page.context(), base, email, password);
+    } else if (name === "click") await page.locator(value).first().click();
     else if (name === "hover") await page.locator(value).first().hover();
     else if (name === "focus") await page.locator(value).first().focus();
     else if (name === "scroll") await page.locator(value).first().scrollIntoViewIfNeeded();
@@ -201,9 +239,7 @@ async function runSteps(page, steps, shoot) {
     else if (name === "expect-none") await expectNone(page, value);
     else if (name === "style") await page.addStyleTag({ content: value });
     else if (name === "element") element = value;
-    else if (name === "shot") await shoot(value);
     else if (name === "eval") await page.evaluate(value);
-    else if (name === "offline") await page.route(value, (route) => route.abort("failed"));
     else if (name === "delay") {
       const split = value.lastIndexOf("=");
       const ms = Number(value.slice(split + 1));
@@ -264,6 +300,10 @@ async function signIn(context, base) {
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
   const password = process.env.NOVI_SCREENSHOT_PASSWORD;
   if (!email || !password) return;
+  await signInAs(context, base, email, password);
+}
+
+async function signInAs(context, base, email, password) {
   const response = await context.request.post(`${base}/api/v1/auth/sign-in`, {
     headers: { Origin: base, "X-Novi-Request": "1" },
     data: { email, password },
@@ -300,24 +340,29 @@ async function main() {
           failures++;
           console.log(`  page error: ${error.message}`);
         });
-        for (const spec of options.routes) {
+        for (const written of options.routes) {
+          const spec = withEnvironment(written);
           const [route, ...steps] = spec.split("|");
           await page.goto(`${base}${route}`, { waitUntil: "networkidle" });
           await page.evaluate(() => document.fonts.ready);
           // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
           await page.waitForTimeout(400);
           const shoot = async (label) => {
-            const path = join(options.out, `${label}-${size}-${theme}.png`);
+            await page.evaluate(() => document.fonts.ready);
             // Two frames, so what the last step changed is drawn.
             await page.evaluate(
               () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
             );
-            await page.screenshot({ path });
+            // A whole page is shot from its top: shot scrolled, fixed elements land mid-page.
+            if (options.fullPage) await page.evaluate(() => window.scrollTo(0, 0));
+            const path = join(options.out, `${slug(route)}-${label}-${size}-${theme}.png`);
+            await page.screenshot({ path, fullPage: options.fullPage });
             console.log(path);
           };
-          const element = await runSteps(page, steps, shoot);
-          if (steps.some((step) => step.startsWith("shot="))) continue;
-          const name = `${fileName(spec)}-${size}-${theme}.png`;
+          const element = await runSteps(page, steps, { base, shoot });
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+          if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
+          const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
           if (element) await shootElement(page, element, path);
           else await page.screenshot({ path, fullPage: options.fullPage });

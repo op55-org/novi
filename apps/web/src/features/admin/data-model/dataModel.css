@@ -1,0 +1,595 @@
+/* The data model: a source's tables beside the chosen table and its fields. */
+
+.dm-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-3);
+  max-width: 900px;
+}
+
+.dm-source {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  color: var(--ink);
+}
+
+a.dm-source:hover {
+  border-color: var(--bay);
+  text-decoration: none;
+}
+
+.dm-source__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-heading);
+}
+
+.dm-source__name svg {
+  width: 18px;
+  height: 18px;
+  color: var(--bay);
+}
+
+.dm-source__meta {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+/* -- Two panes ------------------------------------------------------------- */
+
+.dm-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.dm-layout--loading {
+  margin-top: var(--space-5);
+}
+
+.dm-detail {
+  min-width: 0;
+  max-width: 1000px;
+}
+
+.dm-back {
+  display: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+
+.dm-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* -- The list of tables ---------------------------------------------------- */
+
+.dm-list {
+  position: sticky;
+  top: calc(56px + var(--space-4));
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dm-list__search {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dm-list__count {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-list__none {
+  padding: var(--space-4) 0;
+  color: var(--ink-2);
+}
+
+.dm-list__search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.dm-list__scroll {
+  position: relative;
+  max-height: calc(100vh - 56px - 220px);
+  min-height: 240px;
+  overflow: auto;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overscroll-behavior: contain;
+}
+
+.dm-list__rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dm-list__rows > li {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.dm-list__schema {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  background: var(--stone-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.dm-list__schema span {
+  font-weight: 400;
+}
+
+.dm-list__row {
+  padding: 2px;
+}
+
+.dm-table-link {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+}
+
+a.dm-table-link:hover {
+  background: var(--stone-2);
+  text-decoration: none;
+}
+
+a.dm-table-link[aria-current="page"] {
+  background: var(--bay-wash);
+  box-shadow: inset 3px 0 0 var(--mimosa);
+}
+
+a.dm-table-link[aria-current="page"]:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.dm-table-link__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 650;
+}
+
+.dm-table-link__name > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-table-link__name > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.dm-table-link__meta,
+.dm-table-link__description {
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-table-link__meta code {
+  font: var(--text-small);
+  font-family: var(--font-mono);
+}
+
+.dm-hidden-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 0 6px;
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 400;
+}
+
+.dm-hidden-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* -- One table ------------------------------------------------------------- */
+
+.dm-table {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.dm-table__head {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dm-table__db {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-table__db code {
+  font: var(--text-small);
+  font-family: var(--font-mono);
+}
+
+.dm-label {
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.dm-help,
+.dm-muted {
+  max-width: 75ch;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-text {
+  max-width: 75ch;
+}
+
+.dm-property {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dm-property__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dm-note {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 75ch;
+  padding: var(--space-2) var(--space-3);
+  background: var(--stone-2);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+
+/* Text edited in place: it reads as text until hovered or focused. */
+.dm-inline__control {
+  position: relative;
+}
+
+.dm-inline .ui-input {
+  border-color: transparent;
+  background: transparent;
+}
+
+.dm-inline .ui-input:hover {
+  border-color: var(--line);
+}
+
+.dm-inline .ui-input:focus {
+  border-color: var(--bay);
+  background: var(--stone-1);
+}
+
+.dm-inline .ui-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.dm-inline[data-look="title"] .ui-input {
+  height: 40px;
+  margin-left: calc(var(--space-3) * -1);
+  font: var(--text-title);
+}
+
+.dm-inline[data-look="name"] .ui-input {
+  margin-left: calc(var(--space-3) * -1);
+  font-weight: 650;
+}
+
+.dm-inline textarea.ui-input {
+  margin-left: calc(var(--space-3) * -1);
+  border-color: var(--line);
+  border-style: dashed;
+}
+
+.dm-inline textarea.ui-input:placeholder-shown {
+  background: transparent;
+}
+
+.dm-inline__busy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+/* An administrator's edit: a mimosa mark and the way back to what sync found. */
+.dm-edited {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-small);
+}
+
+.dm-edited__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  background: var(--mimosa-wash);
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+}
+
+.dm-edited__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--mimosa);
+  border: 1px solid color-mix(in srgb, var(--ink) 40%, var(--mimosa));
+  border-radius: 50%;
+}
+
+.dm-edited__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--text-small);
+}
+
+.dm-edited__back svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dm-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--danger);
+  font: var(--text-small);
+}
+
+.dm-error > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* -- Fields ---------------------------------------------------------------- */
+
+.dm-fields {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dm-fields__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.dm-fields__title {
+  font: var(--text-heading);
+}
+
+.dm-fields__columns,
+.dm-field__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px 170px 28px;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.dm-fields__columns {
+  padding: 0 var(--space-3);
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 650;
+}
+
+.dm-fields__list {
+  margin: 0;
+  padding: 0;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  list-style: none;
+}
+
+.dm-field {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.dm-field:last-child {
+  border-bottom: 0;
+}
+
+.dm-field[data-visibility="hidden"] .dm-field__name .ui-input {
+  color: var(--ink-2);
+}
+
+.dm-field__name,
+.dm-field__cell {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.dm-field__db {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-field__db code {
+  font: var(--text-small);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.dm-field__type {
+  color: var(--ink-3);
+}
+
+.dm-field__toggle svg {
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.dm-field__toggle[data-open] svg {
+  transform: rotate(180deg);
+}
+
+.dm-field__more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin-top: var(--space-3);
+  padding: var(--space-3) 0 0;
+  border-top: 1px dashed var(--line);
+}
+
+.dm-display {
+  display: grid;
+  grid-template-columns: auto minmax(0, 200px);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.dm-display .dm-help {
+  grid-column: 2;
+}
+
+.dm-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+.dm-facts dt {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dm-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrow windows: the fields' columns stack. */
+@media (max-width: 1279px) {
+  .dm-fields__columns {
+    display: none;
+  }
+
+  .dm-field__row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
+  }
+
+  .dm-field__name {
+    grid-column: 1 / 3;
+  }
+
+  .dm-field__toggle {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}
+
+/* Phones and narrow windows: the list, or the chosen table, one at a time. */
+@media (max-width: 899px) {
+  .dm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dm-list {
+    position: static;
+  }
+
+  .dm-layout[data-has-table] > .dm-list {
+    display: none;
+  }
+
+  .dm-layout:not([data-has-table]) > .dm-detail {
+    display: none;
+  }
+
+  .dm-back {
+    display: inline-flex;
+  }
+
+  .dm-list__scroll {
+    max-height: 70vh;
+  }
+}
+
+@media (max-width: 639px) {
+  .dm-field__row {
+    grid-template-columns: minmax(0, 1fr) 28px;
+  }
+
+  .dm-field__name {
+    grid-column: 1;
+  }
+
+  .dm-field__cell {
+    grid-column: 1 / 3;
+  }
+
+  .dm-field__toggle {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .dm-field__more {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

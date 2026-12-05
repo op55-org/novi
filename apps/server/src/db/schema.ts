@@ -33,7 +33,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { document, editedSchema, jsonObjectSchema } from "./documents.ts";
+import {
+  document,
+  editedSchema,
+  foundFieldSchema,
+  foundTableSchema,
+  jsonObjectSchema,
+} from "./documents.ts";
 
 /**
  * The application database: one PostgreSQL schema for both modes (PGlite in
@@ -317,6 +323,13 @@ export const tables = pgTable(
     profiledAt: at("profiled_at"),
     /** Properties an administrator changed, which sync leaves alone. */
     edited: document(editedSchema, "list of edits")("edited").notNull(),
+    /** What the last sync read from the database, to put an edit back to. */
+    found: document(
+      foundTableSchema,
+      "what sync found",
+    )("found")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -357,6 +370,13 @@ export const fields = pgTable(
     fingerprint: document(fingerprintSchema.nullable(), "field fingerprint")("fingerprint"),
     active: boolean("active").notNull().default(true),
     edited: document(editedSchema, "list of edits")("edited").notNull(),
+    /** What the last sync read from the database, to put an edit back to. */
+    found: document(
+      foundFieldSchema,
+      "what sync found",
+    )("found")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

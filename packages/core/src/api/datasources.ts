@@ -80,6 +80,11 @@ export const datasourceSummarySchema = z.strictObject({
     canWriteNative: z.boolean(),
   }),
   sync: syncStateSchema,
+  /**
+   * How many tables sync found that are still there. Sent to administrators
+   * only: other people see the tables their grants allow, in the metadata.
+   */
+  tableCount: z.number().int().min(0).optional(),
 });
 export type DatasourceSummary = z.infer<typeof datasourceSummarySchema>;
 

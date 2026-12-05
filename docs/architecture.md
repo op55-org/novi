@@ -621,7 +621,11 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit.
+declare. A sync never overwrites an edit. Sync also records what it read
+from the database (comments, how times are stored, declared keys), so an
+edit can be put back to what sync found, one property at a time; sync then
+keeps that property current again. Administrators see which properties are
+edits.
 
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
@@ -1210,8 +1214,10 @@ Rules for every agent, whatever it runs on:
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
   `--strict` fails on console errors and warnings. With `--script` it
-  walks through a flow against a running server, a step at a time, and
-  shoots each state (`apps/web/scripts/walkthroughs/`).
+  walks through a flow against a running server: steps that click, fill
+  in, fail or hold requests, and shoot each state on the way.
+  `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
+  that prepares the server where one is needed.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 

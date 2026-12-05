@@ -5,9 +5,16 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
 import { AccountPage } from "../features/account/AccountPage.tsx";
+import { DataModelPage, DataModelSourcesPage } from "../features/admin/data-model/index.ts";
+import {
+  DatasourcePage,
+  DatasourcesPage,
+  NewDatasourcePage,
+} from "../features/admin/datasources/index.ts";
 import { AuthLayout } from "../features/auth/AuthLayout.tsx";
 import { LinkPage } from "../features/auth/LinkPage.tsx";
 import { safeNext } from "../features/auth/next.ts";
@@ -168,13 +175,40 @@ const adminHomeRoute = createRoute({
 const adminDatasourcesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "datasources",
-  component: () => <AdminAreaPage area="datasources" />,
+  component: DatasourcesPage,
+});
+
+const adminNewDatasourceRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "datasources/new",
+  validateSearch: (search: { engine?: string } & SearchSchemaInput) => ({
+    engine: typeof search.engine === "string" ? search.engine : undefined,
+  }),
+  component: NewDatasourcePage,
+});
+
+const adminDatasourceRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "datasources/$id",
+  component: DatasourcePage,
 });
 
 const adminDataModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model",
-  component: () => <AdminAreaPage area="data-model" />,
+  component: DataModelSourcesPage,
+});
+
+const adminSourceModelRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "data-model/$datasourceId",
+  component: DataModelPage,
+});
+
+const adminTableModelRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "data-model/$datasourceId/$tableId",
+  component: DataModelPage,
 });
 
 const adminPeopleRoute = createRoute({
@@ -258,7 +292,11 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminHomeRoute,
       adminDatasourcesRoute,
+      adminNewDatasourceRoute,
+      adminDatasourceRoute,
       adminDataModelRoute,
+      adminSourceModelRoute,
+      adminTableModelRoute,
       adminPeopleRoute,
       adminGroupsRoute,
       adminPermissionsRoute,
@@ -270,10 +308,15 @@ const routeTree = rootRoute.addChildren([
   ...devRoutes,
 ]);
 
-export function createAppRouter(queryClient: QueryClient) {
+/** The app's router. Tests pass a memory history to open a page at an address. */
+export function createAppRouter(
+  queryClient: QueryClient,
+  options: { history?: RouterHistory } = {},
+) {
   return createRouter({
     routeTree,
     context: { queryClient },
+    ...(options.history ? { history: options.history } : {}),
     // TanStack Query decides when data is fresh; the router keeps no cache of its own.
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: RouteError,

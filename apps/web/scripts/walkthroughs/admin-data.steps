@@ -1,0 +1,48 @@
+# The data administration screens, walked through against a running server
+# whose only data source is the sample. Prepare it first with
+# admin-data-prepare.mjs, then:
+#
+#   node scripts/screenshot.mjs --base <url> --sizes desktop,phone \
+#     --out <dir> --script scripts/walkthroughs/admin-data.steps
+#
+# The walkthrough adds a DuckDB data source and removes it at the end, so it
+# can run again (and runs once per size and theme).
+
+# Adding a DuckDB source: choosing the engine, a failed test, a corrected one, saving.
+/admin/datasources|shot=list
+  |click=role=link[name="Add a data source"]|expect=text=DuckDB|shot=engines
+  |click=role=link[name=/DuckDB/]|expect=role=textbox[name=/Data files/]|shot=form
+  |fill=role=textbox[name="Name" s]::Shop
+  |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/order.csv
+  |click=role=button[name="Connect" s]|expect=text=Novi could not connect|shot=test-failed
+  |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/orders.csv\n${NOVI_WALKTHROUGH_FILES}/customers.csv
+  |click=role=button[name="Test connection"]|expect=text=Novi connected to the database|shot=test-passed
+  |click=role=button[name="Connect" s]|expect=role=heading[name="Shop" s]|shot=added
+  |expect=text=Found 2 tables|shot=synced
+# Describing a table and a field, then putting a value back.
+  |click=role=link[name="Describe its tables"]|expect=role=link[name=/^Orders/]|shot=tables
+  |click=role=link[name=/^Orders/]|expect=role=textbox[name=/Display name of the table/]|shot=table
+  |fill=role=textbox[name=/Display name of the table/]::Shop orders|press=Enter
+  |expect=.dm-edited|wait=300|shot=edited
+  |click=role=button[name="More about Amount eur"]|wait=300|shot=field
+  |click=role=button[name=/Put back what sync found for Display name of/]|expect-none=.dm-edited
+  |wait=300|shot=put-back
+# Removing it again, which asks for its name.
+  |goto=/admin/datasources|click=role=link[name="Shop" s]|expect=role=heading[name="Shop" s]
+  |click=role=button[name="Remove data source"]
+  |fill=role=dialog >> role=textbox::Shop|shot=remove
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300|shot=removed
+
+# The data model of the sample: choosing a source, searching its tables.
+/admin/data-model|shot=sources
+  |click=role=link[name=/Sample data/]|expect=role=searchbox|shot=source
+  |fill=role=searchbox::order|wait=200|shot=search
+
+# Loading and failing.
+/admin/datasources|api-hold=**/api/v1/datasources|goto=/admin/datasources|wait=600|shot=loading
+/admin/datasources|api-fail=**/api/v1/datasources|goto=/admin/datasources|expect=text=Retry|shot=error
+
+# Someone who is not an administrator opening an admin address. Last: it signs them in.
+/admin/datasources|sign-in=${NOVI_WALKTHROUGH_MEMBER_EMAIL}::${NOVI_WALKTHROUGH_MEMBER_PASSWORD}
+  |goto=/admin/datasources|expect=text=You don't have access|shot=no-access
+  |goto=/admin/data-model|expect=text=You don't have access|shot=no-access-model
