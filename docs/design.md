@@ -27,6 +27,9 @@ Three people use Novi, and the first one sets the bar:
 
 ## Principles
 
+Novi should feel clutter-free, intuitive, minimal, and modern. When in
+doubt, take something away.
+
 1. **The data is the color.** Chrome is quiet: neutral surfaces, one ink,
    hairlines. Charts carry the saturated colors, so a dashboard reads as its
    data, not as its frame.
@@ -109,6 +112,14 @@ is used for SQL only.
 - **Depth** is for what floats. Cards and panels sit flat on the page with
   a hairline; only menus, popovers, dialogs, and a card being dragged cast a
   shadow.
+- **Frames are for data.** A frame goes around a result, a list, or
+  something that floats. A form sits on the page without a box. Frames are
+  never nested, and a thing has a hairline or a tint, never both.
+- **One filled button on a screen**: its primary action. Everything else is
+  quiet until hovered or focused.
+- **Icons name actions.** An icon stands for a thing that can be pressed or
+  a kind of thing in a list. None is put beside a heading, a label, or a
+  message to dress it.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
   table rows 32 px.
 - **Motion** answers an action: a popover opening, a card settling after a
