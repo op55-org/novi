@@ -421,11 +421,15 @@ Engine requirements the dialects rely on:
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; integer sums and differences are widened to `Int128` and products to `Int256`, so they do not wrap; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
 added in Unicode 13 and later and symbols with a case such as circled
-letters, which PostgreSQL leaves alone and DuckDB maps.
+letters, which PostgreSQL leaves alone and DuckDB maps. ClickHouse maps
+with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
+that the dialect writes into the statement, built from the Unicode tables
+of the Node that runs Novi.
 
 ## Time
 
@@ -481,13 +485,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL | SQLite |
-| --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) |
-| local date and time | range on the column | range on the column | range on the column | converted (text) |
-| date | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse |
+| --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -496,7 +500,8 @@ change a local column keeps the range on the stored column as a coarse
 filter and adds the exact condition beside it. A comparison of a number
 after binning (the drill from a histogram bar) is a range of the column
 too. Tests assert the range form in the SQL of every dialect, and check it
-in DuckDB's query plan.
+in DuckDB's query plan and in ClickHouse's account of the parts and
+granules it reads.
 
 ## Data sources
 
@@ -570,9 +575,10 @@ written in, registered with the server as one entry
   says how many bytes it may still read; a value larger than that is not
   handed over (its size stands in for it, and reading stops there), and a
   binary value is handed over as its length only. Bytes are counted one
-  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL, and
-  DuckDB read a value off the wire before it can be measured; SQLite
-  measures it in its worker thread, so the server's thread never holds it.
+  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
+  DuckDB, and ClickHouse read a value off the wire before it can be
+  measured; SQLite measures it in its worker thread, so the server's
+  thread never holds it.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -600,18 +606,21 @@ says how to add one.
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse, over HTTP | First release, planned |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 **Reading only.** Novi never needs to write to a data source, and says so
-in three layers: documentation and the connection form ask for credentials
-that can only read; each statement runs in a read-only transaction that is
-rolled back where the engine has one (which also undoes session changes);
-and only one statement is accepted per run, through the engine's prepared
-statement protocol. A driver's `capabilities` say which of these it
-enforces, and the admin screen shows it.
+in three layers: documentation asks for credentials that can only read;
+each statement runs in a read-only transaction that is rolled back where
+the engine has one (which also undoes session changes), or in the engine's
+own read-only mode where it has no transactions (ClickHouse's
+`readonly = 2`, which refuses writes and schema changes whatever the
+account may do); and only one statement is accepted per run, through the
+engine's prepared statement protocol or its single-statement requests. A
+driver's `capabilities` say which of these it enforces, and the admin
+screen shows it.
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
@@ -899,7 +908,7 @@ bounded.
 | --- | --- | --- |
 | Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
 | Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists in the server; the filter controls and lists from another column are planned |
-| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. | Exists for periods; asserted per storage kind and dialect in progress |
+| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
 | Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
@@ -1333,13 +1342,15 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL). Instants around clock changes
+  (SQLite, DuckDB, PGlite for PostgreSQL) and on a ClickHouse server the
+  tests start from its single-file binary. Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
   compared, moved, and put in relative periods on every engine and in
   `time.ts`, against the same values. The limits of R7 are tested to refuse
   in milliseconds.
 - `connectors`: a conformance suite every driver runs (types, nulls, time
-  zones, limits, cancellation, introspection, refusing writes).
+  zones, limits, cancellation, introspection, refusing writes), ClickHouse's
+  against the same server.
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
@@ -1355,4 +1366,6 @@ packages named in configuration is on the [roadmap](roadmap.md).
   main flows.
 - Engines without an embedded form (MySQL, and PostgreSQL's own driver
   behaviour: TLS, pooling, cancellation) need a database server, which
-  continuous integration provides.
+  continuous integration provides. ClickHouse needs only its binary
+  (`NOVI_TEST_CLICKHOUSE`, [Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
+  without it, its tests are skipped with a message saying so.

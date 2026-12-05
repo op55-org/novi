@@ -191,6 +191,64 @@ MariaDB server. Its form is PostgreSQL's, with port 3306.
   GRANT SELECT ON analytics.* TO 'novi_reader'@'%';
   ```
 
+### ClickHouse
+
+ClickHouse 24.3 or later, over its HTTP interface: port 8443 with TLS,
+8123 without. Novi does not use the native protocol (9000, 9440).
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it. |
+| HTTP port | 8443 | 8123 for a server without TLS. |
+| Database | `default` | The database a native question's table names refer to. Novi lists every database the user can read. |
+| User name, Password | | A user that can only read (below). |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). |
+| Settings for every query (advanced) | | ClickHouse settings for each of this source's statements, `name = value`, one per line: `max_threads = 8`. Settings Novi sets itself are refused. |
+| Connections at most (advanced) | 5 | How many statements Novi may run on the server at once. |
+
+**A user that can only read.** For a database named `analytics`:
+
+```sql
+CREATE USER novi_reader IDENTIFIED BY 'a long random password' SETTINGS readonly = 2;
+GRANT SELECT ON analytics.* TO novi_reader;
+```
+
+- `readonly = 2` lets the user read and choose settings for its own
+  statements, and refuses everything else whatever it is granted. Novi
+  sends `readonly = 2` with every statement too.
+- A user with `readonly = 1` cannot be used: it may not change settings,
+  and Novi sends the settings its answers depend on. Testing the
+  connection says so.
+- Grant nothing else. Without grants on sources (`READ ON URL`,
+  `READ ON FILE`, `READ ON REMOTE`, and the like), a native question cannot
+  reach other servers or the server's files through table functions.
+
+**Settings the user's profile must allow.** Novi sends these with every
+statement. A profile constraint that forbids one, or a `min` or `max` that
+excludes Novi's value, makes every question fail with a message naming
+the setting.
+
+| Settings | Why |
+| --- | --- |
+| `join_use_nulls`, `join_default_strictness`, `any_join_distinct_right_table_keys`, `transform_null_in`, `aggregate_functions_null_for_empty`, `empty_result_for_aggregation_by_empty_set`, `enable_analyzer`, `enable_positional_arguments`, `prefer_column_name_to_alias`, `session_timezone`, `limit`, `offset`, `extremes`, `skip_unavailable_shards` | So that answers mean what they mean on other engines. |
+| `read_overflow_mode`, `timeout_overflow_mode`, `group_by_overflow_mode`, `sort_overflow_mode`, `set_overflow_mode`, `join_overflow_mode`, `distinct_overflow_mode`, `transfer_overflow_mode` | Set to `throw`: a statement past a limit fails instead of answering with part of the data. |
+| `readonly`, `max_execution_time`, `max_result_rows`, `max_result_bytes`, `result_overflow_mode` | Each run's limits. Novi's replace the profile's for its statements. |
+| `max_bytes_to_read` | Sent only when Novi limits what a run reads; otherwise the profile's own limit stands. |
+| `default_format`, `output_format_json_*`, `output_format_decimal_trailing_zeros`, `date_time_output_format`, `http_write_exception_in_output_format`, `cancel_http_readonly_queries_on_client_close`, `wait_end_of_query`, `send_progress_in_http_headers`, `max_query_size` | How answers, progress, and errors reach Novi. |
+
+**Times.** `DateTime` and `DateTime64` columns hold instants; their zone
+only changes how they read. ClickHouse has no type for a local date and
+time (a wall clock with no zone): to keep one, store it in
+`DateTime('UTC')` or `DateTime64(3, 'UTC')` and mark the field as a local
+date and time in the data model. Novi then reads it as its wall clock in
+UTC.
+
+**Finding Novi's statements.** Each runs with the query id
+`novi-run-<run id>`, so `system.processes` and `system.query_log` show
+which question it was. Cancelling a question kills its statement
+(`KILL QUERY`), which a user may do to its own.
+
 ## Behind a proxy
 
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
