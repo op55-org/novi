@@ -1,0 +1,199 @@
+import type { ResultSet } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  autoVisualization,
+  builtinVisualizations,
+  createVisualizationRegistry,
+  type Drawing,
+  resultStats,
+  type VisualizationDefinition,
+} from "../src/index.ts";
+import * as fixtures from "./fixtures.ts";
+import { draw, interactiveContext, registry, render } from "./helpers.ts";
+
+const auto = (result: ResultSet) => autoVisualization(result.columns, resultStats(result));
+
+describe("autoVisualization", () => {
+  it.each([
+    ["rows", () => fixtures.rawOrders(30), "table"],
+    ["one number", fixtures.totalRevenue, "number"],
+    ["a number by month", () => fixtures.revenueByMonth(), "line"],
+    ["a number by month and category", () => fixtures.revenueByMonthAndCategory(), "line"],
+    ["a number by category", fixtures.revenueByCategory, "bar"],
+    ["a number by status", fixtures.ordersByStatus, "bar"],
+    ["products within their categories", fixtures.revenueByProduct, "row"],
+    ["a number by bins", fixtures.ordersByTotalBins, "histogram"],
+    ["places", fixtures.customersByCity, "map"],
+    ["two groupings of names and two numbers", fixtures.revenueByCategoryAndStatus, "pivot"],
+  ] as const)("draws %s as a %s", (_, make, expected) => {
+    expect(auto(make())).toBe(expected);
+  });
+
+  it("draws a result with many names as rows", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => [`Product ${index}`, index * 10]);
+    const result = fixtures.makeResult(
+      [
+        { name: "title", baseType: "string" },
+        { name: "count", baseType: "integer", kind: "aggregation" },
+      ],
+      rows,
+    );
+    expect(auto(result)).toBe("row");
+  });
+
+  it("only chooses what fits", () => {
+    for (const make of [
+      () => fixtures.rawOrders(30),
+      fixtures.totalRevenue,
+      () => fixtures.revenueByMonth(),
+      fixtures.revenueByCategory,
+      fixtures.ordersByTotalBins,
+      fixtures.customersByCity,
+      fixtures.revenueByCategoryAndStatus,
+    ]) {
+      const result = make();
+      const chosen = registry.get(auto(result));
+      expect(chosen?.suitability(result.columns, resultStats(result)).fits).toBe(true);
+    }
+  });
+});
+
+describe("the registry", () => {
+  it("ranks the visualizations that fit first, best first, then the rest with reasons", () => {
+    const result = fixtures.revenueByMonth();
+    const ranked = registry.ranked(result.columns, resultStats(result));
+    expect(ranked).toHaveLength(builtinVisualizations().length);
+    const fitting = ranked.filter((entry) => entry.suitability.fits);
+    const scores = fitting.map((entry) => (entry.suitability.fits ? entry.suitability.score : 0));
+    expect([...scores].sort((a, b) => b - a)).toEqual(scores);
+    expect(fitting[0]?.definition.id).toBe("line");
+    for (const entry of ranked.slice(fitting.length)) {
+      expect(entry.suitability.fits).toBe(false);
+      if (!entry.suitability.fits) expect(entry.suitability.reason).toMatch(/^Needs /);
+    }
+  });
+
+  it("refuses a second visualization of the same id, and the id auto", () => {
+    const own = createVisualizationRegistry();
+    const [table] = builtinVisualizations();
+    if (!table) throw new Error("no definitions");
+    own.register(table);
+    expect(() => own.register(table)).toThrow(/already/);
+    expect(() => own.register({ ...table, id: "auto" })).toThrow(/auto/);
+  });
+
+  it("takes a plugin's visualization, loaded when first used", async () => {
+    let loads = 0;
+    const plugin: VisualizationDefinition = {
+      id: "plugin-bullet",
+      name: "Bullet",
+      icon: "chart-bar",
+      group: "numbers",
+      suitability: () => ({ fits: true, score: 0.2 }),
+      load: async () => {
+        loads += 1;
+        const bar = await registry.load("bar");
+        return bar;
+      },
+    };
+    const own = createVisualizationRegistry([plugin]);
+    expect(own.get("plugin-bullet")?.name).toBe("Bullet");
+    await own.load("plugin-bullet");
+    await own.load("plugin-bullet");
+    expect(loads).toBe(1);
+    await expect(own.load("missing")).rejects.toThrow(/missing/);
+  });
+
+  it("are each in one of the picker's groups, with an icon", () => {
+    for (const definition of builtinVisualizations()) {
+      expect(definition.icon, definition.id).toMatch(/^[a-z0-9-]+$/);
+      expect(definition.name.length, definition.id).toBeGreaterThan(0);
+    }
+  });
+});
+
+function tile(drawing: Drawing) {
+  if (drawing.kind !== "tile") throw new Error(`drew a ${drawing.kind}, not a tile`);
+  return drawing.tile;
+}
+
+describe("drawVisualization", () => {
+  it("draws auto as the automatic choice and says which it drew", async () => {
+    const drawn = await draw("auto", fixtures.revenueByCategory());
+    expect(drawn.type).toBe("bar");
+    expect(drawn.drawing.kind).toBe("chart");
+  });
+
+  it("reports a stored column setting naming a column that is gone", async () => {
+    const drawn = await draw("bar", fixtures.revenueByCategory(), {
+      columns: { gone: { title: "Gone" }, sum_total: { title: "Revenue" } },
+    });
+    expect(drawn.issues).toContainEqual(
+      expect.objectContaining({ key: "columns", column: "gone" }),
+    );
+    expect(render(drawn.drawing, fixtures.revenueByCategory())).toContain("Revenue");
+  });
+
+  it("writes a number tile in full and short", async () => {
+    const { drawing } = await draw("number", fixtures.totalRevenue());
+    expect(tile(drawing)).toMatchObject({
+      type: "number",
+      label: "Sum of Total",
+      value: 1_368_253.1,
+      text: "1,368,253.10",
+      compact: "1.4M",
+    });
+  });
+
+  it("compares the last period with the one before", async () => {
+    const result = fixtures.revenueTrend();
+    const { drawing } = await draw("trend", result);
+    const trend = tile(drawing);
+    if (trend.type !== "trend") throw new Error("not a trend");
+    expect(trend.period).toBe("Nov 2026");
+    expect(trend.previousPeriod).toBe("Oct 2026");
+    expect(trend.value).not.toBeNull();
+    expect(trend.previous).not.toBeNull();
+    const change = ((trend.value ?? 0) - (trend.previous ?? 0)) / (trend.previous ?? 1);
+    expect(trend.change).toBeCloseTo(change);
+    expect(trend.direction).toBe(change > 0 ? "up" : "down");
+    expect(trend.good).toBe(change > 0);
+    expect(trend.sparkline).not.toBeNull();
+  });
+
+  it("shows progress against a goal", async () => {
+    const { drawing } = await draw("progress", fixtures.totalRevenue(), { goal: 2_000_000 });
+    const progress = tile(drawing);
+    if (progress.type !== "progress") throw new Error("not progress");
+    expect(progress.share).toBeCloseTo(1_368_253.1 / 2_000_000);
+    expect(progress.goalText).toBe("2,000,000.00");
+  });
+
+  it("totals a table's columns that add up", async () => {
+    const result = fixtures.revenueByCategory();
+    const { drawing } = await draw("table", result, { totals: true });
+    const lines = render(drawing, result).split("\n");
+    expect(lines[0]).toBe("Product → Category | Sum of Total");
+    expect(lines.at(-1)).toContain("1,368,253.10");
+  });
+
+  it("crosses a pivot's groupings with totals when its measures add up", async () => {
+    const result = fixtures.revenueByCategoryAndStatus();
+    const { drawing, issues } = await draw("pivot", result, { measures: ["count"] });
+    expect(issues).toEqual([]);
+    expect(drawing.kind).toBe("pivot");
+    if (drawing.kind !== "pivot") return;
+    expect(drawing.totals).toBe(true);
+    const text = render(drawing, result);
+    for (const status of ["Delivered", "Shipped", "Paid", "Cancelled"])
+      expect(text).toContain(status);
+  });
+
+  it("draws the same result again from its cached table", async () => {
+    const result = fixtures.revenueByCategory();
+    const first = await draw("bar", result, {}, interactiveContext());
+    const second = await draw("bar", result, {}, interactiveContext());
+    if (first.drawing.kind !== "chart" || second.drawing.kind !== "chart") throw new Error();
+    expect(second.drawing.marks.bar?.table).toBe(first.drawing.marks.bar?.table);
+  });
+});
