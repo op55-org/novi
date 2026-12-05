@@ -58,6 +58,12 @@ export const queryColumnSchema = z.object({
   unit: timeUnitSchema.optional(),
   /** The bins a number was put in, when it was: values are each bin's lower edge. */
   binning: z.object({ width: z.number(), origin: z.number() }).optional(),
+  /**
+   * Set on an aggregation whose values add up: its value over several groups
+   * together is the sum of theirs (sums and counts, not averages or distinct
+   * counts). Charts and tables total only such columns.
+   */
+  additive: z.boolean().optional(),
   field: fieldOriginSchema.optional(),
   /** How values are written, from the field's metadata. */
   display: fieldDisplaySchema.optional(),
@@ -122,6 +128,25 @@ export const resultSetSchema = z.object({
   cachedAt: z.string().nullable(),
 });
 export type ResultSet = z.infer<typeof resultSetSchema>;
+
+/**
+ * What a click on a chart or table stands for in one column of its result:
+ * the column's value (times as epoch milliseconds), or a half-open range
+ * from `from` (included) to `to` (not included) for a time bucket or a bin.
+ * `@novi/viz` reads clicks into these; `@novi/query` turns them into drills.
+ */
+export const clickedValueSchema = z.union([
+  z.object({
+    column: z.string(),
+    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+  }),
+  z.object({
+    column: z.string(),
+    from: z.union([z.string(), z.number()]),
+    to: z.union([z.string(), z.number()]),
+  }),
+]);
+export type ClickedValue = z.infer<typeof clickedValueSchema>;
 
 /** The value at `row` of a column's data, whatever its encoding. */
 export function valueAt(data: ColumnData, row: number): string | number | boolean | null {
