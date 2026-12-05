@@ -1,0 +1,141 @@
+/*
+ * Design tokens. docs/design.md says what each is for.
+ *
+ * The theme follows the system unless the root element carries
+ * data-theme="light" or data-theme="dark".
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and lines */
+  --stone-0: #f2f4f3;
+  --stone-1: #ffffff;
+  --stone-2: #e9edec;
+  --line: #d8dfde;
+
+  /* Text */
+  --ink: #10262b;
+  --ink-2: #51666b;
+  --ink-3: #7f9195;
+
+  /* What can be pressed */
+  --bay: #0b5c66;
+  --bay-strong: #084850;
+  --bay-wash: #e2f0f1;
+  --on-bay: #ffffff;
+
+  /* Where attention is */
+  --mimosa: #f2c230;
+  --mimosa-wash: #fdf3cf;
+
+  /* Meaning */
+  --danger: #b3261e;
+  --danger-wash: #fbe9e7;
+  --success: #1f7a4d;
+  --success-wash: #e3f3ea;
+
+  /* Type */
+  --font-sans:
+    "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono:
+    "Atkinson Hyperlegible Mono Variable", "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono",
+    Menlo, monospace;
+
+  --text-display: 650 28px / 34px var(--font-sans);
+  --text-title: 650 20px / 28px var(--font-sans);
+  --text-heading: 650 16px / 24px var(--font-sans);
+  --text-body: 400 14px / 20px var(--font-sans);
+  --text-small: 400 12.5px / 18px var(--font-sans);
+  --text-code: 400 13px / 20px var(--font-mono);
+
+  /* Space: a 4 px scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Shape */
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-card: 10px;
+
+  /* Sizes */
+  --control-height: 32px;
+  --control-height-compact: 28px;
+  --sidebar-width: 232px;
+  --measure: 1200px;
+
+  /* Depth: only for what floats */
+  --shadow-popover: 0 1px 2px rgb(16 38 43 / 8%), 0 8px 24px rgb(16 38 43 / 14%);
+  --shadow-dialog: 0 2px 4px rgb(16 38 43 / 10%), 0 24px 64px rgb(16 38 43 / 24%);
+
+  /* Motion: answers an action, never plays on its own */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 120ms;
+  --duration: 200ms;
+
+  --focus-ring: 0 0 0 2px var(--stone-1), 0 0 0 4px var(--mimosa);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --stone-0: #0d181b;
+    --stone-1: #14232a;
+    --stone-2: #1b2e35;
+    --line: #27393f;
+    --ink: #e7eeee;
+    --ink-2: #9baeb1;
+    --ink-3: #6f8488;
+    --bay: #62c6d0;
+    --bay-strong: #8adbe3;
+    --bay-wash: #143a41;
+    --on-bay: #06262b;
+    --mimosa: #f5cb45;
+    --mimosa-wash: #3a3212;
+    --danger: #ff8a80;
+    --danger-wash: #40201d;
+    --success: #6fd3a0;
+    --success-wash: #173326;
+    --shadow-popover: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 45%);
+    --shadow-dialog: 0 2px 4px rgb(0 0 0 / 35%), 0 24px 64px rgb(0 0 0 / 60%);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --stone-0: #0d181b;
+  --stone-1: #14232a;
+  --stone-2: #1b2e35;
+  --line: #27393f;
+  --ink: #e7eeee;
+  --ink-2: #9baeb1;
+  --ink-3: #6f8488;
+  --bay: #62c6d0;
+  --bay-strong: #8adbe3;
+  --bay-wash: #143a41;
+  --on-bay: #06262b;
+  --mimosa: #f5cb45;
+  --mimosa-wash: #3a3212;
+  --danger: #ff8a80;
+  --danger-wash: #40201d;
+  --success: #6fd3a0;
+  --success-wash: #173326;
+  --shadow-popover: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 45%);
+  --shadow-dialog: 0 2px 4px rgb(0 0 0 / 35%), 0 24px 64px rgb(0 0 0 / 60%);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration: 0ms;
+  }
+}
