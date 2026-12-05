@@ -8,15 +8,23 @@
 //   --base <url>      a running app (`pnpm dev`); without it, a preview of the
 //                     built app (`pnpm build` first) is started and stopped
 //   --out <dir>       where to write (default: tmp/screenshots at the repository root)
-//   --sizes <list>    desktop, narrow, phone (default: desktop,phone)
+//   --sizes <list>    desktop, narrow, phone, small (default: desktop,phone)
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
+//   --strict          console errors and warnings fail the run, as page errors do
 //
 // A route may carry steps after `|`, run in order before the shot:
 //   "/dev/ui|click=text=Open a menu|wait=300"
 //   steps: click=<selector>, hover=<selector>, focus=<selector>,
 //          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
+//          expect=<selector> (waits until it is on the page),
+//          expect-none=<selector> (waits until nothing matches it),
+//          style=<css> (adds a style sheet, e.g. to unstick sticky bars),
+//          element=<selector> (shoots that element, not the page),
 //          name=<label> (names the file instead of a hash of the steps)
+//
+// A whole page taller than about 16,000 pixels does not come out whole:
+// shoot its sections with `element=` instead.
 //
 // Pages behind sign-in need a session: set NOVI_SCREENSHOT_EMAIL and
 // NOVI_SCREENSHOT_PASSWORD and the script signs in first.
@@ -43,7 +51,16 @@ const SIZES = {
     hasTouch: true,
     deviceScaleFactor: 2,
   },
+  small: {
+    viewport: { width: 320, height: 720 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+  },
 };
+
+/** How long `expect=` and `expect-none=` wait, in milliseconds. */
+const EXPECT_TIMEOUT = 30_000;
 
 function parseArgs(argv) {
   const options = {
@@ -52,6 +69,7 @@ function parseArgs(argv) {
     sizes: ["desktop", "phone"],
     themes: ["light", "dark"],
     fullPage: true,
+    strict: false,
     routes: [],
   };
   for (let i = 0; i < argv.length; i++) {
@@ -66,6 +84,7 @@ function parseArgs(argv) {
     else if (arg === "--sizes") options.sizes = next().split(",");
     else if (arg === "--themes") options.themes = next().split(",");
     else if (arg === "--viewport-only") options.fullPage = false;
+    else if (arg === "--strict") options.strict = true;
     else if (arg.startsWith("--")) throw new Error(`Unknown option ${arg}.`);
     else options.routes.push(arg);
   }
@@ -117,7 +136,9 @@ function fileName(spec) {
   return [slug(route), anchor, extra].filter(Boolean).join("-");
 }
 
+/** Runs a route's steps; returns the selector of the element to shoot, if a step names one. */
 async function runSteps(page, steps) {
+  let element = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
@@ -129,9 +150,18 @@ async function runSteps(page, steps) {
     else if (name === "press") await page.keyboard.press(value);
     else if (name === "type") await page.keyboard.type(value);
     else if (name === "wait") await page.waitForTimeout(Number(value));
+    else if (name === "expect")
+      await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
+    else if (name === "expect-none")
+      await page.waitForFunction((selector) => document.querySelector(selector) === null, value, {
+        timeout: EXPECT_TIMEOUT,
+      });
+    else if (name === "style") await page.addStyleTag({ content: value });
+    else if (name === "element") element = value;
     else if (name === "name") continue;
     else throw new Error(`Unknown step ${name}.`);
   }
+  return element;
 }
 
 async function signIn(context, base) {
@@ -164,7 +194,10 @@ async function main() {
         await signIn(context, base);
         const page = await context.newPage();
         page.on("console", (message) => {
-          if (message.type() === "error") console.log(`  console error: ${message.text()}`);
+          const type = message.type();
+          if (type !== "error" && type !== "warning") return;
+          if (options.strict) failures++;
+          console.log(`  console ${type}: ${message.text()}`);
         });
         page.on("pageerror", (error) => {
           failures++;
@@ -176,9 +209,11 @@ async function main() {
           await page.evaluate(() => document.fonts.ready);
           // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
           await page.waitForTimeout(400);
-          await runSteps(page, steps);
+          const element = await runSteps(page, steps);
           const name = `${fileName(spec)}-${size}-${theme}.png`;
-          await page.screenshot({ path: join(options.out, name), fullPage: options.fullPage });
+          const path = join(options.out, name);
+          if (element) await page.locator(element).first().screenshot({ path });
+          else await page.screenshot({ path, fullPage: options.fullPage });
           console.log(`${join(options.out, name)}`);
         }
         await context.close();
@@ -188,7 +223,10 @@ async function main() {
     await browser.close();
     preview?.stop();
   }
-  if (failures > 0) process.exitCode = 1;
+  if (failures > 0) {
+    console.error(`${failures} error${failures === 1 ? "" : "s"} on the pages shot.`);
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {

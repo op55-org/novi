@@ -209,7 +209,8 @@ const appNotFoundRoute = createRoute({
 // -- Development --------------------------------------------------------------
 
 /**
- * Every component in every state, at `/dev/ui`. Only in development builds:
+ * Every component in every state, at `/dev/ui`, and every visualization on
+ * sample results, at `/dev/visualizations`. Only in development builds:
  * in a production build the condition is false and the bundler leaves the
  * gallery out entirely.
  */
@@ -221,6 +222,14 @@ const devRoutes = import.meta.env.DEV
         component: lazyRouteComponent(
           () => import("../features/dev/GalleryPage.tsx"),
           "GalleryPage",
+        ),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "dev/visualizations",
+        component: lazyRouteComponent(
+          () => import("../features/dev/VisualizationGalleryPage.tsx"),
+          "VisualizationGalleryPage",
         ),
       }),
     ]
