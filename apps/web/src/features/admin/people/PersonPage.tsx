@@ -287,8 +287,7 @@ function PersonForm({
   const self = person.id === me.user.id;
   const lastAdmin = isAdministrator(person) && !person.canDeactivate;
   const givenAdmin = membershipsOf(person).some(
-    (membership) =>
-      membership.group.id === ADMIN_GROUP_ID && membership.byProvider && !membership.byPerson,
+    (membership) => membership.group.id === ADMIN_GROUP_ID && membership.byProvider,
   );
   const offerAdmin = !self && !lastAdmin && !givenAdmin;
 

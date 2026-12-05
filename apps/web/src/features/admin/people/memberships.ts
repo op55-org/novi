@@ -3,11 +3,12 @@ import {
   EVERYONE_GROUP_ID,
   type GroupMember,
   groupRoutes,
+  type MembershipOrigin,
   type UserDetail,
 } from "@novi/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiQuery, call } from "../../../api/index.ts";
-import { t } from "../../../i18n/index.ts";
+import { locale, t } from "../../../i18n/index.ts";
 import { invalidatePeople } from "./data.ts";
 
 /**
@@ -25,23 +26,36 @@ export interface Membership {
   byPerson: boolean;
   /** A sign-in provider says they belong. */
   byProvider: boolean;
+  /** The names of the sign-in providers that say so. */
+  providers: string[];
+}
+
+/** What a membership's origins say: whether an administrator added it, and which providers give it. */
+function fromOrigins(origins: readonly MembershipOrigin[]) {
+  const providers = [
+    ...new Set(
+      origins.flatMap((origin) => (origin.kind === "provider" ? [origin.providerName] : [])),
+    ),
+  ];
+  return {
+    byPerson: origins.some((origin) => origin.kind === "manual"),
+    byProvider: providers.length > 0,
+    providers,
+  };
 }
 
 /** A person's groups other than Everyone, one membership per group, in the order the server lists them. */
 export function membershipsOf(user: Pick<UserDetail, "groups">): Membership[] {
-  const byGroup = new Map<string, Membership>();
+  const byGroup = new Map<string, { name: string; origins: MembershipOrigin[] }>();
   for (const entry of user.groups) {
     if (entry.id === EVERYONE_GROUP_ID) continue;
-    const membership = byGroup.get(entry.id) ?? {
-      group: { id: entry.id, name: entry.name },
-      byPerson: false,
-      byProvider: false,
-    };
-    if (entry.source === "person") membership.byPerson = true;
-    else membership.byProvider = true;
-    byGroup.set(entry.id, membership);
+    const origins = [...(byGroup.get(entry.id)?.origins ?? []), ...entry.origins];
+    byGroup.set(entry.id, { name: entry.name, origins });
   }
-  return [...byGroup.values()];
+  return [...byGroup].map(([id, { name, origins }]) => ({
+    group: { id, name },
+    ...fromOrigins(origins),
+  }));
 }
 
 /** Whether a person is in Administrators, however they came to be. */
@@ -54,10 +68,15 @@ export interface Member {
   user: GroupMember["user"];
   byPerson: boolean;
   byProvider: boolean;
+  providers: string[];
   /** Who added them, when an administrator did. */
   addedBy: GroupMember["addedBy"];
   addedAt: string;
-  /** Whether removing them here is offered: an administrator added them, and the server allows it. */
+  /**
+   * Whether removing them is offered: an administrator added them, and the
+   * server allows it (not the last administrator). Removing them leaves what
+   * a provider gives.
+   */
   canRemove: boolean;
 }
 
@@ -65,35 +84,45 @@ export interface Member {
 export function membersOf(members: readonly GroupMember[]): Member[] {
   const byUser = new Map<string, Member>();
   for (const entry of members) {
+    const read = fromOrigins(entry.origins);
     const current = byUser.get(entry.user.id);
-    const byPerson = entry.source === "person";
-    if (!current) {
-      byUser.set(entry.user.id, {
-        user: entry.user,
-        byPerson,
-        byProvider: !byPerson,
-        addedBy: byPerson ? entry.addedBy : null,
-        addedAt: entry.addedAt,
-        canRemove: byPerson && entry.canRemove,
-      });
-      continue;
-    }
-    if (byPerson) {
-      current.byPerson = true;
-      current.addedBy = entry.addedBy;
-      current.addedAt = entry.addedAt;
-      current.canRemove = entry.canRemove;
-    } else {
-      current.byProvider = true;
-    }
+    byUser.set(entry.user.id, {
+      user: entry.user,
+      byPerson: read.byPerson || (current?.byPerson ?? false),
+      byProvider: read.byProvider || (current?.byProvider ?? false),
+      providers: [...new Set([...(current?.providers ?? []), ...read.providers])],
+      addedBy: entry.addedBy ?? current?.addedBy ?? null,
+      addedAt: entry.addedAt,
+      canRemove: (read.byPerson && entry.canRemove) || (current?.canRemove ?? false),
+    });
   }
   return [...byUser.values()].sort((a, b) => a.user.name.localeCompare(b.user.name));
 }
 
-/** Where a membership comes from, when it is not only an administrator's doing. */
-export function membershipSource(membership: { byPerson: boolean; byProvider: boolean }) {
+/**
+ * Where a membership comes from, when a sign-in provider gives it: "From
+ * Okta", or "Added, and from Okta" when an administrator added them too.
+ * Null when only an administrator did.
+ */
+export function membershipSource(membership: {
+  byPerson: boolean;
+  byProvider: boolean;
+  providers: readonly string[];
+}): string | null {
   if (!membership.byProvider) return null;
-  return membership.byPerson ? t("Added, and from sign-in") : t("From sign-in");
+  const providers = joinNames(membership.providers);
+  return membership.byPerson
+    ? t("Added, and from {providers}", { providers })
+    : t("From {providers}", { providers });
+}
+
+/** Names joined for a sentence: "Okta", "Okta and Google". */
+function joinNames(names: readonly string[]): string {
+  try {
+    return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
+  } catch {
+    return names.join(", ");
+  }
 }
 
 /** A group's members, as the server lists them. */
@@ -104,7 +133,10 @@ export function addMembership(groupId: string, userId: string) {
   return call(groupRoutes.addMember, { params: { id: groupId, userId } });
 }
 
-/** Removes what an administrator made of a person's membership; a provider's stays. */
+/**
+ * Removes what an administrator made of a person's membership; a provider's
+ * stays. Where a provider is the only origin, the server refuses.
+ */
 export function removeMembership(groupId: string, userId: string) {
   return call(groupRoutes.removeMember, { params: { id: groupId, userId } });
 }

@@ -144,7 +144,7 @@ describe("people", () => {
     openApp(`/admin/people/${marko.id}`, api);
     const groups = await screen.findByRole("list", { name: "Groups" });
     expect(within(groups).getByText("Finance")).toBeTruthy();
-    expect(within(groups).getByText("From sign-in")).toBeTruthy();
+    expect(within(groups).getByText("From Okta")).toBeTruthy();
     expect(within(groups).queryByRole("button", { name: "Remove from Finance" })).toBeNull();
   });
 

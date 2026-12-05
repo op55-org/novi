@@ -94,7 +94,7 @@ describe("groups", () => {
     openApp(`/admin/groups/${finance.id}`, api);
     const members = await screen.findByRole("table", { name: "Members of Finance" });
     const markoRow = within(members).getByRole("rowheader", { name: /Marko/ }).closest("tr");
-    expect(markoRow?.textContent).toContain("From sign-in");
+    expect(markoRow?.textContent).toContain("From Okta");
     expect(within(members).queryByRole("button", { name: /Remove Marko/ })).toBeNull();
     expect(
       within(members).getByRole("button", { name: "Remove Mia Horvat from Finance" }),
@@ -151,38 +151,21 @@ describe("groups", () => {
     expect(screen.queryByRole("button", { name: "Add people" })).toBeNull();
   });
 
-  it("counts a group's people from its members, whatever the list of groups says", async () => {
+  it("removes only what an administrator added when a provider gives the same group", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
-    const support = api.group("Support");
-    api.addPerson({ name: "Mia Horvat", email: "mia@example.com" }, ["Support"]);
-    api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Support"]);
-    api.interrupts.push({
-      method: "GET",
-      path: /^\/api\/v1\/groups$/,
-      answer: () => ({
-        status: 200,
-        body: {
-          groups: [
-            {
-              id: support.id,
-              name: "Support",
-              description: null,
-              kind: "custom",
-              memberCount: 0,
-              canEdit: true,
-              canDelete: true,
-              canManageMembers: true,
-            },
-          ],
-        },
-      }),
-    });
-    openApp(`/admin/groups/${support.id}`, api);
-    expect(await screen.findByText("2 people")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove group" }));
-    const confirm = await screen.findByRole("alertdialog", { name: "Remove “Support”?" });
-    expect(await within(confirm).findByText(/^Its 2 people/)).toBeTruthy();
+    const finance = api.group("Finance");
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Finance"]);
+    api.memberships.push({ groupId: finance.id, userId: lena.id, source: "provider" });
+    openApp(`/admin/groups/${finance.id}`, api);
+    const members = await screen.findByRole("table", { name: "Members of Finance" });
+    const row = () => within(members).getByRole("rowheader", { name: /Lena/ }).closest("tr");
+    expect(row()?.textContent).toContain("Added, and from Okta");
+    await user.click(
+      within(members).getByRole("button", { name: "Remove Lena Kovač from Finance" }),
+    );
+    await waitFor(() => expect(row()?.textContent).toContain("From Okta"));
+    expect(row()?.textContent).not.toContain("Added");
+    expect(within(members).queryByRole("button", { name: /Remove Lena/ })).toBeNull();
   });
 });

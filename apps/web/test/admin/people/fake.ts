@@ -19,13 +19,15 @@ import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx
 /**
  * Novi's people, groups, permissions, and settings in memory, answering as
  * the server does: the last active administrator cannot leave or be
- * deactivated, built-in groups cannot be removed, grants carry a revision
+ * deactivated, a membership a sign-in provider ("Okta") gives cannot be
+ * removed, built-in groups cannot be removed, grants carry a revision
  * that a replace must name, and a person's access is worked out with the
  * same rules the server uses. Every answer passes the real contracts (the
  * client checks each one).
  */
 
 export const ME_ID = "01a24000-0000-7000-8000-00000000a001";
+const PROVIDER_ID = "01a24000-0000-7000-8000-00000000b001";
 const NOW = "2026-12-05T10:00:00.000Z";
 const LAST_WEEK = "2026-11-28T10:00:00.000Z";
 
@@ -126,7 +128,8 @@ export class FakePeopleNovi {
       engineName: "SQLite",
       engineAvailable: true,
       access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
-      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null },
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
+      capabilities: null,
       tableCount: tables.length,
     };
     this.sources.push(source);
@@ -215,18 +218,31 @@ export class FakePeopleNovi {
       hasPassword: person.hasPassword,
       isAdmin: this.isAdmin(person.id),
       attributes: person.attributes,
-      groups: this.memberships
-        .filter((row) => row.userId === person.id)
-        .map((row) => ({
-          id: row.groupId,
-          name: this.groups.get(row.groupId)?.name ?? "?",
-          source: row.source,
-        })),
+      groups: [
+        ...new Set(
+          this.memberships.filter((row) => row.userId === person.id).map((row) => row.groupId),
+        ),
+      ].map((groupId) => ({
+        id: groupId,
+        name: this.groups.get(groupId)?.name ?? "?",
+        origins: this.originsOf(groupId, person.id),
+      })),
       personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
       createdAt: LAST_WEEK,
       lastSignInAt: person.lastSignInAt,
       canDeactivate: !lastAdmin,
     };
+  }
+
+  /** Where a person's membership of a group comes from, as the server writes it. */
+  private originsOf(groupId: string, userId: string) {
+    return this.memberships
+      .filter((row) => row.groupId === groupId && row.userId === userId)
+      .map((row) =>
+        row.source === "person"
+          ? { kind: "manual" as const }
+          : { kind: "provider" as const, providerId: PROVIDER_ID, providerName: "Okta" },
+      );
   }
 
   private groupDetail(group: Group) {
@@ -503,19 +519,25 @@ export class FakePeopleNovi {
 
   private members(group: Group): Answer {
     if (group.kind === "everyone") return ok({ members: [] });
-    const rows = this.memberships.filter((row) => row.groupId === group.id);
+    const userIds = [
+      ...new Set(
+        this.memberships.filter((row) => row.groupId === group.id).map((row) => row.userId),
+      ),
+    ];
     const admins = this.activeAdmins();
     return ok({
-      members: rows.flatMap((row) => {
-        const person = this.people.get(row.userId);
+      members: userIds.flatMap((userId) => {
+        const person = this.people.get(userId);
         if (!person) return [];
+        const origins = this.originsOf(group.id, userId);
+        const manual = origins.some((origin) => origin.kind === "manual");
         return [
           {
             user: { id: person.id, name: person.name, email: person.email, active: person.active },
-            source: row.source,
-            addedBy: row.source === "person" ? { id: ME_ID, name: "Ana Novak" } : null,
+            origins,
+            addedBy: manual ? { id: ME_ID, name: "Ana Novak" } : null,
             addedAt: LAST_WEEK,
-            canRemove: !(group.id === ADMIN_GROUP_ID && person.active && admins === 1),
+            canRemove: manual && !(group.id === ADMIN_GROUP_ID && person.active && admins === 1),
           },
         ];
       }),
@@ -532,6 +554,19 @@ export class FakePeopleNovi {
       return ok({ ok: true });
     }
     if (method === "DELETE") {
+      const manual = this.memberships.some(
+        (row) => row.groupId === groupId && row.userId === userId && row.source === "person",
+      );
+      if (
+        !manual &&
+        this.memberships.some((row) => row.groupId === groupId && row.userId === userId)
+      ) {
+        return refuse(
+          409,
+          "conflict",
+          "A sign-in provider gives this membership. Change it there.",
+        );
+      }
       if (groupId === ADMIN_GROUP_ID && this.activeAdmins() === 1 && this.isAdmin(userId)) {
         return refuse(
           400,

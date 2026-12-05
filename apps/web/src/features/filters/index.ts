@@ -1,17 +1,7 @@
 /**
- * Filter controls the question builder, dashboards, and row policies share:
- * the editor of one filter on one column, value lists from a field's or a
- * dashboard filter's values, and the controls of time.
+ * Filter controls the question builder and dashboards share: value lists
+ * from a field's or a dashboard filter's values, and the controls of time.
  */
-export {
-  type AttributeOperator,
-  attributeFilter,
-  ColumnFilterEditor,
-  type ColumnFilterEditorProps,
-  type ColumnFilterReading,
-  type FilterColumnInfo,
-  readAttributeFilter,
-} from "./ColumnFilterEditor.tsx";
 export {
   DateRange,
   type DayRange,

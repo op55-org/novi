@@ -244,6 +244,62 @@
   flex: 1;
 }
 
+/* -- Filters ------------------------------------------------------------------------ */
+
+.question-filter {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.question-filter__section {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.question-filter__section > button {
+  justify-self: start;
+}
+
+.question-filter__heading {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.question-filter__presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.question-filter__presets > button {
+  justify-content: flex-start;
+}
+
+.question-filter__pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.question-filter__pair > :not(span) {
+  flex: 1;
+  min-width: 0;
+}
+
+.question-filter__error {
+  color: var(--danger);
+}
+
+.question-filter__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.question-filter > .ui-button[data-variant="quiet"] {
+  justify-self: start;
+}
+
 /* -- The notice after an edit ---------------------------------------------------------- */
 
 .question-notice {
@@ -483,6 +539,13 @@
     flex-basis: 100%;
     margin-left: 0;
   }
+}
+
+fieldset.question-filter__presets {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .question-choices .ui-item__end {

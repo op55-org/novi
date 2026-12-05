@@ -1,20 +1,13 @@
 import type { Expr, Field, RelationInfo } from "@novi/core";
-import { columnType, filterText, readFilterExpr, resolveTableExpression } from "@novi/query";
-import { useState } from "react";
+import { filterText, resolveTableExpression } from "@novi/query";
 import { t } from "../../../i18n/index.ts";
-import { Phrase, PhraseAdd, Select } from "../../../ui/index.ts";
-import {
-  ColumnFilterEditor,
-  type ColumnFilterReading,
-  fieldValuesSource,
-  readAttributeFilter,
-} from "../../filters/index.ts";
+import { Phrase, PhraseAdd } from "../../../ui/index.ts";
+import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
 
 /**
  * A row policy: a condition over a table's columns, which may compare a
  * column with a person's attribute. It is written as the question page
- * writes filters: each condition a phrase, joined by "and", edited in place
- * with the same editor.
+ * writes filters: each condition a phrase, joined by "and", edited in place.
  */
 
 /** A policy's conditions: the parts of an `and`, or the one condition. */
@@ -31,37 +24,11 @@ export function policyOf(conditions: readonly Expr[]): Expr | undefined {
   return { type: "call", fn: "and", args: [...conditions] };
 }
 
-/** A condition read back for its editor: its column and what it compares it with. */
-function readCondition(
-  condition: Expr,
-  relation: RelationInfo,
-): { column: string; reading: ColumnFilterReading } | undefined {
-  const attribute = readAttributeFilter(condition);
-  if (attribute && attribute.column.type === "column") {
-    return {
-      column: attribute.column.name,
-      reading: { kind: "attribute", operator: attribute.operator, name: attribute.name },
-    };
-  }
-  if (condition.type !== "call") return undefined;
-  const subject = condition.args[0];
-  if (subject?.type !== "column") return undefined;
-  const column = relation.columns.find((each) => each.name === subject.name);
-  if (!column) return undefined;
-  const read = readFilterExpr(condition, columnType(column));
-  return read.kind === "operator"
-    ? {
-        column: subject.name,
-        reading: { kind: "operator", operator: read.operator, input: read.input },
-      }
-    : undefined;
-}
-
 /** A condition in words: "Region is the person's region", "Status is Paid". */
 export function conditionText(condition: Expr, relation: RelationInfo): string {
-  const attribute = readAttributeFilter(condition);
-  if (attribute && attribute.column.type === "column") {
-    const name = attribute.column.name;
+  const attribute = readAttributeCondition(condition);
+  if (attribute) {
+    const name = attribute.column;
     const label = relation.columns.find((each) => each.name === name)?.displayName ?? name;
     return attribute.operator === "="
       ? t("{column} is the person's {attribute}", { column: label, attribute: attribute.name })
@@ -156,58 +123,5 @@ export function RowPolicy({
       })}{" "}
       {add}
     </p>
-  );
-}
-
-/** One condition: a column, then the filter editor for it. */
-function ConditionEditor({
-  relation,
-  fields,
-  attributes,
-  condition,
-  applyLabel,
-  onApply,
-}: {
-  relation: RelationInfo;
-  fields: readonly Field[];
-  attributes: readonly string[];
-  condition?: Expr;
-  applyLabel: string;
-  onApply: (condition: Expr) => void;
-}) {
-  const read = condition ? readCondition(condition, relation) : undefined;
-  const [column, setColumn] = useState<string | null>(read?.column ?? null);
-  const info = relation.columns.find((each) => each.name === column);
-  if (condition && !read) {
-    return (
-      <p className="perm-note">{t("This condition cannot be changed here. It can be removed.")}</p>
-    );
-  }
-  return (
-    <div className="perm-condition">
-      <Select
-        aria-label={t("Column")}
-        size="compact"
-        value={column}
-        placeholder={t("Choose a column")}
-        onValueChange={setColumn}
-        options={relation.columns.map((each) => ({ value: each.name, label: each.displayName }))}
-      />
-      {info ? (
-        <ColumnFilterEditor
-          key={info.name}
-          column={{
-            ref: { type: "column", name: info.name },
-            baseType: columnType(info),
-            label: info.displayName,
-          }}
-          reading={read?.column === info.name ? read.reading : undefined}
-          valuesSource={fieldValuesSource(fields.find((field) => field.name === info.name))}
-          applyLabel={applyLabel}
-          onApply={onApply}
-          attributes={attributes}
-        />
-      ) : null}
-    </div>
   );
 }

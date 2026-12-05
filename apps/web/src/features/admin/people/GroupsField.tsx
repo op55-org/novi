@@ -44,6 +44,7 @@ export function GroupsField({ groups, chosen, given = [], onChange, error }: Gro
               given.find((membership) => membership.group.id === id) ?? {
                 byPerson: true,
                 byProvider: false,
+                providers: [],
               },
             );
             return (
