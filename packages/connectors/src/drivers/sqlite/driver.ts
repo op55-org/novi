@@ -219,8 +219,12 @@ class SqliteConnection implements Connection {
       throw control.settle(error);
     }
     // The caller is answered at once; the thread finishes the step it is in
-    // and still counts, in the pool and for the caller, until it exits.
-    control.onStop(() => options.lingering?.(worker.stop()));
+    // and still counts, in the pool and for the caller, until it exits. The
+    // thread is stopped whether or not the caller asked to be told.
+    control.onStop(() => {
+      const exited = worker.stop();
+      options.lingering?.(exited);
+    });
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
       reply = await worker.request({
