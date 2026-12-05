@@ -3,6 +3,7 @@ import { call, col, custom, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   applyParameters,
+  buildFilter,
   filterTargets,
   parameterFilter,
   resolve,
@@ -58,14 +59,20 @@ describe("parameterFilter", () => {
     expect(parameterFilter(parameter({ type: "text" }), column, "paid")).toEqual(
       call("=", [column, lit("paid")]),
     );
-    expect(parameterFilter(parameter({ type: "text" }), column, ["paid", "pending"])).toEqual(
-      call("in", [column, lit("paid"), lit("pending")]),
-    );
     expect(
-      parameterFilter(parameter({ type: "text", operator: "not-equals" }), column, ["a", "b"]),
+      parameterFilter(parameter({ type: "text", multiple: true }), column, ["paid", "pending"]),
+    ).toEqual(call("in", [column, lit("paid"), lit("pending")]));
+    expect(
+      parameterFilter(parameter({ type: "text", operator: "not-equals", multiple: true }), column, [
+        "a",
+        "b",
+      ]),
     ).toEqual(call("not-in", [column, lit("a"), lit("b")]));
     expect(
-      parameterFilter(parameter({ type: "text", operator: "contains" }), column, ["a", "b"]),
+      parameterFilter(parameter({ type: "text", operator: "contains", multiple: true }), column, [
+        "a",
+        "b",
+      ]),
     ).toEqual(
       call("or", [call("contains", [column, lit("a")]), call("contains", [column, lit("b")])]),
     );
@@ -80,20 +87,67 @@ describe("parameterFilter", () => {
     );
   });
 
+  it("refuses several values for a parameter that takes one", () => {
+    // Before, `multiple` was ignored and a list became "is one of".
+    expect(parameterFilter(parameter({ type: "text" }), column, ["paid", "pending"])).toEqual({
+      error: "Expected one value, not several.",
+    });
+    expect(
+      parameterFilter(
+        parameter({ type: "number", operator: "greater-than", multiple: true }),
+        col("total"),
+        [1, 2],
+      ),
+    ).toEqual({ error: "Expected one value, not several." });
+    expect(parameterFilter(parameter({ type: "text" }), column, ["paid"])).toEqual(
+      call("=", [column, lit("paid")]),
+    );
+  });
+
   it("adds nothing without a value", () => {
-    for (const value of [null, undefined, "", "  ", []]) {
+    for (const value of [null, undefined, "", "  ", [], ["", " "]]) {
       expect(parameterFilter(parameter({ type: "text" }), column, value)).toBeNull();
     }
   });
 
-  it("makes ranges of dates", () => {
+  it("compares with a date as the builder does", () => {
     const at = col("created_at");
     expect(parameterFilter(parameter({ type: "date" }), at, "2026-03-08")).toEqual(
-      call("time-range", [at, lit("2026-03-08", "date"), lit("2026-03-09", "date")]),
+      call("=", [at, lit("2026-03-08", "date")]),
     );
     expect(
       parameterFilter(parameter({ type: "date", operator: "greater-than" }), at, "2026-03-08"),
-    ).toEqual(call("time-range", [at, lit("2026-03-09", "date"), lit(null)]));
+    ).toEqual(call(">", [at, lit("2026-03-08", "date")]));
+    expect(
+      parameterFilter(parameter({ type: "date", operator: "between" }), at, [
+        "2026-03-01",
+        "2026-03-08",
+      ]),
+    ).toEqual(call("between", [at, lit("2026-03-01", "date"), lit("2026-03-08", "date")]));
+    expect(
+      parameterFilter(parameter({ type: "date", multiple: true }), at, [
+        "2026-03-01",
+        "2026-03-08",
+      ]),
+    ).toEqual(call("in", [at, lit("2026-03-01", "date"), lit("2026-03-08", "date")]));
+    // Before, an instant made an empty range and the question silently returned no rows.
+    for (const value of ["2026-01-15T10:00:00Z", "soon", 20260115, "2026-02-30"]) {
+      expect(parameterFilter(parameter({ type: "date" }), at, value)).toHaveProperty("error");
+    }
+    expect(parameterFilter(parameter({ type: "date" }), at, "2026-01-15T10:00:00Z")).toEqual({
+      error: "Expected a date, such as 2026-01-15.",
+    });
+    expect(
+      parameterFilter(parameter({ type: "date" }), at, {
+        type: "absolute",
+        from: "2026-01-01",
+        to: null,
+      }),
+    ).toEqual({ error: "Expected a date, such as 2026-01-15." });
+  });
+
+  it("makes ranges of dates", () => {
+    const at = col("created_at");
     expect(
       parameterFilter(parameter({ type: "date-range" }), at, {
         type: "absolute",
@@ -124,9 +178,40 @@ describe("parameterFilter", () => {
         includeCurrent: true,
       }),
     );
-    expect(parameterFilter(parameter({ type: "date" }), at, "soon")).toEqual({
-      error: "Expected a date or a range of dates.",
+    expect(parameterFilter(parameter({ type: "date-range" }), at, "2026-01-01")).toEqual({
+      error: "Expected a range of dates.",
     });
+    expect(
+      parameterFilter(parameter({ type: "date-range" }), at, {
+        type: "absolute",
+        from: null,
+        to: null,
+      }),
+    ).toEqual({ error: "Choose at least one end of the range." });
+    expect(
+      parameterFilter(parameter({ type: "date-range", operator: "greater-than" }), at, {
+        type: "absolute",
+        from: "2026-01-01",
+        to: null,
+      }),
+    ).toEqual({ error: "A range of dates can only filter with between." });
+  });
+
+  it("makes the filter the builder makes for the same choice", () => {
+    const status = { ref: column, baseType: "string" as const };
+    expect(
+      parameterFilter(parameter({ type: "text", operator: "starts-with" }), column, "pa"),
+    ).toEqual(buildFilter(status, "starts-with", { editor: "one", value: "pa" }));
+    const at = { ref: col("created_at"), baseType: "datetime" as const };
+    expect(
+      parameterFilter(parameter({ type: "date-range" }), at.ref, {
+        type: "absolute",
+        from: "2026-01-01",
+        to: "2026-01-31",
+      }),
+    ).toEqual(
+      buildFilter(at, "time-range", { editor: "date-range", from: "2026-01-01", to: "2026-01-31" }),
+    );
   });
 });
 
@@ -137,7 +222,7 @@ describe("applyParameters", () => {
       query,
       [
         {
-          parameter: parameter({ id: "status", type: "text" }),
+          parameter: parameter({ id: "status", type: "text", multiple: true }),
           target: { type: "column", stage: 0, column: col("status") },
         },
         {

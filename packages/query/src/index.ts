@@ -4,10 +4,17 @@ export * from "./diagnostics.ts";
 export * from "./display.ts";
 export * from "./drills.ts";
 export * from "./edits.ts";
+export * from "./filters.ts";
 export * from "./functions/define.ts";
 export * from "./functions/index.ts";
 export * from "./functions/registry.ts";
-export { PART_WORDS, relativeOptionsSchema, relativeText, UNIT_WORDS } from "./functions/time.ts";
+export {
+  PART_WORDS,
+  type RelativeOptions,
+  relativeOptionsSchema,
+  relativeText,
+  UNIT_WORDS,
+} from "./functions/time.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
 export * from "./parameters.ts";

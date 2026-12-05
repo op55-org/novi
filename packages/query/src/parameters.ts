@@ -2,7 +2,6 @@ import type {
   BaseType,
   ColumnExpr,
   CustomExpr,
-  DateRange,
   Expr,
   FieldOrigin,
   MetadataProvider,
@@ -14,8 +13,9 @@ import type {
   Query,
   StructuredQuery,
 } from "@novi/core";
-import { call, dateRangeSchema, isDateOnly, lit, parseTime, typeFamily } from "@novi/core";
+import { call, dateRangeSchema, typeFamily } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
+import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import { scopeOf } from "./scope.ts";
 
@@ -165,9 +165,35 @@ export function hasValue(value: ParameterValue | undefined): boolean {
 /** What a parameter needs to make a filter. */
 export type ParameterSpec = Pick<Parameter, "type" | "operator" | "multiple">;
 
+/** The type of column `buildFilter` reads a parameter's values as. */
+const VALUE_TYPES: Record<Exclude<ParameterType, "date-range">, BaseType> = {
+  text: "string",
+  number: "decimal",
+  boolean: "boolean",
+  date: "date",
+};
+
+const EXPECTED: Record<ParameterType, string> = {
+  text: "Expected text.",
+  number: "Expected a number.",
+  boolean: "Expected true or false.",
+  date: "Expected a date, such as 2026-01-15.",
+  "date-range": "Expected a range of dates.",
+};
+
+const ONE_VALUE = "Expected one value, not several.";
+
 /**
  * The filter a parameter's value makes on a column: null when it has no
- * value, `{ error }` when the value does not fit the parameter's type.
+ * value, `{ error }` in words for the person when the value does not fit.
+ * It is `buildFilter`'s filter for the parameter's operator, so a dashboard
+ * filter and the same filter made in the builder are the same expression.
+ *
+ * - A `date` takes a day (`YYYY-MM-DD`) only; a `date-range` takes a
+ *   `DateRange`, whose ends may be days or instants.
+ * - Several values need `multiple`, except the two ends of `between`.
+ * - Several values are "is one of" for `equals`, "is none of" for
+ *   `not-equals`, and any of them for `contains` and `starts-with`.
  */
 export function parameterFilter(
   parameter: ParameterSpec,
@@ -176,138 +202,87 @@ export function parameterFilter(
 ): Expr | { error: string } | null {
   if (!hasValue(value)) return null;
   const present = value as Exclude<ParameterValue, null>;
-  switch (parameter.type) {
-    case "text":
-    case "number": {
-      const type = parameter.type;
-      const list = (Array.isArray(present) ? present : [present]).filter((item) =>
-        hasValue(item as ParameterValue),
-      );
-      const converted = list.map((item) => convert(type, item));
-      if (converted.some((item) => item === undefined)) {
-        return { error: parameter.type === "number" ? "Expected a number." : "Expected text." };
-      }
-      return compare(parameter.operator ?? "equals", column, converted as (string | number)[]);
-    }
-    case "boolean": {
-      const flag =
-        typeof present === "boolean"
-          ? present
-          : present === "true"
-            ? true
-            : present === "false"
-              ? false
-              : undefined;
-      if (flag === undefined) return { error: "Expected true or false." };
-      return call(parameter.operator === "not-equals" ? "!=" : "=", [column, lit(flag)]);
-    }
-    case "date":
-    case "date-range":
-      return dateFilter(parameter, column, present);
+  if (parameter.type === "date-range") return rangeFilter(parameter, column, present);
+  const type = parameter.type;
+  if (typeof present === "object" && !Array.isArray(present)) return { error: EXPECTED[type] };
+  const values = (Array.isArray(present) ? present : [present]).filter((item) =>
+    hasValue(item as ParameterValue),
+  );
+  if (values.length === 0) return null;
+  const operator = parameter.operator ?? "equals";
+  if (values.length > 1 && !parameter.multiple && operator !== "between") {
+    return { error: ONE_VALUE };
   }
-}
-
-function convert(type: "text" | "number", value: unknown): string | number | undefined {
-  if (type === "text")
-    return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-  const number =
-    typeof value === "number"
-      ? value
-      : typeof value === "string"
-        ? Number(value.trim())
-        : Number.NaN;
-  return Number.isFinite(number) ? number : undefined;
-}
-
-function compare(
-  operator: NonNullable<Parameter["operator"]>,
-  column: Expr,
-  values: (string | number)[],
-): Expr | { error: string } {
-  const literals = values.map((value) => lit(value));
-  const first = literals[0];
-  if (!first) return { error: "Expected a value." };
-  const anyOf = (fn: string) =>
-    literals.length === 1
-      ? call(fn, [column, first])
-      : call(
-          "or",
-          literals.map((value) => call(fn, [column, value])),
-        );
+  const target = { ref: column, baseType: VALUE_TYPES[type] };
+  const one = (fn: string, item: string | number | boolean) =>
+    buildFilter(target, fn, type === "date" ? dateInput(item) : { editor: "one", value: item });
+  const first = values[0] as string | number;
   switch (operator) {
     case "equals":
-      return literals.length === 1 ? call("=", [column, first]) : call("in", [column, ...literals]);
-    case "not-equals":
-      return literals.length === 1
-        ? call("!=", [column, first])
-        : call("not-in", [column, ...literals]);
+    case "not-equals": {
+      if (values.length === 1) return one(operator === "equals" ? "=" : "!=", first);
+      return buildFilter(target, operator === "equals" ? "in" : "not-in", {
+        editor: "list",
+        values,
+      });
+    }
     case "contains":
-      return anyOf("contains");
-    case "starts-with":
-      return anyOf("starts-with");
+    case "starts-with": {
+      const filters: Expr[] = [];
+      for (const item of values) {
+        const filter = one(operator, item);
+        if ("error" in filter) return filter;
+        filters.push(filter);
+      }
+      return filters.length === 1 ? (filters[0] as Expr) : call("or", filters);
+    }
     case "greater-than":
-      return call(">", [column, first]);
     case "less-than":
-      return call("<", [column, first]);
+      if (values.length > 1) return { error: ONE_VALUE };
+      return one(operator === "greater-than" ? ">" : "<", first);
     case "between": {
-      const second = literals[1];
-      return second ? call("between", [column, first, second]) : call(">=", [column, first]);
+      if (values.length > 2)
+        return { error: "Expected two values: where the range starts and ends." };
+      const last = values[1];
+      if (last === undefined) return one(">=", first);
+      return buildFilter(
+        target,
+        "between",
+        type === "date"
+          ? { editor: "date-range", from: String(first), to: String(last) }
+          : { editor: "two", from: first, to: last },
+      );
     }
   }
 }
 
-/** A day (`YYYY-MM-DD`) plus one. */
-function nextDay(day: string): string {
-  const epoch = parseTime(day, "UTC") as number;
-  return new Date(epoch + 86_400_000).toISOString().slice(0, 10);
-}
+/** A date parameter's value as the date editor's input; a number is never a date. */
+const dateInput = (value: string | number | boolean) =>
+  ({ editor: "date", value: typeof value === "string" ? value : "" }) as const;
 
-/** A date or time constant: a day as a date, anything else as a datetime. */
-const timeLiteral = (text: string): Expr =>
-  lit(text.trim(), isDateOnly(text.trim()) ? "date" : "datetime");
-
-/** The end of a range that includes `text`: the next day for a day, the instant itself otherwise. */
-const exclusiveEnd = (text: string): Expr =>
-  isDateOnly(text.trim()) ? lit(nextDay(text.trim()), "date") : lit(text.trim(), "datetime");
-
-function dateFilter(
+/** A date range parameter's filter: "is within" the absolute range, or "is in" the relative period. */
+function rangeFilter(
   parameter: ParameterSpec,
   column: Expr,
   value: Exclude<ParameterValue, null>,
 ): Expr | { error: string } {
   const range = dateRangeSchema.safeParse(value);
-  if (range.success) return rangeFilter(column, range.data);
-  if (typeof value !== "string" || parseTime(value, "UTC") === null) {
-    return { error: "Expected a date or a range of dates." };
+  if (!range.success) return { error: EXPECTED["date-range"] };
+  const operator = parameter.operator ?? "between";
+  if (operator !== "between" && operator !== "equals") {
+    return { error: "A range of dates can only filter with between." };
   }
-  const day = value.trim();
-  const whole = call("time-range", [column, timeLiteral(day), exclusiveEnd(day)]);
-  switch (parameter.operator ?? (parameter.type === "date" ? "equals" : "between")) {
-    case "not-equals":
-      return call("not", [whole]);
-    case "greater-than":
-      return call("time-range", [column, exclusiveEnd(day), lit(null)]);
-    case "less-than":
-      return call("time-range", [column, lit(null), timeLiteral(day)]);
-    default:
-      return whole;
+  const target = { ref: column, baseType: "datetime" as const };
+  if (range.data.type === "relative") {
+    const { direction, amount, unit, includeCurrent } = range.data;
+    return buildFilter(target, "time-relative", {
+      editor: "relative",
+      period: { direction, amount, unit, includeCurrent },
+    });
   }
-}
-
-function rangeFilter(column: Expr, range: DateRange): Expr | { error: string } {
-  if (range.type === "relative") {
-    const { direction, amount, unit, includeCurrent } = range;
-    return call("time-relative", [column], { direction, amount, unit, includeCurrent });
-  }
-  const from = range.from?.trim() || null;
-  const to = range.to?.trim() || null;
-  for (const end of [from, to]) {
-    if (end !== null && parseTime(end, "UTC") === null) return { error: `"${end}" is not a date.` };
-  }
-  if (from === null && to === null) return { error: "A range needs at least one end." };
-  return call("time-range", [
-    column,
-    from === null ? lit(null) : timeLiteral(from),
-    to === null ? lit(null) : exclusiveEnd(to),
-  ]);
+  return buildFilter(target, "time-range", {
+    editor: "date-range",
+    from: range.data.from,
+    to: range.data.to,
+  });
 }
