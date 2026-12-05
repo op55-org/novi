@@ -461,7 +461,8 @@ class ClickHouseConnection implements Connection {
       clickhouse_settings: settings as never,
       http_headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
     });
-    const lines = new LineReader(result.stream as Readable);
+    const tag = result.response_headers[EXCEPTION_TAG];
+    const lines = new LineReader(result.stream as Readable, typeof tag === "string" ? tag : null);
     lease.lines = lines;
     return lines;
   }
@@ -978,6 +979,14 @@ function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
   return agent;
 }
 
+/**
+ * The response header that names the tag framing an error the server writes
+ * after the response has begun (ClickHouse 25.11 and later). The tag is new
+ * for every response and is not in the body until the error is, so no value
+ * can imitate the frame.
+ */
+const EXCEPTION_TAG = "x-clickhouse-exception-tag";
+
 /** One line of `JSONCompactEachRowWithProgress`. */
 interface Message {
   meta?: { name: string; type: string }[];
@@ -986,38 +995,51 @@ interface Message {
 }
 
 /**
- * The response's lines, as messages. A statement that fails after rows
- * were sent ends with an `exception` line (`http_write_exception_in_output_format`),
- * or with the tagged block newer servers write instead; either fails the
- * read, so a result cut short by an error never looks complete.
+ * The response's lines, as messages. An error is read from the protocol's
+ * own framing, never from what a row holds: the format's top-level
+ * `exception` object (`http_write_exception_in_output_format`), or the block
+ * newer servers write between `__exception__` lines carrying the response's
+ * tag (`EXCEPTION_TAG`). Either fails the read, so a result cut short by an
+ * error never looks complete. A line that is neither JSON nor that block is
+ * a response Novi cannot read, and fails the read too.
  */
 class LineReader {
   readonly #stream: Readable;
   readonly #iterator: AsyncIterator<Buffer>;
   readonly #decoder = new TextDecoder();
+  /** The response's exception tag; null where the server sends none. */
+  readonly #tag: string | null;
   #pending = "";
   #lines: string[] = [];
   #index = 0;
   #done = false;
 
-  constructor(stream: Readable) {
+  constructor(stream: Readable, tag: string | null) {
     this.#stream = stream;
     this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#tag = tag;
   }
 
   /** The next message; null once the response has ended. */
   async next(): Promise<Message | null> {
     for (;;) {
-      if (this.#index < this.#lines.length) {
-        const line = this.#lines[this.#index++] as string;
-        if (line === "") continue;
-        return this.#parse(line);
-      }
+      const line = await this.#line();
+      if (line === null) return null;
+      if (line === "") continue;
+      if (line.startsWith("{")) return parse(line);
+      throw await this.#failure(line);
+    }
+  }
+
+  /** The next line without its newline; null once the response has ended. */
+  async #line(): Promise<string | null> {
+    for (;;) {
+      if (this.#index < this.#lines.length) return this.#lines[this.#index++] as string;
       if (this.#done) {
-        if (this.#pending.trim() === "") return null;
+        if (this.#pending === "") return null;
         const line = this.#pending;
         this.#pending = "";
-        return this.#parse(line);
+        return line;
       }
       const { done, value } = await this.#iterator.next();
       if (done) {
@@ -1033,21 +1055,27 @@ class LineReader {
     }
   }
 
-  #parse(line: string): Message {
-    // JSON text never holds a bare carriage return: this is the tagged error block.
-    if (line.endsWith("\r") || line.includes("__exception__")) {
-      throw serverError([line, ...this.#lines.slice(this.#index), this.#pending].join("\n"));
+  /**
+   * The error a line that is not JSON begins: the server's tagged error
+   * block (`\r`, `__exception__\r`, the tag, the message, the message's
+   * length and the tag, `__exception__\r`), or else the line itself, which
+   * older servers write as plain text.
+   */
+  async #failure(line: string): Promise<Error> {
+    const tag = this.#tag;
+    if (tag !== null && (line === "\r" || line === "__exception__\r")) {
+      const opening = line === "\r" ? await this.#line() : line;
+      if (opening === "__exception__\r" && (await this.#line()) === `${tag}\r`) {
+        const message: string[] = [];
+        for (let read = 0; read < MAX_ERROR_LINES; read++) {
+          const next = await this.#line();
+          if (next === null || next.endsWith(` ${tag}\r`)) break;
+          message.push(next);
+        }
+        return serverError(message.join("\n"));
+      }
     }
-    let message: unknown;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      throw serverError(line);
-    }
-    if (typeof message !== "object" || message === null) throw serverError(line);
-    const exception = (message as { exception?: unknown }).exception;
-    if (typeof exception === "string") throw serverError(exception);
-    return message as Message;
+    return serverError(line);
   }
 
   destroy(): void {
@@ -1055,9 +1083,26 @@ class LineReader {
   }
 }
 
+/** The most lines of an error message the driver reads. */
+const MAX_ERROR_LINES = 1000;
+
+/** A line of JSON: one of the format's messages, or the exception object that ends a failed response. */
+function parse(line: string): Message {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    throw serverError(line);
+  }
+  if (typeof message !== "object" || message === null) throw serverError(line);
+  const exception = (message as { exception?: unknown }).exception;
+  if (typeof exception === "string") throw serverError(exception);
+  return message as Message;
+}
+
 /** An error the server wrote into the response, with its code (`Code: 395. DB::Exception: …`). */
 function serverError(text: string): Error {
-  const code = /Code: (\d+)\./.exec(text)?.[1];
-  const message = text.replace(/__exception__|\r/g, "").trim();
+  const code = /^Code: (\d+)\./.exec(text.trim())?.[1];
+  const message = text.trim();
   return code === undefined ? new Error(message) : Object.assign(new Error(message), { code });
 }

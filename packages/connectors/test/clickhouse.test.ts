@@ -1,3 +1,5 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
@@ -295,6 +297,19 @@ if (server.url === null) {
       expect(await value("SELECT 7")).toBe(7);
     });
 
+    it("reads text that looks like the protocol's error marker as data", async () => {
+      expect(await value("SELECT '__exception__' AS v")).toBe("__exception__");
+      expect(await value("SELECT concat('x', char(13)) AS v")).toBe("x\r");
+      const named = await collect(await run(connection, 'SELECT 1 AS "__exception__"'), limits);
+      expect(named.columns[0]?.name).toBe("__exception__");
+      expect(valueAt(named.columns[0]?.data ?? [], 0)).toBe(1);
+      const exception = await collect(
+        await run(connection, "SELECT 'Code: 395. DB::Exception: boom' AS exception"),
+        limits,
+      );
+      expect(valueAt(exception.columns[0]?.data ?? [], 0)).toBe("Code: 395. DB::Exception: boom");
+    });
+
     it("stops a cancelled statement in the server, as its query log shows", async () => {
       const id = runId();
       const controller = new AbortController();
@@ -426,3 +441,87 @@ if (server.url === null) {
     });
   });
 }
+
+/**
+ * A stand-in for ClickHouse's HTTP interface that answers every statement
+ * with `body` and `headers`, so the driver's reading of the protocol's
+ * framing is tested without a server.
+ */
+async function standIn(
+  headers: Record<string, string>,
+  body: string,
+): Promise<{ port: number; close(): Promise<void> }> {
+  const listening: Server = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(200, { "content-type": "application/json; charset=UTF-8", ...headers });
+      response.end(body);
+    });
+  });
+  await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+  return {
+    port: (listening.address() as AddressInfo).port,
+    close: () => new Promise((resolve) => listening.close(() => resolve())),
+  };
+}
+
+describe("ClickHouse's error framing", () => {
+  const META = '{"meta":[{"name":"x","type":"String"}]}\n';
+  const read = async (headers: Record<string, string>, body: string) => {
+    const server = await standIn(headers, body);
+    const connection = await clickhouseDriver().connect(
+      { host: "127.0.0.1", port: server.port, user: "novi", tls: "disable" },
+      createConnectContext(),
+    );
+    try {
+      const handle = await connection.run(
+        { kind: "sql", text: "SELECT x FROM t", params: [], kinds: [] },
+        {
+          runId: "0193a000-0000-7000-8000-00000000e001",
+          signal: new AbortController().signal,
+          timeoutMs: 10_000,
+        },
+      );
+      const rows: unknown[] = [];
+      for await (const batch of handle.batches) rows.push(...batch.map((row) => row[0]));
+      return { rows, error: null };
+    } catch (error) {
+      return { rows: null, error: error as { code?: string; details?: Record<string, unknown> } };
+    } finally {
+      await connection.close();
+    }
+  };
+
+  it("fails a run at the error block the response's tag frames", async () => {
+    const tag = "jvkvaqcfitdzzhur";
+    const message = "Code: 395. DB::Exception: boom";
+    const outcome = await read(
+      { "x-clickhouse-exception-tag": tag },
+      `${META}{"row":["a"]}\n\r\n__exception__\r\n${tag}\r\n${message}\n${message.length + 1} ${tag}\r\n__exception__\r\n`,
+    );
+    expect(outcome.error).toMatchObject({
+      code: "query-failed",
+      details: { databaseCode: "395", databaseMessage: message },
+    });
+  });
+
+  it("reads the marker and the tag as data where the framing does not put them", async () => {
+    const tag = "jvkvaqcfitdzzhur";
+    const outcome = await read(
+      { "x-clickhouse-exception-tag": tag },
+      `${META}{"row":["__exception__"]}\n{"row":["${tag}"]}\n{"row":["Code: 395. DB::Exception: boom"]}\n`,
+    );
+    expect(outcome).toEqual({
+      rows: ["__exception__", tag, "Code: 395. DB::Exception: boom"],
+      error: null,
+    });
+  });
+
+  it("fails a run at the exception object of the format", async () => {
+    const outcome = await read(
+      {},
+      `${META}{"row":["a"]}\n{"exception":"Code: 241. DB::Exception: Memory limit exceeded"}\n`,
+    );
+    expect(outcome.error).toMatchObject({ code: "query-failed", details: { databaseCode: "241" } });
+  });
+});

@@ -257,7 +257,9 @@ async function openClickhouse(): Promise<Engine | null> {
     );
     const response = await fetch(`${url}/?${query}`, { method: "POST", body });
     const output = await response.text();
-    if (!response.ok || output.includes("__exception__")) {
+    // An error after the response began is framed by the response's own tag.
+    const tag = response.headers.get("x-clickhouse-exception-tag");
+    if (!response.ok || (tag !== null && output.includes(`__exception__\r\n${tag}\r\n`))) {
       throw Object.assign(new Error(output), {
         code: response.headers.get("x-clickhouse-exception-code"),
       });
