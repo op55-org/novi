@@ -29,7 +29,8 @@ import {
  *
  * - `customers (id, name)`: 3 rows; the table's comment is "People who buy"
  *   and `name`'s is "Full name", where the engine keeps comments. `id` is
- *   its primary key, or its sort key where the engine has no unique keys.
+ *   its primary key, or its sort key where the engine has no unique keys
+ *   (and then a declared key too, where the engine declares keys).
  * - `orders (id, customer_id -> customers.id, total, created_at)`: 3 rows;
  *   the reference is a foreign key where the engine has them.
  * - `big_orders`: a view of orders with `total > 100`.
@@ -64,6 +65,12 @@ export interface Engine {
   wideDecimals: boolean;
   /** How `orders.created_at` stores its times in this engine. */
   createdAt: TemporalStorage;
+  /**
+   * Whether the fixture declares keys the engine does not enforce
+   * (`customers.id` as the primary key, `orders.customer_id` as a
+   * reference): they are reported as declared, never as enforced.
+   */
+  declaresKeys?: boolean;
   /** Columns of `types_demo` the engine has no type for, left out of its fixture. */
   lacks?: readonly string[];
   /** Settings that fail, with the error code and words the message must hold. */
@@ -377,7 +384,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       // `id` is the key: enforced where the engine has unique keys, else what it sorts by.
       const id = customers?.columns[0];
       expect(id?.primaryKey === true || customers?.sortKey[0] === "id").toBe(true);
-      if (id?.primaryKey !== true) expect(id?.declaredPrimaryKey).toBe(false);
+      if (id?.primaryKey !== true) {
+        expect(id?.declaredPrimaryKey).toBe(engine.declaresKeys === true);
+      }
       for (const table of tables) {
         expect(Array.isArray(table.partitionKey) && Array.isArray(table.sortKey)).toBe(true);
         const names = new Set(table.columns.map((column) => column.name));
@@ -392,7 +401,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
           {
             column: "customer_id",
             references: { schema: engine.schema, table: "customers", column: "id" },
-            enforced: expect.any(Boolean),
+            enforced: engine.declaresKeys === true ? false : expect.any(Boolean),
           },
         ]);
       } else {
