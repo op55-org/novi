@@ -39,4 +39,31 @@ export const en: Catalog = {
     one: "{count} row sampled {date}",
     other: "{count} rows sampled {date}",
   },
+  "{count} people": { one: "{count} person", other: "{count} people" },
+  "{count} groups": { one: "{count} group", other: "{count} groups" },
+  "{count} match": { one: "{count} matches", other: "{count} match" },
+  "{count} collections": { one: "{count} collection", other: "{count} collections" },
+  "{count} data sources": { one: "{count} data source", other: "{count} data sources" },
+  "Its {count} people leave it.": {
+    one: "Its {count} person leaves it.",
+    other: "Its {count} people leave it.",
+  },
+  "Its {count} people lose the access it gives to {what}.": {
+    one: "Its {count} person loses the access it gives to {what}.",
+    other: "Its {count} people lose the access it gives to {what}.",
+  },
+  "Add {count} people": { one: "Add {count} person", other: "Add {count} people" },
+  "Added {count} people to {group}": {
+    one: "Added {count} person to {group}",
+    other: "Added {count} people to {group}",
+  },
+  "{count} changes not saved": {
+    one: "{count} change not saved",
+    other: "{count} changes not saved",
+  },
+  "Save {count} changes?": { one: "Save {count} change?", other: "Save {count} changes?" },
+  "Does nothing for people also in {groups}, which sees every row of {place}.": {
+    one: "Does nothing for people also in {groups}, which sees every row of {place}.",
+    other: "Does nothing for people also in {groups}, which see every row of {place}.",
+  },
 };

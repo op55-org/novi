@@ -1,0 +1,293 @@
+/* Permissions: the views, each group's sentence and its exceptions, row policies, and the bar of changes. */
+
+.perm-views {
+  display: flex;
+  gap: var(--space-1);
+  margin: calc(-1 * var(--space-2)) 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.perm-views__link {
+  margin-bottom: -1px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.perm-views__link:hover {
+  color: var(--ink);
+}
+
+.perm-views__link[data-status="active"] {
+  border-bottom-color: var(--bay);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.perm-views__link:focus-visible {
+  border-radius: var(--radius-chip);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.perm-page {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.perm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+.perm-toolbar__source {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+/* -- Each group: its sentence, then its exceptions, in one frame ----------- */
+
+.perm-list {
+  margin: 0;
+  padding: 0;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  list-style: none;
+}
+
+.perm-group {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.perm-group:last-child {
+  border-bottom: 0;
+}
+
+.perm-group__head,
+.perm-exception__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.perm-group__actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  padding-top: 4px;
+}
+
+.perm-exception__head > .ui-button {
+  flex: none;
+  margin-top: 4px;
+}
+
+/* A sentence flows as text; its levels are controls set in the line. */
+.perm-sentence {
+  min-width: 0;
+  line-height: 36px;
+}
+
+.perm-group__name {
+  font-weight: 650;
+}
+
+/* A level chosen in a sentence reads as part of it: no box until hovered or focused. */
+.perm-level.ui-input {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+  border-color: transparent;
+  background: var(--stone-2);
+  font-weight: 650;
+  line-height: normal;
+}
+
+.perm-level.ui-input:hover {
+  border-color: var(--line);
+}
+
+.perm-exceptions {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 0 var(--space-5);
+  list-style: none;
+}
+
+.perm-exception {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.perm-place {
+  overflow-wrap: anywhere;
+}
+
+.perm-add__panel {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.perm-condition {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.perm-condition__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* -- Row policies ---------------------------------------------------------- */
+
+.perm-policy {
+  color: var(--ink-2);
+  line-height: 28px;
+}
+
+.perm-policy .ui-phrase {
+  color: var(--ink);
+}
+
+.perm-lifted.ui-notice {
+  padding: var(--space-1) var(--space-3);
+  font: var(--text-small);
+}
+
+.perm-note {
+  max-width: 40ch;
+  color: var(--ink-2);
+}
+
+/* -- The changes not saved ------------------------------------------------- */
+
+.perm-draft {
+  position: sticky;
+  bottom: var(--space-4);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--stone-1);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-popover);
+}
+
+.perm-draft__count {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.perm-review {
+  display: grid;
+  gap: var(--space-2);
+  max-height: min(50vh, 420px);
+  margin: 0;
+  padding: 0 0 0 var(--space-5);
+  overflow-y: auto;
+}
+
+/* -- One person ------------------------------------------------------------ */
+
+.perm-chooser,
+.perm-access {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.perm-people {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  list-style: none;
+}
+
+.perm-people > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.perm-person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.perm-person:hover {
+  background: color-mix(in srgb, var(--stone-2) 60%, transparent);
+}
+
+.perm-person:focus-visible {
+  outline: none;
+  box-shadow: inset var(--focus-ring);
+}
+
+.perm-person__name {
+  font-weight: 650;
+}
+
+.perm-person__email {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.perm-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.perm-chosen__name {
+  font: var(--text-heading);
+}
+
+.perm-summary {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.perm-summary__groups {
+  color: var(--ink-2);
+}
+
+@media (max-width: 639px) {
+  .perm-exceptions {
+    padding-left: var(--space-3);
+  }
+
+  .perm-draft > .ui-button {
+    flex: 1 1 auto;
+  }
+
+  .perm-draft__count {
+    flex-basis: 100%;
+  }
+}

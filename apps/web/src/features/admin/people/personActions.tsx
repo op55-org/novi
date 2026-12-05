@@ -1,0 +1,145 @@
+import { type UserDetail, userRoutes } from "@novi/core";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { KeyRound, LogOut, ShieldCheck, UserCheck, UserX } from "lucide-react";
+import { useState } from "react";
+import { call, useMe } from "../../../api/index.ts";
+import { t } from "../../../i18n/index.ts";
+import { ConfirmDialog, type MenuEntry, useToast } from "../../../ui/index.ts";
+import { invalidatePeople } from "./data.ts";
+import { LinkDialog, linkActionLabel, linkKindFor } from "./links.tsx";
+
+/**
+ * What can be done to a person from their row and their page: a link to
+ * set a password, signing them out everywhere, seeing what they may do,
+ * and deactivating or reactivating them. Nobody is offered deactivating
+ * themselves or the last administrator; the server refuses both too, and
+ * its refusal shows in the confirmation if it comes anyway.
+ */
+
+/** The dialogs a person's actions open. */
+export type PersonDialog = "link" | "sign-out" | "deactivate";
+
+/** A person and the dialog open for them, for screens that act on one person at a time. */
+export interface PersonDialogState {
+  person: UserDetail;
+  /** Null once closed: the person is kept so the dialog can close and return focus. */
+  dialog: PersonDialog | null;
+}
+
+/** A person's actions, as a menu's entries, and the dialogs they open. */
+export function usePersonActions(options: { includeLink?: boolean } = {}) {
+  const me = useMe();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState<PersonDialogState | null>(null);
+
+  const reactivate = useMutation({
+    mutationFn: (person: UserDetail) =>
+      call(userRoutes.update, { params: { id: person.id }, body: { active: true } }),
+    onSuccess: async (_, person) => {
+      await invalidatePeople(queryClient);
+      toast({ tone: "success", title: t("Reactivated {name}", { name: person.name }) });
+    },
+    onError: (error, person) =>
+      toast({
+        tone: "error",
+        title: t("Novi could not reactivate {name}", { name: person.name }),
+        description: error.message,
+      }),
+  });
+
+  const entries = (person: UserDetail): MenuEntry[] => {
+    const self = person.id === me.user.id;
+    const list: MenuEntry[] = [];
+    if (person.active && options.includeLink !== false) {
+      list.push({
+        label: linkActionLabel(linkKindFor(person)),
+        icon: <KeyRound />,
+        onSelect: () => setOpen({ person, dialog: "link" }),
+      });
+    }
+    list.push({
+      label: t("What can they do?"),
+      icon: <ShieldCheck />,
+      onSelect: () =>
+        void navigate({ to: "/admin/permissions/access", search: { person: person.id } }),
+    });
+    if (person.active && !self) {
+      list.push({
+        label: t("Sign out everywhere"),
+        icon: <LogOut />,
+        onSelect: () => setOpen({ person, dialog: "sign-out" }),
+      });
+    }
+    if (person.active && !self && person.canDeactivate) {
+      list.push({ kind: "separator" });
+      list.push({
+        label: t("Deactivate"),
+        icon: <UserX />,
+        danger: true,
+        onSelect: () => setOpen({ person, dialog: "deactivate" }),
+      });
+    }
+    if (!person.active) {
+      list.push({ kind: "separator" });
+      list.push({
+        label: t("Reactivate"),
+        icon: <UserCheck />,
+        onSelect: () => reactivate.mutate(person),
+      });
+    }
+    return list;
+  };
+
+  const close = (next: boolean) => {
+    if (!next) setOpen((current) => (current ? { ...current, dialog: null } : null));
+  };
+  const person = open?.person;
+  const dialogs = person ? (
+    <>
+      <LinkDialog
+        person={person}
+        kind={linkKindFor(person)}
+        open={open.dialog === "link"}
+        onOpenChange={close}
+      />
+      <ConfirmDialog
+        open={open.dialog === "sign-out"}
+        onOpenChange={close}
+        title={t("Sign {name} out everywhere?", { name: person.name })}
+        description={t("They will need to sign in again on every device.")}
+        confirmLabel={t("Sign out everywhere")}
+        onConfirm={async () => {
+          await call(userRoutes.signOutEverywhere, { params: { id: person.id } });
+          toast({
+            tone: "success",
+            title: t("Signed {name} out everywhere", { name: person.name }),
+          });
+        }}
+      />
+      <ConfirmDialog
+        open={open.dialog === "deactivate"}
+        onOpenChange={close}
+        title={t("Deactivate {name}?", { name: person.name })}
+        description={t(
+          "They can no longer sign in, and are signed out everywhere. What they made stays, and they can be reactivated.",
+        )}
+        confirmLabel={t("Deactivate")}
+        tone="danger"
+        onConfirm={async () => {
+          await call(userRoutes.update, { params: { id: person.id }, body: { active: false } });
+          await invalidatePeople(queryClient);
+          toast({ tone: "success", title: t("Deactivated {name}", { name: person.name }) });
+        }}
+      />
+    </>
+  ) : null;
+
+  return {
+    entries,
+    dialogs,
+    open: (person: UserDetail, dialog: PersonDialog) => setOpen({ person, dialog }),
+  };
+}
