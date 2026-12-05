@@ -47,6 +47,11 @@ export function useReturnFocus(open: boolean): (event: Event) => void {
   }
   wasOpen.current = open;
   return (event) => {
+    // An action that moved focus itself (to what it made) keeps it there.
+    if (movedOn()) {
+      event.preventDefault();
+      return;
+    }
     // When the opener is gone (its row was moved to the trash), the page's
     // main area takes focus, so the keyboard carries on from the page rather
     // than from the top of the document.
@@ -58,4 +63,14 @@ export function useReturnFocus(open: boolean): (event: Event) => void {
       target.focus({ preventScroll: true });
     }
   };
+}
+
+/**
+ * Whether focus has gone somewhere since a layer (a dialog, a menu) closed:
+ * its content is gone, so focus is on the page's body unless an action put
+ * it elsewhere on purpose.
+ */
+export function movedOn(): boolean {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body && active.isConnected;
 }
