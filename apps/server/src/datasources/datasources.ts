@@ -1,0 +1,391 @@
+import type { Connection, Driver } from "@novi/connectors";
+import {
+  type DatasourceDetail,
+  type DatasourceSummary,
+  type Engine,
+  type FormValue,
+  isNoviError,
+  NoviError,
+  newId,
+  type SyncState,
+} from "@novi/core";
+import { asc, eq, sql } from "drizzle-orm";
+import type { AccessChecker } from "../access/checker.ts";
+import { writeInitialGrant } from "../access/grants.ts";
+import { isUniqueViolation } from "../db/errors.ts";
+import { dataSources } from "../db/schema.ts";
+import { audit } from "../services/audit.ts";
+import type { Actor, Services } from "../services.ts";
+import { datasourceSecret } from "./connections.ts";
+import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
+import { queueSync } from "./sync.ts";
+
+/**
+ * Data sources: adding, changing, and removing them (administrators), and
+ * trying their connections. Secret settings are sealed by the secret box,
+ * bound to the source and the setting, and never leave the server again:
+ * responses say only whether each is set.
+ */
+
+type SourceRow = typeof dataSources.$inferSelect;
+
+const NOT_FOUND = "There is no such data source.";
+
+/** How long a connection test may take before it is reported as unreachable. */
+const TEST_TIMEOUT_MS = 30_000;
+
+export function describeEngine(driver: Driver): Engine {
+  return {
+    id: driver.id,
+    displayName: driver.displayName,
+    form: driver.form,
+    capabilities: driver.capabilities,
+  };
+}
+
+export function listEngines(services: Pick<Services, "drivers">): Engine[] {
+  return services.drivers.list().map(describeEngine);
+}
+
+function requireDriver(services: Pick<Services, "drivers">, engine: string): Driver {
+  const driver = services.drivers.get(engine);
+  if (!driver) {
+    throw new NoviError("invalid-request", `This server has no engine "${engine}".`, {
+      details: { field: "engine" },
+    });
+  }
+  return driver;
+}
+
+async function loadSource(services: Pick<Services, "db">, id: string): Promise<SourceRow> {
+  const [row] = await services.db.select().from(dataSources).where(eq(dataSources.id, id));
+  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  return row;
+}
+
+function syncState(row: SourceRow): SyncState {
+  return {
+    status: row.syncStatus,
+    startedAt: row.syncStartedAt?.toISOString() ?? null,
+    lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
+    lastError: row.lastSyncError,
+  };
+}
+
+async function summarize(
+  services: Pick<Services, "drivers">,
+  checker: AccessChecker,
+  row: SourceRow,
+): Promise<DatasourceSummary> {
+  const driver = services.drivers.get(row.engine);
+  const source = await checker.sourceAccess(row.id);
+  const grants = checker.isAdmin ? [] : await checker.dataGrants(row.id);
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    engine: row.engine,
+    engineName: driver?.displayName ?? row.engine,
+    engineAvailable: driver !== undefined,
+    access: {
+      sourceLevel: source.level,
+      canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
+      canWriteNative: source.native,
+    },
+    sync: syncState(row),
+  };
+}
+
+function detail(
+  services: Pick<Services, "drivers">,
+  summary: DatasourceSummary,
+  row: SourceRow,
+): DatasourceDetail {
+  const driver = services.drivers.get(row.engine);
+  const secretKeys = new Set([
+    ...(driver ? secretControlKeys(driver.form) : []),
+    ...Object.keys(row.secrets),
+  ]);
+  return {
+    ...summary,
+    settings: row.settings,
+    secrets: Object.fromEntries(
+      [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
+    ),
+    timeZone: row.timeZone,
+    syncIntervalMinutes: row.syncIntervalMinutes,
+    capabilities: driver?.capabilities ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function describeDatasource(
+  services: Pick<Services, "drivers" | "db">,
+  checker: AccessChecker,
+  id: string,
+): Promise<DatasourceDetail> {
+  const row = await loadSource(services, id);
+  return detail(services, await summarize(services, checker, row), row);
+}
+
+/** The sources the subject may use: any grant above `none` (administrators: all). */
+export async function listDatasources(
+  services: Pick<Services, "drivers" | "db">,
+  checker: AccessChecker,
+): Promise<DatasourceSummary[]> {
+  const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
+  const out: DatasourceSummary[] = [];
+  for (const row of rows) {
+    if (!(await checker.hasAnyDataAccess(row.id))) continue;
+    out.push(await summarize(services, checker, row));
+  }
+  return out;
+}
+
+const nameTaken = (name: string) =>
+  new NoviError("conflict", `A data source named "${name}" already exists.`, {
+    details: { field: "name" },
+  });
+
+/** Seals each secret for this source and setting; null clears one. */
+function sealSecrets(
+  services: Pick<Services, "secrets">,
+  id: string,
+  current: Record<string, string>,
+  changes: Record<string, string | null>,
+): Record<string, string> {
+  const sealed = { ...current };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) delete sealed[key];
+    else sealed[key] = services.secrets.seal(value, datasourceSecret(id, key));
+  }
+  return sealed;
+}
+
+export async function createDatasource(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: { type: "user"; userId: string } },
+  input: {
+    name: string;
+    description?: string | null;
+    engine: string;
+    settings: FormValue;
+    timeZone?: string | null;
+    syncIntervalMinutes?: number;
+    access: "query" | "view" | "none";
+  },
+): Promise<DatasourceDetail> {
+  const driver = requireDriver(services, input.engine);
+  checkFormValue(driver.form, input.settings);
+  const { settings, secrets } = splitSecrets(driver.form, input.settings);
+  const now = services.clock.now();
+  const id = newId(now.getTime());
+  await services.db.transaction(async (tx) => {
+    try {
+      await tx.insert(dataSources).values({
+        id,
+        name: input.name,
+        description: input.description ?? null,
+        engine: input.engine,
+        settings,
+        secrets: sealSecrets(services, id, {}, secrets),
+        timeZone: input.timeZone ?? null,
+        syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
+        createdBy: actor.subject.userId,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw nameTaken(input.name);
+      throw error;
+    }
+    await writeInitialGrant(tx, id, input.access, now);
+    await queueSync(services, tx, id);
+    await audit(services, tx, actor, {
+      action: "datasource.create",
+      entityType: "datasource",
+      entityId: id,
+      details: { engine: input.engine, access: input.access },
+    });
+  });
+  return describeDatasource(services, checker, id);
+}
+
+export async function updateDatasource(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor,
+  id: string,
+  changes: {
+    name?: string;
+    description?: string | null;
+    settings?: FormValue;
+    timeZone?: string | null;
+    syncIntervalMinutes?: number;
+  },
+): Promise<DatasourceDetail> {
+  const current = await loadSource(services, id);
+  let connectionChanged = changes.timeZone !== undefined && changes.timeZone !== current.timeZone;
+  let settings = current.settings;
+  let secrets = current.secrets;
+  if (changes.settings !== undefined) {
+    const driver = requireDriver(services, current.engine);
+    checkFormValue(driver.form, changes.settings, new Set(Object.keys(current.secrets)));
+    const split = splitSecrets(driver.form, changes.settings);
+    settings = split.settings;
+    secrets = sealSecrets(services, id, current.secrets, split.secrets);
+    connectionChanged = true;
+  }
+  await services.db.transaction(async (tx) => {
+    try {
+      await tx
+        .update(dataSources)
+        .set({
+          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(changes.description !== undefined ? { description: changes.description } : {}),
+          ...(changes.timeZone !== undefined ? { timeZone: changes.timeZone } : {}),
+          ...(changes.syncIntervalMinutes !== undefined
+            ? { syncIntervalMinutes: changes.syncIntervalMinutes }
+            : {}),
+          settings,
+          secrets,
+          ...(connectionChanged
+            ? { settingsVersion: sql`${dataSources.settingsVersion} + 1` }
+            : {}),
+          updatedAt: services.clock.now(),
+        })
+        .where(eq(dataSources.id, id));
+    } catch (error) {
+      if (isUniqueViolation(error) && changes.name !== undefined) throw nameTaken(changes.name);
+      throw error;
+    }
+    if (connectionChanged) await queueSync(services, tx, id);
+    await audit(services, tx, actor, {
+      action: "datasource.update",
+      entityType: "datasource",
+      entityId: id,
+      details: {
+        changed: Object.keys(changes),
+        secretsChanged: changes.settings
+          ? Object.keys(
+              splitSecrets(requireDriver(services, current.engine).form, changes.settings).secrets,
+            )
+          : [],
+      },
+    });
+  });
+  if (connectionChanged) await services.connections.invalidate(id);
+  return describeDatasource(services, checker, id);
+}
+
+export async function deleteDatasource(
+  services: Services,
+  actor: Actor,
+  id: string,
+): Promise<void> {
+  const current = await loadSource(services, id);
+  await services.db.transaction(async (tx) => {
+    await tx.delete(dataSources).where(eq(dataSources.id, id));
+    await audit(services, tx, actor, {
+      action: "datasource.delete",
+      entityType: "datasource",
+      entityId: id,
+      details: { name: current.name, engine: current.engine },
+    });
+  });
+  await services.connections.invalidate(id);
+}
+
+/** Runs a connection's test with a time limit, turning surprises into an actionable error. */
+async function runTest(services: Pick<Services, "logger">, connection: Promise<Connection>) {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new NoviError(
+            "datasource-unavailable",
+            "The database did not answer within 30 seconds. Check the host and port, and that a firewall lets this server reach it.",
+          ),
+        ),
+      TEST_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([(await connection).test(), timeout]);
+  } catch (error) {
+    if (isNoviError(error)) throw error;
+    services.logger.warn("A connection test failed unexpectedly.", { error });
+    throw new NoviError(
+      "datasource-unavailable",
+      "The connection failed in a way the driver did not explain. The server log has details.",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Tries settings that are not saved yet. With `datasourceId`, secrets left
+ * out of `settings` come from that saved source, so editing a form does not
+ * mean typing its password again.
+ */
+export async function testSettings(
+  services: Services,
+  input: { engine: string; settings: FormValue; datasourceId?: string },
+): Promise<{ version: string }> {
+  const driver = requireDriver(services, input.engine);
+  const config: FormValue = { ...input.settings };
+  let timeZone: string | null = null;
+  let stored = new Set<string>();
+  if (input.datasourceId !== undefined) {
+    const source = await loadSource(services, input.datasourceId);
+    if (source.engine !== input.engine) {
+      throw new NoviError("invalid-request", "That data source uses another engine.");
+    }
+    timeZone = source.timeZone;
+    stored = new Set(Object.keys(source.secrets));
+    for (const key of secretControlKeys(driver.form)) {
+      const sealed = source.secrets[key];
+      if (config[key] === undefined && sealed !== undefined) {
+        config[key] = services.secrets.open(sealed, datasourceSecret(source.id, key));
+      }
+    }
+  }
+  checkFormValue(driver.form, input.settings, stored);
+  const connection = services.connections.open(input.engine, config, timeZone);
+  try {
+    return await runTest(services, connection);
+  } finally {
+    await connection.then((open) => open.close()).catch(() => {});
+  }
+}
+
+/** Tries a saved source's connection. */
+export async function testSaved(services: Services, id: string): Promise<{ version: string }> {
+  await loadSource(services, id);
+  return runTest(
+    services,
+    services.connections.get(id).then((open) => open.connection),
+  );
+}
+
+/** Queues a sync now and says where sync stands. */
+export async function requestSync(
+  services: Services,
+  actor: Actor,
+  id: string,
+): Promise<SyncState> {
+  await loadSource(services, id);
+  await services.db.transaction(async (tx) => {
+    await queueSync(services, tx, id);
+    await audit(services, tx, actor, {
+      action: "datasource.sync",
+      entityType: "datasource",
+      entityId: id,
+    });
+  });
+  return syncState(await loadSource(services, id));
+}

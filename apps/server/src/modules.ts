@@ -1,8 +1,18 @@
+import { registerAccessRoutes } from "./access/routes.ts";
+import { registerContentRoutes } from "./content/routes.ts";
+import { registerDatasourceRoutes } from "./datasources/routes.ts";
 import type { Router } from "./http/router.ts";
+import { registerJobs } from "./jobs/schedule.ts";
 import type { Services } from "./services.ts";
 
 /**
- * The server's API areas beyond identity. Each module mounts its routes
- * over its services; adding an area is adding a line here.
+ * The server's API areas beyond identity, and its background work. Each
+ * module mounts its routes over its services; adding an area is adding a
+ * line here.
  */
-export function registerModules(_router: Router, _services: Services): void {}
+export function registerModules(router: Router, services: Services): void {
+  registerAccessRoutes(router, services);
+  registerContentRoutes(router, services);
+  registerDatasourceRoutes(router, services);
+  registerJobs(services);
+}

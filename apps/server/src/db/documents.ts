@@ -31,8 +31,8 @@ export function document<T>(schema: z.ZodType<T>, what: string) {
   return customType<{ data: T; driverData: unknown }>({
     dataType: () => "jsonb",
     toDriver: (value) => JSON.stringify(check(schema, value, what, "write")),
-    fromDriver: (value) =>
-      check(schema, typeof value === "string" ? JSON.parse(value) : value, what, "read"),
+    // Both drivers decode jsonb themselves, so a JSON string arrives as a JS string: never parse it again.
+    fromDriver: (value) => check(schema, value, what, "read"),
   });
 }
 
