@@ -581,6 +581,24 @@ describe("search and recent items", () => {
     expect(typed.items.length).toBeLessThanOrEqual(2);
   });
 
+  it("lists what the person may see, the most recently changed first, when given no words", async () => {
+    world.server.clock.advance(1000);
+    const newest = await world.analyst.ok(questionRoutes.create, {
+      body: { name: "Newest of all", collectionId: world.ids.shared, query: world.orders() },
+    });
+    const listed = await world.analyst.ok(searchRoutes.search, { query: { type: "question" } });
+    expect(listed.items[0]?.id).toBe(newest.id);
+    expect(listed.items.every((item) => item.type === "question")).toBe(true);
+    const changed = listed.items.map((item) => item.updatedAt);
+    expect(changed).toEqual([...changed].sort().reverse());
+    // The same limits of sight as a search with words.
+    const viewer = await world.viewer.ok(searchRoutes.search, { query: {} });
+    const names = viewer.items.map((item) => item.name);
+    expect(names).toContain("Orders by region");
+    expect(names).not.toContain("Revenue");
+    expect(names).not.toContain("Salaries");
+  });
+
   it("treats wildcards in the words literally", async () => {
     await world.analyst.ok(questionRoutes.create, {
       body: { name: "Margin 100%", collectionId: world.ids.shared, query: world.orders() },

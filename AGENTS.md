@@ -124,8 +124,15 @@ These hold everywhere; a change that breaks one is wrong even if tests pass.
   the cases that must be refused.
 - A bug fix comes with the test that would have caught it.
 - This machine has no Docker and no database servers. Tests use embedded
-  engines (SQLite, DuckDB, PGlite). Say plainly in your report what was not
-  exercised against a live server.
+  engines (SQLite, DuckDB, PGlite), and a server engine's own single-file
+  binary where it has one: ClickHouse's is looked for in `tmp/engines/` of
+  the main checkout or at the path in `NOVI_TEST_CLICKHOUSE`, and its tests
+  skip without it. Say plainly in your report what was not exercised
+  against a live server, and which tests were skipped.
+- The web app is checked as it is served, not only in the dev server, which
+  sends no content security policy and serves unbuilt code: `pnpm build`,
+  `pnpm start` on a scratch data directory, and the walkthroughs in
+  `apps/web/scripts/walkthroughs/` with `--strict`, on a new installation.
 
 ## Documentation
 

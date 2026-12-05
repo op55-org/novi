@@ -191,6 +191,8 @@ export class FakeDashboardApi {
   questions = new Map<string, Question>(
     Object.values(QUESTIONS).map((entry) => [entry.question.id, entry.question]),
   );
+  /** The questions the person opened recently; none, as on a new installation. */
+  opened = new Set<string>();
   answer: (
     questionId: string,
     parameters: ParameterValues,
@@ -279,9 +281,10 @@ export class FakeDashboardApi {
     }
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {
       const search = url.searchParams.get("q")?.toLowerCase() ?? "";
+      const recent = route === "GET /api/v1/recents";
       const items = [...this.questions.values()]
-        .filter(
-          (each) => search === "" || search === "-" || each.name.toLowerCase().includes(search),
+        .filter((each) =>
+          recent ? this.opened.has(each.id) : each.name.toLowerCase().includes(search),
         )
         .map((each) => ({
           type: "question",

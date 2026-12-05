@@ -10,8 +10,9 @@ import { useVisualizationRegistry } from "../visualization/index.ts";
 
 /**
  * Choosing a saved question for a card: the ones opened recently first,
- * then whatever a search finds, each with the icon of how it is drawn.
- * Typing narrows the list, arrow keys move through it, Enter chooses.
+ * then the rest the person may see, the most recently changed first, each
+ * with the icon of how it is drawn. Typing searches by name, arrow keys
+ * move through the list, Enter chooses.
  */
 export function QuestionPicker({
   open,
@@ -43,17 +44,22 @@ export function QuestionPicker({
 
   const recents = useQuery({ ...apiQuery(searchRoutes.recents), enabled: open && search === "" });
   const found = useQuery({
-    ...apiQuery(searchRoutes.search, { query: { q: search || "-", type: "question", limit: 50 } }),
-    enabled: open && search !== "",
+    ...apiQuery(searchRoutes.search, {
+      query: { ...(search === "" ? {} : { q: search }), type: "question", limit: 50 },
+    }),
+    enabled: open,
   });
-  const answer = search === "" ? recents : found;
-  const items = useMemo(
-    () =>
-      (answer.data?.items ?? []).filter(
-        (item) => item.type === "question" && !item.archived && item.id !== exclude,
-      ),
-    [answer.data, exclude],
-  );
+  const pending = found.isPending || (search === "" && recents.isPending);
+  const items = useMemo(() => {
+    const offered = (item: Item) =>
+      item.type === "question" && !item.archived && item.id !== exclude;
+    const listed = (found.data?.items ?? []).filter(offered);
+    if (search !== "") return listed;
+    // A person's recent questions lead; a list that could not be read is left out.
+    const first = (recents.data?.items ?? []).filter(offered);
+    const seen = new Set(first.map((item) => item.id));
+    return [...first, ...listed.filter((item) => !seen.has(item.id))];
+  }, [found.data, recents.data, search, exclude]);
   const nav = useListNavigation({ items, onChoose });
   useEffect(() => {
     scrollOptionIntoView(`${listId}-${nav.active}`);
@@ -82,14 +88,14 @@ export function QuestionPicker({
             onKeyDown={nav.onKeyDown}
           />
         </div>
-        {answer.isPending ? (
+        {pending ? (
           <SkeletonText lines={5} />
         ) : (
           <div
             className="ui-listbox dash-picker__list"
             role="listbox"
             id={listId}
-            aria-label={search === "" ? t("Recent questions") : t("Questions found")}
+            aria-label={search === "" ? t("Questions") : t("Questions found")}
           >
             {items.map((item, index) => (
               <PickerRow
@@ -103,7 +109,7 @@ export function QuestionPicker({
             {items.length === 0 ? (
               <p className="dash-picker__none">
                 {search === ""
-                  ? t("No recent questions.")
+                  ? t("No saved questions yet.")
                   : t("No questions match “{search}”.", { search })}
               </p>
             ) : null}

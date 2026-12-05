@@ -175,6 +175,31 @@ describe("editing a dashboard", () => {
     expect(added[3]).toMatchObject({ url: "https://example.com/pricing", title: "Pricing guide" });
   });
 
+  it("offers the questions a person may see before they have opened or typed anything", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    expect((await screen.findAllByRole("option")).length).toBe(api.questions.size);
+  });
+
+  it("offers the questions a person opened recently first, and each once", async () => {
+    const api = shop();
+    const revenue = question(
+      "0193b000-0000-7000-8000-00000000a011",
+      "Revenue",
+      QUESTIONS.orders.question.query,
+    );
+    api.questions.set(revenue.id, revenue);
+    api.opened.add(revenue.id);
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    const options = await screen.findAllByRole("option");
+    expect(options[0]?.textContent).toContain("Revenue");
+    expect(options.length).toBe(api.questions.size);
+  });
+
   it("puts the keyboard in the first heading of an empty dashboard, once the editor's grid has it", async () => {
     const api = new FakeDashboardApi();
     openDashboard(api);

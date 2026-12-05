@@ -86,8 +86,8 @@ the screen they belong to.
 
 - A dashboard brings questions together on one page, with filters for all
   of them. It is made empty, in a collection, and filled in its editor.
-- Adding a question offers the ones opened recently; typing searches the
-  rest by name.
+- Adding a question lists the ones opened recently, then the rest that may
+  be seen, most recently changed first; typing searches them by name.
 - A text card is written in Markdown: `**bold**`, `_italic_`, `- lists`,
   `[links](https://…)`.
 - A filter's settings: its name, how it compares, whether it takes several
