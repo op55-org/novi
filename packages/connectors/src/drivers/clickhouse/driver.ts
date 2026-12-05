@@ -959,11 +959,21 @@ function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
           rejectUnauthorized: settings.tls === "verify",
           ...(settings.tls === "verify" && settings.ca !== undefined ? { ca: settings.ca } : {}),
         });
+  // Whether each pooled connection is idle. Its listener is added once; each
+  // statement only starts and stops the idle timer.
+  const idle = new WeakMap<Socket, boolean>();
   agent.on("free", (socket: Socket) => {
-    socket.setTimeout(IDLE_SOCKET_MS, () => socket.destroy());
+    if (!idle.has(socket)) {
+      socket.on("timeout", () => {
+        if (idle.get(socket) === true) socket.destroy();
+      });
+    }
+    idle.set(socket, true);
+    socket.setTimeout(IDLE_SOCKET_MS);
   });
   const reuse = agent.reuseSocket.bind(agent);
   agent.reuseSocket = (socket, request) => {
+    idle.set(socket as Socket, false);
     (socket as Socket).setTimeout(0);
     reuse(socket, request);
   };

@@ -352,6 +352,21 @@ if (server.url === null) {
       expect(logged.trim()).toBe("100000");
     });
 
+    it("reuses its connections without adding to them for each statement", async () => {
+      // A listener added to a pooled connection per statement shows, past ten,
+      // as Node's warning about a possible leak.
+      const warnings: string[] = [];
+      const listen = (warning: Error) => warnings.push(warning.name);
+      process.on("warning", listen);
+      try {
+        for (let i = 0; i < 25; i++) expect(await value(`SELECT ${i}`)).toBe(i);
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        process.off("warning", listen);
+      }
+      expect(warnings).not.toContain("MaxListenersExceededWarning");
+    });
+
     it("keeps the user's own limit on what a statement reads when the run sets none", async () => {
       const capped = `novi_capped_${process.pid}`;
       await admin(`DROP USER IF EXISTS \`${capped}\``);
