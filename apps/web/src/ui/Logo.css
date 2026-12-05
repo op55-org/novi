@@ -8,23 +8,17 @@
   text-decoration: none;
 }
 
+/* 28 px: an even size, so the step's edges are whole pixels. */
 .ui-logo__mark {
   flex: none;
   width: 28px;
   height: 28px;
 }
 
-.ui-logo__ground {
+.ui-logo__step {
   fill: var(--bay);
 }
 
-.ui-logo__sun {
+.ui-logo__ball {
   fill: var(--mimosa);
-}
-
-.ui-logo__wave {
-  fill: none;
-  stroke: var(--bay-wash);
-  stroke-width: 2.4;
-  stroke-linecap: round;
 }

@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><title>Novi</title><rect width="32" height="32" rx="7" fill="#0B5C66"/><circle cx="16" cy="13" r="6" fill="#F2C230"/><path d="M5 23.5c3.7-2.6 7.3-2.6 11 0s7.3 2.6 11 0" fill="none" stroke="#E2F0F1" stroke-width="2.4" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>Novi</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .step { fill: #62C6D0; }
+      .ball { fill: #F5CB45; }
+    }
+  </style>
+  <path class="step" fill="#0B5C66" d="M9.5 0h5A1.5 1.5 0 0 1 16 1.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 0 14.5v-5A1.5 1.5 0 0 1 1.5 8h5.75A.75.75 0 0 0 8 7.25V1.5A1.5 1.5 0 0 1 9.5 0z"/>
+  <circle class="ball" fill="#F2C230" cx="3.5" cy="3.5" r="3.5"/>
+</svg>

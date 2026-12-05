@@ -7,6 +7,7 @@ How Novi looks, reads, and behaves. The tokens are in
 - [Principles](#principles)
 - [Color](#color)
 - [Type](#type)
+- [Logo](#logo)
 - [Space, shape, and depth](#space-shape-and-depth)
 - [Layout](#layout)
 - [The question sentence](#the-question-sentence)
@@ -64,10 +65,10 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--ink` | `#10262B` | `#E7EEEE` | Text |
 | `--ink-2` | `#51666B` | `#9BAEB1` | Secondary text, icons |
 | `--ink-3` | `#7F9195` | `#6F8488` | Placeholders, disabled |
-| `--bay` | `#0B5C66` | `#62C6D0` | Primary buttons, links, the active item |
+| `--bay` | `#0B5C66` | `#62C6D0` | Primary buttons, links, the active item, the step of the [logo](#logo) |
 | `--bay-strong` | `#084850` | `#8ADBE3` | Their hover and pressed states |
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
-| `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the logo |
+| `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
@@ -103,6 +104,58 @@ is used for SQL only.
   figures (`font-variant-numeric: tabular-nums`).
 - Sentence case everywhere. No all-caps labels and no letter-spaced text.
 - Line length stays under 75 characters for prose (descriptions, help).
+
+## Logo
+
+<img src="../apps/web/public/favicon.svg" width="56" height="56" alt="The Novi mark">
+
+A stair step with a mimosa ball in its notch: Herceg Novi is the city of
+stairs, and Novi turns a cell of a table into a point.
+
+**Construction**, on a 16-unit square that the mark fills:
+
+| Part | Drawn as |
+| --- | --- |
+| Step | The square less its top-left quarter, so each arm is 8 units thick. Outer corners rounded by 1.5 units, the inner corner by 0.75. |
+| Ball | A circle 7 units across in the notch, touching the square's top and left edges, 1 unit from the step. |
+
+- **One drawing serves every size.** The step's edges are the square's
+  edges and its halves, so they fall on whole pixels at any even size. Show
+  the mark at even sizes.
+- **Smallest size**: 16 px.
+- **Clear space**: a quarter of the mark's width on every side. A tab icon
+  fills its square.
+- **Beside the name**: the mark at 28 px, the name 8 px to its right.
+
+**Colors**
+
+| Version | Step | Ball | Ground |
+| --- | --- | --- | --- |
+| In the interface | `--bay` | `--mimosa` | A surface: `--stone-0`, `--stone-1`, `--stone-2` |
+| App icon | `#FFFFFF` | `#F2C230` | `#0B5C66`, filling the square |
+| One ink | `--ink`, or white on a dark or colored ground | The same ink | Anything the ink contrasts with |
+
+**Files**
+
+| File | Holds |
+| --- | --- |
+| `apps/web/src/ui/Logo.tsx` | The mark in the interface, colored by the tokens |
+| `apps/web/public/favicon.svg` | The tab icon, which follows the system's light or dark setting |
+| `apps/web/public/favicon.png` | The tab icon on a tile, for browsers that do not draw the SVG |
+| `apps/web/public/apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | The app icon, named by `manifest.webmanifest` |
+| `apps/web/scripts/icons/` | The drawings the PNGs are rendered from: `node apps/web/scripts/icons.mjs` |
+
+**Do not**
+
+- Rotate, mirror, or stretch it: the step rises to the right and the ball
+  sits at the top left.
+- Recolor it outside the three versions, swap its two colors, or add a
+  gradient, a shadow, or an outline.
+- Put a tile behind it in the interface, or use the app icon where the mark
+  alone fits.
+- Use the colored mark on a ground the step does not contrast with, such as
+  bay or a photograph: use one ink there.
+- Move, resize, or replace the ball, or set a letter in the mark.
 
 ## Space, shape, and depth
 
