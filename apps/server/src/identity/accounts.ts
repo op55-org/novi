@@ -301,7 +301,11 @@ export async function changePassword(
   });
 }
 
-/** Makes a recovery link for a locked-out person (the `recovery-link` command). */
+/**
+ * Makes a one-hour password reset link for a locked-out person (the
+ * `recovery-link` command, run by whoever runs the server). A deactivated
+ * person is reactivated, since being locked out may mean exactly that.
+ */
 export async function recoveryLink(
   services: Services,
   email: string,
