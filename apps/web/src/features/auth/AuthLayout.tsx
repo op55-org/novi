@@ -3,14 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { authStatusQuery } from "../../api/index.ts";
-import { Logo } from "../../ui/index.ts";
+import { Logo, Notice } from "../../ui/index.ts";
 
-/** The frame of the pages before sign-in: the site's name over one card. */
+/** The frame of the pages before sign-in: the site's name over one form. */
 export function AuthLayout() {
   return <Outlet />;
 }
 
-/** One page before sign-in: the brand, a card, and an optional line under it. */
+/** One page before sign-in: the brand, its form on the page, and an optional line under it. */
 export function AuthFrame({ children, foot }: { children: ReactNode; foot?: ReactNode }) {
   const status = useQuery({ ...authStatusQuery(), staleTime: 60_000, retry: false });
   return (
@@ -19,7 +19,7 @@ export function AuthFrame({ children, foot }: { children: ReactNode; foot?: Reac
         <div className="auth__brand">
           <Logo name={status.data?.siteName ?? "Novi"} />
         </div>
-        <div className="auth__card">{children}</div>
+        <div className="auth__body">{children}</div>
         {foot ? <p className="auth__foot">{foot}</p> : null}
       </div>
     </main>
@@ -27,19 +27,10 @@ export function AuthFrame({ children, foot }: { children: ReactNode; foot?: Reac
 }
 
 /** A problem with what was sent, above the button that sends it. */
-export function AuthAlert({
-  icon,
-  tone = "error",
-  children,
-}: {
-  icon: ReactNode;
-  tone?: "error" | "info";
-  children: ReactNode;
-}) {
+export function AuthAlert({ children }: { children: ReactNode }) {
   return (
-    <div className="auth__alert" data-tone={tone} role={tone === "error" ? "alert" : "status"}>
-      {icon}
-      <span>{children}</span>
-    </div>
+    <Notice tone="danger" role="alert">
+      {children}
+    </Notice>
   );
 }

@@ -1,4 +1,10 @@
+/* Account: groups told apart by space alone, no boxes and no headings. */
 .account {
+  display: grid;
+  gap: var(--space-7);
+}
+
+.account__group {
   display: grid;
   gap: var(--space-5);
 }
@@ -6,6 +12,10 @@
 .account__form {
   display: grid;
   gap: var(--space-4);
+  max-width: 420px;
+}
+
+.account__group > .ui-field {
   max-width: 420px;
 }
 
@@ -18,7 +28,7 @@
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-2) var(--space-5);
-  margin: 0 0 var(--space-4);
+  margin: 0;
 }
 
 .account__facts dt {
@@ -40,10 +50,4 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.account__note {
-  max-width: 75ch;
-  margin-bottom: var(--space-4);
-  color: var(--ink-2);
 }

@@ -6,7 +6,7 @@ import {
   trashRoutes,
 } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, Trash2 } from "lucide-react";
+import { ArchiveRestore } from "lucide-react";
 import { apiQuery, call } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
@@ -29,12 +29,7 @@ export function TrashPage() {
   const trash = useQuery(apiQuery(trashRoutes.list));
   return (
     <Page title={t("Trash")}>
-      <PageHeader
-        title={t("Trash")}
-        description={t(
-          "Collections, dashboards, and questions moved to the trash wait here. Restore one to put it back where it was.",
-        )}
-      />
+      <PageHeader title={t("Trash")} />
       {trash.isPending ? (
         <Loading>
           <Skeleton height={160} radius="card" />
@@ -47,13 +42,7 @@ export function TrashPage() {
           retrying={trash.isRefetching}
         />
       ) : trash.data.items.length === 0 ? (
-        <EmptyState
-          icon={<Trash2 />}
-          title={t("The trash is empty")}
-          description={t(
-            "When you move something to the trash, it waits here until you restore it.",
-          )}
-        />
+        <EmptyState title={t("The trash is empty")} />
       ) : (
         <Table
           caption={t("In the trash")}

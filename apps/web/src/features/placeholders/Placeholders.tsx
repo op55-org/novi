@@ -2,17 +2,6 @@ import "./placeholders.css";
 import { dashboardRoutes, isNoviError } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import {
-  Database,
-  FileQuestion,
-  KeyRound,
-  LayoutDashboard,
-  LogIn,
-  Settings,
-  Table2,
-  Users,
-  UsersRound,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { adminAreas } from "../../app/shell/AdminSidebar.tsx";
@@ -22,6 +11,8 @@ import {
   EmptyState,
   ErrorState,
   Link,
+  LinkList,
+  LinkListItem,
   Loading,
   NoAccess,
   PageHeader,
@@ -30,27 +21,24 @@ import {
 import { collectionParam } from "../collections/items.tsx";
 
 /**
- * Pages of areas that are designed but not built yet. Each says what will be
- * here, so navigation works end to end and nobody meets a blank page.
+ * Pages of areas that are designed but not built yet. Each says, in a
+ * line, what will be here, so navigation works end to end and nobody meets
+ * a blank page.
  */
 
 function Coming({
   title,
-  icon,
   heading,
-  description,
   crumbs,
 }: {
   title: string;
-  icon: ReactNode;
   heading: string;
-  description: string;
   crumbs?: ReactNode[];
 }) {
   return (
     <Page title={title} crumbs={crumbs}>
       <PageHeader title={title} />
-      <EmptyState icon={icon} title={heading} description={description} headingLevel={2} />
+      <EmptyState title={heading} headingLevel={2} />
     </Page>
   );
 }
@@ -60,24 +48,14 @@ const dashboardRoute = getRouteApi("/app/dashboard/$id");
 export function DashboardPage() {
   const { id } = dashboardRoute.useParams();
   const dashboard = useQuery(apiQuery(dashboardRoutes.get, { params: { id } }));
-  return (
-    <Saved
-      kind="dashboard"
-      state={dashboard}
-      icon={<LayoutDashboard />}
-      heading={t("This dashboard will open here")}
-      description={t("Its cards, its filters, and its tabs, and an editing mode to arrange them.")}
-    />
-  );
+  return <Saved kind="dashboard" state={dashboard} heading={t("This dashboard will open here.")} />;
 }
 
 /** A saved question or dashboard's page: its name, where it is, and what will be here. */
 function Saved({
   kind,
   state,
-  icon,
   heading,
-  description,
 }: {
   kind: "question" | "dashboard";
   state: {
@@ -87,9 +65,7 @@ function Saved({
     data?: { name: string; description: string | null; collectionId: string | null } | undefined;
     refetch: () => unknown;
   };
-  icon: ReactNode;
   heading: string;
-  description: string;
 }) {
   const what = kind === "question" ? t("this question") : t("this dashboard");
   if (state.isPending) {
@@ -109,7 +85,6 @@ function Saved({
           <NoAccess what={what} headingLevel={1} />
         ) : isNoviError(error) && error.code === "not-found" ? (
           <EmptyState
-            icon={<FileQuestion />}
             title={
               kind === "question"
                 ? t("This question does not exist")
@@ -146,59 +121,29 @@ function Saved({
   return (
     <Page title={data.name} crumbs={crumbs} width="full">
       <PageHeader title={data.name} description={data.description} />
-      <EmptyState icon={icon} title={heading} description={description} />
+      <EmptyState title={heading} />
     </Page>
   );
 }
 
-const ADMIN_ICONS: Record<string, ReactNode> = {
-  "/admin/datasources": <Database aria-hidden />,
-  "/admin/data-model": <Table2 aria-hidden />,
-  "/admin/people": <Users aria-hidden />,
-  "/admin/groups": <UsersRound aria-hidden />,
-  "/admin/permissions": <KeyRound aria-hidden />,
-  "/admin/sign-in": <LogIn aria-hidden />,
-  "/admin/settings": <Settings aria-hidden />,
-};
-
-/** What each administration area is for, in a sentence. */
-function adminDescriptions(): Record<string, string> {
-  return {
-    "/admin/datasources": t("Connect databases, test connections, and choose who may use them."),
-    "/admin/data-model": t(
-      "Name tables and fields the way people talk, and hide what nobody needs.",
-    ),
-    "/admin/people": t("Invite people, reset passwords, and deactivate accounts."),
-    "/admin/groups": t("Put people in groups, which is how access is given."),
-    "/admin/permissions": t("Decide what each group may see and build, written as sentences."),
-    "/admin/sign-in": t("Single sign-on and how passwords are used."),
-    "/admin/settings": t("The site's name, its time zone, and the day weeks start."),
-  };
-}
-
-/** Admin's first page: each area the person may administer, with what it is for. */
+/** Admin's first page: each area the person may administer. */
 export function AdminHomePage() {
   const me = useMe();
-  const descriptions = adminDescriptions();
   return (
     <Page title={t("Admin")}>
-      <PageHeader
-        title={t("Admin")}
-        description={t("Set Novi up for everyone: its data, its people, and who sees what.")}
-      />
-      <ul className="placeholder__areas">
+      <PageHeader title={t("Admin")} />
+      <LinkList label={t("Admin")} className="placeholder__areas">
         {adminAreas(me)
           .filter((area) => area.shown)
           .map((area) => (
-            <li key={area.to}>
-              <Link to={area.to} className="placeholder__area" data-quiet="">
-                {ADMIN_ICONS[area.to]}
-                <strong>{area.label}</strong>
-                <span>{descriptions[area.to]}</span>
-              </Link>
-            </li>
+            <LinkListItem
+              key={area.to}
+              link={<Link to={area.to} quiet />}
+              icon={area.icon}
+              name={area.label}
+            />
           ))}
-      </ul>
+      </LinkList>
     </Page>
   );
 }
@@ -242,9 +187,7 @@ export function AdminAreaPage({ area }: { area: AdminArea }) {
         </Link>,
         entry.label,
       ]}
-      icon={ADMIN_ICONS[to]}
-      heading={t("{area} will be managed here", { area: entry.label })}
-      description={adminDescriptions()[to] ?? ""}
+      heading={t("{area} will be managed here.", { area: entry.label })}
     />
   );
 }

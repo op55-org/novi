@@ -1,7 +1,6 @@
 import { authRoutes, isNoviError } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { CircleAlert, Clock, Link2Off, PartyPopper } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
@@ -49,7 +48,6 @@ export function SetupPage() {
           title={t("Novi could not check whether it is set up")}
           error={status.error}
           onRetry={() => void status.refetch()}
-          size="compact"
           headingLevel={1}
         />
       </AuthFrame>
@@ -59,12 +57,7 @@ export function SetupPage() {
     return (
       <AuthFrame>
         <EmptyState
-          icon={<PartyPopper />}
-          tone="mimosa"
           title={t("Novi is already set up")}
-          description={t(
-            "Someone has created the first administrator, so this link no longer works. Sign in with your account.",
-          )}
           action={
             status.data.signedIn ? (
               <ButtonLink to="/" variant="primary">
@@ -76,7 +69,6 @@ export function SetupPage() {
               </ButtonLink>
             )
           }
-          size="compact"
           headingLevel={1}
         />
       </AuthFrame>
@@ -86,12 +78,8 @@ export function SetupPage() {
     return (
       <AuthFrame>
         <EmptyState
-          icon={<Link2Off />}
           title={t("Open the setup link")}
-          description={t(
-            "Novi is not set up yet. When its server first started, it printed a setup link that ends in #token=. Open that whole link to create the first administrator.",
-          )}
-          size="compact"
+          description={t("Novi's server printed it in its log when it first started.")}
           headingLevel={1}
         />
       </AuthFrame>
@@ -149,11 +137,6 @@ function SetupForm({ token }: { token: string }) {
     <AuthFrame>
       <div className="auth__head">
         <h1 className="auth__title">{t("Set up Novi")}</h1>
-        <p className="auth__lead">
-          {t(
-            "Create the first administrator. This link works once; after this, everyone signs in on the sign-in page.",
-          )}
-        </p>
       </div>
       <form className="auth__form" onSubmit={submit} noValidate>
         <Field label={t("Your name")} error={errors.name}>
@@ -165,7 +148,7 @@ function SetupForm({ token }: { token: string }) {
             maxLength={255}
           />
         </Field>
-        <Field label={t("Email")} error={errors.email} help={t("You sign in with it.")}>
+        <Field label={t("Email")} error={errors.email}>
           <TextField
             type="email"
             inputMode="email"
@@ -174,11 +157,7 @@ function SetupForm({ token }: { token: string }) {
             onChange={(event) => setEmail(event.target.value)}
           />
         </Field>
-        <Field
-          label={t("Password")}
-          error={errors.password}
-          help={t("At least 8 characters. Length is what makes a password strong.")}
-        >
+        <Field label={t("Password")} error={errors.password} help={t("At least 8 characters.")}>
           <PasswordField
             autoComplete="new-password"
             value={password}
@@ -186,9 +165,9 @@ function SetupForm({ token }: { token: string }) {
           />
         </Field>
         {setup.error && wait !== null ? (
-          <AuthAlert icon={<Clock aria-hidden />}>{tryAgainIn(wait)}</AuthAlert>
+          <AuthAlert>{tryAgainIn(wait)}</AuthAlert>
         ) : setup.error && !fieldError ? (
-          <AuthAlert icon={<CircleAlert aria-hidden />}>{setup.error.message}</AuthAlert>
+          <AuthAlert>{setup.error.message}</AuthAlert>
         ) : null}
         <Button
           type="submit"

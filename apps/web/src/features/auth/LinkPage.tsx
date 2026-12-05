@@ -1,7 +1,6 @@
 import { authRoutes, isNoviError } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { CircleAlert, Link2Off } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { call } from "../../api/index.ts";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
@@ -44,12 +43,8 @@ export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
     return (
       <AuthFrame>
         <EmptyState
-          icon={<Link2Off />}
           title={t("This link is not complete")}
-          description={t(
-            "Copy the whole link you were sent, including the part after #token=, and open it again.",
-          )}
-          size="compact"
+          description={t("Open the whole link you were sent, including the part after #token=.")}
           headingLevel={1}
         />
       </AuthFrame>
@@ -70,7 +65,6 @@ export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
       <AuthFrame>
         {expired ? (
           <EmptyState
-            icon={<Link2Off />}
             title={t("This link no longer works")}
             description={info.error.message}
             action={
@@ -78,7 +72,6 @@ export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
                 {t("Go to sign in")}
               </ButtonLink>
             }
-            size="compact"
             headingLevel={1}
           />
         ) : (
@@ -86,7 +79,6 @@ export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
             title={t("Novi could not read this link")}
             error={info.error}
             onRetry={() => void info.refetch()}
-            size="compact"
             headingLevel={1}
           />
         )}
@@ -162,26 +154,14 @@ function ChoosePassword({
         </h1>
         <p className="auth__lead">
           {kind === "invitation"
-            ? tRich(
-                "You were invited to Novi as {email}. Choose a password to finish; you sign in with your email and this password.",
-                {
-                  email: <strong>{email}</strong>,
-                },
-              )
-            : tRich(
-                "This link sets a new password for {email}. Your other sessions end when you save it.",
-                {
-                  email: <strong>{email}</strong>,
-                },
-              )}
+            ? tRich("Choose a password for {email}.", { email: <strong>{email}</strong> })
+            : tRich("For {email}. Your other sessions end when you save it.", {
+                email: <strong>{email}</strong>,
+              })}
         </p>
       </div>
       <form className="auth__form" onSubmit={submit} noValidate>
-        <Field
-          label={t("New password")}
-          error={passwordError}
-          help={t("At least 8 characters. Length is what makes a password strong.")}
-        >
+        <Field label={t("New password")} error={passwordError} help={t("At least 8 characters.")}>
           <PasswordField
             autoComplete="new-password"
             value={password}
@@ -191,9 +171,7 @@ function ChoosePassword({
         </Field>
         {/* The email, for password managers to file the new password under. */}
         <input type="email" autoComplete="username" value={email} readOnly hidden />
-        {complete.error && !passwordError ? (
-          <AuthAlert icon={<CircleAlert aria-hidden />}>{complete.error.message}</AuthAlert>
-        ) : null}
+        {complete.error && !passwordError ? <AuthAlert>{complete.error.message}</AuthAlert> : null}
         <Button
           type="submit"
           variant="primary"

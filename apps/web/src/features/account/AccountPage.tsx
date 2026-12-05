@@ -12,7 +12,6 @@ import { t } from "../../i18n/index.ts";
 import {
   Badge,
   Button,
-  Card,
   ConfirmDialog,
   DialogError,
   Field,
@@ -25,17 +24,18 @@ import {
 } from "../../ui/index.ts";
 import { rememberSignIn, useSignOut } from "../auth/session.ts";
 
-/** The signed-in person's own settings: name, password, theme, and sessions. */
+/**
+ * The signed-in person's own settings: who they are and their name, their
+ * password, the theme, and their sessions. Each group is told apart by the
+ * space around it; its labels and buttons say what it is.
+ */
 export function AccountPage() {
   const me = useMe();
   return (
     <Page title={t("Account")} width="narrow">
-      <PageHeader
-        title={t("Account")}
-        description={t("Your name, your password, and how Novi looks for you.")}
-      />
+      <PageHeader title={t("Account")} />
       <div className="account">
-        <Card title={t("Profile")}>
+        <section className="account__group" aria-label={t("Profile")}>
           <dl className="account__facts">
             <dt>{t("Email")}</dt>
             <dd>{me.user.email}</dd>
@@ -58,16 +58,16 @@ export function AccountPage() {
             ) : null}
           </dl>
           <NameForm />
-        </Card>
-        <Card title={t("Password")} description={t("Changing it signs you out everywhere else.")}>
+        </section>
+        <section className="account__group" aria-label={t("Password")}>
           <PasswordForm />
-        </Card>
-        <Card title={t("Appearance")}>
+        </section>
+        <section className="account__group" aria-label={t("Theme")}>
           <ThemeChoice />
-        </Card>
-        <Card title={t("Sessions")}>
+        </section>
+        <section className="account__group" aria-label={t("Sessions")}>
           <Sessions />
-        </Card>
+        </section>
       </div>
     </Page>
   );
@@ -102,11 +102,7 @@ function NameForm() {
         if (!empty) save.mutate();
       }}
     >
-      <Field
-        label={t("Name")}
-        error={empty ? t("A name is needed.") : server.name}
-        help={t("People see it on what you make and change.")}
-      >
+      <Field label={t("Name")} error={empty ? t("A name is needed.") : server.name}>
         <TextField
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -184,11 +180,7 @@ function PasswordForm() {
           onChange={(event) => setCurrent(event.target.value)}
         />
       </Field>
-      <Field
-        label={t("New password")}
-        error={nextError}
-        help={t("At least 8 characters. Length is what makes a password strong.")}
-      >
+      <Field label={t("New password")} error={nextError} help={t("At least 8 characters.")}>
         <PasswordField
           autoComplete="new-password"
           value={next}
@@ -197,7 +189,7 @@ function PasswordForm() {
       </Field>
       <DialogError error={change.isError && !currentError && !nextError ? change.error : null} />
       <div className="account__form-actions">
-        <Button type="submit" variant="primary" loading={change.isPending}>
+        <Button type="submit" loading={change.isPending}>
           {t("Change password")}
         </Button>
       </div>
@@ -208,12 +200,7 @@ function PasswordForm() {
 function ThemeChoice() {
   const [theme, setTheme] = useThemePreference();
   return (
-    <Field
-      label={t("Theme")}
-      help={t(
-        "Applies to this browser. Same as system follows your computer's light or dark setting.",
-      )}
-    >
+    <Field label={t("Theme")}>
       <SegmentedControl
         label={t("Theme")}
         value={theme}
@@ -231,11 +218,6 @@ function Sessions() {
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <p className="account__note">
-        {t(
-          "Signing out everywhere ends your sessions on every device and browser, this one included. Do it if you signed in on a computer that is not yours.",
-        )}
-      </p>
       <div className="account__sessions">
         <Button
           icon={<LogOut />}
@@ -254,9 +236,7 @@ function Sessions() {
         >
           {t("Sign out")}
         </Button>
-        <Button variant="danger" onClick={() => setConfirming(true)}>
-          {t("Sign out everywhere")}
-        </Button>
+        <Button onClick={() => setConfirming(true)}>{t("Sign out everywhere")}</Button>
       </div>
       <ConfirmDialog
         open={confirming}
