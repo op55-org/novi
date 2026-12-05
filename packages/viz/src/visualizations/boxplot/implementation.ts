@@ -2,6 +2,7 @@ import { boxplot, type ChartConfig } from "herceg";
 import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
 import { family, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -109,8 +110,12 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     const x = requireColumn(result.columns, settings.x, "a grouping of names for the boxes");
     const y = requireColumn(result.columns, settings.y, "a number whose spread to show");
     const yFormat = valueAxisFormat([y], settings.columns, stats);
+    // A row with no number has no place in its group's spread: counted. A
+    // row with no group is in the "(empty)" box.
+    const issues = new IssueList(input);
+    rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       marks: [
         // One box a category, in the accent: the axis names each box, and
         // series would put the boxes side by side, each a slice of its band.
@@ -135,6 +140,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
       series: [],
       marks: { boxes: { table: input.table, dimensions: [x.name], measures: [] } },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

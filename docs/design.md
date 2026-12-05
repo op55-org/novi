@@ -216,6 +216,7 @@ Every data-bearing view has all of these, designed, not improvised:
 | Error | What failed, why, and Retry; technical detail behind "Show details" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
+| Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 
 ## Accessibility
 

@@ -13,13 +13,15 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { defaultMeasure, drawableRows, isNameGrouping, leftOutNote } from "../../charts/parts.ts";
+import { defaultMeasure, isNameGrouping, partRows } from "../../charts/parts.ts";
 import { writeValue } from "../../charts/single.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { fieldKind } from "../../fields.ts";
+import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -34,11 +36,15 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { chromeColors } from "../../theme.ts";
+import { wordsOf } from "../../words.ts";
 
 /**
  * Pie and donut: a slice per value of a grouping, sized by a measure. Past
  * a handful of slices the smallest are gathered into one "Other" slice, so
- * the pie stays readable; a donut writes the total in its middle.
+ * the pie stays readable; a donut writes the total in its middle. Rows
+ * whose grouping has no value are the "(empty)" slice; a row with no
+ * amount or a negative one has no slice, is left out of the total, and is
+ * counted in the drawing's issues.
  */
 export interface PieSettings extends CommonSettings {
   dimension: string | null;
@@ -56,8 +62,12 @@ export interface PieSettings extends CommonSettings {
   seriesSettings: Record<string, SeriesSettings>;
 }
 
-/** The name of the slice that gathers small slices. */
-export const OTHER = "Other";
+/**
+ * The key of the slice that gathers small slices, written "Other": a
+ * character of Unicode's private use area first, so a real "Other" stays
+ * a slice of its own.
+ */
+export const OTHER = "\uE000Other";
 
 export const implementation: VisualizationImplementation<PieSettings> = {
   panel: {
@@ -169,7 +179,9 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       "a grouping of names for the slices",
     );
     const measure = requireColumn(result.columns, settings.value, "a number to size the slices");
-    const { table: rows, left } = drawableRows(input.table, [dimension.name], measure.name);
+    const issues = new IssueList(input);
+    const rows = partRows(input.table, [dimension.name], measure.name, issues);
+    const say = wordsOf(context);
 
     // Totals by slice, largest first; the tail beyond the limits becomes "Other".
     const totals = new Map<string, number>();
@@ -217,10 +229,14 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       scale.map[OTHER] =
         own === undefined ? chromeColors(context.theme).faint : chosenColor(own, context.theme);
     }
-    const fields = withSeriesTitles(input.fields, dimension.name, titles);
+    // The gathered slice is written "Other", unless a person titled it.
+    const named =
+      gathered && titles[OTHER] === undefined ? { ...titles, [OTHER]: say("Other") } : titles;
+    const fields = withSeriesTitles(input.fields, dimension.name, named);
+    const name = valueNames(fields, dimension.name);
     const series: SeriesInfo[] = keys.map((key) => ({
       key,
-      label: titles[key] ?? key,
+      label: name(key),
       color: scale.map[key] ?? "",
     }));
 
@@ -250,11 +266,16 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       );
     }
 
-    const notes = leftOutNote(left);
-    if (gathered)
-      notes.push(`${ranked.length - shown.length} smaller slices are gathered as “${OTHER}”.`);
+    const notes = gathered
+      ? [
+          say("{count} smaller slices are gathered as “{other}”.", {
+            count: ranked.length - shown.length,
+            other: say("Other"),
+          }),
+        ]
+      : [];
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { notes }),
+      ...baseOptions(input, settings, { notes, issues }),
       fields,
       scales: { color: scale },
       legend: legendOption(settings.legend, keys.length, context),
@@ -280,6 +301,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

@@ -2,6 +2,7 @@ import { type ChartConfig, candlestick } from "herceg";
 import { baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -123,8 +124,16 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     const low = requireColumn(result.columns, settings.low, "a low value");
     const close = requireColumn(result.columns, settings.close, "a closing value");
     const format = valueAxisFormat([open, high, low, close], settings.columns, stats);
+    // A candle needs its period and all four prices; Herceg draws none
+    // missing one.
+    const issues = new IssueList(input);
+    rowsMeeting(
+      input.table,
+      [x, open, high, low, close].map((column) => ({ column: column.name, need: "value" })),
+      issues,
+    );
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       legend: false,
       marks: [
         candlestick(input.table, {
@@ -145,6 +154,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
       series: [],
       marks: { candles: { table: input.table, dimensions: [x.name], measures: [close.name] } },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

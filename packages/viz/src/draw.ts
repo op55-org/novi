@@ -11,8 +11,9 @@ import type {
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
-import { toHercegTable } from "./table.ts";
+import { chartTable } from "./table.ts";
 import { drawingColors } from "./theme.ts";
+import { wordsOf } from "./words.ts";
 
 /** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
 export interface VisualizationChoice {
@@ -65,10 +66,12 @@ export function drawWith(
 ): Drawn {
   const resolved = implementation.resolve(result.columns, stats, settings);
   const columnSettings = columnSettingsOf(resolved.settings);
-  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings);
+  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings, {
+    empty: wordsOf(context)("(empty)"),
+  });
   const drawing = implementation.build({
     result,
-    table: toHercegTable(result),
+    table: chartTable(result),
     fields: rules,
     stats,
     settings: resolved.settings,

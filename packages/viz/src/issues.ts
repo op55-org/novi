@@ -1,0 +1,214 @@
+import { type ColumnInput, encodedCategory, table, time } from "herceg";
+import type { FieldRule } from "herceg/fields";
+import { columnNamed, type VizColumn } from "./columns.ts";
+import type { BuildInput, DrawingIssue, DrawingIssueReason } from "./contracts.ts";
+import { labelOf } from "./fields.ts";
+import type { HercegTable } from "./table.ts";
+import { type Translate, wordsOf } from "./words.ts";
+
+/**
+ * Counting the rows a drawing leaves out. Every row of a result is drawn,
+ * or the drawing says how many were not and why (`DrawingIssue`). A
+ * missing key of a grouping is never a reason: it is the empty group. What
+ * a row can lack is a number the drawing must place: a time on a time axis,
+ * a number on a number axis, coordinates, a size, a part's amount.
+ */
+
+/**
+ * What a row needs of a number or time column to be drawn:
+ *
+ * | Need | A row is drawn with |
+ * | --- | --- |
+ * | `value` | A finite number: a place on a time or number axis, a price, an amount it cannot do without. |
+ * | `finite` | A finite number or none: a measure, where none is a gap (a line's break, a bar's empty place). |
+ * | `zero-or-more` | A finite number of zero or more: a part of a whole, a size, a weight. |
+ * | `positive` | A finite number above zero: a flow's width. |
+ */
+export type Need = "value" | "finite" | "zero-or-more" | "positive";
+
+/** A column a drawing places, and what it needs of each row's value. */
+export interface Needed {
+  column: string;
+  need: Need;
+}
+
+/** Why a value does not meet a need, or undefined where it does. */
+export function unmet(value: number, need: Need): DrawingIssueReason | undefined {
+  if (Number.isNaN(value)) return need === "finite" ? undefined : "missing";
+  if (!Number.isFinite(value)) return "infinite";
+  if (need === "zero-or-more" && value < 0) return "negative";
+  if (need === "positive" && value <= 0) return "not-positive";
+  return undefined;
+}
+
+const MESSAGES: Record<DrawingIssueReason, string> = {
+  missing: "{count} rows have no {column} and are not shown.",
+  infinite: "{count} rows have an infinite {column} and are not shown.",
+  negative: "{count} rows have a negative {column} and are not shown.",
+  "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
+  repeated: "{count} rows repeat the place of a later row and are not shown.",
+  cycle: "{count} rows flow back to where they came from and are not shown.",
+  "beyond-first": "Only the first of {count} rows is shown.",
+  "shown-as-zero": "{count} cells have no {column} and show 0.",
+};
+
+/**
+ * The issues of one drawing, as they are found: rows counted by reason and
+ * column, written in the context's words with the columns' labels.
+ */
+export class IssueList {
+  readonly #say: Translate;
+  readonly #fields: readonly FieldRule[];
+  readonly #columns: readonly VizColumn[];
+  readonly #found: { reason: DrawingIssueReason; column: string; rows: number }[] = [];
+
+  constructor(input: Pick<BuildInput<unknown>, "context" | "fields" | "result">) {
+    this.#say = wordsOf(input.context);
+    this.#fields = input.fields;
+    this.#columns = input.result.columns;
+  }
+
+  /** Counts `rows` more rows left out for a reason, by a column. */
+  add(reason: DrawingIssueReason, column: string, rows: number): void {
+    if (rows <= 0) return;
+    const same = this.#found.find((entry) => entry.reason === reason && entry.column === column);
+    if (same) same.rows += rows;
+    else this.#found.push({ reason, column, rows });
+  }
+
+  /** How many rows are counted, those drawn as zero aside. */
+  get left(): number {
+    return this.#found.reduce(
+      (sum, entry) => sum + (entry.reason === "shown-as-zero" ? 0 : entry.rows),
+      0,
+    );
+  }
+
+  /** The issues, each with its message. */
+  get issues(): DrawingIssue[] {
+    return this.#found.map(({ reason, column, rows }) => {
+      const found = columnNamed(this.#columns, column);
+      const label = found ? labelOf(this.#fields, found) : column;
+      // A tile's count is of every row; the others count the rows meant.
+      const count = reason === "beyond-first" ? rows + 1 : rows;
+      return {
+        rows,
+        column,
+        reason,
+        message: this.#say(MESSAGES[reason], { count, column: label }),
+      };
+    });
+  }
+
+  /** The messages, for a chart's description. */
+  get messages(): string[] {
+    return this.issues.map((issue) => issue.message);
+  }
+}
+
+/**
+ * Which rows of a table meet what a drawing needs of them: a flag per row
+ * (1 drawn, 0 left out), each row left out counted in `issues` once, by
+ * the first need it does not meet.
+ */
+export function rowsMeeting(
+  source: HercegTable,
+  needs: readonly Needed[],
+  issues: IssueList,
+): Uint8Array {
+  const kept = new Uint8Array(source.length).fill(1);
+  const columns = needs
+    .filter((entry) => source.kind(entry.column) !== "category")
+    .map((entry) => ({ ...entry, values: source.numbers(entry.column) }));
+  for (let row = 0; row < source.length; row++) {
+    for (const { column, need, values } of columns) {
+      const reason = unmet(values[row] ?? Number.NaN, need);
+      if (reason === undefined) continue;
+      kept[row] = 0;
+      issues.add(reason, column, 1);
+      break;
+    }
+  }
+  return kept;
+}
+
+/** How many rows are flagged as drawn. */
+export function countKept(kept: Uint8Array): number {
+  let count = 0;
+  for (const flag of kept) count += flag;
+  return count;
+}
+
+/**
+ * The rows of a table flagged as drawn, as a table of `fields` derived
+ * from it: the source itself when every row is. Categories keep their
+ * order, the empty group's key among them.
+ */
+export function keptRows(
+  source: HercegTable,
+  kept: Uint8Array,
+  fields: readonly string[],
+): HercegTable {
+  const count = countKept(kept);
+  if (count === source.length) return source;
+  const rows: number[] = [];
+  for (let row = 0; row < source.length; row++) if (kept[row]) rows.push(row);
+  const columns: Record<string, ColumnInput> = {};
+  for (const name of new Set(fields)) {
+    const kind = source.kind(name);
+    if (kind === "category") {
+      const { codes, dictionary } = source.categories(name);
+      // The dictionary keeps the values the rows kept hold, in its order.
+      const used = new Set(rows.map((row) => codes[row] ?? -1));
+      const recode = new Map<number, number>();
+      const kept: string[] = [];
+      dictionary.forEach((label, code) => {
+        if (!used.has(code)) return;
+        recode.set(code, kept.length);
+        kept.push(label);
+      });
+      columns[name] = encodedCategory(
+        Int32Array.from(rows, (row) => recode.get(codes[row] ?? -1) ?? -1),
+        kept,
+      );
+    } else {
+      const values = source.numbers(name);
+      const out = Float64Array.from(rows, (row) => values[row] ?? Number.NaN);
+      columns[name] = kind === "time" ? time(out) : out;
+    }
+  }
+  return table(columns, { origin: source });
+}
+
+/**
+ * Leaves out each row flagged as drawn whose values of `fields` a later
+ * drawn row repeats, as Herceg keeps the last row of a place (a radar's
+ * spoke and shape, a heatmap's cell), and counts them as repeated by
+ * `column`.
+ */
+export function leaveOutRepeated(
+  source: HercegTable,
+  fields: readonly string[],
+  kept: Uint8Array,
+  issues: IssueList,
+  column: string,
+): void {
+  const last = new Map<string, number>();
+  let repeated = 0;
+  for (let row = 0; row < source.length; row++) {
+    if (!kept[row]) continue;
+    const place = JSON.stringify(fields.map((field) => source.value(field, row)));
+    const before = last.get(place);
+    if (before !== undefined) {
+      kept[before] = 0;
+      repeated++;
+    }
+    last.set(place, row);
+  }
+  issues.add("repeated", column, repeated);
+}
+
+/** The issue of a tile or dial showing one row of several: the others are not shown. */
+export function beyondFirst(issues: IssueList, column: string, rowCount: number): void {
+  issues.add("beyond-first", column, rowCount - 1);
+}

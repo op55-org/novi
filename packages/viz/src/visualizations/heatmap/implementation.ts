@@ -2,6 +2,7 @@ import { type ChartConfig, heatmap } from "herceg";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
 import { family, isDimension, isMeasure, isTemporal, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -100,10 +101,21 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const color = requireColumn(result.columns, settings.color, "a number to color the cells by");
     const banded = (column: VizColumn) =>
       family(column) !== "string" && family(column) !== "boolean";
+    // A cell needs a place along each axis (a grouping with no value is the
+    // empty band); one with no value is a gap. Herceg keeps the last row of
+    // a cell, so rows repeating a cell are counted.
+    const issues = new IssueList(input);
+    const needs: Needed[] = [x, y]
+      .filter(banded)
+      .map((column) => ({ column: column.name, need: "value" as const }));
+    needs.push({ column: color.name, need: "finite" });
+    const kept = rowsMeeting(input.table, needs, issues);
+    leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
+    const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       marks: [
-        heatmap(input.table, {
+        heatmap(rows, {
           id: "heatmap",
           x: x.name,
           y: y.name,
@@ -120,9 +132,10 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
       options,
       series: [],
       marks: {
-        heatmap: { table: input.table, dimensions: [x.name, y.name], measures: [color.name] },
+        heatmap: { table: rows, dimensions: [x.name, y.name], measures: [color.name] },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

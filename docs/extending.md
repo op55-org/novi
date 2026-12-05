@@ -138,9 +138,34 @@ title, description, and per-column settings every visualization has.
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
-locale, `mode` interactive or static, `theme`). It throws a `NoviError`
-`"unsupported"` only where this result cannot be drawn this way; the app
-shows that as the visualization not fitting.
+locale, `mode` interactive or static, `theme`, `translate`). It throws a
+`NoviError` `"unsupported"` only where this result cannot be drawn this
+way; the app shows that as the visualization not fitting.
+
+**Every row is drawn, or the drawing says how many are not and why**
+([Missing values](architecture.md#missing-values)). Most of it comes with
+the input:
+
+- `input.table` is `chartTable(result)`: a text or boolean column's
+  missing value is the empty group's key, `EMPTY`, so a grouping's rows
+  with no value are a group Herceg draws. `input.fields` write it
+  "(empty)", `colorScale` gives it a neutral color, `categoryValues` lists
+  it last, `valueNames(input.fields, column)` names series values as the
+  legend does, and `clickedValues` reports a click on it as a missing
+  value. Never compare a value with `EMPTY` to leave it out.
+- What a mark must place (a time, a number on a number axis, coordinates,
+  a size, a part's amount) a row can lack. Count what is left out with an
+  `IssueList` and `rowsMeeting(table, needs, issues)` (`needs` say what
+  each column must hold: a `value`, a `finite` number or none, `zero-or-more`,
+  or `positive`), use `keptRows` where Herceg must not see a row (it
+  refuses a negative rectangle of a treemap), and return
+  `issues: issues.issues` with the drawing. Give the list to
+  `baseOptions(input, settings, { issues })` so the description says it
+  too. The page shows the issues under the drawing.
+- Words the drawing writes itself go through `wordsOf(input.context)`,
+  keyed by their English text; one that counts takes `count` and needs
+  its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
+  package's own).
 
 | `kind` | Is | Drawn by |
 | --- | --- | --- |
@@ -242,12 +267,20 @@ describeVisualization(pie, {
 
 They check that it fits the result it is for and says why it does not fit
 another; resolves complete settings from none without issues, keeps stored
-settings that make sense, and drops a column the result no longer has; and
+settings that make sense, and drops a column the result no longer has;
 draws with its defaults, the stored settings, and stale ones, as Herceg's
 static renderer (or the renderer's `toSVG`) accepts, in the page's colors
-and an export's. `definitions.test.ts` fails if a built-in visualization
-has no test file. Fixtures (`@novi/viz/fixtures`) are the sample shop's
-results.
+and an export's; and accounts for every row. The accounting
+(`test/accounting.ts`) draws the result with missing values in each
+column in turn, every value of each column missing, infinite, negative,
+and zero values in each number column, and one row; reads what each mark
+it hands Herceg draws, by Herceg's documented rules (a missing category,
+a missing position, a negative slice, a repeated radar spoke...); and
+fails where what is drawn and what the issues count do not add up to the
+result's rows, or where a key such as `EMPTY` is written as text. A mark
+those rules do not cover fails until `accounting.ts` learns what it draws.
+`definitions.test.ts` fails if a built-in visualization has no test file.
+Fixtures (`@novi/viz/fixtures`) are the sample shop's results.
 
 The web app's tests draw every registered visualization in happy-dom
 without console errors or warnings, each on its gallery sample: the one

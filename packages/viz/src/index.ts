@@ -13,6 +13,7 @@ export {
   legendOption,
   requireColumn,
   valueAxisFormat,
+  valueNames,
 } from "./charts/common.ts";
 export {
   type BrushClick,
@@ -25,7 +26,14 @@ export {
   type TileClick,
   type VisualizationClick,
 } from "./click.ts";
-export { chosenColor, colorScale, isColor, seriesColors, seriesSlots } from "./colors.ts";
+export {
+  chosenColor,
+  colorScale,
+  emptyColor,
+  isColor,
+  seriesColors,
+  seriesSlots,
+} from "./colors.ts";
 export {
   columnNamed,
   family,
@@ -45,6 +53,8 @@ export type {
   Drawing,
   DrawingColors,
   DrawingElement,
+  DrawingIssue,
+  DrawingIssueReason,
   ElementClickReport,
   ElementDrawing,
   ElementInput,
@@ -90,6 +100,7 @@ export {
   fieldKind,
   fieldRules,
   fieldRulesWithIssues,
+  type RuleWords,
   type ValueWriter,
   valueWriter,
 } from "./fields.ts";
@@ -101,6 +112,7 @@ export {
   pivotCellClick,
   pivotModelOptions,
 } from "./grid.ts";
+export { IssueList, keptRows, type Need, type Needed, rowsMeeting } from "./issues.ts";
 export type {
   BandsControl,
   ColorControl,
@@ -142,7 +154,13 @@ export {
   shapeOf,
   zeroOrMore,
 } from "./suitability.ts";
-export { type HercegTable, toHercegTable } from "./table.ts";
+export {
+  chartTable,
+  EMPTY,
+  type HercegTable,
+  isEmptyKey,
+  toHercegTable,
+} from "./table.ts";
 export {
   type Appearance,
   drawingColors,
@@ -153,3 +171,10 @@ export {
   staticTheme,
   themeFor,
 } from "./theme.ts";
+export {
+  english,
+  type MessageValues,
+  type Translate,
+  VIZ_MESSAGES,
+  wordsOf,
+} from "./words.ts";

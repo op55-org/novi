@@ -1,8 +1,10 @@
-import { type ChartConfig, sankey } from "herceg";
-import { baseOptions, requireColumn } from "../../charts/common.ts";
-import { drawableRows, isNameGrouping, leftOutNote } from "../../charts/parts.ts";
+import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
+import { displayOf, type FieldRule } from "herceg/fields";
+import { baseOptions, requireColumn, withSeriesTitles } from "../../charts/common.ts";
+import { isNameGrouping } from "../../charts/parts.ts";
 import { isMeasure } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -10,6 +12,14 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import { EMPTY, type HercegTable } from "../../table.ts";
+
+/**
+ * The key of the empty group among the flows' ends: where a flow goes to
+ * no value, a node of its own, apart from the empty node flows start from,
+ * so the two never make a flow back to where it came from.
+ */
+const EMPTY_TARGET = `${EMPTY}→`;
 
 export interface SankeySettings extends CommonSettings {
   source: string | null;
@@ -87,9 +97,17 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     );
     const target = requireColumn(result.columns, settings.target, "a grouping the flows go to");
     const value = requireColumn(result.columns, settings.value, "a number for the flows' widths");
-    const { table: rows, left } = drawableRows(input.table, [source.name, target.name], value.name);
+    // A flow needs a width above zero; one back to where it came from (a
+    // cycle, or a flow from a node to itself) cannot be laid out.
+    const issues = new IssueList(input);
+    const kept = rowsMeeting(input.table, [{ column: value.name, need: "positive" }], issues);
+    const ends = withEmptyTarget(input.table, source.name, target.name, value.name);
+    leaveOutCycles(ends, source.name, target.name, kept, issues);
+    const rows = keptRows(ends, kept, [source.name, target.name, value.name]);
+    const fields = emptyTargetNamed(input.fields, target.name);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { notes: leftOutNote(left) }),
+      ...baseOptions(input, settings, { issues }),
+      fields,
       legend: false,
       marks: [
         sankey(rows, {
@@ -109,6 +127,81 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
         sankey: { table: rows, dimensions: [source.name, target.name], measures: [value.name] },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };
+
+/** The flows' ends and widths, the target's empty group keyed apart (`EMPTY_TARGET`). */
+function withEmptyTarget(
+  source: HercegTable,
+  from: string,
+  to: string,
+  width: string,
+): HercegTable {
+  const { codes, dictionary } = source.categories(to);
+  if (!dictionary.includes(EMPTY)) return source;
+  const own = source.categories(from);
+  const columns: Record<string, ColumnInput> = {
+    [from]: encodedCategory(Int32Array.from(own.codes), [...own.dictionary]),
+    [to]: encodedCategory(
+      Int32Array.from(codes),
+      dictionary.map((label) => (label === EMPTY ? EMPTY_TARGET : label)),
+    ),
+    [width]: Float64Array.from(source.numbers(width)),
+  };
+  return table(columns, { origin: source });
+}
+
+/** The rules with the target's empty group written as the column writes its own. */
+function emptyTargetNamed(rules: FieldRule[], to: string): FieldRule[] {
+  const text = displayOf(rules, { field: to, kind: "category" }).text(EMPTY);
+  return withSeriesTitles(rules, to, { [EMPTY_TARGET]: text });
+}
+
+/**
+ * Leaves out, in row order, each flow that would close a cycle (one from a
+ * node to itself included), as Herceg leaves them out of the layout, and
+ * counts them: the flows drawn then form no cycle.
+ */
+function leaveOutCycles(
+  source: HercegTable,
+  from: string,
+  to: string,
+  kept: Uint8Array,
+  issues: IssueList,
+): void {
+  const next = new Map<string, Set<string>>();
+  const reaches = (start: string, goal: string): boolean => {
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
+      if (node === goal) return true;
+      for (const after of next.get(node) ?? []) {
+        if (!seen.has(after)) {
+          seen.add(after);
+          queue.push(after);
+        }
+      }
+    }
+    return false;
+  };
+  let left = 0;
+  for (let row = 0; row < source.length; row++) {
+    if (!kept[row]) continue;
+    const a = String(source.value(from, row));
+    const b = String(source.value(to, row));
+    if (a === b || reaches(b, a)) {
+      kept[row] = 0;
+      left++;
+      continue;
+    }
+    let ends = next.get(a);
+    if (ends === undefined) {
+      ends = new Set();
+      next.set(a, ends);
+    }
+    ends.add(b);
+  }
+  issues.add("cycle", to, left);
+}

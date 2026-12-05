@@ -12,6 +12,7 @@ import {
   categoryValues,
   legendOption,
   requireColumn,
+  valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
@@ -25,6 +26,7 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import world from "../../maps/world.json" with { type: "json" };
 import {
   type CommonSettings,
@@ -198,15 +200,24 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     }
     const scale = colorScale(keys, context.theme, overrides);
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
+    const pointName = color ? valueNames(fields, color.name) : (key: string) => key;
     const series: SeriesInfo[] = keys.map((key) => ({
       key,
-      label: titles[key] ?? key,
+      label: pointName(key),
       color: scale.map[key] ?? "",
     }));
     const chrome = chromeColors(context.theme);
+    // A point needs coordinates, and a size where points are sized.
+    const issues = new IssueList(input);
+    const needs: Needed[] = [
+      { column: latitude.name, need: "value" },
+      { column: longitude.name, need: "value" },
+    ];
+    if (size) needs.push({ column: size.name, need: "zero-or-more" });
+    rowsMeeting(table, needs, issues);
 
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       fields,
       projection: projectionFor(stats, latitude.name, longitude.name),
       legend: legendOption(settings.legend, keys.length, context),
@@ -242,6 +253,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

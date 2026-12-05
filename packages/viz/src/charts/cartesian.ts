@@ -14,7 +14,7 @@ import {
   text,
   time,
 } from "herceg";
-import { chosenColor, colorScale } from "../colors.ts";
+import { chosenColor, colorScale, emptyColor } from "../colors.ts";
 import {
   columnNamed,
   family,
@@ -34,6 +34,7 @@ import type {
   StoredSettings,
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
+import { IssueList, type Needed, rowsMeeting } from "../issues.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import {
   type AxesSettings,
@@ -57,7 +58,7 @@ import {
 } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
 import { nestedNames } from "../suitability.ts";
-import type { HercegTable } from "../table.ts";
+import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
   axisTitle,
@@ -67,6 +68,7 @@ import {
   legendOption,
   requireColumn,
   valueAxisFormat,
+  valueNames,
   withMeasureTitles,
   withSeriesTitles,
 } from "./common.ts";
@@ -182,7 +184,7 @@ export function resolveCartesian(
   const stacking = series !== null && x !== null && statsOf(stats, x).distinct < stats.rowCount;
 
   const stackOptions: readonly Stack[] = ["none", "stacked", "normalized"];
-  const stack =
+  let stack =
     kind === "area" || kind === "bar" || kind === "row"
       ? reader.choice(
           "stack",
@@ -190,6 +192,14 @@ export function resolveCartesian(
           kind === "area" && (stacking || yDrawn.length > 1) ? "stacked" : "none",
         )
       : "none";
+  // Shares of a whole have no meaning for negative values: they stack signed.
+  if (stack === "normalized" && yDrawn.some((name) => !nonNegativeStats(stats, name))) {
+    reader.issues.push({
+      key: "stack",
+      message: "Stacking to 100% needs values of zero or more; the values are stacked as they are.",
+    });
+    stack = "stacked";
+  }
 
   const yTitle =
     yDrawn.length === 1 && yDrawn[0] !== undefined
@@ -243,6 +253,12 @@ export function resolveCartesian(
     seriesSettings: readSeriesSettings(reader),
   };
   return { settings, issues: reader.issues };
+}
+
+/** Whether a column's numbers are all zero or more (none counts). */
+function nonNegativeStats(stats: ResultStats, name: string): boolean {
+  const { min } = statsOf(stats, name);
+  return min === null || typeof min !== "number" || min >= 0;
 }
 
 export function cartesianPanel(kind: CartesianKind): SettingsPanel {
@@ -363,7 +379,9 @@ const MAX_FILLED = 20_000;
 /**
  * The rows a line or area draws with missing periods filled in: every
  * period from the first to the last, for every series, with `fill` where
- * the result had no row.
+ * the result had no row. A row without a time has no period (the caller
+ * counts it); one sharing its period and series with a later row is
+ * counted in `issues` as repeated, the later one drawn.
  */
 export function fillPeriods(
   source: HercegTable,
@@ -372,6 +390,7 @@ export function fillPeriods(
   measures: readonly string[],
   fill: number,
   timeZone: string,
+  issues?: IssueList,
 ): HercegTable | undefined {
   const unit = x.unit;
   if (unit === undefined) return undefined;
@@ -398,13 +417,16 @@ export function fillPeriods(
   const key = (at: number, value: string | null) => `${at}\u0000${value ?? ""}`;
   const rowOf = new Map<string, number>();
   const labels = series === null ? undefined : source.categories(series);
+  let repeated = 0;
   for (let row = 0; row < source.length; row++) {
     const at = times[row] ?? Number.NaN;
-    if (Number.isNaN(at)) continue;
+    if (!Number.isFinite(at)) continue;
     const code = labels?.codes[row] ?? -1;
     const value = labels === undefined ? null : (labels.dictionary[code] ?? null);
+    if (rowOf.has(key(at, value))) repeated++;
     rowOf.set(key(at, value), row);
   }
+  issues?.add("repeated", x.name, repeated);
   const outTimes: number[] = [];
   const outSeries: (string | null)[] = [];
   const outValues: number[][] = measures.map(() => []);
@@ -508,13 +530,23 @@ export function buildCartesian(
     : withMeasureTitles(input.fields, titles);
   const single = !seriesColumn && measures.length === 1;
   const scale = colorScale(seriesKeys, context.theme, overrides);
+  const seriesName = seriesColumn ? valueNames(fields, seriesColumn.name) : undefined;
   const seriesInfo: SeriesInfo[] = seriesKeys.map((key) => ({
     key,
     label:
+      seriesName?.(key) ??
       titles[key] ??
-      (seriesColumn ? key : labelOf(fields, columnNamed(columns, key) ?? measures[0] ?? x)),
+      labelOf(fields, columnNamed(columns, key) ?? measures[0] ?? x),
     color: scale.map[key] ?? "",
   }));
+
+  // Rows a time or number axis cannot place are counted; a missing measure
+  // is a gap (a line's break, a bar's empty place), never zero.
+  const issues = new IssueList(input);
+  const needs: Needed[] = [];
+  if (!categoryX) needs.push({ column: x.name, need: "value" });
+  for (const column of measures) needs.push({ column: column.name, need: "finite" });
+  rowsMeeting(input.table, needs, issues);
 
   // Rows: missing periods filled where asked, along a time grouping.
   let data = input.table;
@@ -531,6 +563,7 @@ export function buildCartesian(
         measures.map((column) => column.name),
         0,
         result.timeZone,
+        issues,
       ) ?? input.table;
   }
   const continuity =
@@ -556,6 +589,19 @@ export function buildCartesian(
       own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
   }
   const singleColor = single ? { color: scale.map[singleKey] ?? "" } : {};
+  // Bars of one color along a grouping with an empty group: that bar takes
+  // the empty group's neutral color, the others the series' own.
+  const bands = categoryX ? categoryValues(data, x.name) : [];
+  const emptyBar = single && (kind === "bar" || kind === "row") && bands.includes(EMPTY);
+  const barColor = emptyBar
+    ? { series: false as const, encode: { color: { field: x.name } } }
+    : singleColor;
+  if (emptyBar) {
+    for (const band of bands) {
+      scale.domain.push(band);
+      scale.map[band] = band === EMPTY ? emptyColor(context.theme) : (scale.map[singleKey] ?? "");
+    }
+  }
   for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
   const yNames = measures.map((column) => column.name);
@@ -618,7 +664,7 @@ export function buildCartesian(
           x: x.name,
           y: yField,
           ...seriesOption,
-          ...singleColor,
+          ...barColor,
           ...(stack !== undefined ? { stack } : {}),
           ...(labels !== undefined ? { labels } : {}),
         }),
@@ -631,7 +677,7 @@ export function buildCartesian(
           x: yField,
           y: x.name,
           ...seriesOption,
-          ...singleColor,
+          ...barColor,
           ...(stack !== undefined ? { stack } : {}),
           ...(labels !== undefined ? { labels } : {}),
         }),
@@ -704,7 +750,7 @@ export function buildCartesian(
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
   const options: ChartConfig = {
-    ...baseOptions(input, settings),
+    ...baseOptions(input, settings, { issues }),
     fields,
     marks: drawn.marks,
     scales: { color: scale },
@@ -712,9 +758,13 @@ export function buildCartesian(
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
   // Horizontal bars name every bar while there is room for the names.
+  // Herceg's axis guide writes categories as they are, not through the
+  // fields, so it serves only where every name is its value as written
+  // (no "(empty)", "Yes", or mapped name among them).
   if (kind === "row" && categoryX) {
-    const bands = categoryValues(data, x.name).length;
-    if (bands > 0 && (context.height - 80) / bands >= 13) {
+    const name = valueNames(fields, x.name);
+    const plain = bands.every((band) => name(band) === band);
+    if (plain && bands.length > 0 && (context.height - 80) / bands.length >= 13) {
       options.guides = [axis({ scale: "y", labels: { overlap: "show" } })];
     }
   }
@@ -747,6 +797,7 @@ export function buildCartesian(
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,
+    issues: issues.issues,
   };
 }
 

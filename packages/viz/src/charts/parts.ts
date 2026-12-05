@@ -1,5 +1,5 @@
-import { type ColumnInput, category, table } from "herceg";
 import { family, isDimension, isMeasure, isNumber, type VizColumn } from "../columns.ts";
+import { type IssueList, keptRows, type Need, rowsMeeting } from "../issues.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
 import type { HercegTable } from "../table.ts";
 
@@ -40,36 +40,19 @@ export function nameGroupings(
 }
 
 /**
- * The rows a part-of-whole chart can draw: those whose measure is a number
- * of zero or more and whose groupings are present. Returns the source table
- * when every row qualifies, and how many were left out.
+ * The rows a part-of-whole chart draws: those whose amount is a finite
+ * number of zero or more (a part has no negative size, and one with no
+ * amount has no size at all). The rest are counted in `issues`. A missing
+ * grouping is no reason: it is the empty group. Returns the source table
+ * when every row is drawn.
  */
-export function drawableRows(
+export function partRows(
   source: HercegTable,
   groupings: readonly string[],
   measure: string,
-): { table: HercegTable; left: number } {
-  const values = source.numbers(measure);
-  const keep: number[] = [];
-  for (let row = 0; row < source.length; row++) {
-    const value = values[row] ?? Number.NaN;
-    if (!(value >= 0) || !Number.isFinite(value)) continue;
-    if (groupings.some((name) => source.value(name, row) === null)) continue;
-    keep.push(row);
-  }
-  if (keep.length === source.length) return { table: source, left: 0 };
-  const columns: Record<string, ColumnInput> = {};
-  for (const name of groupings) {
-    columns[name] = category(keep.map((row) => source.value(name, row) as string));
-  }
-  columns[measure] = new Float64Array(keep.map((row) => values[row] ?? 0));
-  return { table: table(columns, { origin: source }), left: source.length - keep.length };
-}
-
-/** "3 rows with a negative or missing value are left out." */
-export function leftOutNote(left: number): string[] {
-  if (left === 0) return [];
-  return [
-    `${left} ${left === 1 ? "row" : "rows"} with a missing or negative value ${left === 1 ? "is" : "are"} left out.`,
-  ];
+  issues: IssueList,
+  need: Need = "zero-or-more",
+): HercegTable {
+  const kept = rowsMeeting(source, [{ column: measure, need }], issues);
+  return keptRows(source, kept, [...groupings, measure]);
 }

@@ -3,6 +3,7 @@ import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   builtinVisualizations,
+  type ChartClick,
   chartToSVG,
   createVisualizationRegistry,
   type Drawing,
@@ -10,6 +11,7 @@ import {
   drawingColors,
   drawVisualization,
   gridModelOptions,
+  type HercegTable,
   pivotModelOptions,
   type StoredSettings,
   toHercegTable,
@@ -87,4 +89,45 @@ export function render(drawing: Drawing, result: ResultSet, settings?: unknown):
         }) ?? "a self-drawn visualization"
       );
   }
+}
+
+/** The row of a mark's table where each field has the value given. */
+export function rowWhere(table: HercegTable, values: Record<string, string | number>): number {
+  for (let row = 0; row < table.length; row++) {
+    if (Object.entries(values).every(([field, value]) => table.value(field, row) === value)) {
+      return row;
+    }
+  }
+  throw new Error(`no row with ${JSON.stringify(values)}`);
+}
+
+type Group =
+  | { field: string; value: unknown; time?: boolean }
+  | { field: string; from: number; to: number };
+
+/**
+ * A click on an item, shaped as Herceg reports it (`guide/interaction.md`,
+ * "What a clicked item stands for"): the mark, the row where the item is
+ * one, its provenance's groups, and its rows.
+ */
+export function itemClick(
+  table: HercegTable,
+  item: { markId: string; row?: number; series?: string; groups: Group[]; positions?: number[] },
+): ChartClick {
+  const target = {
+    kind: "item",
+    mark: 0,
+    markId: item.markId,
+    item: `${item.markId}:${item.row ?? "aggregate"}`,
+    series: item.series,
+    row: item.row,
+    panel: 0,
+    box: { x: 0, y: 0, width: 10, height: 10 },
+    provenance: { groups: item.groups, condition: null },
+    rows: () => ({
+      table,
+      positions: item.positions ?? (item.row === undefined ? [] : [item.row]),
+    }),
+  };
+  return { target };
 }

@@ -2,7 +2,7 @@ import { bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/cor
 import type { ItemTarget, ProvenanceGroup } from "herceg";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
-import { FALSE_LABEL, type HercegTable, TRUE_LABEL } from "./table.ts";
+import { FALSE_LABEL, type HercegTable, isEmptyKey, TRUE_LABEL } from "./table.ts";
 
 /**
  * Reading clicks. A click on a chart's item (a bar, a line's point, a pie
@@ -88,7 +88,7 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  *
  * | Click | Stands for |
  * | --- | --- |
- * | A chart's item | Its groupings (a range for a time bucket or a bin), and its measure where it is one row's |
+ * | A chart's item | Its groupings (a range for a time bucket or a bin; null for the empty group), and its measure where it is one row's |
  * | A table's cell | Its value, after its row's groupings in a summary |
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
@@ -197,12 +197,15 @@ function readField(table: HercegTable, field: string, row: number): string | num
   }
 }
 
-/** A value as the result holds it: booleans back from their labels, missing numbers as null. */
+/**
+ * A value as the result holds it: booleans back from their labels, the
+ * empty group's key and missing numbers as null.
+ */
 function resultValue(
   column: VizColumn,
   value: string | number | null,
 ): string | number | boolean | null {
-  if (value === null) return null;
+  if (value === null || isEmptyKey(value)) return null;
   if (column.baseType === "boolean") {
     if (value === TRUE_LABEL) return true;
     if (value === FALSE_LABEL) return false;

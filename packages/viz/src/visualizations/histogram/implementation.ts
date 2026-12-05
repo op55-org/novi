@@ -9,6 +9,7 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -119,6 +120,12 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     const x = requireColumn(result.columns, settings.x, "a number to bin");
     const value = columnNamed(result.columns, settings.value);
     const color = paletteColor(0, context.theme);
+    // A row counts in a bin by its number; a bin the query made counts by
+    // its height, which must be a number of zero or more.
+    const issues = new IssueList(input);
+    const needs: Needed[] = [{ column: x.name, need: "value" }];
+    if (x.binning !== undefined && value) needs.push({ column: value.name, need: "zero-or-more" });
+    rowsMeeting(input.table, needs, issues);
     let data = input.table;
     let mark: ChartMark;
     if (x.binning !== undefined) {
@@ -157,7 +164,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     }
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       marks: [mark],
       legend: false,
       x: {
@@ -174,6 +181,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         histogram: { table: data, dimensions: [x.name], measures: value ? [value.name] : [] },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

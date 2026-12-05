@@ -1,10 +1,13 @@
+import { VIZ_MESSAGES } from "@novi/viz";
 import type { Catalog } from "./translate.ts";
 
 /**
  * English, the source language. Sources are English already, so only
- * messages whose wording depends on a count need an entry here.
+ * messages whose wording depends on a count need an entry here: the app's,
+ * and those of the words drawings write themselves (`VIZ_MESSAGES`).
  */
 export const en: Catalog = {
+  ...VIZ_MESSAGES,
   "{count} rows": { one: "{count} row", other: "{count} rows" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },

@@ -5,12 +5,14 @@ import {
   categoryValues,
   legendOption,
   requireColumn,
+  valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
 import { colorScale } from "../../colors.ts";
 import { columnNamed, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import { IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -135,18 +137,26 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     }
     const scale = colorScale(keys, context.theme, overrides);
     const fields = series ? withSeriesTitles(input.fields, series.name, titles) : input.fields;
+    const name = series ? valueNames(fields, series.name) : (key: string) => titles[key] ?? key;
     const info: SeriesInfo[] = keys.map((key) => ({
       key,
-      label: titles[key] ?? key,
+      label: name(key),
       color: scale.map[key] ?? "",
     }));
+    // A missing value leaves its vertex out, as a gap; a radar keeps one
+    // value a spoke and shape, the last, so rows repeating one are counted.
+    const issues = new IssueList(input);
+    const kept = rowsMeeting(input.table, [{ column: value.name, need: "finite" }], issues);
+    const place = series ? [spokes.name, series.name] : [spokes.name];
+    leaveOutRepeated(input.table, place, kept, issues, spokes.name);
+    const rows = keptRows(input.table, kept, [...place, value.name]);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...baseOptions(input, settings, { issues }),
       fields,
       scales: { color: scale },
       legend: legendOption(settings.legend, keys.length, context),
       marks: [
-        radar(input.table, {
+        radar(rows, {
           id: "radar",
           category: spokes.name,
           value: value.name,
@@ -159,13 +169,10 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       options,
       series: info,
       marks: {
-        radar: {
-          table: input.table,
-          dimensions: series ? [spokes.name, series.name] : [spokes.name],
-          measures: [value.name],
-        },
+        radar: { table: rows, dimensions: place, measures: [value.name] },
       },
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

@@ -7,6 +7,7 @@ import type { SettingsPanel } from "./panel.ts";
 import type { ResultStats } from "./stats.ts";
 import type { HercegTable } from "./table.ts";
 import type { Appearance } from "./theme.ts";
+import type { Translate } from "./words.ts";
 
 /**
  * The contracts of a visualization: what the picker reads at once, what
@@ -100,6 +101,12 @@ export interface VizContext {
   mode: "interactive" | "static";
   /** Follow the page's light or dark mode, or draw in one. Static output needs one. */
   theme: Appearance;
+  /**
+   * Translates the words a drawing writes itself ("(empty)", "Other", what
+   * it says of rows it leaves out), keyed by their English text (see
+   * `VIZ_MESSAGES` for those that count). English when left out.
+   */
+  translate?: Translate | undefined;
 }
 
 /** Settings as stored: only what a person changed, by key. */
@@ -122,13 +129,57 @@ export interface Resolved<S> {
 /** What `build` draws from. */
 export interface BuildInput<S> {
   result: ResultSet;
-  /** `toHercegTable(result)`. */
+  /**
+   * `chartTable(result)`: the result as a Herceg table, where a text or
+   * boolean column's missing value is the empty group's key (`EMPTY`), so
+   * a grouping's rows with no value are drawn as a group of their own.
+   */
   table: HercegTable;
-  /** `fieldRules(result.columns, settings.columns)`. */
+  /** `fieldRules(result.columns, settings.columns)`, which write the empty group's key. */
   fields: FieldRule[];
   stats: ResultStats;
   settings: S;
   context: VizContext;
+}
+
+/**
+ * Why rows of a result are not drawn as they are:
+ *
+ * | Reason | The rows |
+ * | --- | --- |
+ * | `missing` | Have no value where the drawing must place one: a time on a time axis, a number on a number axis, coordinates, a size, a part's amount. |
+ * | `infinite` | Have an infinite number there. |
+ * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
+ * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
+ * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
+ * | `cycle` | Flow back to where they came from (a Sankey diagram). |
+ * | `beyond-first` | Come after the one row a tile or dial shows. |
+ * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
+ */
+export type DrawingIssueReason =
+  | "missing"
+  | "infinite"
+  | "negative"
+  | "not-positive"
+  | "repeated"
+  | "cycle"
+  | "beyond-first"
+  | "shown-as-zero";
+
+/**
+ * Rows of the result a drawing does not show as they are, and why: the
+ * page says so beside the drawing, so a chart never leaves part of an
+ * answer out without saying. Each row is counted once, by the first reason
+ * it has.
+ */
+export interface DrawingIssue {
+  /** How many rows. */
+  rows: number;
+  /** The column whose values are why. */
+  column: string;
+  reason: DrawingIssueReason;
+  /** What a person reads: "3 rows have no Created at and are not shown." */
+  message: string;
 }
 
 /** A series a chart draws, as its legend and its per-series settings name it. */
@@ -169,6 +220,8 @@ export interface ChartDrawing {
    */
   brush?: string | undefined;
   truncated: boolean;
+  /** Rows not drawn as they are, and why. */
+  issues?: DrawingIssue[] | undefined;
 }
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */
@@ -184,6 +237,8 @@ export interface GridDrawing {
   rowCount: number;
   /** Whether rows were cut short: the app says so, and sorts by asking again. */
   truncated: boolean;
+  /** Rows not drawn as they are, and why. */
+  issues?: DrawingIssue[] | undefined;
 }
 
 /** A crosstab of one grouping by another (see `pivotModelOptions`). */
@@ -195,12 +250,21 @@ export interface PivotDrawing {
   pivot: string;
   /** The measures in each cell, with their titles. */
   measures: { column: string; title: string }[];
+  /**
+   * How a cell shows its rows' values: their sum (the default), or the
+   * value of its one row, none where that row has none. Sums write 0 for a
+   * cell whose rows have no value, so a pivot of one row per cell without
+   * totals shows the value.
+   */
+  cells?: "sum" | "value" | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];
   timeZone: string;
   locale: string;
   truncated: boolean;
+  /** Rows not drawn as they are, and why. */
+  issues?: DrawingIssue[] | undefined;
 }
 
 /** A number, written as its column's display writes it. */
@@ -259,6 +323,8 @@ export interface TileDrawing {
    */
   source: { row: number; column: string } | null;
   truncated: boolean;
+  /** Rows not drawn as they are, and why: the rows besides the one shown. */
+  issues?: DrawingIssue[] | undefined;
 }
 
 /**
@@ -348,6 +414,8 @@ export interface ElementDrawing {
   /** The same renderer for every drawing of a visualization, so the page updates rather than mounting again. */
   renderer: ElementRenderer;
   truncated: boolean;
+  /** Rows not drawn as they are, and why. */
+  issues?: DrawingIssue[] | undefined;
 }
 
 /**

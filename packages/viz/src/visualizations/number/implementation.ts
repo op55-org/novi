@@ -8,6 +8,7 @@ import {
   writeValue,
 } from "../../charts/single.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 
 /** One number: a column's value in the first row, written as its display writes it. */
@@ -22,6 +23,9 @@ export const implementation: VisualizationImplementation<SingleSettings> = {
     const column = requireColumn(result.columns, settings.value, "a number to show");
     const value = numberAt(table, column.name, 0);
     const written = writeValue(input, fields, column, value);
+    // A tile shows the first row: the others are counted.
+    const issues = new IssueList(input);
+    beyondFirst(issues, column.name, result.rowCount);
     return {
       kind: "tile",
       tile: {
@@ -33,6 +37,7 @@ export const implementation: VisualizationImplementation<SingleSettings> = {
       },
       source: table.length > 0 ? { row: 0, column: column.name } : null,
       truncated: result.truncated,
+      issues: issues.issues,
     };
   },
 };

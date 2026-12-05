@@ -1,6 +1,6 @@
 import "./visualization.css";
 import type { Json, ResultSet } from "@novi/core";
-import type { StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
+import type { DrawingIssue, StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
 import { SearchX } from "lucide-react";
 import {
   memo,
@@ -70,7 +70,8 @@ export interface VisualizationProps {
  * the registry, loads the visualization's implementation and the drawing
  * code when first needed, and draws a chart, a table, a pivot table, or a
  * tile filling its container at any size. Every state of docs/design.md
- * ("States") is its own: loading, failed, no rows, cut short, and a
+ * ("States") is its own: loading, failed, no rows, cut short, rows not
+ * shown (what the drawing leaves out of the result, and why), and a
  * visualization that does not fit the result.
  *
  * Results stay out of React state: the Herceg table is made once per run
@@ -131,6 +132,9 @@ export const Visualization = memo(function Visualization({
       height: size.height,
       mode: "interactive",
       theme: "auto",
+      // The words a drawing writes itself ("(empty)", "Other", rows left
+      // out) are the app's to translate.
+      translate: t,
     };
     return module.value.draw(
       implementation.value,
@@ -162,6 +166,7 @@ export const Visualization = memo(function Visualization({
 
   let content: ReactNode;
   let truncated = false;
+  let issues: readonly DrawingIssue[] = [];
   switch (state.kind) {
     case "loading":
       content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
@@ -248,6 +253,7 @@ export const Visualization = memo(function Visualization({
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
         truncated = outcome.drawn.drawing.truncated;
+        issues = outcome.drawn.drawing.issues ?? [];
         content = (
           <DrawingView
             drawn={outcome.drawn}
@@ -275,6 +281,7 @@ export const Visualization = memo(function Visualization({
       <div className="viz__body" ref={body}>
         {content}
       </div>
+      {issues.length > 0 ? <RowsNotShown issues={issues} /> : null}
       {truncated && result !== null ? <Truncated result={result} onDownload={onDownload} /> : null}
     </div>
   );
@@ -298,6 +305,21 @@ function Truncated({
     <p className="viz__footer" role="note">
       <span>{t("Showing the first {count} rows", { count: result.rowCount })}</span>
       {onDownload ? <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton> : null}
+    </p>
+  );
+}
+
+/**
+ * What the drawing does not show of the result, and why, in the drawing's
+ * words: "3 rows have no Created at and are not shown." A chart never
+ * leaves part of an answer out without saying so.
+ */
+function RowsNotShown({ issues }: { issues: readonly DrawingIssue[] }) {
+  return (
+    <p className="viz__footer" role="note">
+      {issues.map((issue) => (
+        <span key={`${issue.reason}-${issue.column}`}>{issue.message}</span>
+      ))}
     </p>
   );
 }

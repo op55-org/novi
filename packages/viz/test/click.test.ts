@@ -1,14 +1,9 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import {
-  type ChartClick,
-  type ChartDrawing,
-  clickedValues,
-  type Drawing,
-  type HercegTable,
-} from "../src/index.ts";
-import { draw } from "./helpers.ts";
+import { type ChartDrawing, clickedValues, type Drawing } from "../src/index.ts";
+import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { draw, itemClick, rowWhere } from "./helpers.ts";
 
 const BERLIN = "Europe/Berlin";
 
@@ -17,53 +12,12 @@ function chart(drawing: Drawing): ChartDrawing {
   return drawing;
 }
 
-/** The row of a mark's table where each field has the value given. */
-function rowWhere(table: HercegTable, values: Record<string, string | number>): number {
-  for (let row = 0; row < table.length; row++) {
-    if (Object.entries(values).every(([field, value]) => table.value(field, row) === value)) {
-      return row;
-    }
-  }
-  throw new Error(`no row with ${JSON.stringify(values)}`);
-}
-
 /** A value of the result, by column and row. */
 function resultValue(result: ResultSet, column: string, row: number) {
   const index = result.columns.findIndex((entry) => entry.name === column);
   const data = result.data[index];
   if (!data) throw new Error(`no column ${column}`);
   return valueAt(data, row);
-}
-
-type Group =
-  | { field: string; value: unknown; time?: boolean }
-  | { field: string; from: number; to: number };
-
-/**
- * A click on an item, shaped as Herceg reports it (`guide/interaction.md`,
- * "What a clicked item stands for"): the mark, the row where the item is
- * one, its provenance's groups, and its rows.
- */
-function itemClick(
-  table: HercegTable,
-  item: { markId: string; row?: number; series?: string; groups: Group[]; positions?: number[] },
-): ChartClick {
-  const target = {
-    kind: "item",
-    mark: 0,
-    markId: item.markId,
-    item: `${item.markId}:${item.row ?? "aggregate"}`,
-    series: item.series,
-    row: item.row,
-    panel: 0,
-    box: { x: 0, y: 0, width: 10, height: 10 },
-    provenance: { groups: item.groups, condition: null },
-    rows: () => ({
-      table,
-      positions: item.positions ?? (item.row === undefined ? [] : [item.row]),
-    }),
-  };
-  return { target };
 }
 
 describe("clickedValues", () => {
@@ -146,8 +100,8 @@ describe("clickedValues", () => {
     if (!pie) throw new Error("no pie mark");
     const other = itemClick(pie.table, {
       markId: "pie",
-      groups: [{ field: "product__title", value: "Other" }],
-      positions: [rowWhere(pie.table, { product__title: "Other" })],
+      groups: [{ field: "product__title", value: OTHER }],
+      positions: [rowWhere(pie.table, { product__title: OTHER })],
     });
     expect(clickedValues(other, { result: products, drawing: gathered })).toEqual([]);
   });
