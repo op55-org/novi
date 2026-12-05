@@ -40,12 +40,15 @@ export interface CustomExpr {
 /**
  * A constant. `as` says what a string stands for when it is not text:
  * `date` is `YYYY-MM-DD`; `datetime` is an ISO 8601 instant, or a local date
- * and time read in the query's time zone.
+ * and time read in the query's time zone; `number` is an exact number
+ * written in decimal digits (`9007199254740993`, `-0.123456789012345678`),
+ * for values a double would not hold exactly. It is bound as text and cast
+ * by the dialect to an exact number.
  */
 export interface LiteralExpr {
   type: "literal";
   value: string | number | boolean | null;
-  as?: "date" | "datetime" | undefined;
+  as?: "date" | "datetime" | "number" | undefined;
 }
 
 /**
@@ -102,7 +105,7 @@ export const customExprSchema = z.strictObject({
 export const literalExprSchema = z.strictObject({
   type: z.literal("literal"),
   value: z.union([z.string().max(100_000), z.number(), z.boolean(), z.null()]),
-  as: z.enum(["date", "datetime"]).optional(),
+  as: z.enum(["date", "datetime", "number"]).optional(),
 });
 
 export const attributeExprSchema = z.strictObject({
@@ -110,7 +113,34 @@ export const attributeExprSchema = z.strictObject({
   name: z.string().min(1).max(128),
 });
 
-export const exprSchema: z.ZodType<Expr> = z.lazy(() =>
+/**
+ * How deeply calls may nest in one expression. Questions people build nest a
+ * handful of levels; this bound keeps parsing, resolving, and compiling far
+ * from the stack's limit. Deeper expressions are refused when parsed.
+ */
+export const MAX_EXPR_DEPTH = 64;
+
+/**
+ * How deeply calls nest in a value, counted without recursion so any input
+ * can be measured; stops counting past `limit`.
+ */
+export function exprDepth(value: unknown, limit = MAX_EXPR_DEPTH): number {
+  let deepest = 0;
+  const stack: { value: unknown; depth: number }[] = [{ value, depth: 1 }];
+  while (stack.length > 0) {
+    const { value: node, depth } = stack.pop() as { value: unknown; depth: number };
+    if (depth > deepest) deepest = depth;
+    if (deepest > limit) return deepest;
+    if (typeof node !== "object" || node === null) continue;
+    const args = (node as { args?: unknown }).args;
+    if (!Array.isArray(args)) continue;
+    for (const arg of args) stack.push({ value: arg, depth: depth + 1 });
+  }
+  return deepest;
+}
+
+/** The shape of an expression, nested without a bound; `exprSchema` bounds it. */
+const exprShape: z.ZodType<Expr> = z.lazy(() =>
   z.union([
     columnExprSchema,
     customExprSchema,
@@ -119,11 +149,20 @@ export const exprSchema: z.ZodType<Expr> = z.lazy(() =>
     z.strictObject({
       type: z.literal("call"),
       fn: z.string().min(1).max(64),
-      args: z.array(exprSchema).max(1000),
+      args: z.array(exprShape).max(1000),
       options: z.record(z.string(), jsonSchema).optional(),
     }),
   ]),
 );
+
+/** An expression, refused when its calls nest deeper than `MAX_EXPR_DEPTH`. */
+export const exprSchema: z.ZodType<Expr> = z
+  .unknown()
+  .refine((value) => exprDepth(value) <= MAX_EXPR_DEPTH, {
+    error: `This expression nests more than ${MAX_EXPR_DEPTH} levels deep. Split it into custom columns.`,
+    abort: true,
+  })
+  .pipe(exprShape);
 
 /** An expression with the name its values take in the stage's output. */
 export interface NamedExpr {
