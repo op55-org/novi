@@ -1,6 +1,6 @@
 import { type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
 import { useMutation } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { call } from "../../../api/index.ts";
 import { formatDateTime } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -15,6 +15,7 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
+import { useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /**
  * One-time links an administrator passes on: an invitation, or a password
@@ -91,17 +92,33 @@ export function LinkDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"make">();
   const make = useMutation({
     mutationFn: () =>
-      call(kind === "invitation" ? userRoutes.invite : userRoutes.passwordReset, {
-        params: { id: person.id },
-      }),
+      call(
+        kind === "invitation" ? userRoutes.invite : userRoutes.passwordReset,
+        { params: { id: person.id } },
+        { signal: leaving() },
+      ),
   });
-  const { mutate, reset } = make;
+  const { mutateAsync, reset } = make;
+  // A new link replaces the one before it: one request at a time, one per opening.
+  const request = useCallback(
+    () => void once.run("make", () => mutateAsync()).catch(() => undefined),
+    [once.run, mutateAsync],
+  );
+  const asked = useRef(false);
   useEffect(() => {
-    if (open) mutate();
-    else reset();
-  }, [open, mutate, reset]);
+    if (open && !asked.current) {
+      asked.current = true;
+      request();
+    }
+    if (!open) {
+      asked.current = false;
+      reset();
+    }
+  }, [open, request, reset]);
   return (
     <Dialog
       open={open}
@@ -119,7 +136,7 @@ export function LinkDialog({
           <DialogError error={make.error} />
           <DialogFooter>
             <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
-            <Button variant="primary" onClick={() => mutate()}>
+            <Button variant="primary" onClick={request}>
               {t("Try again")}
             </Button>
           </DialogFooter>

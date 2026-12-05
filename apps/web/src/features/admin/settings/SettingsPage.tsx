@@ -1,8 +1,8 @@
 import "./settings.css";
 import { type InstanceSettings, isNoviError, settingsRoutes, type WeekStart } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { type FormEvent, useMemo, useRef, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -23,11 +23,11 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
+import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 
 /** The instance's settings: its name, the time zone reports are computed in, and the day weeks start. */
 export function SettingsPage() {
   const settings = useQuery(apiQuery(settingsRoutes.get));
-  const [version, setVersion] = useState(0);
   return (
     <AdminScreen area="settings" title={t("Settings")} crumbs={[t("Settings")]} width="narrow">
       <PageHeader title={t("Settings")} />
@@ -35,7 +35,7 @@ export function SettingsPage() {
         <Loading label={t("Loading the settings")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : settings.isError ? (
+      ) : settings.data === undefined ? (
         isForbidden(settings.error) ? (
           <NoAccess what={t("settings")} />
         ) : (
@@ -47,11 +47,7 @@ export function SettingsPage() {
           />
         )
       ) : (
-        <SettingsForm
-          key={version}
-          saved={settings.data}
-          onSaved={() => setVersion((current) => current + 1)}
-        />
+        <SettingsForm saved={settings.data} />
       )}
     </AdminScreen>
   );
@@ -80,36 +76,87 @@ function weekdayOptions() {
   }));
 }
 
-function SettingsForm({ saved, onSaved }: { saved: InstanceSettings; onSaved: () => void }) {
+/** What a draft of the settings started from `base` changes. */
+function changesOf(base: InstanceSettings, draft: InstanceSettings): Partial<InstanceSettings> {
+  const changes: Partial<InstanceSettings> = {};
+  if (draft.siteName.trim() !== base.siteName) changes.siteName = draft.siteName.trim();
+  if (draft.reportTimeZone !== base.reportTimeZone) changes.reportTimeZone = draft.reportTimeZone;
+  if (draft.weekStart !== base.weekStart) changes.weekStart = draft.weekStart;
+  return changes;
+}
+
+/** A draft started from `base` moved onto newer settings: what it changed stays changed. */
+function rebaseSettings(
+  base: InstanceSettings,
+  draft: InstanceSettings,
+  next: InstanceSettings,
+): InstanceSettings {
+  const changes = changesOf(base, draft);
+  return {
+    siteName: changes.siteName === undefined ? next.siteName : draft.siteName,
+    reportTimeZone:
+      changes.reportTimeZone === undefined ? next.reportTimeZone : draft.reportTimeZone,
+    weekStart: changes.weekStart === undefined ? next.weekStart : draft.weekStart,
+  };
+}
+
+/**
+ * The settings as a form. While it holds changes it keeps the settings it
+ * was started from; the server keeps no revision of them, so saving first
+ * reads them again, and when someone else changed them meanwhile the
+ * person chooses whose changes to keep.
+ */
+function SettingsForm({ saved }: { saved: InstanceSettings }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"save">();
+  const saving = once.isPending("save");
+  const [base, setBase] = useState(saved);
   const [draft, setDraft] = useState(saved);
   const [tried, setTried] = useState(false);
-  const justSaved = useRef(false);
-  const zones = useMemo(() => timeZoneOptions(saved.reportTimeZone), [saved.reportTimeZone]);
+  const [error, setError] = useState<unknown>(null);
+  const [theirs, setTheirs] = useState<InstanceSettings | null>(null);
+  const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
-  const changes: Partial<InstanceSettings> = {};
-  if (draft.siteName.trim() !== saved.siteName) changes.siteName = draft.siteName.trim();
-  if (draft.reportTimeZone !== saved.reportTimeZone) changes.reportTimeZone = draft.reportTimeZone;
-  if (draft.weekStart !== saved.weekStart) changes.weekStart = draft.weekStart;
+  const changes = changesOf(base, draft);
   const dirty = Object.keys(changes).length > 0;
+  if (!dirty && !saving && saved !== base) {
+    setBase(saved);
+    setDraft((current) => rebaseSettings(base, current, saved));
+  }
 
-  const save = useMutation({
-    mutationFn: () => call(settingsRoutes.update, { body: changes }),
-    onSuccess: async (next) => {
-      justSaved.current = true;
-      queryClient.setQueryData(apiQuery(settingsRoutes.get).queryKey, next);
-      // The site's name is in every page's title, read from the sign-in status.
-      queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
-        status ? { ...status, siteName: next.siteName } : status,
-      );
-      toast({ tone: "success", title: t("Saved") });
-      onSaved();
-    },
-  });
+  const key = apiQuery(settingsRoutes.get).queryKey;
+  const moveTo = (from: InstanceSettings, next: InstanceSettings) => {
+    setBase(next);
+    setDraft((current) => rebaseSettings(from, current, next));
+  };
+  const save = (from: InstanceSettings, sent: InstanceSettings) =>
+    once.run("save", async () => {
+      setError(null);
+      const signal = leaving();
+      try {
+        const now = await call(settingsRoutes.get, undefined, { signal });
+        queryClient.setQueryData(key, now);
+        if (Object.keys(changesOf(from, now)).length > 0) {
+          setTheirs(queryClient.getQueryData(key) ?? now);
+          return;
+        }
+        const next = await call(settingsRoutes.update, { body: changesOf(from, sent) }, { signal });
+        queryClient.setQueryData(key, next);
+        // The site's name is in every page's title, read from the sign-in status.
+        queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
+          status ? { ...status, siteName: next.siteName } : status,
+        );
+        moveTo(from, queryClient.getQueryData(key) ?? next);
+        toast({ tone: "success", title: t("Saved") });
+      } catch (caught) {
+        if (!isAbort(caught)) setError(caught);
+      }
+    });
   const server =
-    isNoviError(save.error) && save.error.code === "invalid-request"
-      ? serverFieldErrors(save.error.details, "body")
+    isNoviError(error) && error.code === "invalid-request"
+      ? serverFieldErrors(error.details, "body")
       : {};
   const nameError =
     tried && draft.siteName.trim() === "" ? t("A name is needed.") : server.siteName;
@@ -117,11 +164,11 @@ function SettingsForm({ saved, onSaved }: { saved: InstanceSettings; onSaved: ()
     event.preventDefault();
     setTried(true);
     if (draft.siteName.trim() === "" || !dirty) return;
-    save.mutate();
+    void save(base, draft);
   };
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty && !justSaved.current && !save.isPending,
-    enableBeforeUnload: () => dirty && !justSaved.current,
+    shouldBlockFn: () => dirty,
+    enableBeforeUnload: () => dirty,
     withResolver: true,
   });
 
@@ -152,16 +199,27 @@ function SettingsForm({ saved, onSaved }: { saved: InstanceSettings; onSaved: ()
       </Field>
       <DialogError
         error={
-          save.isError && !nameError && !server.reportTimeZone && !server.weekStart
-            ? save.error
-            : null
+          error !== null && !nameError && !server.reportTimeZone && !server.weekStart ? error : null
         }
       />
       <div className="settings-form__actions">
-        <Button type="submit" variant="primary" loading={save.isPending} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
+      <ConflictDialog
+        open={theirs !== null}
+        title={t("Someone else changed the settings")}
+        onClose={() => setTheirs(null)}
+        onTakeTheirs={() => {
+          if (!theirs) return;
+          setBase(theirs);
+          setDraft(theirs);
+        }}
+        onKeepMine={() => {
+          if (theirs) moveTo(base, theirs);
+        }}
+      />
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {

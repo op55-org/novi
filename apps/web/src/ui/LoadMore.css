@@ -9,3 +9,8 @@
 .ui-load-more:empty {
   padding: 0;
 }
+
+/* Holds focus when the button that had it goes; nothing to show for it. */
+.ui-load-more:focus {
+  outline: none;
+}

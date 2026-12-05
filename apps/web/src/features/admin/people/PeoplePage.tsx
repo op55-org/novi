@@ -39,6 +39,7 @@ import { GroupsField } from "./GroupsField.tsx";
 import { LinkView } from "./links.tsx";
 import { membershipsOf } from "./memberships.ts";
 import { usePersonActions } from "./personActions.tsx";
+import { useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** The words for whether a person can sign in. */
 export function statusWords(user: UserDetail): string {
@@ -63,7 +64,7 @@ export function PeoplePage() {
       {t("Invite someone")}
     </Button>
   );
-  const forbidden = isForbidden(list.error);
+  const forbidden = isForbidden(list.error) && list.total === undefined;
   return (
     <AdminScreen area="people" title={t("People")} crumbs={[t("People")]}>
       <PageHeader title={t("People")} actions={forbidden ? undefined : invite} />
@@ -85,7 +86,7 @@ export function PeoplePage() {
           />
           {list.isPending ? (
             <ListSkeleton label={t("Loading people")} />
-          ) : list.error ? (
+          ) : list.error && list.total === undefined ? (
             <ErrorState
               title={t("Novi could not load the people")}
               error={list.error}
@@ -265,11 +266,11 @@ function InviteDialog({
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<{ name: string; link: OneTimeLink } | null>(null);
 
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"invite">();
   const create = useMutation({
-    mutationFn: () =>
-      call(userRoutes.create, {
-        body: { name: name.trim(), email: email.trim(), groupIds: chosen },
-      }),
+    mutationFn: (body: { name: string; email: string; groupIds: string[] }) =>
+      call(userRoutes.create, { body }, { signal: leaving() }),
     onSuccess: async (created) => {
       setMade({ name: created.user.name, link: created.invitation });
       await invalidatePeople(queryClient);
@@ -302,7 +303,8 @@ function InviteDialog({
     event.preventDefault();
     setTried(true);
     if (name.trim() === "" || email.trim() === "") return;
-    create.mutate();
+    const body = { name: name.trim(), email: email.trim(), groupIds: chosen };
+    void once.run("invite", () => create.mutateAsync(body)).catch(() => undefined);
   };
   const fieldError = nameError ?? emailError;
 

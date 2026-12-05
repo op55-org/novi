@@ -15,7 +15,7 @@ import {
   toRelationInfo,
   userRoutes,
 } from "@novi/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -43,13 +43,10 @@ import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import {
-  changesBetween,
   dataKey,
   type GrantChange,
   type GrantMap,
-  grantMap,
   inheritedLevel,
-  rebase,
   type SourceChoice,
   scopeKey,
   sourceChoiceOf,
@@ -60,6 +57,7 @@ import {
 } from "./draft.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
+import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
@@ -79,7 +77,7 @@ export function DataPermissionsPage() {
     <PermissionsScreen view="data">
       {sources.isPending ? (
         <ListSkeleton label={t("Loading data sources")} />
-      ) : sources.isError ? (
+      ) : sources.data === undefined ? (
         isForbidden(sources.error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
@@ -119,7 +117,7 @@ function SourcePermissions({
   if (permissions.isPending || tables.isPending) {
     return <ListSkeleton label={t("Loading permissions")} />;
   }
-  if (permissions.isError || tables.isError) {
+  if (permissions.data === undefined || tables.data === undefined) {
     return (
       <ErrorState
         title={t("Novi could not load the permissions on {source}", { source: source.name })}
@@ -142,13 +140,6 @@ function SourcePermissions({
   );
 }
 
-/** The grants as read, and as held while they are changed. */
-interface Held {
-  revision: number;
-  read: GrantMap<DataGrant>;
-  held: GrantMap<DataGrant>;
-}
-
 function DataGrantsEditor({
   source,
   sources,
@@ -160,12 +151,15 @@ function DataGrantsEditor({
   initial: DataPermissions;
   tables: readonly TableMetadata[];
 }) {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
-  const [state, setState] = useState<Held>(() => {
-    const read = grantMap(initial.grants, dataKey);
-    return { revision: initial.revision, read, held: read };
+  const draft = useGrantDraft<DataGrant, DataPermissions>({
+    initial,
+    queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
+    keyOf: dataKey,
+    read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
+    replace: (body, signal) =>
+      call(permissionRoutes.replaceData, { params: { id: source.id }, body }, { signal }),
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
@@ -203,7 +197,7 @@ function DataGrantsEditor({
       : table.displayName;
   };
 
-  const changes = changesBetween(state.read, state.held);
+  const changes = draft.changes;
   // Listed by group, and within a group from the source down to its tables.
   const changeWords = [...changes]
     .sort((a, b) => {
@@ -218,29 +212,9 @@ function DataGrantsEditor({
     .map((change) => describeChange(change, groupName, placeName));
 
   const update = (next: Map<string, DataGrant>, said: string) => {
-    setState((current) => ({ ...current, held: next }));
+    draft.change(next);
     setAnnouncement(said);
   };
-
-  const save = async () => {
-    const saved = await call(permissionRoutes.replaceData, {
-      params: { id: source.id },
-      body: { revision: state.revision, grants: [...state.held.values()] },
-    });
-    queryClient.setQueryData(
-      apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
-      saved,
-    );
-    const read = grantMap(saved.grants, dataKey);
-    setState({ revision: saved.revision, read, held: read });
-    setAdded(new Set());
-    toast({ tone: "success", title: t("Saved") });
-  };
-  const latest = () =>
-    queryClient.fetchQuery({
-      ...apiQuery(permissionRoutes.data, { params: { id: source.id } }),
-      staleTime: 0,
-    });
 
   const found = useMemo(
     () => (search.trim() === "" ? groups : groups.filter((group) => matches(group.name, search))),
@@ -272,7 +246,7 @@ function DataGrantsEditor({
             key={group.id}
             group={group}
             source={source}
-            grants={state.held}
+            grants={draft.held}
             tables={tables}
             schemas={schemas}
             schemaOf={schemaOf}
@@ -301,30 +275,21 @@ function DataGrantsEditor({
       <DraftBar
         changes={changeWords}
         subject={t("the permissions on {source}", { source: source.name })}
-        onSave={save}
-        onDiscard={() => {
-          const before = state.held;
-          setState((current) => ({ ...current, held: current.read }));
+        onSave={async () => {
+          await draft.save();
           setAdded(new Set());
-          toast({
-            title: t("Discarded"),
-            action: {
-              label: t("Undo"),
-              onAction: () => setState((current) => ({ ...current, held: before })),
-            },
-          });
+          toast({ tone: "success", title: t("Saved") });
+        }}
+        onDiscard={() => {
+          const undo = draft.discard();
+          setAdded(new Set());
+          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
         }}
         onTakeTheirs={async () => {
-          const theirs = await latest();
-          const read = grantMap(theirs.grants, dataKey);
-          setState({ revision: theirs.revision, read, held: read });
+          await draft.takeTheirs();
           setAdded(new Set());
         }}
-        onKeepMine={async () => {
-          const theirs = await latest();
-          const read = grantMap(theirs.grants, dataKey);
-          setState({ revision: theirs.revision, read, held: rebase(read, changes) });
-        }}
+        onKeepMine={draft.keepMine}
       />
     </>
   );

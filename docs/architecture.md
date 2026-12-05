@@ -1405,8 +1405,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - The people screens read the list of people through one hook, a part at
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
-  administrator's from a sign-in provider's. Permissions are held as a
-  draft and saved together with the revision they were read at. The dashboard editor's grid (`react-grid-layout`, behind
+  administrator's from a sign-in provider's.
+- Saves on the people, groups, permissions, and settings screens hold to
+  one module (`features/admin/people/saving.tsx`): one at a time for each
+  thing they change, each with its own answer; their requests end when
+  the screen goes away; and when someone else saved first, the person
+  chooses whose changes stay. A form or a set of grants being changed
+  keeps the read it started from, and follows newer reads only while it
+  has no changes. Permissions are saved with that read's revision, which
+  the server checks; people and settings carry no revision, so their
+  forms read them again just before saving and compare.
+- The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written

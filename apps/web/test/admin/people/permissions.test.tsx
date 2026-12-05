@@ -1,60 +1,14 @@
-import { type DataGrant, EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
 import { collection, FakePeopleNovi } from "./fake.ts";
+import { choose, grantsSent, warehouse } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-type User = ReturnType<typeof userEvent.setup>;
-
-/** Chooses an option of a select or combobox, opened by the control named. */
-async function choose(user: User, control: string, option: string | RegExp) {
-  await user.click(screen.getByRole("combobox", { name: control }));
-  await user.click(await screen.findByRole("option", { name: option }));
-}
-
-/** A warehouse with orders and customers; Everyone sees saved questions, Support some customers. */
-function warehouse() {
-  const api = new FakePeopleNovi();
-  const analysts = api.group("Analysts");
-  const support = api.group("Support");
-  const source = api.addSource("Warehouse", [
-    ["orders", "id:integer", "status:string"],
-    ["customers", "id:integer", "country:string"],
-  ]);
-  const customers = api.tableId(source.id, "customers");
-  const orders = api.tableId(source.id, "orders");
-  const held = api.dataGrants.get(source.id);
-  if (!held) throw new Error("No grants");
-  held.grants = [
-    {
-      groupId: EVERYONE_GROUP_ID,
-      datasourceId: source.id,
-      scope: { kind: "source" },
-      level: "view",
-    },
-    {
-      groupId: EVERYONE_GROUP_ID,
-      datasourceId: source.id,
-      scope: { kind: "table", tableId: customers },
-      level: "none",
-    },
-    {
-      groupId: support.id,
-      datasourceId: source.id,
-      scope: { kind: "table", tableId: customers },
-      level: "view",
-    },
-  ];
-  return { api, analysts, support, source, customers, orders };
-}
-
-const grantsSent = (api: FakePeopleNovi) =>
-  (api.callsTo("PUT", /^\/api\/v1\/permissions\/data\//).at(-1)?.body?.grants ?? []) as DataGrant[];
 
 describe("data permissions", () => {
   it("says each group's access as a sentence, with what differs under it", async () => {

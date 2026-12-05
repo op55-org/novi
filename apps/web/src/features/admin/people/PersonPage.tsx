@@ -6,7 +6,7 @@ import {
   type UserDetail,
   userRoutes,
 } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
@@ -34,14 +34,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
-import {
-  type AttributeRow,
-  attributeErrors,
-  attributeRows,
-  attributesOf,
-  emptyAttributeRow,
-  sameAttributes,
-} from "./attributes.ts";
+import { type AttributeRow, attributeErrors, emptyAttributeRow } from "./attributes.ts";
 import {
   groupsQuery,
   invalidatePeople,
@@ -55,13 +48,22 @@ import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { addMembership, isAdministrator, membershipsOf, removeMembership } from "./memberships.ts";
 import { statusWords } from "./PeoplePage.tsx";
 import { usePersonActions } from "./personActions.tsx";
+import {
+  changedBetween,
+  changesOf,
+  draftOf,
+  hasChanges,
+  type PersonChanges,
+  type PersonDraft,
+  rebaseDraft,
+} from "./personDraft.ts";
+import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** One person: what is known of them in the title row, their details as a form, and what can be done to them. */
 export function PersonPage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
   const person = useQuery(personQuery(id));
   const groups = useQuery(groupsQuery());
-  const [version, setVersion] = useState(0);
   const title = person.data?.name ?? t("Person");
   const crumbs = [
     <Link key="people" to="/admin/people" quiet>
@@ -79,7 +81,7 @@ export function PersonPage() {
         <SkeletonText lines={6} />
       </Loading>
     );
-  } else if (person.isError || groups.isError) {
+  } else if (person.data === undefined || groups.data === undefined) {
     const error = person.error ?? groups.error;
     body = isForbidden(error) ? (
       <EmptyState title={t("You don't have access to people")} headingLevel={1} />
@@ -110,12 +112,7 @@ export function PersonPage() {
     body = (
       <>
         <PersonHeader person={person.data} />
-        <PersonForm
-          key={`${person.data.id}:${version}`}
-          person={person.data}
-          groups={groups.data.groups}
-          onSaved={() => setVersion((current) => current + 1)}
-        />
+        <PersonForm key={person.data.id} person={person.data} groups={groups.data.groups} />
       </>
     );
   }
@@ -172,115 +169,118 @@ function PersonHeader({ person }: { person: UserDetail }) {
   );
 }
 
-interface PersonDraft {
-  name: string;
-  email: string;
-  admin: boolean;
-  /** The groups an administrator put them in, other than the built-in ones. */
-  groups: string[];
-  attributes: AttributeRow[];
-}
-
-function draftOf(person: UserDetail): PersonDraft {
-  return {
-    name: person.name,
-    email: person.email,
-    admin: membershipsOf(person).some(
-      (membership) => membership.group.id === ADMIN_GROUP_ID && membership.byPerson,
-    ),
-    groups: membershipsOf(person)
-      .filter((membership) => membership.byPerson && membership.group.id !== ADMIN_GROUP_ID)
-      .map((membership) => membership.group.id),
-    attributes: attributeRows(person.attributes),
-  };
-}
-
-/** What saving would change, in the requests it takes. */
-function changesOf(person: UserDetail, saved: PersonDraft, draft: PersonDraft) {
-  const update: { name?: string; email?: string; attributes?: UserDetail["attributes"] } = {};
-  if (draft.name.trim() !== person.name) update.name = draft.name.trim();
-  if (draft.email.trim().toLowerCase() !== person.email) update.email = draft.email.trim();
-  const attributes = attributesOf(draft.attributes);
-  if (!sameAttributes(attributes, person.attributes)) update.attributes = attributes;
-  const add = draft.groups.filter((id) => !saved.groups.includes(id));
-  const remove = saved.groups.filter((id) => !draft.groups.includes(id));
-  if (draft.admin && !saved.admin) add.push(ADMIN_GROUP_ID);
-  if (!draft.admin && saved.admin) remove.push(ADMIN_GROUP_ID);
-  return { update, add, remove };
+/** Sends what a draft changes, one request at a time; nothing more once `signal` aborts. */
+async function sendChanges(id: string, changes: PersonChanges, signal: AbortSignal) {
+  if (Object.keys(changes.update).length > 0) {
+    await call(userRoutes.update, { params: { id }, body: changes.update }, { signal });
+  }
+  for (const groupId of changes.add) {
+    signal.throwIfAborted();
+    await addMembership(groupId, id, signal);
+  }
+  for (const groupId of changes.remove) {
+    signal.throwIfAborted();
+    await removeMembership(groupId, id, signal);
+  }
 }
 
 /**
  * A person's name, email, whether they administer Novi, their groups, and
  * their attributes, saved together. Being an administrator is offered
  * neither for oneself nor for the last administrator.
+ *
+ * The form keeps the read of the person it was started from while it holds
+ * changes; without changes it follows newer reads. Saving first reads the
+ * person again: when someone else changed them meanwhile, the person
+ * chooses whose changes to keep. What is saved is what was sent; changes
+ * made while it was on its way stay changes, and leaving ends what is not
+ * sent yet.
  */
-function PersonForm({
-  person,
-  groups,
-  onSaved,
-}: {
-  person: UserDetail;
-  groups: readonly GroupDetail[];
-  onSaved: () => void;
-}) {
+function PersonForm({ person, groups }: { person: UserDetail; groups: readonly GroupDetail[] }) {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [saved] = useState(() => draftOf(person));
-  const [draft, setDraft] = useState(saved);
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"save">();
+  const saving = once.isPending("save");
+  const [base, setBase] = useState(person);
+  const [draft, setDraft] = useState(() => draftOf(person));
   const [tried, setTried] = useState(false);
-  const justSaved = useRef(false);
+  const [error, setError] = useState<unknown>(null);
+  const [theirs, setTheirs] = useState<UserDetail | null>(null);
   const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
 
-  const changes = changesOf(person, saved, draft);
-  const dirty =
-    Object.keys(changes.update).length > 0 || changes.add.length > 0 || changes.remove.length > 0;
+  const changes = changesOf(base, draft);
+  const dirty = hasChanges(changes);
+  if (!dirty && !saving && person !== base) {
+    setBase(person);
+    setDraft((current) => rebaseDraft(base, current, person));
+  }
   const rowErrors = attributeErrors(draft.attributes);
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
-  const save = useMutation({
-    mutationFn: async () => {
-      if (Object.keys(changes.update).length > 0) {
-        await call(userRoutes.update, { params: { id: person.id }, body: changes.update });
+  /** Reads the person again, into the page's cache, and gives the cached copy. */
+  const readPerson = async (signal: AbortSignal) => {
+    const key = personQuery(person.id).queryKey;
+    const read = await call(userRoutes.get, { params: { id: person.id } }, { signal });
+    queryClient.setQueryData(key, read);
+    return queryClient.getQueryData(key) ?? read;
+  };
+  /** Moves the draft from `from` onto a newer read, keeping what it changed. */
+  const moveTo = (from: UserDetail, next: UserDetail) => {
+    setBase(next);
+    setDraft((current) => rebaseDraft(from, current, next));
+  };
+
+  const save = (from: UserDetail, sent: PersonDraft) =>
+    once.run("save", async () => {
+      setError(null);
+      const signal = leaving();
+      try {
+        const now = await readPerson(signal);
+        if (changedBetween(from, now)) {
+          setTheirs(now);
+          return;
+        }
+        await sendChanges(person.id, changesOf(from, sent), signal);
+        moveTo(from, await readPerson(signal));
+        toast({ tone: "success", title: t("Saved") });
+      } catch (caught) {
+        if (isAbort(caught)) return;
+        setError(caught);
+        // Part of it may have been saved: what was not stays a change.
+        const after = await readPerson(signal).catch(() => null);
+        if (after) moveTo(from, after);
+      } finally {
+        if (!signal.aborted) void invalidatePeople(queryClient);
       }
-      for (const groupId of changes.add) await addMembership(groupId, person.id);
-      for (const groupId of changes.remove) await removeMembership(groupId, person.id);
-    },
-    onSuccess: async () => {
-      justSaved.current = true;
-      await invalidatePeople(queryClient);
-      toast({ tone: "success", title: t("Saved") });
-      onSaved();
-    },
-    onError: () => invalidatePeople(queryClient),
-  });
+    });
 
   const server =
-    isNoviError(save.error) && save.error.code === "invalid-request"
-      ? serverFieldErrors(save.error.details, "body")
+    isNoviError(error) && error.code === "invalid-request"
+      ? serverFieldErrors(error.details, "body")
       : {};
   const emailTaken =
-    isNoviError(save.error) && save.error.code === "conflict" && changes.update.email !== undefined
-      ? save.error.message
+    isNoviError(error) && error.code === "conflict" && changes.update.email !== undefined
+      ? error.message
       : undefined;
   const nameError = tried && nameMissing ? t("A name is needed.") : server.name;
   const emailError =
     tried && emailMissing ? t("An email address is needed.") : (server.email ?? emailTaken);
   const attributesError = server.attributes;
-  const shownError =
-    save.isError && !nameError && !emailError && !attributesError ? save.error : null;
+  const shownError = error !== null && !nameError && !emailError && !attributesError ? error : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (nameMissing || emailMissing || rowErrors.size > 0 || !dirty) return;
-    save.mutate();
+    void save(base, draft);
   };
 
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty && !justSaved.current && !save.isPending,
-    enableBeforeUnload: () => dirty && !justSaved.current,
+    shouldBlockFn: () => dirty,
+    enableBeforeUnload: () => dirty,
     withResolver: true,
   });
 
@@ -330,10 +330,23 @@ function PersonForm({
       />
       <DialogError error={shownError} />
       <div className="people-form__actions">
-        <Button type="submit" variant="primary" loading={save.isPending} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
+      <ConflictDialog
+        open={theirs !== null}
+        title={t("Someone else changed {name}", { name: person.name })}
+        onClose={() => setTheirs(null)}
+        onTakeTheirs={() => {
+          if (!theirs) return;
+          setBase(theirs);
+          setDraft(draftOf(theirs));
+        }}
+        onKeepMine={() => {
+          if (theirs) moveTo(base, theirs);
+        }}
+      />
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {

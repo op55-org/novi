@@ -50,7 +50,7 @@ export function AccessPage() {
     <PermissionsScreen view="access">
       {sources.isPending ? (
         <ListSkeleton label={t("Loading data sources")} />
-      ) : sources.isError ? (
+      ) : sources.data === undefined ? (
         isForbidden(sources.error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
@@ -168,7 +168,7 @@ function Explanation({ userId, source }: { userId: string; source: { id: string;
     apiQuery(permissionRoutes.explain, { params: { id: source.id, userId } }),
   );
   if (access.isPending) return <ListSkeleton label={t("Loading what they may do")} />;
-  if (access.isError) {
+  if (access.data === undefined) {
     return isNotFound(access.error) ? (
       <EmptyState title={t("This person or data source does not exist")} size="compact" />
     ) : (

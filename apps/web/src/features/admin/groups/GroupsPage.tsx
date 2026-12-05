@@ -68,7 +68,7 @@ export function GroupsPage() {
           ) : null}
           {groups.isPending ? (
             <ListSkeleton label={t("Loading groups")} />
-          ) : groups.isError ? (
+          ) : groups.data === undefined ? (
             <ErrorState
               title={t("Novi could not load the groups")}
               error={groups.error}

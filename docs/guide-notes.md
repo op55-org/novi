@@ -286,11 +286,16 @@ sampled yet is sampled after the next sync, if sampling is on.
   with commas between them (`12, 40`). A plain number is kept as a number;
   one that starts with a zero (`040`) stays text, as identifiers do. A value
   left as it was keeps its type when the page is saved.
-- A group marked *From sign-in* was given by a sign-in provider: it is set
-  again each time they sign in through it, so it is changed in the
-  provider, not here.
+- A group marked with a provider's name (*From Okta*) was given by that
+  sign-in provider: it is set again each time they sign in through it, so
+  it is changed in the provider, not here. *Added, and from Okta* means an
+  administrator added them too; removing them here removes only that.
 - A person's page saves their name, email, groups, attributes, and whether
-  they are an administrator together, with **Save changes**.
+  they are an administrator together, with **Save changes**. If someone
+  else changed the person since the page was opened, saving asks first:
+  keep yours on top of theirs, or discard yours and see theirs.
+- Leaving a page while it saves stops what it has not sent yet; changes it
+  could not save stay on the page as changes.
 
 ## Groups
 
@@ -302,8 +307,8 @@ sampled yet is sampled after the next sync, if sampling is on.
   people lose what it gave them, unless another of their groups gives the
   same. Its confirmation says how many people and how many collections and
   data sources that touches.
-- Members a sign-in provider gives are marked *From sign-in* and cannot be
-  removed here.
+- Members a sign-in provider gives are marked with its name (*From Okta*)
+  and cannot be removed here.
 
 ## Permissions
 
@@ -349,6 +354,8 @@ sampled yet is sampled after the next sync, if sampling is on.
   question nor its data source names one.
 - **Weeks start on**: the first day of a week, when questions group by
   week.
+- If someone else changed the settings since the page was opened, saving
+  asks first, as a person's page does.
 
 ## Planned screens
 

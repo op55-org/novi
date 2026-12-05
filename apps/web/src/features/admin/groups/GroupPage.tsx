@@ -1,7 +1,7 @@
 import "../people/people.css";
 import "./groups.css";
 import type { GroupDetail } from "@novi/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -28,13 +28,14 @@ import {
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { groupsQuery, isForbidden } from "../people/data.ts";
 import {
+  changeMembers,
   groupMembersQuery,
   type Member,
   membershipSource,
   membersOf,
-  useMembershipChange,
 } from "../people/memberships.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 import { AddPeopleDialog, GroupNameDialog, RemoveGroupDialog } from "./dialogs.tsx";
 
 /** One group: its members, adding and removing them, renaming the group, and removing it. */
@@ -55,7 +56,7 @@ export function GroupPage() {
         <Loading label={t("Loading the group")}>
           <Skeleton width={240} height={28} />
         </Loading>
-      ) : groups.isError ? (
+      ) : groups.data === undefined ? (
         isForbidden(groups.error) ? (
           <EmptyState title={t("You don't have access to groups")} headingLevel={1} />
         ) : (
@@ -146,7 +147,7 @@ function GroupView({ group }: { group: GroupDetail }) {
         />
       ) : members.isPending ? (
         <ListSkeleton label={t("Loading members")} />
-      ) : members.isError ? (
+      ) : members.data === undefined ? (
         <ErrorState
           title={t("Novi could not load the members")}
           error={members.error}
@@ -189,24 +190,31 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
     [members, search],
   );
   const part = useShownPart(found);
-  const change = useMembershipChange();
-  const remove = (member: Member) =>
-    change.mutate(
-      { groupId: group.id, remove: [member.user.id] },
-      {
-        onSuccess: () =>
+  const queryClient = useQueryClient();
+  const leaving = useLeaveSignal();
+  // One removal at a time for each member; each says how it went, with its own Retry.
+  const removals = useOneAtATime();
+  const remove = (member: Member): Promise<void> =>
+    removals
+      .run(member.user.id, async () => {
+        const signal = leaving();
+        try {
+          await changeMembers(queryClient, { groupId: group.id, remove: [member.user.id] }, signal);
           toast({
             tone: "success",
             title: t("Removed {name} from {group}", { name: member.user.name, group: group.name }),
-          }),
-        onError: (error) =>
+          });
+        } catch (error) {
+          if (isAbort(error)) return;
           toast({
             tone: "error",
             title: t("Novi could not remove {name}", { name: member.user.name }),
-            description: error.message,
-          }),
-      },
-    );
+            ...(error instanceof Error ? { description: error.message } : {}),
+            action: { label: t("Retry"), onAction: () => void remove(member) },
+          });
+        }
+      })
+      .then(() => undefined);
   const columns: TableColumn<Member>[] = [
     {
       key: "name",
@@ -259,8 +267,8 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
               group: group.name,
             })}
             icon={<X />}
-            loading={change.isPending && change.variables?.remove?.includes(member.user.id)}
-            onClick={() => remove(member)}
+            loading={removals.isPending(member.user.id)}
+            onClick={() => void remove(member)}
           />
         ) : null,
     },

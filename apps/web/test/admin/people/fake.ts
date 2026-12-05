@@ -83,6 +83,7 @@ export class FakePeopleNovi {
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
+  private holds: { method: string; path: RegExp; waiting: (() => void)[] }[] = [];
 
   constructor() {
     this.addPerson({ id: ME_ID, name: "Ana Novak", email: "ana@example.com" }, ["Administrators"]);
@@ -164,6 +165,28 @@ export class FakePeopleNovi {
     return found.id;
   }
 
+  /**
+   * Holds the answers to a route until a test sends them, so they can come
+   * late and out of order. The fake acts on each request when it arrives,
+   * as the server does; only its answer waits. A request whose signal
+   * aborts while its answer waits rejects, as fetch does.
+   */
+  hold(method: string, path: RegExp) {
+    const hold = { method, path, waiting: [] as (() => void)[] };
+    this.holds.push(hold);
+    return {
+      /** How many answers are waiting. */
+      count: () => hold.waiting.length,
+      /** Sends the waiting answer at `index`, the oldest by default. */
+      release: (index = 0) => hold.waiting.splice(index, 1)[0]?.(),
+      /** Sends every waiting answer and holds no more. */
+      end: () => {
+        this.holds = this.holds.filter((each) => each !== hold);
+        for (const send of hold.waiting.splice(0)) send();
+      },
+    };
+  }
+
   /** The calls to one route, by method and path pattern. */
   callsTo(method: string, path: RegExp): Call[] {
     return this.calls.filter((call) => call.method === method && path.test(call.path));
@@ -184,6 +207,22 @@ export class FakePeopleNovi {
       interrupt >= 0
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
         : this.answer(method, url.pathname, body ?? {});
+    const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
+    if (hold) {
+      const signal = init?.signal;
+      await new Promise<void>((resolve, reject) => {
+        const send = () => resolve();
+        hold.waiting.push(send);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            hold.waiting = hold.waiting.filter((each) => each !== send);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    }
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "Content-Type": "application/json" },

@@ -9,7 +9,7 @@ import {
   permissionRoutes,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
@@ -34,16 +34,14 @@ import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import {
-  changesBetween,
   contentKey,
   type GrantChange,
   type GrantMap,
-  grantMap,
   inheritedContentLevel,
-  rebase,
   withContentLevel,
 } from "./draft.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
+import { useGrantDraft } from "./useGrantDraft.ts";
 import { contentChoices, contentLevelWords } from "./words.ts";
 
 /** What each group may see and edit in the collections, from the top one down. */
@@ -55,7 +53,7 @@ export function CollectionPermissionsPage() {
     <PermissionsScreen view="collections">
       {permissions.isPending || tree.isPending ? (
         <ListSkeleton label={t("Loading permissions")} />
-      ) : permissions.isError || tree.isError ? (
+      ) : permissions.data === undefined || tree.data === undefined ? (
         isForbidden(error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
@@ -107,12 +105,6 @@ function places(collections: readonly CollectionNode[]): Map<string, Place> {
   return out;
 }
 
-interface Held {
-  revision: number;
-  read: GrantMap<ContentGrant>;
-  held: GrantMap<ContentGrant>;
-}
-
 function ContentGrantsEditor({
   initial,
   collections,
@@ -120,11 +112,13 @@ function ContentGrantsEditor({
   initial: ContentPermissions;
   collections: readonly CollectionNode[];
 }) {
-  const queryClient = useQueryClient();
   const toast = useToast();
-  const [state, setState] = useState<Held>(() => {
-    const read = grantMap(initial.grants, contentKey);
-    return { revision: initial.revision, read, held: read };
+  const draft = useGrantDraft<ContentGrant, ContentPermissions>({
+    initial,
+    queryKey: apiQuery(permissionRoutes.content).queryKey,
+    keyOf: contentKey,
+    read: (signal) => call(permissionRoutes.content, undefined, { signal }),
+    replace: (body, signal) => call(permissionRoutes.replaceContent, { body }, { signal }),
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
@@ -141,14 +135,11 @@ function ContentGrantsEditor({
   const placeName = (id: string) =>
     id === ROOT_COLLECTION_ID ? rootName : (placeById.get(id)?.label ?? t("a removed collection"));
 
-  const changes = changesBetween(state.read, state.held);
-  const changeWords = changes.map((change) => describeChange(change, groupName, placeName));
+  const changeWords = draft.changes.map((change) => describeChange(change, groupName, placeName));
   const update = (next: Map<string, ContentGrant>, said: string) => {
-    setState((current) => ({ ...current, held: next }));
+    draft.change(next);
     setAnnouncement(said);
   };
-  const latest = () =>
-    queryClient.fetchQuery({ ...apiQuery(permissionRoutes.content), staleTime: 0 });
   const found = useMemo(
     () => (search.trim() === "" ? groups : groups.filter((group) => matches(group.name, search))),
     [groups, search],
@@ -167,7 +158,7 @@ function ContentGrantsEditor({
           <GroupContent
             key={group.id}
             group={group}
-            grants={state.held}
+            grants={draft.held}
             placeById={placeById}
             rootName={rootName}
             placeName={placeName}
@@ -194,38 +185,20 @@ function ContentGrantsEditor({
         changes={changeWords}
         subject={t("the permissions on collections")}
         onSave={async () => {
-          const saved = await call(permissionRoutes.replaceContent, {
-            body: { revision: state.revision, grants: [...state.held.values()] },
-          });
-          queryClient.setQueryData(apiQuery(permissionRoutes.content).queryKey, saved);
-          const read = grantMap(saved.grants, contentKey);
-          setState({ revision: saved.revision, read, held: read });
+          await draft.save();
           setAdded(new Set());
           toast({ tone: "success", title: t("Saved") });
         }}
         onDiscard={() => {
-          const before = state.held;
-          setState((current) => ({ ...current, held: current.read }));
+          const undo = draft.discard();
           setAdded(new Set());
-          toast({
-            title: t("Discarded"),
-            action: {
-              label: t("Undo"),
-              onAction: () => setState((current) => ({ ...current, held: before })),
-            },
-          });
+          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
         }}
         onTakeTheirs={async () => {
-          const theirs = await latest();
-          const read = grantMap(theirs.grants, contentKey);
-          setState({ revision: theirs.revision, read, held: read });
+          await draft.takeTheirs();
           setAdded(new Set());
         }}
-        onKeepMine={async () => {
-          const theirs = await latest();
-          const read = grantMap(theirs.grants, contentKey);
-          setState({ revision: theirs.revision, read, held: rebase(read, changes) });
-        }}
+        onKeepMine={draft.keepMine}
       />
     </>
   );

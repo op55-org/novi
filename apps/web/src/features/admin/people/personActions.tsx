@@ -1,5 +1,5 @@
 import { type UserDetail, userRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { KeyRound, LogOut, ShieldCheck, UserCheck, UserX } from "lucide-react";
 import { useState } from "react";
@@ -8,6 +8,7 @@ import { t } from "../../../i18n/index.ts";
 import { ConfirmDialog, type MenuEntry, useToast } from "../../../ui/index.ts";
 import { invalidatePeople } from "./data.ts";
 import { LinkDialog, linkActionLabel, linkKindFor } from "./links.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /**
  * What can be done to a person from their row and their page: a link to
@@ -33,22 +34,30 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const leaving = useLeaveSignal();
+  // One change at a time to each person, whichever way it was asked for.
+  const once = useOneAtATime();
   const [open, setOpen] = useState<PersonDialogState | null>(null);
 
-  const reactivate = useMutation({
-    mutationFn: (person: UserDetail) =>
-      call(userRoutes.update, { params: { id: person.id }, body: { active: true } }),
-    onSuccess: async (_, person) => {
-      await invalidatePeople(queryClient);
-      toast({ tone: "success", title: t("Reactivated {name}", { name: person.name }) });
-    },
-    onError: (error, person) =>
-      toast({
-        tone: "error",
-        title: t("Novi could not reactivate {name}", { name: person.name }),
-        description: error.message,
-      }),
-  });
+  const reactivate = (person: UserDetail) =>
+    void once.run(person.id, async () => {
+      try {
+        await call(
+          userRoutes.update,
+          { params: { id: person.id }, body: { active: true } },
+          { signal: leaving() },
+        );
+        await invalidatePeople(queryClient);
+        toast({ tone: "success", title: t("Reactivated {name}", { name: person.name }) });
+      } catch (error) {
+        if (isAbort(error)) return;
+        toast({
+          tone: "error",
+          title: t("Novi could not reactivate {name}", { name: person.name }),
+          ...(error instanceof Error ? { description: error.message } : {}),
+        });
+      }
+    });
 
   const entries = (person: UserDetail): MenuEntry[] => {
     const self = person.id === me.user.id;
@@ -87,7 +96,7 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
       list.push({
         label: t("Reactivate"),
         icon: <UserCheck />,
-        onSelect: () => reactivate.mutate(person),
+        onSelect: () => reactivate(person),
       });
     }
     return list;
@@ -111,13 +120,19 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
         title={t("Sign {name} out everywhere?", { name: person.name })}
         description={t("They will need to sign in again on every device.")}
         confirmLabel={t("Sign out everywhere")}
-        onConfirm={async () => {
-          await call(userRoutes.signOutEverywhere, { params: { id: person.id } });
-          toast({
-            tone: "success",
-            title: t("Signed {name} out everywhere", { name: person.name }),
-          });
-        }}
+        onConfirm={() =>
+          once.run(`sign-out:${person.id}`, async () => {
+            await call(
+              userRoutes.signOutEverywhere,
+              { params: { id: person.id } },
+              { signal: leaving() },
+            );
+            toast({
+              tone: "success",
+              title: t("Signed {name} out everywhere", { name: person.name }),
+            });
+          })
+        }
       />
       <ConfirmDialog
         open={open.dialog === "deactivate"}
@@ -128,11 +143,17 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
         )}
         confirmLabel={t("Deactivate")}
         tone="danger"
-        onConfirm={async () => {
-          await call(userRoutes.update, { params: { id: person.id }, body: { active: false } });
-          await invalidatePeople(queryClient);
-          toast({ tone: "success", title: t("Deactivated {name}", { name: person.name }) });
-        }}
+        onConfirm={() =>
+          once.run(person.id, async () => {
+            await call(
+              userRoutes.update,
+              { params: { id: person.id }, body: { active: false } },
+              { signal: leaving() },
+            );
+            await invalidatePeople(queryClient);
+            toast({ tone: "success", title: t("Deactivated {name}", { name: person.name }) });
+          })
+        }
       />
     </>
   ) : null;

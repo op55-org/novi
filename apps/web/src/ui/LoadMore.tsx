@@ -18,12 +18,22 @@ export interface LoadMoreProps {
  * The end of a long list, which asks for more as it scrolls into view, so a
  * list of thousands draws a page at a time. A quiet "Show more" button does
  * the same from the keyboard, and where the browser cannot tell what is in
- * view.
+ * view. Every row shown so far stays drawn, so each is reachable by Tab.
  */
 export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreProps) {
   const sentinel = useRef<HTMLDivElement>(null);
   const latest = useRef(onMore);
   latest.current = onMore;
+  const pressed = useRef(false);
+  useEffect(() => {
+    // Once the last part shows, the button goes; where it had focus, the end
+    // of the list keeps it, so the next Tab goes on from there.
+    if (hasMore || !pressed.current) return;
+    pressed.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body)
+      sentinel.current?.focus({ preventScroll: true });
+  }, [hasMore]);
   useEffect(() => {
     const element = sentinel.current;
     if (!hasMore || loading || !element || typeof IntersectionObserver === "undefined") return;
@@ -37,14 +47,22 @@ export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreP
     return () => observer.disconnect();
   }, [hasMore, loading]);
   return (
-    <div className="ui-load-more" ref={sentinel}>
+    <div className="ui-load-more" ref={sentinel} tabIndex={-1}>
       {status ? (
         <span className="visually-hidden" role="status">
           {status}
         </span>
       ) : null}
       {hasMore ? (
-        <Button variant="quiet" size="compact" loading={loading} onClick={() => onMore()}>
+        <Button
+          variant="quiet"
+          size="compact"
+          loading={loading}
+          onClick={() => {
+            pressed.current = true;
+            onMore();
+          }}
+        >
           {t("Show more")}
         </Button>
       ) : null}

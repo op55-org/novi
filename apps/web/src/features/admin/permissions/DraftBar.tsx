@@ -3,6 +3,7 @@ import { useBlocker } from "@tanstack/react-router";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { ConflictDialog, isAbort, useOneAtATime } from "../people/saving.tsx";
 
 export interface DraftBarProps {
   /** Each change, as a sentence: "Analysts can now build questions on Sales." */
@@ -48,23 +49,26 @@ export function DraftBar({
     withResolver: true,
   });
 
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave();
-      setReviewing(false);
-    } catch (caught) {
-      if (isNoviError(caught) && caught.code === "conflict") {
+  const once = useOneAtATime<"save">();
+  const save = () =>
+    once.run("save", async () => {
+      setSaving(true);
+      setError(null);
+      try {
+        await onSave();
         setReviewing(false);
-        setConflict(true);
-      } else {
-        setError(caught);
+      } catch (caught) {
+        if (isAbort(caught)) return;
+        if (isNoviError(caught) && caught.code === "conflict") {
+          setReviewing(false);
+          setConflict(true);
+        } else {
+          setError(caught);
+        }
+      } finally {
+        setSaving(false);
       }
-    } finally {
-      setSaving(false);
-    }
-  };
+    });
 
   return (
     <>
@@ -108,6 +112,7 @@ export function DraftBar({
       </Dialog>
       <ConflictDialog
         open={conflict}
+        title={t("Someone else saved these permissions")}
         onClose={() => setConflict(false)}
         onTakeTheirs={onTakeTheirs}
         onKeepMine={onKeepMine}
@@ -126,54 +131,5 @@ export function DraftBar({
         }}
       />
     </>
-  );
-}
-
-function ConflictDialog({
-  open,
-  onClose,
-  onTakeTheirs,
-  onKeepMine,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onTakeTheirs: () => Promise<void>;
-  onKeepMine: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState<"theirs" | "mine" | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const run = async (which: "theirs" | "mine", action: () => Promise<void>) => {
-    setBusy(which);
-    setError(null);
-    try {
-      await action();
-      onClose();
-    } catch (caught) {
-      setError(caught);
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next || busy ? undefined : onClose())}
-      title={t("Someone else saved these permissions")}
-      description={t("Your changes are not saved yet.")}
-    >
-      <DialogError error={error} />
-      <DialogFooter>
-        <Button loading={busy === "theirs"} onClick={() => void run("theirs", onTakeTheirs)}>
-          {t("Discard my changes")}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy === "mine"}
-          onClick={() => void run("mine", onKeepMine)}
-        >
-          {t("Keep my changes on top of theirs")}
-        </Button>
-      </DialogFooter>
-    </Dialog>
   );
 }

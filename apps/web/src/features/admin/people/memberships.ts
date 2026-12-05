@@ -6,7 +6,7 @@ import {
   type MembershipOrigin,
   type UserDetail,
 } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { apiQuery, call } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import { invalidatePeople } from "./data.ts";
@@ -129,30 +129,38 @@ function joinNames(names: readonly string[]): string {
 export const groupMembersQuery = (id: string) => apiQuery(groupRoutes.members, { params: { id } });
 
 /** Adds a person to a group. Adding someone already in it changes nothing. */
-export function addMembership(groupId: string, userId: string) {
-  return call(groupRoutes.addMember, { params: { id: groupId, userId } });
+export function addMembership(groupId: string, userId: string, signal?: AbortSignal) {
+  return call(groupRoutes.addMember, { params: { id: groupId, userId } }, { signal });
 }
 
 /**
  * Removes what an administrator made of a person's membership; a provider's
  * stays. Where a provider is the only origin, the server refuses.
  */
-export function removeMembership(groupId: string, userId: string) {
-  return call(groupRoutes.removeMember, { params: { id: groupId, userId } });
+export function removeMembership(groupId: string, userId: string, signal?: AbortSignal) {
+  return call(groupRoutes.removeMember, { params: { id: groupId, userId } }, { signal });
 }
 
-/** Adds and removes memberships, then marks people and groups stale. */
-export function useMembershipChange() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (change: {
-      groupId: string;
-      add?: readonly string[];
-      remove?: readonly string[];
-    }) => {
-      for (const userId of change.add ?? []) await addMembership(change.groupId, userId);
-      for (const userId of change.remove ?? []) await removeMembership(change.groupId, userId);
-    },
-    onSettled: () => invalidatePeople(queryClient),
-  });
+/**
+ * Adds and removes members of a group, one request at a time, then marks
+ * people and groups stale. Once `signal` aborts (the screen went away),
+ * nothing more is sent.
+ */
+export async function changeMembers(
+  queryClient: QueryClient,
+  change: { groupId: string; add?: readonly string[]; remove?: readonly string[] },
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    for (const userId of change.add ?? []) {
+      signal.throwIfAborted();
+      await addMembership(change.groupId, userId, signal);
+    }
+    for (const userId of change.remove ?? []) {
+      signal.throwIfAborted();
+      await removeMembership(change.groupId, userId, signal);
+    }
+  } finally {
+    await invalidatePeople(queryClient);
+  }
 }

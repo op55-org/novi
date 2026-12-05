@@ -24,8 +24,9 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { invalidatePeople, usePeople, useSettled } from "../people/data.ts";
-import { useMembershipChange } from "../people/memberships.ts";
+import { changeMembers } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 
 /** Making a group, or renaming one: its name, which no other group has. */
 export function GroupNameDialog({
@@ -42,13 +43,19 @@ export function GroupNameDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"save">();
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: string) =>
       group
-        ? call(groupRoutes.update, { params: { id: group.id }, body: { name: name.trim() } })
-        : call(groupRoutes.create, { body: { name: name.trim() } }),
+        ? call(
+            groupRoutes.update,
+            { params: { id: group.id }, body: { name: sent } },
+            { signal: leaving() },
+          )
+        : call(groupRoutes.create, { body: { name: sent } }, { signal: leaving() }),
     onSuccess: async (saved) => {
       await invalidatePeople(queryClient);
       onOpenChange(false);
@@ -81,7 +88,8 @@ export function GroupNameDialog({
       onOpenChange(false);
       return;
     }
-    save.mutate();
+    const sent = name.trim();
+    void once.run("save", () => save.mutateAsync(sent)).catch(() => undefined);
   };
   return (
     <Dialog
@@ -183,6 +191,8 @@ export function RemoveGroupDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"remove">();
   const access = useGroupAccess(group.id, open);
   return (
     <ConfirmDialog
@@ -192,13 +202,15 @@ export function RemoveGroupDialog({
       description={removalWords(group.memberCount, access)}
       confirmLabel={t("Remove group")}
       tone="danger"
-      onConfirm={async () => {
-        await call(groupRoutes.delete, { params: { id: group.id } });
-        toast({ tone: "success", title: t("Removed “{name}”", { name: group.name }) });
-        onRemoved?.();
-        await invalidatePeople(queryClient);
-        await queryClient.invalidateQueries({ queryKey: ["api", "/api/v1/permissions"] });
-      }}
+      onConfirm={() =>
+        once.run("remove", async () => {
+          await call(groupRoutes.delete, { params: { id: group.id } }, { signal: leaving() });
+          toast({ tone: "success", title: t("Removed “{name}”", { name: group.name }) });
+          onRemoved?.();
+          await invalidatePeople(queryClient);
+          await queryClient.invalidateQueries({ queryKey: ["api", "/api/v1/permissions"] });
+        })
+      }
     />
   );
 }
@@ -216,19 +228,22 @@ export function AddPeopleDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const queryClient = useQueryClient();
   const toast = useToast();
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime<"add">();
+  const adding = once.isPending("add");
   const [search, setSearch] = useState("");
   const settled = useSettled(search);
   const list = usePeople(settled);
   const [chosen, setChosen] = useState<Map<string, UserDetail>>(new Map());
-  const add = useMembershipChange();
-  const { reset } = add;
+  const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     if (!open) return;
     setSearch("");
     setChosen(new Map());
-    reset();
-  }, [open, reset]);
+    setError(null);
+  }, [open]);
   const toggle = (person: UserDetail, checked: boolean) =>
     setChosen((current) => {
       const next = new Map(current);
@@ -239,24 +254,27 @@ export function AddPeopleDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (chosen.size === 0) return;
-    add.mutate(
-      { groupId: group.id, add: [...chosen.keys()] },
-      {
-        onSuccess: () => {
-          onOpenChange(false);
-          toast({
-            tone: "success",
-            title: t("Added {count} people to {group}", { count: chosen.size, group: group.name }),
-          });
-        },
-      },
-    );
+    // What the toast counts is what was sent, whatever is ticked by the time it answers.
+    const sent = [...chosen.keys()];
+    void once.run("add", async () => {
+      setError(null);
+      try {
+        await changeMembers(queryClient, { groupId: group.id, add: sent }, leaving());
+        onOpenChange(false);
+        toast({
+          tone: "success",
+          title: t("Added {count} people to {group}", { count: sent.length, group: group.name }),
+        });
+      } catch (caught) {
+        if (!isAbort(caught)) setError(caught);
+      }
+    });
   };
   const people = list.people.filter((person) => person.active);
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (add.isPending ? undefined : onOpenChange(next))}
+      onOpenChange={(next) => (adding ? undefined : onOpenChange(next))}
       title={t("Add people to {group}", { group: group.name })}
       size="medium"
     >
@@ -287,17 +305,12 @@ export function AddPeopleDialog({
           ) : null}
         </ul>
         <LoadMore hasMore={list.hasMore} onMore={list.loadMore} loading={list.loadingMore} />
-        <DialogError error={add.error ?? list.error} />
+        <DialogError error={error ?? list.error} />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)} disabled={add.isPending}>
+          <Button onClick={() => onOpenChange(false)} disabled={adding}>
             {t("Cancel")}
           </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={add.isPending}
-            disabled={chosen.size === 0}
-          >
+          <Button type="submit" variant="primary" loading={adding} disabled={chosen.size === 0}>
             {chosen.size === 0 ? t("Add people") : t("Add {count} people", { count: chosen.size })}
           </Button>
         </DialogFooter>
