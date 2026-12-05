@@ -541,10 +541,12 @@ export function buildCartesian(
   // Bars whose groupings never repeat take the whole band, colored by the second grouping.
   const colorOnly =
     seriesColumn !== undefined && (kind === "bar" || kind === "row") && !repeats(data, x.name);
+  // Series and colors name their field as a field, never by a bare `color`
+  // name, which Herceg would refuse for a column named like a CSS color.
   const seriesOption = seriesColumn
     ? colorOnly
-      ? { series: false as const, color: seriesColumn.name }
-      : { series: seriesColumn.name, color: seriesColumn.name }
+      ? { series: false as const, encode: { color: { field: seriesColumn.name } } }
+      : { series: seriesColumn.name }
     : {};
   // One measure and no split: the palette's first color, the chart's accent.
   const singleKey = seriesKeys[0] ?? "";

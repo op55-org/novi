@@ -233,7 +233,8 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         id: "points",
         x: x.name,
         y: y.name,
-        ...(color ? { color: color.name } : { color: scale.map[y.name] ?? "" }),
+        // A grouping names series by field: a bare `color` name could also read as a CSS color.
+        ...(color ? { series: color.name } : { color: scale.map[y.name] ?? "" }),
         ...(size
           ? { size: size.name, radiusRange: [3, 22] as [number, number] }
           : { radius: stats.rowCount > 2000 ? 2 : 3.5 }),

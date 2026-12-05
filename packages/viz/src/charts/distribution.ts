@@ -7,7 +7,6 @@ import {
   histogram,
   table,
 } from "herceg";
-import { colorScale } from "../colors.ts";
 import {
   columnNamed,
   family,
@@ -18,7 +17,7 @@ import {
   isTemporal,
   type VizColumn,
 } from "../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../contracts.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../contracts.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -29,13 +28,7 @@ import {
 } from "../settings.ts";
 import { statsOf } from "../stats.ts";
 import { paletteColor } from "../theme.ts";
-import {
-  axisTitle,
-  baseOptions,
-  categoryValues,
-  requireColumn,
-  valueAxisFormat,
-} from "./common.ts";
+import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "./common.ts";
 
 /** Histograms, heatmaps, and box plots: how values spread. */
 
@@ -414,26 +407,20 @@ export const boxPlotImplementation: VisualizationImplementation<BoxPlotSettings>
     const { result, settings, context, stats } = input;
     const x = requireColumn(result.columns, settings.x, "a grouping of names for the boxes");
     const y = requireColumn(result.columns, settings.y, "a number whose spread to show");
-    const keys = categoryValues(input.table, x.name);
-    const scale = colorScale(keys, context.theme);
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: key,
-      color: scale.map[key] ?? "",
-    }));
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       marks: [
+        // One box a category, in the accent: the axis names each box, and
+        // series would put the boxes side by side, each a slice of its band.
         boxplot(input.table, {
           id: "boxes",
           x: x.name,
           y: y.name,
-          color: x.name,
+          color: paletteColor(0, context.theme),
           outliers: settings.outliers,
         }),
       ],
-      scales: { color: scale },
       legend: false,
       x: axisTitle(settings.xTitle, context),
       y: {
@@ -444,7 +431,7 @@ export const boxPlotImplementation: VisualizationImplementation<BoxPlotSettings>
     return {
       kind: "chart",
       options,
-      series,
+      series: [],
       marks: { boxes: { table: input.table, dimensions: [x.name], measures: [] } },
       truncated: result.truncated,
     };

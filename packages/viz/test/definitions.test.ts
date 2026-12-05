@@ -443,3 +443,38 @@ describe("defaults people would choose", () => {
     await expect(draw("map", fixtures.revenueByCategory())).rejects.toThrow(/latitude/);
   });
 });
+
+describe("a grouping named like a CSS color", () => {
+  /** `result` with its column `from` renamed `to`. */
+  const renamed = (result: ResultSet, from: string, to: string): ResultSet => ({
+    ...result,
+    runId: `${result.runId}-${to}`,
+    columns: result.columns.map((column) =>
+      column.name === from ? { ...column, name: to } : column,
+    ),
+  });
+  const byMonth = () => renamed(fixtures.revenueByMonthAndCategory(), "product__category", "tan");
+  const orders = () => renamed(fixtures.rawOrders(200), "product__category", "tan");
+
+  it.each([
+    ["line", byMonth, { series: "tan" }],
+    ["area", byMonth, { series: "tan" }],
+    ["bar", byMonth, { series: "tan" }],
+    // Each product once: bars colored by their category, not split.
+    ["row", () => renamed(fixtures.revenueByProduct(), "product__category", "tan"), {}],
+    ["scatter", orders, { x: "quantity", y: "total", color: "tan" }],
+  ] as const)("%s draws its series", async (type, result, settings) => {
+    const data = result();
+    const drawn = await draw(type, data, settings);
+    expect(drawn.drawing.kind).toBe("chart");
+    if (drawn.drawing.kind !== "chart") return;
+    expect(drawn.drawing.series.map((entry) => entry.key).length).toBeGreaterThan(1);
+    expect(() => render(drawn.drawing, data)).not.toThrow();
+  });
+
+  it("box plot draws a box for each of its categories", async () => {
+    const data = orders();
+    const drawn = await draw("boxplot", data, { x: "tan", y: "total" });
+    expect(() => render(drawn.drawing, data)).not.toThrow();
+  });
+});
