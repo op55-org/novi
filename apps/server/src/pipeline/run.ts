@@ -5,6 +5,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  type RunEnd,
   type RunRead,
   stoppedError,
 } from "@novi/connectors";
@@ -377,8 +378,8 @@ export interface OpenDownload {
   columns: DownloadColumn[];
   /** The most rows the file may hold. */
   maxRows: number;
-  /** The rows, a batch at a time, as the driver hands them over. */
-  batches: AsyncIterator<DriverValue[][]>;
+  /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
+  batches: AsyncIterator<DriverValue[][], RunEnd>;
   /** Stops the statement. */
   stop(): void;
   /**

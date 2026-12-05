@@ -6,33 +6,48 @@ import {
   collect,
   type DriverValue,
   type RunColumn,
+  type RunEnd,
   type RunHandle,
 } from "../src/index.ts";
 
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
 
-/** A handle over fixed batches that records whether it was released and how far it was read. */
-function fakeHandle(columns: RunColumn[], batches: DriverValue[][][], failAt?: number) {
+/**
+ * A handle over fixed batches that ends as `end` says (complete by
+ * default; null ends without saying), and records whether it was released
+ * and how far it was read.
+ */
+function fakeHandle(
+  columns: RunColumn[],
+  batches: DriverValue[][][],
+  failAt?: number,
+  end: RunEnd | null = { complete: true },
+) {
   const state = { released: false, batchesRead: 0 };
   let index = 0;
-  const iterator: AsyncIterableIterator<DriverValue[][]> = {
+  const iterator: AsyncIterableIterator<DriverValue[][], RunEnd | undefined> = {
     [Symbol.asyncIterator]() {
       return this;
     },
     async next() {
       if (failAt !== undefined && index === failAt) throw new Error("the engine failed");
       const batch = batches[index++];
-      if (batch === undefined) return { done: true, value: undefined };
+      if (batch === undefined) return { done: true, value: end ?? undefined };
       state.batchesRead++;
       return { done: false, value: batch };
     },
     async return() {
       state.released = true;
-      return { done: true, value: undefined };
+      return { done: true, value: { complete: false, cut: "stopped" } };
     },
   };
-  const handle: RunHandle = { columns, batches: iterator, engineId: null };
+  // An end that is not said is allowed here, to test that it does not read as complete.
+  const handle: RunHandle = {
+    columns,
+    batches: iterator as AsyncIterableIterator<DriverValue[][], RunEnd>,
+    engineId: null,
+  };
   return { handle, state };
 }
 
@@ -413,6 +428,24 @@ describe("limits", () => {
     expect(result.rowCount).toBe(4);
     expect(result.truncated).toBe(false);
     expect(state.released).toBe(false);
+  });
+
+  it("marks the result truncated when the driver says its rows were cut", async () => {
+    for (const cut of ["rows", "bytes"] as const) {
+      const { handle } = fakeHandle(columns, [rows(0, 3)], undefined, { complete: false, cut });
+      const result = await collect(handle, defaults);
+      expect({ cut, rows: result.rowCount, truncated: result.truncated }).toEqual({
+        cut,
+        rows: 3,
+        truncated: true,
+      });
+    }
+  });
+
+  it("does not take rows that end without saying how for complete", async () => {
+    const { handle } = fakeHandle(columns, [rows(0, 3)], undefined, null);
+    const result = await collect(handle, defaults);
+    expect([result.rowCount, result.truncated]).toEqual([3, true]);
   });
 
   it("stops before the bytes would pass maxBytes", async () => {

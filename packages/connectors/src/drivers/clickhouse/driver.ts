@@ -27,6 +27,8 @@ import {
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
+  cutBy,
   RunControl,
   runLabel,
   untilStopped,
@@ -41,6 +43,7 @@ import type {
   IntrospectedTable,
   IntrospectOptions,
   RunColumn,
+  RunEnd,
   RunHandle,
   RunOptions,
   RunRead,
@@ -67,14 +70,6 @@ const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog. */
 const INTROSPECT_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
-/**
- * The server's result limit in bytes, as a multiple of Novi's byte budget.
- * ClickHouse counts a block's bytes in memory, which for empty text in a
- * `Nullable` column is about 3.4 times what Novi counts; at 8 times, a
- * result the server cuts short has always passed Novi's own budget first,
- * so Novi knows it was cut.
- */
-const RESULT_BYTES_FACTOR = 8;
 /** The oldest ClickHouse whose SQL the dialect writes (the analyzer, `enable_analyzer`). */
 const OLDEST = [24, 3] as const;
 
@@ -288,7 +283,11 @@ export function clickhouseDriver(): Driver {
       // Each statement runs with `readonly = 2`; there are no transactions.
       readOnly: "statement",
       binds: true,
-      limits: { time: true, rows: true, bytes: true, read: true },
+      // ClickHouse counts a result's bytes as its blocks hold them, which
+      // cannot be related to Novi's measure (a `FixedString` of padding is
+      // large to ClickHouse and empty to Novi), and its limit ends a result
+      // without saying so: Novi's own measure is the only byte limit.
+      limits: { time: true, rows: true, bytes: false, read: true },
       billsByRead: false,
     },
     async connect(config, context) {
@@ -715,15 +714,18 @@ class ClickHouseConnection implements Connection {
       read.rows = Number(message.progress.read_rows);
       read.bytes = Number(message.progress.read_bytes);
     };
-    // The result limits are always Novi's: a profile's own, cut short with
-    // `break`, would end a result early without saying so. A limit on what is
+    // The result limits are always Novi's: a profile's own would end a
+    // result early without saying so. The row limit stops with `break`,
+    // which returns at least the limit's rows before it stops, so a result
+    // of fewer rows reached its end and one of as many is said to be cut.
+    // There is no byte limit (see `capabilities.limits`). A limit on what is
     // read fails the statement (`read_overflow_mode` is `throw`), so the
     // profile's own stays when the run sets none.
+    const rowLimit = options.maxRows ?? 0;
     const settings = this.#statementSettings({
       max_execution_time: RunControl.engineLimit(options, startedAt) / 1000,
-      max_result_rows: options.maxRows ?? 0,
-      max_result_bytes:
-        options.maxBytes === undefined ? 0 : Math.ceil(options.maxBytes * RESULT_BYTES_FACTOR),
+      max_result_rows: rowLimit,
+      max_result_bytes: 0,
       result_overflow_mode: "break",
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
@@ -756,8 +758,11 @@ class ClickHouseConnection implements Connection {
       throw control.settle(this.#translate(error));
     }
     const meter = new ByteMeter(options.maxBytes);
+    let rows = 0;
+    let end: RunEnd | null = null;
     const source: BatchSource = {
       read: async () => {
+        if (end !== null) return end;
         const batch: DriverValue[][] = [];
         meter.begin();
         while (batch.length < ROWS_PER_BATCH) {
@@ -765,15 +770,17 @@ class ClickHouseConnection implements Connection {
           if (message === null) {
             lease.complete = true;
             read.final = true;
+            end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
             break;
           }
           progress(message);
           if (message.row === undefined) continue;
+          rows++;
           const row = message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
           batch.push(row);
           if (!meter.add(row)) break;
         }
-        return batch.length === 0 && lease.complete ? null : batch;
+        return batch.length > 0 ? batch : (end ?? COMPLETE);
       },
       release: () => this.#release(lease),
       translate: this.#translate,

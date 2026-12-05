@@ -30,18 +30,21 @@ import type {
  * - **Limits are stated, and the engine enforces what it can.** The time,
  *   row, and byte limits of `RunOptions` (and the most a statement may read)
  *   are also set as the engine's own where it has them
- *   (`capabilities.limits` says which). An engine's limit never cuts a
- *   result short of what Novi's limit would keep: a row limit is set above
- *   the rows asked for, a byte limit at a margin above Novi's measure.
- *   Whatever the engine does, `collect` enforces Novi's limits on what
- *   arrives.
+ *   (`capabilities.limits` says which). Novi's own measure is what cuts a
+ *   result; an engine's limit is a backstop, set no tighter than Novi's,
+ *   that either fails the run with an error the driver recognizes or ends
+ *   the rows saying they were cut (`RunEnd`). Whatever the engine does,
+ *   `collect` enforces Novi's limits on what arrives.
  * - **Cancelling works at every point**: before a run's columns have
  *   arrived (the promise of `run` rejects), while rows arrive, and when the
  *   caller stops reading early (`return()` on `batches`), which stops the
  *   rest of the work in the engine where the engine can be stopped.
  *   `capabilities.cancellation` says how firmly; nothing promises more.
- * - **A result cut short by an error never looks complete.** An error that
- *   arrives after rows did ends `batches` with that error.
+ * - **A result is complete only when the engine said it reached the end.**
+ *   `batches` ends with a `RunEnd`: complete when the engine said there are
+ *   no more rows, else why the rows were cut. There is no way to end them
+ *   early without saying so. An error that arrives after rows did ends
+ *   `batches` with that error.
  * - **What a run read** is reported where the engine says
  *   (`RunHandle.read`): while it runs, and its totals once it ends.
  * - **A listing says what it covered by its order.** `introspect` gives the
@@ -74,7 +77,11 @@ export interface EngineLimits {
   time: boolean;
   /** A limit on the rows of the result (`RunOptions.maxRows`). */
   rows: boolean;
-  /** A limit on the bytes of the result (`RunOptions.maxBytes`). */
+  /**
+   * A limit on the bytes of the result (`RunOptions.maxBytes`) that the
+   * driver tells apart from the end of the rows: false where the engine's
+   * count of bytes cannot be related to Novi's.
+   */
   bytes: boolean;
   /** A limit on the data a statement reads (`RunOptions.maxReadBytes`). */
   read: boolean;
@@ -295,15 +302,17 @@ export interface RunOptions {
    * At most this many rows are wanted; unlimited when absent. Where the
    * engine has a result limit that stops rather than fails, the driver sets
    * it to at least this, so the engine stops producing rows Novi would not
-   * keep. Rows past it may still arrive: `collect` keeps only what it may.
+   * keep, and ends the rows as cut (`RunEnd`) once this many have arrived,
+   * since the engine does not say whether it stopped early. Rows past it
+   * may still arrive: `collect` keeps only what it may.
    */
   maxRows?: number | undefined;
   /**
    * About how many bytes (as `valueBytes` counts them) the run may still
    * read; unlimited when absent. A value larger than what remains is not
-   * handed over: an `OversizeValue` stands in for it, and the run's reader
-   * stops there. Each batch also ends at about `BATCH_BYTES`, whatever its
-   * row count.
+   * handed over: an `OversizeValue` stands in for it, and the rows end
+   * there, cut by bytes. Each batch also ends at about `BATCH_BYTES`,
+   * whatever its row count.
    */
   maxBytes?: number | undefined;
   /**
@@ -377,10 +386,26 @@ export interface RunRead {
   final: boolean;
 }
 
+/**
+ * How a run's rows ended: complete, or cut, and by what. A driver says it
+ * as the value `batches` ends with.
+ *
+ * | Value | Means |
+ * | --- | --- |
+ * | `{ complete: true }` | The engine said there are no more rows. |
+ * | `{ complete: false, cut: "rows" }` | A row limit ended them: `RunOptions.maxRows` rows arrived, or an engine's row limit set at it. |
+ * | `{ complete: false, cut: "bytes" }` | What the run may still read (`RunOptions.maxBytes`) ran out, or an engine's byte limit ended them. |
+ * | `{ complete: false, cut: "stopped" }` | The caller stopped reading (`return()` on `batches`). |
+ */
+export type RunEnd = { complete: true } | { complete: false; cut: "rows" | "bytes" | "stopped" };
+
 export interface RunHandle {
   columns: RunColumn[];
-  /** Rows in order, each an array in the columns' order. */
-  batches: AsyncIterable<DriverValue[][]>;
+  /**
+   * Rows in order, each an array in the columns' order. They end with how
+   * they ended (`RunEnd`), or with an error.
+   */
+  batches: AsyncIterable<DriverValue[][], RunEnd>;
   /**
    * What the engine calls the statement (its query id, statement id, or
    * the label it shows); null where it names none.

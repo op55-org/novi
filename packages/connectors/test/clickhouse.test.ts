@@ -134,6 +134,8 @@ if (server.url === null) {
         `SELECT number + 1 AS x, concat('row ', toString(number + 1)) AS label FROM numbers(${count})`,
       wideRows: (count, width) =>
         `SELECT number + 1 AS x, repeat('x', ${width}) AS label FROM numbers(${count})`,
+      // 33 bytes to ClickHouse (a 256-bit number and its null flag), 4 to Novi ("0",).
+      denseRows: (count) => `SELECT toNullable(toUInt256(number % 2)) AS x FROM numbers(${count})`,
       schema: database,
       comments: true,
       wideDecimals: true,

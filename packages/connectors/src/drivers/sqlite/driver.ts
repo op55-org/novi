@@ -2,7 +2,7 @@ import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
-import { type BatchSource, BatchStream, RunControl } from "../../run-control.ts";
+import { type BatchSource, BatchStream, COMPLETE, RunControl } from "../../run-control.ts";
 import type {
   ConnectContext,
   Connection,
@@ -273,12 +273,13 @@ class SqliteConnection implements Connection {
     const pool = this.#pool;
     const source: BatchSource = {
       async read() {
-        if (done) return null;
+        // The worker says `done` once its statement has no more rows.
+        if (done) return COMPLETE;
         const next = await worker.request({ type: "next", batchSize: BATCH_SIZE });
         if (next.type !== "rows")
           throw new NoviError("internal", "The SQLite worker answered out of turn.");
         done = next.done;
-        return next.rows as DriverValue[][];
+        return next.rows.length === 0 && done ? COMPLETE : (next.rows as DriverValue[][]);
       },
       async release(complete) {
         if (worker.stopped) {

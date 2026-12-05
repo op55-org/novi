@@ -397,9 +397,17 @@ In short:
   statement's id, label, or comment, and `RunHandle.engineId` saying what
   the engine called it.
 - **Limits are stated, and the engine enforces what it can**, never
-  cutting a result short of what Novi's own limit keeps. A limit the
-  engine applies by cutting the result silently must be replaced with
-  Novi's; one that fails the statement may be left to the administrator.
+  cutting a result short of what Novi's own limit keeps. Novi's measure is
+  what cuts a result; an engine's limit is a backstop that fails the run
+  with an error the driver recognizes, or ends the rows saying they were
+  cut. A limit that cuts silently is either one whose cut the driver can
+  infer exactly (a row limit that always returns at least its rows: fewer
+  rows means the end was reached) or is not set, and a profile's own is
+  overridden.
+- **The rows end saying how.** `BatchSource.read` returns a batch or a
+  `RunEnd`: `COMPLETE` only when the engine said there are no more rows,
+  `cutBy("rows")` or `cutBy("bytes")` otherwise. There is no silent early
+  end: rows that end without a `RunEnd` are taken as cut.
 - **Cancelling works at every point**, and `capabilities.cancellation`
   says how firmly: `confirmed` only when the engine is told to stop the
   statement and answers. The request to stop goes on a connection of its
@@ -504,7 +512,7 @@ with ClickHouse's answer and what Novi does about it.
 | Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
 | How is a statement stopped? | `KILL QUERY` by query id | Sent on cancel; the run's id is the query id |
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
-| Which limits cut silently? | Result limits with `break` | Novi's limits replace the profile's for results |
+| Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
 
 What Redshift taught, beside ClickHouse's answers:

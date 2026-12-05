@@ -17,6 +17,7 @@ import { checkedSocket, connectChecked } from "../../net.ts";
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
   RunControl,
   runLabel,
   untilStopped,
@@ -484,7 +485,8 @@ export class WirePool {
     const source: BatchSource = {
       read: async () => {
         if (pending.length > 0) return take([]);
-        if (lease.complete || lease.cursor === null) return null;
+        // A read of fewer rows than asked for reached the portal's end.
+        if (lease.complete || lease.cursor === null) return COMPLETE;
         const size = readSize();
         const reading = readCursor(lease.cursor, size);
         lease.reading = reading;
@@ -492,7 +494,7 @@ export class WirePool {
           const next = await untilStopped(reading, control);
           lease.reading = null;
           if (next.rows.length < size) lease.complete = true;
-          return next.rows.length === 0 ? null : take(next.rows);
+          return next.rows.length === 0 ? COMPLETE : take(next.rows);
         } catch (error) {
           if (control.reason === null) {
             lease.reading = null;

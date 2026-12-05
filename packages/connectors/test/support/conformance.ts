@@ -53,6 +53,12 @@ export interface Engine {
   /** One statement that returns `count` rows of `(number, text of `width` characters)`. */
   wideRows(count: number, width: number): string;
   /**
+   * One statement that returns `count` rows of one column of small whole
+   * numbers in the engine's widest integer type, which Novi counts in a few
+   * bytes and the engine in many.
+   */
+  denseRows(count: number): string;
+  /**
    * A statement that returns the engine's own time limit for the statement
    * running it, in milliseconds; absent where the engine has none.
    */
@@ -340,6 +346,25 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect([result.rowCount, result.truncated]).toEqual([1, true]);
       const after = await rowsOf(await run(connection, "SELECT 4 AS four"));
       expect(at(after.columns[0]?.data, 0)).toBe(4);
+    });
+
+    it("ends a result complete, or saying it was cut, whatever bytes the engine counts", async () => {
+      // A budget the rows fit exactly, by Novi's measure, as the pipeline sets one.
+      const count = 1_000_000;
+      const text = engine.denseRows(count);
+      const unbounded = { ...limits, maxRows: count, maxBytes: Number.MAX_SAFE_INTEGER };
+      const whole = await collect(await run(connection, text), unbounded);
+      expect([whole.rowCount, whole.truncated]).toEqual([count, false]);
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        options({ maxRows: count + 1, maxBytes: whole.bytes }),
+      );
+      const result = await collect(handle, { ...unbounded, maxBytes: whole.bytes });
+      expect(result.rowCount).toBeLessThanOrEqual(count);
+      expect({ rows: result.rowCount, truncated: result.truncated }).toEqual({
+        rows: result.rowCount,
+        truncated: result.rowCount < count,
+      });
     });
 
     it("binds parameters as values, never as SQL", async (context) => {

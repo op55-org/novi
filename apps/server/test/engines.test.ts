@@ -149,6 +149,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
             engineId: `toy-${run.runId}`,
             batches: (async function* () {
               if (rows.length > 0) yield rows;
+              return { complete: true } as const;
             })(),
             read: () => ({
               rows: SALES.length,

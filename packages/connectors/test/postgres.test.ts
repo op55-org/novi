@@ -96,6 +96,8 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
       `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
     wideRows: (count, width) =>
       `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
+    denseRows: (count) =>
+      `SELECT (g % 2)::numeric(1000, 0) AS x FROM generate_series(1, ${count}) AS g`,
     schema: "public",
     comments: true,
     wideDecimals: true,

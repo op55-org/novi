@@ -22,7 +22,7 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
-import { type BatchSource, BatchStream, RunControl } from "../../run-control.ts";
+import { type BatchSource, BatchStream, COMPLETE, RunControl } from "../../run-control.ts";
 import { lex, SQLITE_LEXER } from "../../sql-lexer.ts";
 import type {
   ConnectContext,
@@ -479,11 +479,12 @@ class DuckdbSource implements Connection {
     const source: BatchSource = {
       async read() {
         if (chunk !== null) return fromChunk(chunk);
-        if (done) return null;
+        if (done) return COMPLETE;
         const fetched = await open.fetchChunk();
+        // An empty chunk is DuckDB's end of the result.
         if (fetched === null || fetched.rowCount === 0) {
           done = true;
-          return null;
+          return COMPLETE;
         }
         chunk = fetched;
         next = 0;

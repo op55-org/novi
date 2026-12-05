@@ -556,8 +556,14 @@ written in, registered with the server as one entry
   tighter than Novi's: a time limit a little above the run's time left (at
   least 2 seconds, or 5%, more), so Novi's limit stops the run first and
   says why and a statement Novi lost track of does not run on; a row limit
-  above the rows asked for; a byte limit at a margin above Novi's measure.
-  What the engine cannot enforce, Novi enforces on what arrives.
+  at the rows asked for. Novi's own measure is what cuts a result: an
+  engine's limit is a backstop that fails the run with an error the driver
+  recognizes, or ends the rows saying they were cut. A byte limit whose
+  count the driver cannot relate to Novi's measure is not set (ClickHouse
+  counts a `FixedString`'s padding that Novi does not).
+- The rows end saying how (`RunEnd`): complete only when the engine said
+  there are no more, else cut by rows or by bytes. `collect` marks such a
+  result truncated, so it is neither cached nor downloaded as whole.
 - Cancelling works before a run's columns have arrived (the promise of
   `run` rejects) as well as after (the batches end with the error), and a
   caller that stops reading early (`return()` on the batches) releases the
@@ -628,7 +634,7 @@ says how to add one.
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release, experimental until a result cut short by the engine's own limits is always reported as cut short |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |

@@ -84,6 +84,7 @@ describeConformance(
     manyRows: (count) => `SELECT i + 1 AS x, 'row ' || (i + 1) AS label FROM range(${count}) t(i)`,
     wideRows: (count, width) =>
       `SELECT i + 1 AS x, repeat('x', ${width}) AS label FROM range(${count}) t(i)`,
+    denseRows: (count) => `SELECT CAST(i % 2 AS UHUGEINT) AS x FROM range(${count}) t(i)`,
     schema: "main",
     comments: true,
     wideDecimals: true,

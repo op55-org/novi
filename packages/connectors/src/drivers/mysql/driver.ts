@@ -17,6 +17,7 @@ import { connectChecked } from "../../net.ts";
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
   RunControl,
   runLabel,
   untilStopped,
@@ -428,13 +429,14 @@ class MysqlConnection implements Connection {
     const kill = (target: PoolConnection) => this.#kill(target);
     const source: BatchSource = {
       read: async () => {
-        if (done) return null;
+        // The result's stream ends at the server's end-of-rows packet.
+        if (done) return COMPLETE;
         const batch = await untilStopped(
           readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
           control,
         );
         done = batch.done;
-        if (batch.rows.length === 0) return null;
+        if (batch.rows.length === 0) return COMPLETE;
         return batch.rows;
       },
       release: async (complete) => {
