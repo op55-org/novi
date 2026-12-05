@@ -1,0 +1,388 @@
+import type {
+  BaseType,
+  Expr,
+  MetadataProvider,
+  NamedExpr,
+  QueryColumn,
+  Stage,
+  StructuredQuery,
+  TimeUnit,
+} from "@novi/core";
+import { call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
+import { rawRole } from "./columns.ts";
+import { hasErrors } from "./diagnostics.ts";
+import { humanize } from "./display.ts";
+import { UNIT_WORDS } from "./functions/time.ts";
+import { outputNames, suggestName, uniqueName } from "./names.ts";
+import { type ResolveOptions, resolve } from "./resolve.ts";
+import type { ResolvedQuery } from "./resolved.ts";
+import { scopeOf } from "./scope.ts";
+import { filterText } from "./sentence.ts";
+
+/**
+ * Drills: the questions a click on a result can lead to. A click gives the
+ * values the clicked item stands for, column by column: a value, or a range
+ * for a time bucket or a bin. From those come filters by the value, the rows
+ * behind a summary, a zoom into a time bucket or bin, and a breakdown of a
+ * summary by another column.
+ */
+
+/** What a click stands for in one column: its value (times as epoch milliseconds), or a range. */
+export type ClickedValue =
+  | { column: string; value: string | number | boolean | null }
+  | { column: string; from: string | number; to: string | number };
+
+export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
+
+export interface Drill {
+  kind: DrillKind;
+  /** What the action says: "Status is paid", "See these Orders", "Zoom in: by week". */
+  label: string;
+  /** The question it opens; absent for `breakout`, whose choices each have one. */
+  query?: StructuredQuery | undefined;
+  /** For `breakout`: the columns to break the summary down by. */
+  options?: { label: string; query: StructuredQuery }[] | undefined;
+}
+
+/** Where a result column comes from. */
+type Origin =
+  | { kind: "breakout"; stage: number; index: number }
+  | { kind: "aggregation"; stage: number; index: number }
+  | { kind: "raw"; stage: number; ref: Expr };
+
+interface Click {
+  clicked: ClickedValue;
+  column: QueryColumn;
+  origin: Origin;
+}
+
+const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
+  year: "quarter",
+  quarter: "month",
+  month: "week",
+  week: "day",
+  day: "hour",
+  hour: "minute",
+};
+
+/** The follow-up questions a click on a result of `query` allows. */
+export function drills(
+  query: StructuredQuery,
+  clicked: readonly ClickedValue[],
+  metadata: MetadataProvider,
+  options?: ResolveOptions,
+): Drill[] {
+  const resolved = resolve(query, metadata, options);
+  if (hasErrors(resolved.diagnostics)) return [];
+  const lastIndex = resolved.stages.length - 1;
+  const last = resolved.stages[lastIndex];
+  if (!last) return [];
+
+  const clicks: Click[] = [];
+  for (const entry of clicked) {
+    const index = last.outputs.findIndex((output) => output.name === entry.column);
+    const output = last.outputs[index];
+    if (!output) continue;
+    clicks.push({
+      clicked: entry,
+      column: output.column,
+      origin: trace(resolved, lastIndex, index),
+    });
+  }
+  if (clicks.length === 0) return [];
+
+  const grouping = groupingStage(clicks);
+  const result: Drill[] = [];
+  const check = (next: StructuredQuery) => !hasErrors(resolve(next, metadata, options).diagnostics);
+
+  // Filters by a clicked value.
+  for (const click of clicks) {
+    if (!("value" in click.clicked)) continue;
+    for (const drill of filterDrills(query, click, metadata, options)) {
+      if (drill.query && check(drill.query)) result.push(drill);
+    }
+  }
+
+  if (grouping !== undefined) {
+    const dimensions = clicks.filter(
+      (click) => click.origin.kind === "breakout" && click.origin.stage === grouping,
+    );
+    const measures = clicks.filter(
+      (click) => click.origin.kind === "aggregation" && click.origin.stage === grouping,
+    );
+
+    const underlying = underlyingRows(query, grouping, dimensions, measures);
+    if (check(underlying))
+      result.push({
+        kind: "underlying",
+        label: `See these ${sourceName(resolved)}`,
+        query: underlying,
+      });
+
+    for (const click of dimensions) {
+      const zoom = zoomDrill(query, grouping, click);
+      if (zoom?.query && check(zoom.query)) result.push(zoom);
+    }
+
+    if (measures.length > 0 || dimensions.length > 0) {
+      const choices = breakoutChoices(query, resolved, grouping, dimensions, metadata).filter(
+        (choice) => check(choice.query),
+      );
+      if (choices.length > 0)
+        result.push({ kind: "breakout", label: "Break out by…", options: choices });
+    }
+  }
+  return result;
+}
+
+/** Follows a result column back through stages that pass it on, to the stage that made it. */
+function trace(resolved: ResolvedQuery, stageIndex: number, outputIndex: number): Origin {
+  const stage = resolved.stages[stageIndex];
+  const output = stage?.outputs[outputIndex];
+  if (!stage || !output) return { kind: "raw", stage: stageIndex, ref: lit(null) };
+  if (stage.grouped) {
+    return outputIndex < stage.breakouts.length
+      ? { kind: "breakout", stage: stageIndex, index: outputIndex }
+      : { kind: "aggregation", stage: stageIndex, index: outputIndex - stage.breakouts.length };
+  }
+  const expr = output.expr;
+  if (
+    expr.kind === "column" &&
+    stageIndex > 0 &&
+    expr.column.from.kind === "source" &&
+    expr.column.read.type === "position"
+  ) {
+    return trace(resolved, stageIndex - 1, expr.column.read.index);
+  }
+  if (expr.kind === "custom")
+    return { kind: "raw", stage: stageIndex, ref: { type: "custom", name: expr.name } };
+  if (expr.kind === "column") return { kind: "raw", stage: stageIndex, ref: expr.column.ref };
+  return { kind: "raw", stage: stageIndex, ref: lit(null) };
+}
+
+/** The stage the clicked groupings and summaries come from, when they all come from one. */
+function groupingStage(clicks: readonly Click[]): number | undefined {
+  const stages = new Set(
+    clicks.filter((click) => click.origin.kind !== "raw").map((click) => click.origin.stage),
+  );
+  return stages.size === 1 ? [...stages][0] : undefined;
+}
+
+/** A clicked value as a constant of the column's type: times arrive as epoch milliseconds. */
+function constant(value: string | number | boolean | null, type: BaseType): Expr {
+  if (value === null) return lit(null);
+  if (isTemporal(type) && typeof value === "number")
+    return lit(new Date(value).toISOString(), "datetime");
+  if (isTemporal(type) && typeof value === "string")
+    return lit(value, isDateOnly(value) ? "date" : "datetime");
+  return lit(value);
+}
+
+/** The expression a clicked column stands for in the stage it came from. */
+function originExpr(query: StructuredQuery, origin: Origin): Expr | undefined {
+  if (origin.kind === "raw") return origin.ref;
+  const stage = query.stages[origin.stage];
+  return origin.kind === "breakout"
+    ? stage?.breakouts?.[origin.index]?.expr
+    : stage?.aggregations?.[origin.index]?.expr;
+}
+
+/** The condition a click puts on its column: equal to the value, or inside the range. */
+function condition(query: StructuredQuery, click: Click): Expr | undefined {
+  const expr = originExpr(query, click.origin);
+  if (!expr) return undefined;
+  const entry = click.clicked;
+  if ("value" in entry) {
+    return entry.value === null
+      ? call("is-null", [expr])
+      : call("=", [expr, constant(entry.value, click.column.baseType)]);
+  }
+  // A range stands for a bin or a bucket: compare what was binned or truncated.
+  const inner =
+    expr.type === "call" && (expr.fn === "bin" || expr.fn === "time-bucket")
+      ? (expr.args[0] ?? expr)
+      : expr;
+  const type = click.column.baseType;
+  if (isTemporal(type)) {
+    return call("time-range", [
+      inner,
+      constant(entry.from, "datetime"),
+      constant(entry.to, "datetime"),
+    ]);
+  }
+  return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
+}
+
+const withStage = (query: StructuredQuery, index: number, stage: Stage): StructuredQuery => ({
+  ...query,
+  stages: query.stages.map((current, i) => (i === index ? stage : current)),
+});
+
+const addFilters = (stage: Stage, filters: readonly Expr[]): Stage =>
+  filters.length === 0 ? stage : { ...stage, filters: [...(stage.filters ?? []), ...filters] };
+
+function filterDrills(
+  query: StructuredQuery,
+  click: Click,
+  metadata: MetadataProvider,
+  options: ResolveOptions | undefined,
+): Drill[] {
+  const entry = click.clicked;
+  if (!("value" in entry)) return [];
+  const lastIndex = query.stages.length - 1;
+  // A summary is filtered in a stage after the one that made it; anything
+  // else where it is read: the stage that made it, or the last stage.
+  let target: number;
+  let subject: Expr;
+  if (click.origin.kind === "aggregation") {
+    subject = { type: "column", name: click.column.name };
+    target = click.origin.stage === lastIndex ? lastIndex + 1 : lastIndex;
+  } else {
+    const expr = originExpr(query, click.origin);
+    if (!expr) return [];
+    subject = expr;
+    target = click.origin.stage;
+  }
+  const family = typeFamily(click.column.baseType);
+  const operators: string[] =
+    entry.value === null
+      ? ["is-null", "not-null"]
+      : family === "number" || family === "temporal"
+        ? ["=", "!=", "<", ">"]
+        : ["=", "!="];
+  const value = constant(entry.value, click.column.baseType);
+  return operators.map((fn) => {
+    const filter =
+      fn === "is-null" || fn === "not-null" ? call(fn, [subject]) : call(fn, [subject, value]);
+    const base = target < query.stages.length ? query : { ...query, stages: [...query.stages, {}] };
+    const next = withStage(base, target, addFilters(base.stages[target] as Stage, [filter]));
+    const words = resolve(next, metadata, options).stages[target]?.filters.at(-1);
+    return { kind: "filter", label: words ? filterText(words) : fn, query: next };
+  });
+}
+
+/** The rows behind a summary: its stage without groupings and aggregations, filtered to the click. */
+function underlyingRows(
+  query: StructuredQuery,
+  grouping: number,
+  dimensions: readonly Click[],
+  measures: readonly Click[],
+): StructuredQuery {
+  const stage = query.stages[grouping] as Stage;
+  const filters = dimensions
+    .map((click) => condition(query, click))
+    .filter((expr) => expr !== undefined);
+  // A summary of the rows where something holds shows those rows.
+  for (const click of measures) {
+    const expr = originExpr(query, click.origin);
+    if (expr?.type !== "call") continue;
+    const when =
+      expr.fn === "count-if" || expr.fn === "share"
+        ? expr.args[0]
+        : expr.fn === "sum-if"
+          ? expr.args[1]
+          : undefined;
+    if (when) filters.push(when);
+  }
+  const rows: Stage = addFilters(
+    {
+      ...(stage.joins ? { joins: stage.joins } : {}),
+      ...(stage.custom ? { custom: stage.custom } : {}),
+      ...(stage.filters ? { filters: stage.filters } : {}),
+    },
+    filters,
+  );
+  return { ...query, stages: [...query.stages.slice(0, grouping), rows] };
+}
+
+/** A clicked time bucket or bin shown in finer pieces. */
+function zoomDrill(query: StructuredQuery, grouping: number, click: Click): Drill | undefined {
+  if (click.origin.kind !== "breakout") return undefined;
+  const position = click.origin.index;
+  const stage = query.stages[grouping] as Stage;
+  const breakouts = stage.breakouts ?? [];
+  const named = breakouts[position];
+  const expr = named?.expr;
+  if (!named || expr?.type !== "call") return undefined;
+  let finer: Expr;
+  let label: string;
+  if (expr.fn === "time-bucket") {
+    const unit = expr.options?.unit as TimeUnit | undefined;
+    const next = unit ? FINER[unit] : undefined;
+    if (!unit || !next) return undefined;
+    finer = { ...expr, options: { ...expr.options, unit: next } };
+    label = `See this ${UNIT_WORDS[unit].one} by ${UNIT_WORDS[next].one}`;
+  } else if (expr.fn === "bin" && click.column.binning) {
+    const width = click.column.binning.width / 10;
+    finer = {
+      ...expr,
+      options: { width: Number(width.toPrecision(12)), origin: click.column.binning.origin },
+    };
+    label = "See this bin in smaller bins";
+  } else return undefined;
+  const filter = condition(query, click);
+  if (!filter) return undefined;
+  const replaced: NamedExpr = { ...named, expr: finer };
+  if (replaced.displayName !== undefined) delete replaced.displayName;
+  const next: Stage = addFilters(
+    { ...stage, breakouts: breakouts.map((part, index) => (index === position ? replaced : part)) },
+    [filter],
+  );
+  return { kind: "zoom", label, query: withStage(query, grouping, next) };
+}
+
+/** The summary of the clicked group broken down by another column instead. */
+function breakoutChoices(
+  query: StructuredQuery,
+  resolved: ResolvedQuery,
+  grouping: number,
+  dimensions: readonly Click[],
+  metadata: MetadataProvider,
+): { label: string; query: StructuredQuery }[] {
+  const stage = query.stages[grouping] as Stage;
+  const used = new Set(
+    (resolved.stages[grouping]?.breakouts ?? []).map((named) =>
+      JSON.stringify(named.expr.kind === "column" ? named.expr.expr : null),
+    ),
+  );
+  const filters = dimensions
+    .map((click) => condition(query, click))
+    .filter((expr) => expr !== undefined);
+  const choices: { label: string; query: StructuredQuery }[] = [];
+  for (const group of scopeOf(resolved, grouping, "breakouts", metadata)) {
+    for (const column of group.columns) {
+      if (column.ref.type === "output" || column.visibility !== "visible") continue;
+      if (used.has(JSON.stringify(column.ref))) continue;
+      if (rawRole(column.baseType, column.semanticType) !== "dimension") continue;
+      if (column.semanticType === "key" || column.semanticType === "foreign-key") continue;
+      if (column.name === "id" || /_id$/i.test(column.name)) continue;
+      const expr: Expr = isTemporal(column.baseType)
+        ? call("time-bucket", [column.ref], { unit: "month" })
+        : column.ref;
+      const aggregations = stage.aggregations ?? [];
+      const name = uniqueName(suggestName(expr), outputNames({ aggregations }));
+      const next: Stage = addFilters(
+        {
+          ...(stage.joins ? { joins: stage.joins } : {}),
+          ...(stage.custom ? { custom: stage.custom } : {}),
+          ...(stage.filters ? { filters: stage.filters } : {}),
+          breakouts: [{ name, expr }],
+          ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
+        },
+        filters,
+      );
+      choices.push({
+        label: column.label,
+        query: { ...query, stages: [...query.stages.slice(0, grouping), next] },
+      });
+    }
+  }
+  return choices;
+}
+
+function sourceName(resolved: ResolvedQuery): string {
+  const source = resolved.source;
+  if (source.type === "table") return source.relation.displayName;
+  if (source.type === "question") return source.name;
+  return humanize("rows");
+}
