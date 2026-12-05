@@ -1,9 +1,11 @@
+export * from "./choices.ts";
 export * from "./columns.ts";
 export * from "./describe.ts";
 export * from "./diagnostics.ts";
 export * from "./display.ts";
 export * from "./drills.ts";
 export * from "./edits.ts";
+export { sameExpr } from "./equal.ts";
 export * from "./filters.ts";
 export * from "./functions/define.ts";
 export * from "./functions/index.ts";

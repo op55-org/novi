@@ -1,0 +1,155 @@
+import type { BaseType, Expr, Fingerprint, TimeUnit } from "@novi/core";
+import { call } from "@novi/core";
+import { builtinFunctions } from "./functions/index.ts";
+import { UNIT_WORDS } from "./functions/time.ts";
+import { functionsFor, type ListingOptions } from "./listing.ts";
+import { familyOf } from "./types.ts";
+
+/**
+ * What the builder offers to make from a column: the summaries of one
+ * column ("Sum of Total"), and the ways to group by one ("Created at:
+ * Month", "Total: 10 bins"). The question page lists these; it never
+ * decides which functions summarize or group a type.
+ */
+
+/** A summary the builder offers. */
+export interface MeasureChoice {
+  /** The aggregate it calls. */
+  fn: string;
+  /** What the list says: "Count of rows", "Sum", "Average". */
+  displayName: string;
+  /** Whether it summarizes a column (and the list then asks which); "Count of rows" does not. */
+  needsColumn: boolean;
+}
+
+/** The summaries most people want, in the order the builder lists them first. */
+const COMMON_MEASURES = ["sum", "avg", "min", "max", "count-distinct"];
+
+/**
+ * The summaries the builder offers, in its order: "Count of rows" first,
+ * then the aggregates of one column people use most (sum, average,
+ * minimum, maximum, distinct values), then the others that take one
+ * column and nothing else. Given a type, only those that can summarize a
+ * column of that type (and "Count of rows", which needs none).
+ */
+export function measuresFor(type?: BaseType, options: ListingOptions = {}): MeasureChoice[] {
+  const functions = options.functions ?? builtinFunctions();
+  const supported = (name: string) => !options.supports || options.supports.has(name);
+  const choices: MeasureChoice[] = [];
+  const count = functions.get("count");
+  if (count && count.kind === "aggregate" && supported("count")) {
+    choices.push({ fn: "count", displayName: "Count of rows", needsColumn: false });
+  }
+  const ofOneColumn = functionsFor({ ...options, kind: "aggregate", type }).filter((def) => {
+    const [first, ...rest] = def.params;
+    return (
+      def.name !== "count" &&
+      def.options === undefined &&
+      first !== undefined &&
+      !first.optional &&
+      !first.literal &&
+      !first.variadic &&
+      first.type !== "boolean" &&
+      rest.every((param) => param.optional)
+    );
+  });
+  const rank = (name: string) => {
+    const index = COMMON_MEASURES.indexOf(name);
+    return index === -1 ? COMMON_MEASURES.length : index;
+  };
+  ofOneColumn
+    .map((def, index) => ({ def, index }))
+    .sort((a, b) => rank(a.def.name) - rank(b.def.name) || a.index - b.index)
+    .forEach(({ def }) => {
+      choices.push({ fn: def.name, displayName: def.displayName, needsColumn: true });
+    });
+  return choices;
+}
+
+/** The summary `choice` of a column (`ref`), or of the rows when it needs none. */
+export function measureExpr(choice: MeasureChoice, ref?: Expr): Expr {
+  return call(choice.fn, choice.needsColumn && ref ? [ref] : []);
+}
+
+/** A way to group by a column. */
+export interface GroupingChoice {
+  /**
+   * `value` groups by the column as it is; `time` by a unit of time it
+   * falls in; `bins` by ranges of equal width.
+   */
+  kind: "value" | "time" | "bins";
+  /** What the choice says: "Month", "10 bins", "Not binned"; empty for `value` on a column that has no other. */
+  label: string;
+  /** The grouping's expression. */
+  expr: Expr;
+  /** The choice made when the person picks the column alone. */
+  preferred: boolean;
+}
+
+/** What `groupingsFor` needs of a column. */
+export interface GroupingColumn {
+  ref: Expr;
+  baseType: BaseType;
+  /** The field's profile, when known: its range picks the default unit of time. */
+  fingerprint?: Pick<Fingerprint, "min" | "max"> | null | undefined;
+}
+
+const DATE_UNITS: readonly TimeUnit[] = ["day", "week", "month", "quarter", "year"];
+const BIN_COUNTS = [10, 50, 100] as const;
+
+/**
+ * The ways the builder offers to group by a column. A date or a time is
+ * grouped by a unit of time (day, week, month, quarter, year; and hour for
+ * a time), the one giving a chart-sized number of points over the field's
+ * range preferred; a number by its values or in 10, 50, or 100 bins; any
+ * other column by its values.
+ */
+export function groupingsFor(column: GroupingColumn): GroupingChoice[] {
+  const family = familyOf(column.baseType);
+  if (family === "temporal") {
+    const units: TimeUnit[] =
+      column.baseType === "date" ? [...DATE_UNITS] : ["hour", ...DATE_UNITS];
+    const preferred = defaultTimeUnit(column.fingerprint, column.baseType === "date");
+    return units.map((unit) => ({
+      kind: "time",
+      label: UNIT_WORDS[unit].adjective,
+      expr: call("time-bucket", [column.ref], { unit }),
+      preferred: unit === preferred,
+    }));
+  }
+  if (family === "number") {
+    return [
+      { kind: "value", label: "Not binned", expr: column.ref, preferred: true },
+      ...BIN_COUNTS.map((count) => ({
+        kind: "bins" as const,
+        label: `${count} bins`,
+        expr: call("bin", [column.ref], { count }),
+        preferred: false,
+      })),
+    ];
+  }
+  return [{ kind: "value", label: "", expr: column.ref, preferred: true }];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The unit of time that gives a chart-sized number of points (tens, not
+ * thousands) over a field's range, from its profile; a month when the
+ * range is not known.
+ */
+export function defaultTimeUnit(
+  range: Pick<Fingerprint, "min" | "max"> | null | undefined,
+  datesOnly = false,
+): TimeUnit {
+  const min = range?.min;
+  const max = range?.max;
+  if (typeof min !== "number" || typeof max !== "number" || !(max >= min)) return "month";
+  const days = (max - min) / DAY_MS;
+  if (days <= 3 && !datesOnly) return "hour";
+  if (days <= 62) return "day";
+  if (days <= 366) return "week";
+  if (days <= 366 * 8) return "month";
+  if (days <= 366 * 30) return "quarter";
+  return "year";
+}

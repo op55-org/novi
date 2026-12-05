@@ -688,6 +688,14 @@ export function setSource(
   return checked(query, settle(query, { ...query, source }, context, new Set()));
 }
 
+/**
+ * A new question reading a table or a saved question of a data source: one
+ * stage with nothing in it, which returns the source's rows.
+ */
+export function newQuery(datasourceId: string, source: Source): StructuredQuery {
+  return { type: "structured", version: 1, datasourceId, source, stages: [{}] };
+}
+
 /** Adds an empty stage at the end, which reads the output of the one before. */
 export function addStage(query: StructuredQuery): EditResult {
   return checked(query, { query: { ...query, stages: [...query.stages, {}] }, dropped: [] });
@@ -835,4 +843,76 @@ function partText(
       return humanize(field.name);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sorting by a column of the result
+// ---------------------------------------------------------------------------
+
+/** A sort as a result's table shows it: the result column's name and the direction. */
+export interface ResultSort {
+  column: string;
+  direction: "asc" | "desc";
+}
+
+/**
+ * The sorts of the last stage that are columns of the result, in order, as
+ * a table's headers show them. Sorts by something the result does not
+ * return are left out; the sort a grouped stage gets by default is not one.
+ */
+export function resultSort(
+  query: StructuredQuery,
+  metadata: MetadataProvider,
+  options?: ResolveOptions,
+): ResultSort[] {
+  const resolved = resolve(query, metadata, options);
+  const last = resolved.stages[resolved.stages.length - 1];
+  if (!last) return [];
+  const names = new Set(last.outputs.map((output) => output.name));
+  const sorts: ResultSort[] = [];
+  for (const order of last.orderBy) {
+    if (order.implied) continue;
+    const expr = order.expr;
+    const name =
+      expr.kind === "output" || expr.kind === "custom"
+        ? expr.name
+        : expr.kind === "column"
+          ? expr.column.outputName
+          : undefined;
+    if (name !== undefined && names.has(name))
+      sorts.push({ column: name, direction: order.direction });
+  }
+  return sorts;
+}
+
+/**
+ * Sorts the question by columns of its result, as clicking a table's
+ * header asks: the last stage's sorts become these, in order; none removes
+ * them. A name the result does not have is refused.
+ */
+export function sortByColumns(
+  query: StructuredQuery,
+  sorts: readonly ResultSort[],
+  context: EditContext,
+): EditResult {
+  const index = query.stages.length - 1;
+  const resolved = resolve(query, context.metadata, context).stages[index];
+  if (!resolved || !stageAt(query, index)) return refuse(query, NO_STAGE);
+  const orders: OrderBy[] = [];
+  for (const sort of sorts) {
+    const output = resolved.outputs.find((candidate) => candidate.name === sort.column);
+    const by: OutputRef | Expr | undefined = !output
+      ? undefined
+      : resolved.grouped
+        ? { type: "output", name: output.name }
+        : output.expr.kind === "column"
+          ? output.expr.column.ref
+          : output.expr.kind === "custom"
+            ? { type: "custom", name: output.expr.name }
+            : undefined;
+    if (by === undefined) return refuse(query, "That column cannot be sorted by.");
+    orders.push({ by, direction: sort.direction });
+  }
+  const next = withStage(query, index, (s) => setList(s, "orderBy", orders));
+  return checked(query, settle(query, next, context, new Set(orders)));
 }
