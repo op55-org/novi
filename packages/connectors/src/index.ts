@@ -6,6 +6,7 @@ export {
   type HostLookup,
   splitList,
 } from "./context.ts";
+export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export { duckdbDriver } from "./drivers/duckdb/driver.ts";
 export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";

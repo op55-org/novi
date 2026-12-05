@@ -1,0 +1,379 @@
+import { valueAt } from "@novi/core";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import {
+  type Connection,
+  clickhouseDriver,
+  collect,
+  createConnectContext,
+  runLabel,
+} from "../src/index.ts";
+import { describeConformance, type Engine } from "./support/conformance.ts";
+
+/**
+ * The ClickHouse driver against a real server, started for the run from
+ * NOVI_TEST_CLICKHOUSE (`scripts/clickhouse-test-server.mjs`), whose own
+ * zone is New York so that nothing may depend on it. Each part has a
+ * database and users of its own. Without the binary, these tests are
+ * skipped and say how to get it.
+ */
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    clickhouse: { url: string | null; reason: string | null };
+  }
+}
+
+const server = inject("clickhouse");
+const PASSWORD = "secret-password";
+
+/** Runs a statement as the server's administrator, apart from the driver. */
+async function admin(text: string): Promise<string> {
+  const response = await fetch(`${server.url}/?session_timezone=UTC`, {
+    method: "POST",
+    body: text,
+  });
+  const output = await response.text();
+  if (!response.ok) throw new Error(output);
+  return output;
+}
+
+/** A database and a reader of its own for one part of the tests; dropped by `drop`. */
+async function fixture(
+  name: string,
+): Promise<{ database: string; user: string; drop(): Promise<void> }> {
+  const database = `novi_${name}_${process.pid}`;
+  const user = `novi_reader_${name}_${process.pid}`;
+  const q = (identifier: string) => `\`${identifier}\``;
+  await admin(`DROP DATABASE IF EXISTS ${q(database)}`);
+  await admin(`CREATE DATABASE ${q(database)}`);
+  for (const statement of [
+    `CREATE TABLE ${q(database)}.customers (id Int32, name String COMMENT 'Full name')
+       ENGINE = MergeTree ORDER BY id COMMENT 'People who buy'`,
+    `CREATE TABLE ${q(database)}.orders (id Int32, customer_id Nullable(Int32),
+       total Nullable(Decimal(12, 2)), created_at Nullable(DateTime))
+       ENGINE = MergeTree PARTITION BY toYYYYMM(created_at) ORDER BY id
+       SETTINGS allow_nullable_key = 1`,
+    `CREATE VIEW ${q(database)}.big_orders AS SELECT * FROM ${q(database)}.orders WHERE total > 100`,
+    `CREATE TABLE ${q(database)}.types_demo (id Int32, small_int Nullable(Int32),
+       big_int Nullable(Int64), ratio Nullable(Float64), amount Nullable(Decimal(12, 2)),
+       wide Nullable(Decimal(38, 6)), flag Nullable(Bool), day Nullable(Date),
+       local_ts Nullable(DateTime64(3, 'UTC')), instant Nullable(DateTime64(3, 'UTC')),
+       clock Nullable(String), doc Nullable(String), label Nullable(String))
+       ENGINE = MergeTree ORDER BY id`,
+    `INSERT INTO ${q(database)}.customers VALUES
+       (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers')`,
+    `INSERT INTO ${q(database)}.orders VALUES
+       (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'),
+       (3, 2, 300.25, '2024-03-04 12:00:00')`,
+    `INSERT INTO ${q(database)}.types_demo VALUES
+       (1, 42, 9007199254740993, 1.25, 12345.67, '12345678901234567890.123', true, '2024-03-10',
+        '2024-03-10 12:30:00', '2024-03-10 12:30:00', '13:45:30', '{"a": 1}', 'héllo'),
+       (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`,
+    `DROP USER IF EXISTS ${q(user)}`,
+    `CREATE USER ${q(user)} IDENTIFIED WITH plaintext_password BY '${PASSWORD}'`,
+    `GRANT SELECT ON ${q(database)}.* TO ${q(user)}`,
+  ]) {
+    await admin(statement);
+  }
+  return {
+    database,
+    user,
+    async drop() {
+      await admin(`DROP DATABASE IF EXISTS ${q(database)}`);
+      await admin(`DROP USER IF EXISTS ${q(user)}`);
+    },
+  };
+}
+
+const port = () => Number(new URL(server.url ?? "http://127.0.0.1:1").port);
+
+const settings = (database: string, user: string, extra: Record<string, unknown> = {}) => ({
+  host: "127.0.0.1",
+  port: port(),
+  database,
+  user,
+  password: PASSWORD,
+  tls: "disable",
+  maxConnections: 1,
+  ...extra,
+});
+
+/** The ClickHouse type of a parameter of `kind`, as the dialect writes it. */
+const TYPES: Record<string, string> = {
+  text: "String",
+  integer: "Int64",
+  number: "Float64",
+  boolean: "Bool",
+};
+
+if (server.url === null) {
+  describe.skip(`ClickHouse: ${server.reason}`, () => {
+    it("is skipped", () => undefined);
+  });
+} else {
+  describeConformance("ClickHouse", async (): Promise<Engine> => {
+    const { database, user, drop } = await fixture("conformance");
+    // A user whose profile is read-only at level 1, which forbids every setting.
+    const locked = `novi_locked_${process.pid}`;
+    await admin(`DROP USER IF EXISTS \`${locked}\``);
+    await admin(
+      `CREATE USER \`${locked}\` IDENTIFIED WITH plaintext_password BY '${PASSWORD}' SETTINGS readonly = 1`,
+    );
+    await admin(`GRANT SELECT ON \`${database}\`.* TO \`${locked}\``);
+    return {
+      driver: clickhouseDriver(),
+      config: settings(database, user),
+      context: createConnectContext(),
+      param: (n, kind) => `{p${n}:${TYPES[kind] ?? "String"}}`,
+      // Reads numbers all along, for many seconds, and returns one row at the end.
+      slowQuery: "SELECT sum(sipHash64(number)) FROM numbers(5000000000)",
+      engineLimit: "SELECT getSetting('max_execution_time') * 1000 AS ms",
+      manyRows: (count) =>
+        `SELECT number + 1 AS x, concat('row ', toString(number + 1)) AS label FROM numbers(${count})`,
+      wideRows: (count, width) =>
+        `SELECT number + 1 AS x, repeat('x', ${width}) AS label FROM numbers(${count})`,
+      schema: database,
+      comments: true,
+      wideDecimals: true,
+      createdAt: "instant",
+      // ClickHouse has no binary type, and `Time` is not yet on by default.
+      lacks: ["bytes", "clock"],
+      stopWithinMs: 3000,
+      running: async (runId) => {
+        const output = await admin(
+          `SELECT read_rows FROM system.processes WHERE query_id = '${runLabel(runId)}' FORMAT TSV`,
+        );
+        return output.trim() === "" ? null : Number(output.trim());
+      },
+      failures: [
+        {
+          name: "a port nothing listens on",
+          config: settings(database, user, { port: 1 }),
+          code: "datasource-unavailable",
+          message: /127\.0\.0\.1:1\b/,
+        },
+        {
+          name: "a cloud metadata address",
+          config: settings(database, user, { host: "169.254.169.254" }),
+          code: "forbidden",
+          message: /link-local/,
+        },
+        {
+          name: "a host the operator does not allow",
+          config: settings(database, user),
+          context: createConnectContext({ allowedHosts: ["db.internal"] }),
+          code: "forbidden",
+          message: /NOVI_ALLOWED_HOSTS/,
+        },
+        {
+          name: "a wrong password",
+          config: settings(database, user, { password: "not-the-password" }),
+          code: "datasource-unavailable",
+          message: /refused the user name or password/,
+        },
+        {
+          name: "encryption a server does not offer",
+          config: settings(database, user, { tls: "require" }),
+          code: "datasource-unavailable",
+          message: /TLS|closed/,
+        },
+        {
+          name: "a profile that forbids the settings Novi sends",
+          config: settings(database, locked),
+          code: "datasource-unavailable",
+          message: /readonly = 2/,
+        },
+        {
+          name: "a database that is not there",
+          config: settings("nowhere", user),
+          code: "datasource-unavailable",
+          message: /no database named "nowhere"/,
+        },
+        {
+          name: "no host",
+          config: settings(database, user, { host: "" }),
+          code: "invalid-request",
+          message: /host/,
+        },
+      ],
+      stop: async () => {
+        await drop();
+        await admin(`DROP USER IF EXISTS \`${locked}\``);
+      },
+    };
+  });
+
+  describe("ClickHouse specifics", { timeout: 60_000 }, () => {
+    let database: string;
+    let user: string;
+    let drop: () => Promise<void>;
+    let connection: Connection;
+    let runs = 0;
+    const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "f")}`;
+    const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+    const run = (on: Connection, text: string, id = runId()) =>
+      on.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: id, signal: new AbortController().signal, timeoutMs: 20_000 },
+      );
+    const value = async (text: string, on = connection) => {
+      const result = await collect(await run(on, text), limits);
+      return valueAt(result.columns[0]?.data ?? [], 0);
+    };
+
+    beforeAll(async () => {
+      ({ database, user, drop } = await fixture("specifics"));
+      connection = await clickhouseDriver().connect(
+        settings(database, user, { settings: "max_threads = 2\nmax_block_size = 1000" }),
+        // Settings a dialect declares, as the server hands them over.
+        createConnectContext({
+          session: { settings: { join_use_nulls: 1, session_timezone: "UTC" } },
+        }),
+      );
+    }, 60_000);
+    afterAll(async () => {
+      await connection?.close();
+      await drop?.();
+    });
+
+    it("runs every statement read-only, with the session's settings and the administrator's", async () => {
+      expect(await value("SELECT getSetting('readonly')")).toBe(2);
+      expect(await value("SELECT getSetting('join_use_nulls')")).toBe(true);
+      expect(await value("SELECT getSetting('session_timezone')")).toBe("UTC");
+      expect(await value("SELECT getSetting('max_threads')")).toBe(2);
+      // A table function that reaches another host needs a grant the reader lacks.
+      await expect(
+        value(`SELECT * FROM url('http://127.0.0.1:${port()}/?query=SELECT+1', CSV, 'x Int32')`),
+      ).rejects.toMatchObject({ code: "query-failed" });
+    });
+
+    it("refuses clauses that would change what comes back", async () => {
+      for (const text of [
+        "SELECT 1 FORMAT JSON",
+        "SELECT 1 SETTINGS readonly = 0",
+        "SELECT 1 INTO OUTFILE 'x.csv'",
+      ]) {
+        await expect(run(connection, text)).rejects.toMatchObject({ code: "invalid-query" });
+      }
+      expect(await value("SELECT format('{}-{}', 'a', 'b')")).toBe("a-b");
+    });
+
+    it("refuses settings for every query that Novi sets itself", async () => {
+      const driver = clickhouseDriver();
+      await expect(
+        driver.connect(
+          settings(database, user, { settings: "readonly = 0" }),
+          createConnectContext(),
+        ),
+      ).rejects.toMatchObject({ code: "invalid-request", message: /Novi sets readonly itself/ });
+      await expect(
+        driver.connect(
+          settings(database, user, { settings: "not a setting" }),
+          createConnectContext(),
+        ),
+      ).rejects.toMatchObject({ code: "invalid-request" });
+    });
+
+    it("ends a run that fails after its rows began to arrive, never as a complete result", async () => {
+      const handle = await run(
+        connection,
+        "SELECT number, throwIf(number = 300000, 'boom') AS failing FROM numbers(1000000)",
+      );
+      let rows = 0;
+      const error = await (async () => {
+        try {
+          for await (const batch of handle.batches) rows += batch.length;
+        } catch (thrown) {
+          return thrown as { code?: string; details?: { databaseMessage?: string } };
+        }
+        return undefined;
+      })();
+      expect(rows).toBeGreaterThan(0);
+      expect(rows).toBeLessThan(1_000_000);
+      expect(error).toMatchObject({ code: "query-failed" });
+      expect(error?.details?.databaseMessage).toMatch(/boom/);
+      expect(await value("SELECT 7")).toBe(7);
+    });
+
+    it("stops a cancelled statement in the server, as its query log shows", async () => {
+      const id = runId();
+      const controller = new AbortController();
+      const started = connection.run(
+        {
+          kind: "sql",
+          text: "SELECT sum(sipHash64(number)) FROM numbers(5000000000)",
+          params: [],
+          kinds: [],
+        },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
+      );
+      started.catch(() => undefined);
+      const label = runLabel(id);
+      for (let waited = 0; waited < 5000; waited += 50) {
+        const reading = await admin(
+          `SELECT read_rows FROM system.processes WHERE query_id = '${label}' FORMAT TSV`,
+        );
+        if (Number(reading.trim()) > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      controller.abort();
+      await expect(started).rejects.toMatchObject({ code: "query-cancelled" });
+      await admin("SYSTEM FLUSH LOGS");
+      const logged = await admin(
+        `SELECT type, exception_code, read_rows > 0 FROM system.query_log
+         WHERE query_id = '${label}' AND type != 'QueryStart' FORMAT TSV`,
+      );
+      // Cancelled (394) while it was reading, and nothing of it runs any more.
+      expect(logged.trim()).toBe("ExceptionWhileProcessing\t394\t1");
+      expect(
+        (
+          await admin(`SELECT count() FROM system.processes WHERE query_id = '${label}' FORMAT TSV`)
+        ).trim(),
+      ).toBe("0");
+    });
+
+    it("names the run in the server, and says what it read", async () => {
+      const id = runId();
+      const handle = await run(connection, "SELECT count() FROM numbers(100000)", id);
+      expect(handle.engineId).toBe(runLabel(id));
+      for await (const _ of handle.batches) {
+        // Read everything.
+      }
+      expect(handle.read?.()).toEqual({
+        rows: 100_000,
+        bytes: 800_000,
+        billedBytes: null,
+        final: true,
+      });
+      await admin("SYSTEM FLUSH LOGS");
+      const logged = await admin(
+        `SELECT read_rows FROM system.query_log WHERE query_id = '${runLabel(id)}' AND type = 'QueryFinish' FORMAT TSV`,
+      );
+      expect(logged.trim()).toBe("100000");
+    });
+
+    it("reads keys, comments, estimates, and types from the system tables", async () => {
+      const tables = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      const orders = tables.find((table) => table.name === "orders");
+      expect(orders).toMatchObject({
+        schema: database,
+        kind: "table",
+        rowEstimate: 3,
+        partitionKey: ["created_at"],
+        sortKey: ["id"],
+        foreignKeys: [],
+      });
+      const customer = orders?.columns.find((column) => column.name === "customer_id");
+      expect(customer).toMatchObject({
+        databaseType: "Nullable(Int32)",
+        baseType: "integer",
+        nullable: true,
+        primaryKey: false,
+        declaredPrimaryKey: false,
+      });
+      // Only the databases this user may read.
+      expect(new Set(tables.map((table) => table.schema))).toEqual(new Set([database]));
+    });
+  });
+}
