@@ -31,6 +31,7 @@ export function ViewGrid({
         <div
           key={item.id}
           className="dash-grid__item"
+          data-card-id={item.id}
           data-phone-height={item.phoneHeight}
           style={
             {

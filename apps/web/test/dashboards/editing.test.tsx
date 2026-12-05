@@ -175,6 +175,24 @@ describe("editing a dashboard", () => {
     expect(added[3]).toMatchObject({ url: "https://example.com/pricing", title: "Pricing guide" });
   });
 
+  it("puts the keyboard in the first heading of an empty dashboard, once the editor's grid has it", async () => {
+    const api = new FakeDashboardApi();
+    openDashboard(api);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a question" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Heading" }));
+    await waitFor(() => {
+      expect(document.querySelector(".dash-edit-grid")).not.toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Heading" }));
+    });
+    await user.keyboard("Sales");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(saved(api).cards).toMatchObject([{ kind: "heading", text: "Sales" }]);
+  });
+
   it("builds a new question for the dashboard, keeping what was being edited", async () => {
     const api = shop();
     const { app, user } = await editing(api);

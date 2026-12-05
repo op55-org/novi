@@ -326,19 +326,28 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // A new card is scrolled to and focused once it is on the page.
   useEffect(() => {
     if (!focusCard) return;
-    const frame = requestAnimationFrame(() => {
+    let frame = 0;
+    const until = performance.now() + 3000;
+    const attempt = () => {
+      // The editor's grid puts a new card on the page a frame or two after it is added, and
+      // the first card of an empty dashboard waits for the grid itself to load.
       const element = root.current?.querySelector<HTMLElement>(
-        `[data-card-id="${focusCard}"] .dash-card, #card-${focusCard}`,
+        `${editing ? ".dash-edit-grid " : ""}[data-card-id="${focusCard}"] .dash-card`,
       );
+      if (!element && performance.now() < until) {
+        frame = requestAnimationFrame(attempt);
+        return;
+      }
       const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       element?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
       // A card with words to type (a new heading or text) gets its field focused instead.
       const field = element?.querySelector<HTMLElement>("[data-autofocus]");
       (field ?? element)?.focus({ preventScroll: true });
       setFocusCard(null);
-    });
+    };
+    frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [focusCard, draft.cards]);
+  }, [focusCard, editing]);
 
   const targetsByCard = useCallback(
     (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
@@ -569,6 +578,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   const startEditing = () => {
+    void loadEditGrid();
     dispatch({ type: "discard", dashboard });
     setEditing(true);
   };
@@ -946,6 +956,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 startEditing();
                 setPicker({ mode: "add" });
               }}
+              onPointerEnter={() => void loadEditGrid()}
+              onFocus={() => void loadEditGrid()}
             >
               {t("Add a question")}
             </Button>
