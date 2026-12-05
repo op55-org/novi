@@ -1,0 +1,140 @@
+import { type Json, NoviError } from "@novi/core";
+
+/**
+ * Error helpers every driver shares, so that a person sees the same kind of
+ * message whatever the engine, and no secret leaves a driver in a message.
+ */
+
+/**
+ * `text` with every occurrence of each secret replaced by `[hidden]`.
+ * Secrets shorter than four characters are left alone: replacing them would
+ * hide ordinary words and add nothing (a three-character password is not
+ * protected by redaction).
+ */
+export function redact(text: string, secrets: readonly (string | null | undefined)[]): string {
+  let result = text;
+  for (const secret of secrets) {
+    if (typeof secret !== "string" || secret.length < 4) continue;
+    result = result.split(secret).join("[hidden]");
+  }
+  // Connection strings carry passwords between `:` and `@`.
+  return result.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:/@\s]+:)[^@\s]+@/gi, "$1[hidden]@");
+}
+
+/** The message of anything thrown, as text. */
+export function messageOf(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "Unknown error";
+}
+
+/** A property of an error object, if it is a string or a number. */
+export function errorField(error: unknown, key: string): string | number | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const value = (error as Record<string, unknown>)[key];
+  return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
+
+/**
+ * A statement the data source refused or failed. The message says what to do;
+ * the engine's own text goes in `details.databaseMessage`, which the server
+ * shows only to people who may write native queries on the source. It may
+ * hold values from the query, so it must not be logged.
+ */
+export function queryFailed(
+  databaseMessage: string,
+  options: { code?: string | number | undefined; secrets?: readonly (string | undefined)[] } = {},
+): NoviError {
+  const details: Record<string, Json> = {
+    databaseMessage: redact(databaseMessage, options.secrets ?? []),
+  };
+  if (options.code !== undefined) details.databaseCode = String(options.code);
+  return new NoviError(
+    "query-failed",
+    "The data source could not run this query. Check the query, or ask someone who can see the database's own error.",
+    { details },
+  );
+}
+
+/** The refusal for text that holds more than one statement. */
+export function multipleStatements(): NoviError {
+  return new NoviError(
+    "invalid-query",
+    "Run one statement at a time: this text holds more than one. Remove the extra statements, or the semicolon between them.",
+  );
+}
+
+/** The refusal for a statement that would change data or the session. */
+export function notReadOnly(what = "This statement"): NoviError {
+  return new NoviError(
+    "invalid-query",
+    `${what} would change the data source or its settings. Novi only reads: write a SELECT query instead.`,
+  );
+}
+
+/** The refusal for an empty statement. */
+export function emptyStatement(): NoviError {
+  return new NoviError("invalid-query", "There is no statement to run. Write a query first.");
+}
+
+/** A setting of the connection form that is missing or wrong. */
+export function invalidSetting(message: string): NoviError {
+  return new NoviError("invalid-request", message);
+}
+
+/**
+ * A data source that cannot be reached or refuses to sign in. The library's
+ * error is not attached as a cause: it can hold values from queries, which
+ * must not reach logs.
+ */
+export function unavailable(message: string): NoviError {
+  return new NoviError("datasource-unavailable", message);
+}
+
+/**
+ * The message for a network failure reaching `where` (`host:port`), from the
+ * error's `code`; undefined when the code is not a network one.
+ */
+export function networkMessage(error: unknown, where: string): string | undefined {
+  switch (errorField(error, "code")) {
+    case "ECONNREFUSED":
+      return `Nothing accepted the connection at ${where}. Check the host and port, and that the database server is running.`;
+    case "ETIMEDOUT":
+    case "ENETUNREACH":
+    case "EHOSTUNREACH":
+      return `Novi could not reach ${where}. Check the host and port, and that a firewall lets Novi's server through.`;
+    case "ECONNRESET":
+    case "EPIPE":
+      return `The connection to ${where} was closed by the other side. Check the port, and whether the server requires TLS.`;
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return `Novi could not find the host in ${where}. Check its spelling.`;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The message for a TLS failure, from Node's certificate error codes;
+ * undefined when the error is not about TLS.
+ */
+export function tlsMessage(error: unknown): string | undefined {
+  const code = errorField(error, "code");
+  switch (code) {
+    case "DEPTH_ZERO_SELF_SIGNED_CERT":
+    case "SELF_SIGNED_CERT_IN_CHAIN":
+    case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+    case "UNABLE_TO_GET_ISSUER_CERT":
+    case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
+      return "The server's certificate is not signed by an authority Novi trusts. Paste the CA certificate that signed it, or choose TLS without verification.";
+    case "ERR_TLS_CERT_ALTNAME_INVALID":
+      return "The server's certificate is for a different host name. Connect with the name on the certificate, or choose TLS without verification.";
+    case "CERT_HAS_EXPIRED":
+      return "The server's certificate has expired. Renew it on the database server.";
+    default:
+      if (typeof code === "string" && code.startsWith("ERR_SSL_")) {
+        return "The TLS connection failed. Check that the server accepts TLS, and the TLS setting here.";
+      }
+      return undefined;
+  }
+}

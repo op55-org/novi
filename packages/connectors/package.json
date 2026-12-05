@@ -12,10 +12,18 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@novi/core": "workspace:*"
+    "@duckdb/node-api": "2.0.1-r.1",
+    "@novi/core": "workspace:*",
+    "mysql2": "^3.26.1",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

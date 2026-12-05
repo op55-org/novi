@@ -1,0 +1,71 @@
+import type { FormValue } from "@novi/core";
+import { invalidSetting } from "./errors.ts";
+
+/**
+ * Reading a connection form's value. The server checks values against the
+ * form before it calls a driver; these checks make each driver safe on its
+ * own and give the same messages everywhere.
+ */
+
+/** A text setting, trimmed; undefined when absent or empty. */
+export function textSetting(config: FormValue, key: string): string | undefined {
+  const value = config[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw invalidSetting(`The setting "${key}" must be text.`);
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/** A text setting that must be given; `message` says what to enter. */
+export function requiredText(config: FormValue, key: string, message: string): string {
+  const value = textSetting(config, key);
+  if (value === undefined) throw invalidSetting(message);
+  return value;
+}
+
+/** A secret setting, untrimmed (spaces may belong to a password); undefined when absent or empty. */
+export function secretSetting(config: FormValue, key: string): string | undefined {
+  const value = config[key];
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw invalidSetting(`The setting "${key}" must be text.`);
+  return value;
+}
+
+/** A whole-number setting within bounds, or `fallback` when absent. */
+export function integerSetting(
+  config: FormValue,
+  key: string,
+  fallback: number,
+  bounds: { min: number; max: number; label: string },
+): number {
+  const raw = config[key];
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const value = typeof raw === "string" ? Number(raw.trim()) : raw;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < bounds.min ||
+    value > bounds.max
+  ) {
+    throw invalidSetting(
+      `${bounds.label} must be a whole number from ${bounds.min} to ${bounds.max}.`,
+    );
+  }
+  return value;
+}
+
+/** One of a choice's values, or `fallback` when absent. */
+export function choiceSetting<T extends string>(
+  config: FormValue,
+  key: string,
+  options: readonly T[],
+  fallback: T,
+): T {
+  const value = config[key];
+  if (value === undefined || value === null || value === "") return fallback;
+  const match = options.find((option) => option === value);
+  if (match === undefined) {
+    throw invalidSetting(`The setting "${key}" must be one of: ${options.join(", ")}.`);
+  }
+  return match;
+}

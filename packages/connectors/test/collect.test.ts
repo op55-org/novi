@@ -1,0 +1,437 @@
+import { type ColumnData, type ColumnDecoding, valueAt, zonedToEpoch } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  type CollectedColumn,
+  type CollectOptions,
+  collect,
+  type DriverValue,
+  type RunColumn,
+  type RunHandle,
+} from "../src/index.ts";
+
+const NY = "America/New_York";
+const utc = (text: string) => Date.parse(text);
+
+/** A handle over fixed batches that records whether it was released and how far it was read. */
+function fakeHandle(columns: RunColumn[], batches: DriverValue[][][], failAt?: number) {
+  const state = { released: false, batchesRead: 0 };
+  let index = 0;
+  const iterator: AsyncIterableIterator<DriverValue[][]> = {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      if (failAt !== undefined && index === failAt) throw new Error("the engine failed");
+      const batch = batches[index++];
+      if (batch === undefined) return { done: true, value: undefined };
+      state.batchesRead++;
+      return { done: false, value: batch };
+    },
+    async return() {
+      state.released = true;
+      return { done: true, value: undefined };
+    },
+  };
+  const handle: RunHandle = { columns, batches: iterator };
+  return { handle, state };
+}
+
+const column = (baseType: RunColumn["baseType"], name = "c0"): RunColumn => ({
+  name,
+  databaseType: baseType,
+  baseType,
+});
+
+const defaults: CollectOptions = {
+  maxRows: 10_000,
+  maxBytes: 10_000_000,
+  timeZone: "UTC",
+  sourceTimeZone: "UTC",
+};
+
+async function one(
+  baseType: RunColumn["baseType"],
+  values: DriverValue[],
+  options: Partial<CollectOptions> = {},
+): Promise<CollectedColumn> {
+  const { handle } = fakeHandle([column(baseType)], [values.map((value) => [value])]);
+  const result = await collect(handle, { ...defaults, ...options });
+  const first = result.columns[0];
+  if (first === undefined) throw new Error("no column");
+  return first;
+}
+
+const values = (data: ColumnData, count: number) =>
+  Array.from({ length: count }, (_, row) => valueAt(data, row));
+
+describe("integers", () => {
+  it("sends integers as doubles, from numbers, bigints, and digits", async () => {
+    const result = await one("integer", [1, 2n, "3", " -4 ", null, true]);
+    expect(result.encoding).toBe("f64");
+    expect(result.data).toEqual([1, 2, 3, -4, null, 1]);
+    expect(result.lossy).toBeUndefined();
+  });
+
+  it("keeps 2^53 as a double", async () => {
+    const result = await one("integer", [2n ** 53n, -(2n ** 53n), "9007199254740992"]);
+    expect(result.encoding).toBe("f64");
+    expect(result.data).toEqual([2 ** 53, -(2 ** 53), 2 ** 53]);
+  });
+
+  it("sends the whole column as digits when a value is past 2^53", async () => {
+    const result = await one("integer", [1, null, 2n ** 53n + 1n, "-9223372036854775808", "0042"]);
+    expect(result.encoding).toBe("string");
+    expect(result.data).toEqual(["1", null, "9007199254740993", "-9223372036854775808", "42"]);
+    expect(result.lossy).toBeUndefined();
+  });
+
+  it("marks a double past 2^53 as possibly lossy", async () => {
+    const result = await one("integer", [2 ** 60]);
+    expect(result.encoding).toBe("string");
+    expect(result.data).toEqual([(2n ** 60n).toString()]);
+    expect(result.lossy).toBe(true);
+  });
+
+  it("turns non-finite values into null and says so", async () => {
+    const result = await one("integer", [Number.NaN, Number.POSITIVE_INFINITY, "NaN", 5]);
+    expect(result.data).toEqual([null, null, null, 5]);
+    expect(result.nonFinite).toBe(true);
+  });
+
+  it("turns text that is not a number into null and marks the column lossy", async () => {
+    const result = await one("integer", ["abc", 7]);
+    expect(result.data).toEqual([null, 7]);
+    expect(result.lossy).toBe(true);
+  });
+});
+
+describe("floats and decimals", () => {
+  it("reads floats from numbers and text, including PostgreSQL's special values", async () => {
+    const result = await one("float", [1.25, "2.5", "1e3", "Infinity", "-Infinity", "NaN", null]);
+    expect(result.encoding).toBe("f64");
+    expect(result.data).toEqual([1.25, 2.5, 1000, null, null, null, null]);
+    expect(result.nonFinite).toBe(true);
+  });
+
+  it("keeps decimals a double holds without marking them", async () => {
+    const result = await one("decimal", [
+      "12345.67",
+      "0.1",
+      "-0.000001",
+      "123456789012345",
+      "1.10",
+    ]);
+    expect(result.data).toEqual([12345.67, 0.1, -0.000001, 123456789012345, 1.1]);
+    expect(result.lossy).toBeUndefined();
+  });
+
+  it("marks decimals with more digits than a double holds", async () => {
+    const result = await one("decimal", ["12345678901234567890.123"]);
+    expect(result.data).toEqual([Number("12345678901234567890.123")]);
+    expect(result.lossy).toBe(true);
+  });
+
+  it("does not mark 16 or 17 digits that survive the trip", async () => {
+    const result = await one("decimal", ["0.1234567890123456", "9007199254740991"]);
+    expect(result.lossy).toBeUndefined();
+  });
+
+  it("marks a 17-digit decimal that does not survive", async () => {
+    expect((await one("decimal", ["0.12345678901234567"])).lossy).toBe(true);
+    expect((await one("decimal", ["9007199254740993"])).lossy).toBe(true);
+  });
+
+  it("marks a bigint in a decimal column that a double cannot hold", async () => {
+    expect((await one("decimal", [2n ** 53n + 1n])).lossy).toBe(true);
+    expect((await one("decimal", [2n ** 60n])).lossy).toBeUndefined();
+  });
+});
+
+describe("booleans", () => {
+  it("reads booleans, numbers, and the usual words", async () => {
+    const result = await one("boolean", [true, false, 1, 0, 1n, "t", "f", "TRUE", "no", null]);
+    expect(result.encoding).toBe("bool");
+    expect(result.data).toEqual([true, false, true, false, true, true, false, true, false, null]);
+  });
+
+  it("marks words it does not know", async () => {
+    const result = await one("boolean", ["maybe"]);
+    expect(result.data).toEqual([null]);
+    expect(result.lossy).toBe(true);
+  });
+});
+
+describe("dates", () => {
+  it("makes a date its midnight in the report zone, across a daylight-saving change", async () => {
+    const result = await one("date", ["2024-03-09", "2024-03-10", "2024-03-11", null], {
+      timeZone: NY,
+    });
+    expect(result.encoding).toBe("epoch-ms");
+    expect(result.data).toEqual([
+      utc("2024-03-09T05:00:00Z"),
+      utc("2024-03-10T05:00:00Z"),
+      utc("2024-03-11T04:00:00Z"),
+      null,
+    ]);
+  });
+
+  it("takes the day as written from text with a time", async () => {
+    const result = await one("date", ["2024-11-03 23:30:00", "2024-11-03T01:00:00+05:00"], {
+      timeZone: NY,
+    });
+    expect(result.data).toEqual([utc("2024-11-03T04:00:00Z"), utc("2024-11-03T04:00:00Z")]);
+  });
+
+  it("reads years before the common era", async () => {
+    const result = await one("date", ["0044-03-15 BC", "0044-03-15 (BC)"]);
+    const expected = new Date(0);
+    expected.setUTCFullYear(-43, 2, 15);
+    expect(result.data).toEqual([expected.getTime(), expected.getTime()]);
+  });
+
+  it("turns infinite dates into null with nonFinite", async () => {
+    const result = await one("date", ["infinity", "-infinity"]);
+    expect(result.data).toEqual([null, null]);
+    expect(result.nonFinite).toBe(true);
+  });
+
+  it("marks text that is not a date", async () => {
+    const result = await one("date", ["next tuesday", "2024-13-45x"]);
+    expect(result.data).toEqual([null, null]);
+    expect(result.lossy).toBe(true);
+  });
+});
+
+describe("date-times without a decoding", () => {
+  it("reads epoch milliseconds and text with an offset as instants", async () => {
+    const result = await one("datetime", [
+      utc("2024-03-10T12:30:00Z"),
+      "2024-03-10 12:30:00.123+00",
+      "2024-03-10T14:30:00+02:00",
+      "2024-03-10 07:30:00-0500",
+      "2024-03-10T12:30:00Z",
+      "2024-03-10 12:30:00.123456789Z",
+    ]);
+    expect(result.data).toEqual([
+      utc("2024-03-10T12:30:00Z"),
+      utc("2024-03-10T12:30:00.123Z"),
+      utc("2024-03-10T12:30:00Z"),
+      utc("2024-03-10T12:30:00Z"),
+      utc("2024-03-10T12:30:00Z"),
+      utc("2024-03-10T12:30:00.123Z"),
+    ]);
+  });
+
+  it("reads text without an offset on the source zone's clock", async () => {
+    const result = await one(
+      "datetime",
+      ["2024-03-10 01:30:00", "2024-03-10 03:30:00", "2024-11-03 01:30:00"],
+      {
+        sourceTimeZone: NY,
+        timeZone: "UTC",
+      },
+    );
+    expect(result.data).toEqual([
+      utc("2024-03-10T06:30:00Z"),
+      utc("2024-03-10T07:30:00Z"),
+      // Shown twice when clocks go back: the first.
+      utc("2024-11-03T05:30:00Z"),
+    ]);
+  });
+
+  it("moves a reading the clock skips forward by the same span", async () => {
+    const result = await one("datetime", ["2024-03-10 02:30:00"], { sourceTimeZone: NY });
+    expect(result.data).toEqual([utc("2024-03-10T07:30:00Z")]);
+  });
+
+  it("turns far-off and infinite instants into null with nonFinite", async () => {
+    const result = await one("datetime", ["infinity", 9.3e15, Number.NaN]);
+    expect(result.data).toEqual([null, null, null]);
+    expect(result.nonFinite).toBe(true);
+  });
+});
+
+describe("decodings", () => {
+  async function decoded(
+    decoding: ColumnDecoding,
+    input: DriverValue[],
+    options: Partial<CollectOptions> = {},
+  ) {
+    const { handle } = fakeHandle([column("unknown")], [input.map((value) => [value])]);
+    const result = await collect(handle, { ...defaults, ...options, decodings: [decoding] });
+    return result.columns[0];
+  }
+
+  it("reads report-local buckets on the report zone's clock", async () => {
+    const result = await decoded(
+      { baseType: "datetime", time: "report-local" },
+      ["2024-03-10 00:00:00", "2024-03-11"],
+      {
+        timeZone: NY,
+        sourceTimeZone: "Asia/Tokyo",
+      },
+    );
+    expect(result?.baseType).toBe("datetime");
+    expect(result?.encoding).toBe("epoch-ms");
+    expect(result?.data).toEqual([utc("2024-03-10T05:00:00Z"), utc("2024-03-11T04:00:00Z")]);
+  });
+
+  it("reads source-local values on the source zone's clock", async () => {
+    const result = await decoded(
+      { baseType: "datetime", time: "source-local" },
+      ["2024-03-10 12:00:00"],
+      {
+        timeZone: NY,
+        sourceTimeZone: "Asia/Tokyo",
+      },
+    );
+    expect(result?.data).toEqual([utc("2024-03-10T03:00:00Z")]);
+  });
+
+  it("reads instants, and instant text without an offset as UTC", async () => {
+    const result = await decoded({ baseType: "datetime", time: "instant" }, [
+      1_710_073_800_000,
+      "2024-03-10 12:30:00",
+      "2024-03-10 13:30:00+01:00",
+    ]);
+    expect(result?.data).toEqual([1_710_073_800_000, 1_710_073_800_000, 1_710_073_800_000]);
+  });
+
+  it("reads numbers in local decodings as a wall clock", async () => {
+    const wall = utc("2024-03-10T12:00:00Z");
+    const result = await decoded({ baseType: "datetime", time: "report-local" }, [wall], {
+      timeZone: NY,
+    });
+    expect(result?.data).toEqual([zonedToEpoch({ year: 2024, month: 3, day: 10, hour: 12 }, NY)]);
+  });
+
+  it("reads dates as the report zone's midnight", async () => {
+    const result = await decoded(
+      { baseType: "date", time: "date" },
+      ["2024-07-04", utc("2024-07-04T00:00:00Z")],
+      {
+        timeZone: "Asia/Kolkata",
+      },
+    );
+    expect(result?.data).toEqual([utc("2024-07-03T18:30:00Z"), utc("2024-07-03T18:30:00Z")]);
+  });
+
+  it("uses the compiler's base type over the driver's", async () => {
+    const result = await decoded({ baseType: "integer" }, ["5", "6"]);
+    expect(result?.baseType).toBe("integer");
+    expect(result?.data).toEqual([5, 6]);
+  });
+
+  it("refuses a decoding list of the wrong length, and releases the handle", async () => {
+    const { handle, state } = fakeHandle([column("integer")], [[[1]]]);
+    await expect(collect(handle, { ...defaults, decodings: [] })).rejects.toMatchObject({
+      code: "internal",
+    });
+    expect(state.released).toBe(true);
+  });
+});
+
+describe("text", () => {
+  it("uses a dictionary when values repeat", async () => {
+    const input = ["Kitchen", "Home", "Kitchen", null, "Kitchen", "Home", "Home", "Kitchen"];
+    const result = await one("string", input);
+    expect(result.encoding).toBe("dict");
+    expect(result.data).toEqual({
+      codes: [0, 1, 0, -1, 0, 1, 1, 0],
+      dictionary: ["Kitchen", "Home"],
+    });
+    expect(values(result.data, input.length)).toEqual(input);
+  });
+
+  it("uses plain strings when values are mostly distinct", async () => {
+    const input = ["a", "b", "c", "a"];
+    const result = await one("string", input);
+    expect(result.encoding).toBe("string");
+    expect(result.data).toEqual(input);
+  });
+
+  it("stops building a dictionary once it cannot pay off within the row limit", async () => {
+    const input = Array.from({ length: 50 }, (_, i) => `name ${i}`);
+    const result = await one("string", input, { maxRows: 100 });
+    expect(result.encoding).toBe("string");
+    expect(result.data).toEqual(input);
+  });
+
+  it("writes other values as text: numbers, booleans, and bytes as a placeholder", async () => {
+    const result = await one("unknown", [12, 3n, true, new Uint8Array([1, 2, 3])]);
+    expect(values(result.data, 4)).toEqual(["12", "3", "true", "<3 bytes>"]);
+    expect((await one("binary", [new Uint8Array(12)])).data).toEqual(["<12 bytes>"]);
+  });
+
+  it("keeps times of day and JSON as text", async () => {
+    expect((await one("time", ["13:45:30"])).data).toEqual(["13:45:30"]);
+    expect((await one("json", ['{"a":1}'])).data).toEqual(['{"a":1}']);
+  });
+
+  it("uses plain strings for an empty result", async () => {
+    const result = await one("string", []);
+    expect(result.encoding).toBe("string");
+    expect(result.data).toEqual([]);
+  });
+});
+
+describe("limits", () => {
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => [from + i, `row ${from + i}`] as DriverValue[]);
+  const columns = [column("integer", "id"), column("string", "name")];
+
+  it("stops at maxRows, marks the result truncated, and releases the handle", async () => {
+    const { handle, state } = fakeHandle(columns, [rows(0, 3), rows(3, 3), rows(6, 3)]);
+    const result = await collect(handle, { ...defaults, maxRows: 4 });
+    expect(result.rowCount).toBe(4);
+    expect(result.truncated).toBe(true);
+    expect(result.columns[0]?.data).toEqual([0, 1, 2, 3]);
+    expect(state.released).toBe(true);
+    expect(state.batchesRead).toBe(2);
+  });
+
+  it("is not truncated when the rows end exactly at the limit", async () => {
+    const { handle, state } = fakeHandle(columns, [rows(0, 2), rows(2, 2)]);
+    const result = await collect(handle, { ...defaults, maxRows: 4 });
+    expect(result.rowCount).toBe(4);
+    expect(result.truncated).toBe(false);
+    expect(state.released).toBe(false);
+  });
+
+  it("stops before the bytes would pass maxBytes", async () => {
+    const { handle, state } = fakeHandle(columns, [rows(0, 100)]);
+    // Each row is about 12 bytes for the number and 8 or 9 for the text.
+    const result = await collect(handle, { ...defaults, maxBytes: 100 });
+    expect(result.truncated).toBe(true);
+    expect(result.rowCount).toBeGreaterThan(2);
+    expect(result.rowCount).toBeLessThan(6);
+    expect(state.released).toBe(true);
+  });
+
+  it("releases the handle when reading fails, and passes the error on", async () => {
+    const { handle, state } = fakeHandle(columns, [rows(0, 2), rows(2, 2)], 1);
+    await expect(collect(handle, defaults)).rejects.toThrow("the engine failed");
+    expect(state.released).toBe(true);
+  });
+
+  it("treats a short row as missing values", async () => {
+    const { handle } = fakeHandle(columns, [[[1]]]);
+    const result = await collect(handle, defaults);
+    const name = result.columns[1];
+    expect(name === undefined ? undefined : values(name.data, 1)).toEqual([null]);
+  });
+
+  it("passes the names and types through", async () => {
+    const { handle } = fakeHandle(
+      [{ name: "total", databaseType: "numeric(12,2)", baseType: "decimal" }],
+      [[["1.5"]]],
+    );
+    const [result] = (await collect(handle, defaults)).columns;
+    expect(result).toMatchObject({
+      name: "total",
+      databaseType: "numeric(12,2)",
+      baseType: "decimal",
+      encoding: "f64",
+    });
+  });
+});
