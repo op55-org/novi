@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { KeptWork } from "../../src/app/keep.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { dashboard, questionCard, textCard } from "./fixtures.ts";
+import { DASHBOARD_ID, dashboard, questionCard, textCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
 
 /**
@@ -90,5 +91,61 @@ describe("a save that answers late", () => {
     await screen.findByRole("button", { name: "Edit" });
     expect(api.saves[1]?.cards.find((card) => card.id === NOTE)).toMatchObject({ x: 6, y: 6 });
     expect(within(screen.getByRole("region", { name: "Text" })).getByText("Notes")).toBeDefined();
+  });
+});
+
+describe("building a new question from the editor", () => {
+  useBoxes(1200, 800);
+
+  it("keeps the draft in memory when the browser's storage refuses it, and brings it back whole", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    });
+    const api = shop();
+    const { router } = openDashboard(api);
+    await screen.findByRole("region", { name: "Orders" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.clear(nameField());
+    await user.type(nameField(), "Shop, weekly");
+    await user.click(screen.getByRole("button", { name: "Options for Text" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    expect(screen.queryByRole("region", { name: "Text" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/question/new"));
+    // The dashboard's page is gone: the question page is drawn in its place.
+    await screen.findByRole("heading", { level: 1, name: "New question" }, { timeout: 5000 });
+    expect(screen.queryByRole("region", { name: "Orders" })).toBeNull();
+
+    // Back on the dashboard: the draft is there, whole, and still being edited.
+    router.history.back();
+    await screen.findByRole("button", { name: "Save" });
+    expect(nameField().value).toBe("Shop, weekly");
+    expect(screen.queryByRole("region", { name: "Text" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Orders" })).toBeDefined();
+  });
+
+  it("stays, and says why, when the draft cannot be kept anywhere", async () => {
+    vi.spyOn(KeptWork.prototype, "put").mockReturnValue(false);
+    const api = shop();
+    const { router } = openDashboard(api);
+    await screen.findByRole("region", { name: "Orders" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.clear(nameField());
+    await user.type(nameField(), "Shop, weekly");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+    expect(
+      await screen.findByText(
+        "This browser could not keep your changes while you build a question. Save them first.",
+      ),
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+    expect(nameField().value).toBe("Shop, weekly");
   });
 });

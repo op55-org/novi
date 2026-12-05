@@ -44,6 +44,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
+import { useKeptWork } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -153,7 +154,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const search = useSearch({ strict: false }) as DashboardSearch;
 
   // -- The draft, and changes kept while a new question was being built --
-  const [stash] = useState(() => peekStashedEdit(dashboard.id));
+  const keep = useKeptWork();
+  const [stash] = useState(() => peekStashedEdit(keep, dashboard.id));
   const [state, dispatch] = useReducer(editorReducer, dashboard, (read): EditorState => {
     const initial = initialEditor(read);
     if (!stash) return initial;
@@ -165,7 +167,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   });
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
-    if (stash) clearStashedEdit(dashboard.id);
+    if (stash) clearStashedEdit(keep, dashboard.id);
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
@@ -526,13 +528,23 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setFocusCard(id);
   };
 
+  // The page is left only once the draft is kept somewhere to come back to.
   const newQuestion = () => {
-    stashEdit(dashboard.id, {
+    const kept = stashEdit(keep, dashboard.id, {
       revision: state.revision,
       base: state.saved,
       draft: state.present,
       tabId,
     });
+    if (!kept) {
+      toast({
+        title: t(
+          "This browser could not keep your changes while you build a question. Save them first.",
+        ),
+        tone: "error",
+      });
+      return;
+    }
     void navigate({
       to: "/question/new",
       search: { dashboard: dashboard.id },

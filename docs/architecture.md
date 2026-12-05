@@ -1189,8 +1189,10 @@ scheduled reports use.
   undo takes back only the person's own steps. Changes made while a save
   is on its way are carried onto what was saved and stay unsaved; "Saved"
   is said when nothing is left to save. Building a new question from the
-  editor keeps the draft in the browser's session; the saved question
-  belongs to the dashboard and is placed on return.
+  editor keeps the draft in the app's memory and in the browser's session
+  storage (so a reload finds it), and the page is left only once it is
+  kept; the saved question belongs to the dashboard and is placed on
+  return.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
   its question alone, and a filter added or rewired since then filters
