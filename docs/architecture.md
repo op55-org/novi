@@ -410,11 +410,12 @@ type); each registry function it supports (and a `supports` list the
 builder reads); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
-results; limit and offset syntax; `LIKE` escaping and case-insensitive
-matching by simple case folding; a `fence` that keeps a subquery from
-being merged; the functions it needs registered on each connection
-(`session`, with the settings its SQL's meaning depends on); limits on list lengths; and how its errors map to
-Novi's error codes.
+results, and how a condition is made true or false for every row where
+`IS TRUE` is not accepted (`definite`); limit and offset syntax; `LIKE`
+escaping and case-insensitive matching by simple case folding; a `fence`
+that keeps a subquery from being merged; the functions it needs registered
+on each connection (`session`, with the settings its SQL's meaning depends
+on); limits on list lengths; and how its errors map to Novi's error codes.
 
 Engine requirements the dialects rely on:
 
