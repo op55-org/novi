@@ -221,7 +221,13 @@ class SqliteConnection implements Connection {
     control.onStop(() => worker.stop());
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
-      reply = await worker.request({ type: "run", sql: text, params, batchSize: BATCH_SIZE });
+      reply = await worker.request({
+        type: "run",
+        sql: text,
+        params,
+        batchSize: BATCH_SIZE,
+        maxBytes: options.maxBytes ?? Number.POSITIVE_INFINITY,
+      });
     } catch (error) {
       control.dispose();
       this.#pool.release(worker, !worker.stopped);

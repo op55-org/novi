@@ -61,6 +61,8 @@ describeConformance(
       "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0",
     manyRows: (count) =>
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
+    wideRows: (count, width) =>
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob(${width})), '00', 'x') AS label FROM c`,
     schema: null,
     comments: false,
     wideDecimals: false,

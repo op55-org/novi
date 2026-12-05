@@ -377,6 +377,7 @@ describe("text", () => {
     const result = await one("unknown", [12, 3n, true, new Uint8Array([1, 2, 3])]);
     expect(values(result.data, 4)).toEqual(["12", "3", "true", "<3 bytes>"]);
     expect((await one("binary", [new Uint8Array(12)])).data).toEqual(["<12 bytes>"]);
+    expect((await one("binary", [{ byteLength: 7 }])).data).toEqual(["<7 bytes>"]);
   });
 
   it("keeps times of day and JSON as text", async () => {
@@ -421,6 +422,35 @@ describe("limits", () => {
     expect(result.truncated).toBe(true);
     expect(result.rowCount).toBeGreaterThan(2);
     expect(result.rowCount).toBeLessThan(6);
+    expect(state.released).toBe(true);
+  });
+
+  it("counts text as it is written in JSON, escapes and all", async () => {
+    // A thousand characters that are each written as \u0001: six thousand bytes.
+    const escaped = "\u0001".repeat(1000);
+    const result = await collect(fakeHandle([column("string")], [[[escaped]]]).handle, {
+      ...defaults,
+      maxBytes: 1100,
+    });
+    expect([result.rowCount, result.truncated]).toEqual([0, true]);
+    const plain = await collect(fakeHandle([column("string")], [[["a".repeat(1000)]]]).handle, {
+      ...defaults,
+      maxBytes: 1100,
+    });
+    expect([plain.rowCount, plain.truncated]).toEqual([1, false]);
+    expect(JSON.stringify(escaped).length).toBe(6002);
+  });
+
+  it("stops at a value the driver did not hand over because it was too large", async () => {
+    const { handle, state } = fakeHandle(columns, [
+      [
+        [1, "one"],
+        [2, { oversize: 9000 }],
+        [3, "three"],
+      ],
+    ]);
+    const result = await collect(handle, defaults);
+    expect([result.rowCount, result.truncated]).toEqual([1, true]);
     expect(state.released).toBe(true);
   });
 

@@ -10,7 +10,12 @@ export interface RunLimits {
    * of a native query.
    */
   maxRows: number;
-  /** About how many bytes (as JSON) a result may hold; more is cut and the result marked truncated. */
+  /**
+   * Bytes a result may hold, as sent: each value's JSON text in UTF-8,
+   * counted in full (`valueBytes` in `@novi/connectors`). More is cut and the
+   * result marked truncated; drivers never hand over a value past it. The
+   * server holds at most about twice this in memory for one result.
+   */
   maxResultBytes: number;
   /** How long one run may take at its data source, in milliseconds. */
   timeoutMs: number;

@@ -7,6 +7,7 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
+import { binaryText, valueBytes } from "./batch-bytes.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
 /**
@@ -18,7 +19,12 @@ import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 export interface CollectOptions {
   /** Stop after this many rows and mark the result truncated. */
   maxRows: number;
-  /** Stop before the values would exceed about this many bytes (as JSON), and mark the result truncated. */
+  /**
+   * Stop before the values would pass this many bytes, and mark the result
+   * truncated. Bytes of the result as sent, each value counted in full as
+   * JSON in UTF-8 (`valueBytes`); what is held in memory meanwhile is at
+   * most about twice that.
+   */
   maxBytes: number;
   /** The report time zone: dates become its midnights, and truncated buckets are read on its clock. */
   timeZone: string;
@@ -95,9 +101,16 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
           truncated = true;
           break reading;
         }
+        // Counted as collected: binary as its placeholder; a value the driver
+        // did not hand over because it was too large ends the rows here.
         let rowBytes = 0;
-        for (let c = 0; c < builders.length; c++) rowBytes += estimateBytes(row[c] ?? null);
-        if (bytes + rowBytes > options.maxBytes) {
+        let oversize = false;
+        for (let c = 0; c < builders.length; c++) {
+          const value = row[c] ?? null;
+          if (isOversize(value)) oversize = true;
+          rowBytes += valueBytes(value);
+        }
+        if (oversize || bytes + rowBytes > options.maxBytes) {
           truncated = true;
           break reading;
         }
@@ -116,21 +129,8 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   };
 }
 
-/** About how many bytes a value takes as JSON. Strings count UTF-16 units, close enough for a limit. */
-function estimateBytes(value: DriverValue): number {
-  if (value === null) return 4;
-  switch (typeof value) {
-    case "string":
-      return value.length + 3;
-    case "boolean":
-      return 5;
-    case "number":
-    case "bigint":
-      return 12;
-    default:
-      return 12;
-  }
-}
+const isOversize = (value: DriverValue): boolean =>
+  typeof value === "object" && value !== null && "oversize" in value;
 
 interface Zones {
   report: string;
@@ -623,7 +623,7 @@ class TimeBuilder implements Builder {
 /** Text, and everything else that travels as text: times of day, JSON, binary placeholders. */
 function textOf(value: Exclude<DriverValue, null>): string {
   if (typeof value === "string") return value;
-  if (value instanceof Uint8Array) return `<${value.byteLength} bytes>`;
+  if (typeof value === "object") return "byteLength" in value ? binaryText(value.byteLength) : "";
   return String(value);
 }
 

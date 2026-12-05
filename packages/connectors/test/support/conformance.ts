@@ -1,10 +1,12 @@
 import { type ColumnData, type FormValue, valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BATCH_BYTES, valueBytes } from "../../src/batch-bytes.ts";
 import {
   type ConnectContext,
   type Connection,
   collect,
   type Driver,
+  type DriverValue,
   type IntrospectedTable,
   type RunHandle,
 } from "../../src/index.ts";
@@ -33,6 +35,8 @@ export interface Engine {
   slowQuery: string;
   /** One statement that returns `count` rows of `(number, text)`. */
   manyRows(count: number): string;
+  /** One statement that returns `count` rows of `(number, text of `width` characters)`. */
+  wideRows(count: number, width: number): string;
   /** The schema the fixture's tables are in; null where the engine has none. */
   schema: string | null;
   /** Whether the engine keeps comments on tables and columns. */
@@ -158,6 +162,63 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         expect(wide.lossy).toBe(true);
         expect(at(wide.data, 0)).toBe(Number("12345678901234567890.123"));
       }
+    });
+
+    it("hands over binary values as their length, never their content", async () => {
+      const handle = await run(connection, "SELECT * FROM types_demo ORDER BY id");
+      const index = handle.columns.findIndex((column) => column.name === "bytes");
+      const values: DriverValue[] = [];
+      for await (const batch of handle.batches) {
+        for (const row of batch) values.push(row[index] ?? null);
+      }
+      expect(values[0]).not.toBeInstanceOf(Uint8Array);
+      expect(values[0]).toEqual({ byteLength: 2 });
+      expect(values[1]).toBeNull();
+    });
+
+    it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
+      const handle = await run(connection, engine.wideRows(3000, 4000));
+      const sizes: number[] = [];
+      let rows = 0;
+      for await (const batch of handle.batches) {
+        rows += batch.length;
+        let size = 0;
+        for (const row of batch) for (const value of row) size += valueBytes(value);
+        sizes.push(size);
+      }
+      expect(rows).toBe(3000);
+      // Twelve megabytes in all: at least three batches, none much past the size.
+      expect(sizes.length).toBeGreaterThanOrEqual(3);
+      for (const size of sizes) expect(size).toBeLessThanOrEqual(BATCH_BYTES + 4100);
+    });
+
+    it("does not hand over a value larger than what the run may still read", async () => {
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(5, 2000), params: [] },
+        { signal: signal(), timeoutMs: 20_000, maxBytes: 3000 },
+      );
+      const iterator = handle.batches[Symbol.asyncIterator]();
+      let batch: DriverValue[][] = [];
+      try {
+        const first = await iterator.next();
+        batch = first.done ? [] : first.value;
+      } finally {
+        await iterator.return?.();
+      }
+      const [one, two] = batch;
+      expect(String(one?.[1]).length).toBe(2000);
+      // The second row's text is past what is left: only its size comes over.
+      expect(two?.[1]).toEqual({ oversize: 2003 });
+      const result = await collect(
+        await connection.run(
+          { kind: "sql", text: engine.wideRows(5, 2000), params: [] },
+          { signal: signal(), timeoutMs: 20_000, maxBytes: 3000 },
+        ),
+        limits,
+      );
+      expect([result.rowCount, result.truncated]).toEqual([1, true]);
+      const after = await rowsOf(await run(connection, "SELECT 4 AS four"));
+      expect(at(after.columns[0]?.data, 0)).toBe(4);
     });
 
     it("binds parameters as values, never as SQL", async () => {

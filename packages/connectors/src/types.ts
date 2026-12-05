@@ -145,6 +145,14 @@ export interface RunOptions {
   signal: AbortSignal;
   /** Stop after this long, in milliseconds. */
   timeoutMs: number;
+  /**
+   * About how many bytes (as `valueBytes` counts them) the run may still
+   * read; unlimited when absent. A value larger than what remains is not
+   * handed over: an `OversizeValue` stands in for it, and the run's reader
+   * stops there. Each batch also ends at about `BATCH_BYTES`, whatever its
+   * row count.
+   */
+  maxBytes?: number | undefined;
 }
 
 /**
@@ -163,11 +171,22 @@ export interface RunOptions {
  * | `datetime` | an instant as epoch milliseconds or as ISO 8601 text with `Z` or an offset; a local date and time as `YYYY-MM-DD[T ]HH:MM:SS[.sss]` |
  * | `time` | `HH:MM:SS[.sss]` |
  * | `json` | the JSON text |
- * | `binary` | a `Uint8Array` |
+ * | `binary` | its length, as `{ byteLength }`, never its content |
  *
- * Missing is null in every type.
+ * Missing is null in every type. A value larger than the bytes the run may
+ * still read arrives as an `OversizeValue` instead, in any type.
  */
-export type DriverValue = string | number | bigint | boolean | Uint8Array | null;
+export type DriverValue = string | number | bigint | boolean | BinaryValue | OversizeValue | null;
+
+/** A binary value as a driver hands it over: how long it is. (A `Uint8Array` has this shape too.) */
+export interface BinaryValue {
+  readonly byteLength: number;
+}
+
+/** What stands in for a value larger than the bytes a run may still read: about how large it is. */
+export interface OversizeValue {
+  readonly oversize: number;
+}
 
 export interface RunColumn {
   /** As the engine reports it. Statements compiled by Novi name their columns `c0`, `c1`, ... */

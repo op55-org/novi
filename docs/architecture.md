@@ -355,6 +355,13 @@ A driver is an object registered under an id:
   every engine's numbers, booleans, and times arrive alike.
 - Cancelling stops the work in the database, or destroys the connection.
   Connections return to the pool with their session state reset.
+- Rows arrive in batches that end at a row count or at about 4 MB. A run
+  says how many bytes it may still read; a value larger than that is not
+  handed over (its size stands in for it, and reading stops there), and a
+  binary value is handed over as its length only. Bytes are counted one
+  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL, and
+  DuckDB read a value off the wire before it can be measured; SQLite
+  measures it in its worker thread, so the server's thread never holds it.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller and its thread is
@@ -499,7 +506,7 @@ before a lookup, so a change of access applies to the next run.
 | --- | --- |
 | Rows of an unaggregated final stage without its own limit | 2,000 |
 | Rows or groups of any result, native results included | 10,000 |
-| Bytes of a result | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
+| Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person, 16 per data source |
 | Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |

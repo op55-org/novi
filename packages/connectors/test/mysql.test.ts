@@ -1,5 +1,7 @@
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
+import { BATCH_BYTES, ByteMeter } from "../src/batch-bytes.ts";
+import { readRows } from "../src/drivers/mysql/driver.ts";
 import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
 import { createConnectContext, mysqlDriver } from "../src/index.ts";
 
@@ -155,7 +157,43 @@ describe("MySQL types", () => {
     expect(mysqlValue("2024-03-10 12:30:00", false)).toBe("2024-03-10 12:30:00");
     expect(mysqlValue("0000-00-00 00:00:00", false)).toBeNull();
     expect(mysqlValue("9007199254740993", false)).toBe("9007199254740993");
-    expect(mysqlValue(Buffer.from([1, 2]), false)).toBeInstanceOf(Uint8Array);
+    // Binary goes on as its length, never its content.
+    expect(mysqlValue(Buffer.from([1, 2]), false)).toEqual({ byteLength: 2 });
     expect(mysqlValue(undefined, false)).toBeNull();
+  });
+});
+
+describe("reading MySQL's rows in batches", () => {
+  /** The driver's row stream, over rows made on demand. */
+  function stream(count: number, width: number): AsyncIterator<unknown> {
+    let made = 0;
+    return {
+      async next() {
+        if (made >= count) return { done: true, value: undefined };
+        made++;
+        return { done: false, value: [made, "x".repeat(width)] };
+      },
+    };
+  }
+  const convert = (row: unknown) => row as (string | number)[];
+
+  it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
+    const rows = stream(3000, 4000);
+    const meter = new ByteMeter(undefined);
+    const sizes: number[] = [];
+    for (;;) {
+      const batch = await readRows(rows, 2000, meter, convert);
+      if (batch.rows.length > 0) sizes.push(batch.rows.length);
+      if (batch.done) break;
+    }
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(3000);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(Math.ceil(BATCH_BYTES / 4000) + 1);
+  });
+
+  it("puts the size in place of a value larger than what the run may still read", async () => {
+    const batch = await readRows(stream(5, 2000), 2000, new ByteMeter(3000), convert);
+    expect(batch.rows).toHaveLength(2);
+    expect(batch.rows[1]?.[1]).toEqual({ oversize: 2003 });
+    expect(batch.done).toBe(false);
   });
 });

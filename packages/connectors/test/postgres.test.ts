@@ -92,6 +92,8 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
     slowQuery: "SELECT pg_sleep(2)",
     manyRows: (count) =>
       `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
+    wideRows: (count, width) =>
+      `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
     schema: "public",
     comments: true,
     wideDecimals: true,

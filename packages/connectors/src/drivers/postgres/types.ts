@@ -72,15 +72,15 @@ export function postgresTemporalStorage(oid: number): TemporalStorage | null {
 
 const asText = (value: string): string => value;
 
-/** Bytes from PostgreSQL's `hex` output (`\x0a0b`). */
-function bytes(value: string): Uint8Array {
-  if (value.startsWith("\\x")) return new Uint8Array(Buffer.from(value.slice(2), "hex"));
-  return new TextEncoder().encode(value);
+/** The length of a `bytea` from PostgreSQL's `hex` output (`\x0a0b`), without decoding it. */
+function bytes(value: string): { byteLength: number } {
+  if (value.startsWith("\\x")) return { byteLength: Math.floor((value.length - 2) / 2) };
+  return { byteLength: Buffer.byteLength(value) };
 }
 
 /**
  * The parser for a value of type `oid` in text format: booleans, small
- * integers, and floats become JavaScript values; `bytea` becomes bytes;
+ * integers, and floats become JavaScript values; `bytea` becomes its length;
  * everything else (`int8`, `numeric`, dates, times, arrays, JSON) stays
  * PostgreSQL's text, for `collect`.
  */

@@ -623,7 +623,11 @@ async function executeStatement(context: RunContext, key: string): Promise<Cache
     const { connection } = await services.connections.get(source.id);
     const started = performance.now();
     const timeoutMs = Math.min(limits.timeoutMs, context.spec.timeoutMs ?? limits.timeoutMs);
-    const handle = await connection.run(statement.request, { signal, timeoutMs });
+    const handle = await connection.run(statement.request, {
+      signal,
+      timeoutMs,
+      maxBytes: limits.maxResultBytes,
+    });
     const collected = await collect(handle, {
       maxRows: statement.maxRows,
       maxBytes: limits.maxResultBytes,
