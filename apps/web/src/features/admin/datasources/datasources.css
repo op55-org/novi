@@ -11,7 +11,7 @@
 }
 
 /* A source's description wraps to two lines in the list, so the list fits narrow windows. */
-.ds-description {
+.app-item-description.ds-description {
   display: -webkit-box;
   max-width: 60ch;
   white-space: normal;
