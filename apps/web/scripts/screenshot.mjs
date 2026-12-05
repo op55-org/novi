@@ -12,6 +12,8 @@
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
 //   --strict          console errors and warnings fail the run, as page errors do
+//   --script <file>   read routes and their steps from a file (see below), after
+//                     any given on the command line
 //
 // A route may carry steps after `|`, run in order before the shot:
 //   "/dev/ui|click=text=Open a menu|wait=300"
@@ -21,20 +23,37 @@
 //          expect-none=<selector> (waits until nothing matches it),
 //          style=<css> (adds a style sheet, e.g. to unstick sticky bars),
 //          element=<selector> (shoots that element, not the page),
-//          name=<label> (names the file instead of a hash of the steps)
+//          name=<label> (names the file instead of a hash of the steps),
+//          shot=<label> (shoots the window now, as <label>-<size>-<theme>.png,
+//          and carries on: a walkthrough shoots each state it passes),
+//          eval=<javascript> (runs in the page, awaited),
+//          offline=<url glob> (requests to it fail, as with no network),
+//          delay=<url glob>=<ms> (requests to it wait that long first),
+//          online=<url glob> (undoes offline= or delay= for it)
+//
+// A script file holds routes and steps for long walkthroughs: a line that
+// starts with "/" is a route, the indented lines under it are its steps,
+// and lines starting with "#" are comments. Selectors are Playwright's
+// (role=button[name="Save"], text=Orders, css).
+//
+//   node scripts/screenshot.mjs --base http://localhost:5283 \
+//     --script scripts/walkthroughs/question.txt --sizes desktop,narrow
 //
 // A whole page taller than about 16,000 pixels does not come out whole:
 // shoot its sections with `element=` instead. An element is shot at the top
 // of a window as tall as it is, wherever it is on the page.
 //
 // Pages behind sign-in need a session: set NOVI_SCREENSHOT_EMAIL and
-// NOVI_SCREENSHOT_PASSWORD and the script signs in first.
+// NOVI_SCREENSHOT_PASSWORD and the script signs in first. On a new
+// installation, NOVI_SCREENSHOT_SETUP_TOKEN (from the setup link the server
+// logs) creates that person as the first administrator before anything is
+// shot; the link works once, so later runs leave it out.
 //
 // Console errors and page errors are printed, so a broken page is noticed.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -86,12 +105,26 @@ function parseArgs(argv) {
     else if (arg === "--themes") options.themes = next().split(",");
     else if (arg === "--viewport-only") options.fullPage = false;
     else if (arg === "--strict") options.strict = true;
+    else if (arg === "--script") options.routes.push(...readScript(next()));
     else if (arg.startsWith("--")) throw new Error(`Unknown option ${arg}.`);
     else options.routes.push(arg);
   }
   for (const size of options.sizes) if (!(size in SIZES)) throw new Error(`Unknown size ${size}.`);
   if (options.routes.length === 0) options.routes.push("/dev/ui");
   return options;
+}
+
+/** The routes of a script file, each with its steps, as `route|step|step` specs. */
+function readScript(path) {
+  const specs = [];
+  for (const raw of readFileSync(path, "utf8").split("\n")) {
+    const line = raw.trimEnd();
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (line.startsWith("/")) specs.push([line.trim()]);
+    else if (specs.length > 0) specs[specs.length - 1].push(line.trim());
+    else throw new Error(`${path}: a step before any route: ${line.trim()}`);
+  }
+  return specs.map((spec) => spec.join("|"));
 }
 
 /** Starts `vite preview` of the built app and resolves with its URL and a way to stop it. */
@@ -137,8 +170,20 @@ function fileName(spec) {
   return [slug(route), anchor, extra].filter(Boolean).join("-");
 }
 
-/** Runs a route's steps; returns the selector of the element to shoot, if a step names one. */
-async function runSteps(page, steps) {
+/** Waits until nothing matches a selector (any of Playwright's). */
+async function expectNone(page, selector) {
+  const until = Date.now() + EXPECT_TIMEOUT;
+  while ((await page.locator(selector).count()) > 0) {
+    if (Date.now() > until) throw new Error(`${selector} is still on the page.`);
+    await page.waitForTimeout(100);
+  }
+}
+
+/**
+ * Runs a route's steps; returns the selector of the element to shoot, if a
+ * step names one. `shoot(label)` takes a `shot=` step's picture.
+ */
+async function runSteps(page, steps, shoot) {
   let element = null;
   for (const step of steps) {
     const at = step.indexOf("=");
@@ -153,12 +198,20 @@ async function runSteps(page, steps) {
     else if (name === "wait") await page.waitForTimeout(Number(value));
     else if (name === "expect")
       await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
-    else if (name === "expect-none")
-      await page.waitForFunction((selector) => document.querySelector(selector) === null, value, {
-        timeout: EXPECT_TIMEOUT,
-      });
+    else if (name === "expect-none") await expectNone(page, value);
     else if (name === "style") await page.addStyleTag({ content: value });
     else if (name === "element") element = value;
+    else if (name === "shot") await shoot(value);
+    else if (name === "eval") await page.evaluate(value);
+    else if (name === "offline") await page.route(value, (route) => route.abort("failed"));
+    else if (name === "delay") {
+      const split = value.lastIndexOf("=");
+      const ms = Number(value.slice(split + 1));
+      await page.route(value.slice(0, split), async (route) => {
+        await new Promise((done) => setTimeout(done, ms));
+        await route.continue().catch(() => {});
+      });
+    } else if (name === "online") await page.unroute(value);
     else if (name === "name") continue;
     else throw new Error(`Unknown step ${name}.`);
   }
@@ -191,6 +244,22 @@ async function shootElement(page, selector, path) {
   await page.setViewportSize(viewport);
 }
 
+/** Creates the first administrator of a new installation, when given its setup token. */
+async function setUp(browser, base) {
+  const token = process.env.NOVI_SCREENSHOT_SETUP_TOKEN;
+  const email = process.env.NOVI_SCREENSHOT_EMAIL;
+  const password = process.env.NOVI_SCREENSHOT_PASSWORD;
+  if (!token || !email || !password) return;
+  const context = await browser.newContext();
+  const response = await context.request.post(`${base}/api/v1/setup`, {
+    headers: { Origin: base, "X-Novi-Request": "1" },
+    data: { token, email, password, name: "Ada Admin" },
+  });
+  await context.close();
+  if (!response.ok())
+    throw new Error(`Setting up failed: ${response.status()} ${await response.text()}`);
+}
+
 async function signIn(context, base) {
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
   const password = process.env.NOVI_SCREENSHOT_PASSWORD;
@@ -211,6 +280,7 @@ async function main() {
   const browser = await chromium.launch({ channel: "chrome" });
   let failures = 0;
   try {
+    await setUp(browser, base);
     for (const size of options.sizes) {
       for (const theme of options.themes) {
         const context = await browser.newContext({
@@ -236,7 +306,17 @@ async function main() {
           await page.evaluate(() => document.fonts.ready);
           // Past the 200 ms before skeletons show, so a loading page looks loaded or loading, not blank.
           await page.waitForTimeout(400);
-          const element = await runSteps(page, steps);
+          const shoot = async (label) => {
+            const path = join(options.out, `${label}-${size}-${theme}.png`);
+            // Two frames, so what the last step changed is drawn.
+            await page.evaluate(
+              () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+            );
+            await page.screenshot({ path });
+            console.log(path);
+          };
+          const element = await runSteps(page, steps, shoot);
+          if (steps.some((step) => step.startsWith("shot="))) continue;
           const name = `${fileName(spec)}-${size}-${theme}.png`;
           const path = join(options.out, name);
           if (element) await shootElement(page, element, path);

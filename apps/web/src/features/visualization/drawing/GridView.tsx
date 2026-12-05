@@ -16,7 +16,7 @@ import { createGridModel, type GridEvents, type GridModelOptions } from "herceg/
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
-import type { ScreenRect, VisualizationClickEvent } from "../contracts.ts";
+import type { ColumnSort, HeaderSort, ScreenRect, VisualizationClickEvent } from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
 
@@ -60,15 +60,19 @@ export function GridView({
   label,
   onClick,
   onRender,
-}: GridViewProps<GridDrawing>) {
+  headerSort,
+}: GridViewProps<GridDrawing> & { headerSort?: HeaderSort | undefined }) {
   const table = toHercegTable(result);
   const view = useMemo(() => rowView(table), [table]);
   const options = useMemo(() => gridModelOptions(drawing, table, view), [drawing, table, view]);
   const { timeZone, locale } = drawing;
   // Made once per view, zone, and locale; later options are applied below.
+  // The page's sort is applied before the first draw, so rows never show
+  // unsorted first.
   const model = useMemo(() => {
     const made = createGridModel(options);
     madeWith.set(made, options);
+    if (headerSort !== undefined) applyHeaderSort(made, headerSort);
     return made;
   }, [view, timeZone, locale]);
 
@@ -78,6 +82,8 @@ export function GridView({
     model.setColumns(options.columns);
     model.update({ fields: options.fields, totals: options.totals ?? null });
   }, [model, options]);
+
+  useHeaderSort(model, headerSort);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
@@ -106,6 +112,67 @@ export function GridView({
       />
     </div>
   );
+}
+
+type SortableModel = Pick<
+  ReturnType<typeof createGridModel>,
+  "sort" | "setSort" | "cycleSort" | "columnLayout" | "columnIndex"
+>;
+
+const toKey = (sort: ColumnSort) => ({
+  field: sort.column,
+  order: sort.direction === "asc" ? ("ascending" as const) : ("descending" as const),
+});
+
+/**
+ * Shows the page's order on the headers, and with `onSort` hands header
+ * clicks to the page. Herceg's grid sorts the rows on a header click
+ * itself and has no way to ask the application first, so the model's
+ * `cycleSort` (what a header click calls) is replaced while the page
+ * decides, and put back after.
+ */
+function useHeaderSort(model: SortableModel, headerSort: HeaderSort | undefined): void {
+  useLayoutEffect(() => {
+    if (headerSort !== undefined) applyHeaderSort(model, headerSort);
+  }, [model, headerSort]);
+
+  useLayoutEffect(() => {
+    const onSort = headerSort?.onSort;
+    if (onSort === undefined) return;
+    const target = model as { cycleSort?: SortableModel["cycleSort"] };
+    target.cycleSort = (column, options) => {
+      const field = model.columnLayout[model.columnIndex(column)]?.field;
+      if (field == null) return;
+      const current = headerSort?.sorted ?? [];
+      const own = current.find((sort) => sort.column === field);
+      // Ascending, then descending, then not sorted by it, as Herceg's own headers go.
+      const next: ColumnSort | null =
+        own === undefined
+          ? { column: field, direction: "asc" }
+          : own.direction === "asc"
+            ? { column: field, direction: "desc" }
+            : null;
+      const others = options?.additive ? current.filter((sort) => sort.column !== field) : [];
+      onSort(next ? [...others, next] : others);
+    };
+    return () => {
+      delete target.cycleSort;
+    };
+  }, [model, headerSort]);
+}
+
+/** Sorts the model as the page says, on the columns it has; nothing when it is already so. */
+function applyHeaderSort(model: SortableModel, headerSort: HeaderSort): void {
+  const fields = new Set(model.columnLayout.map((column) => column.field));
+  const keys = headerSort.sorted.filter((sort) => fields.has(sort.column)).map(toKey);
+  const same =
+    keys.length === model.sort.length &&
+    keys.every(
+      (key, index) =>
+        model.sort[index]?.field === key.field &&
+        (model.sort[index]?.order ?? "ascending") === key.order,
+    );
+  if (!same) model.setSort(keys);
 }
 
 /** The options a grid model was made with or last given. */

@@ -362,10 +362,12 @@ every edit on generated queries broken in each of these ways.
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
+| `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (the one that gives a chart-sized number of points over the field's range preferred), bins, or its values. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. |
 | `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. |
-| Edits (`addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown. Edits never change the query given, and their result always parses. |
+| Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown. Edits never change the query given, and their result always parses. |
+| `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
@@ -1171,16 +1173,24 @@ Rules for every agent, whatever it runs on:
 | Home | `/` | Recent and pinned items; onboarding when empty. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the SQL editor, the chart and its settings. |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
 | Dashboard | `/dashboard/:id` | View and edit. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
-- Server state is cached by TanStack Query. An unsaved question lives in
-  the URL, so drills and the back button work; editors keep a reducer with
-  undo, whose edits are `@novi/query`'s.
+- Server state is cached by TanStack Query. An unsaved question, and
+  unsaved changes to a saved one, live in the URL (`?q=`: the query and
+  its visualization as a versioned draft, base64url), so drills, reloads,
+  and the back button work; an address of an unknown version is refused.
+  Editors keep a reducer with undo, whose edits are `@novi/query`'s;
+  leaving a saved question with changes asks first.
+- The browse and question pages, with the query library and the builder,
+  load when first opened; they are not in the app's first bundle.
+- A question runs one run at a time: a change cancels the run before, and
+  after 200 ms the page says whether the run waits for other questions or
+  is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a
@@ -1191,11 +1201,17 @@ Rules for every agent, whatever it runs on:
   each visualization's code load when a result is first drawn.
 - Results are kept out of React state: Herceg tables are cached by run id,
   and cards are memoized so layout changes do not redraw charts.
+- A table's headers sort the rows on screen when the result is complete.
+  When it was cut short, a page may take header clicks itself
+  (`headerSort`): the question page then changes the question's sort and
+  runs it again, since sorting the rows on screen would sort only some.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
-  `--strict` fails on console errors and warnings.
+  `--strict` fails on console errors and warnings. With `--script` it
+  walks through a flow against a running server, a step at a time, and
+  shoots each state (`apps/web/scripts/walkthroughs/`).
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 

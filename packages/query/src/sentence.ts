@@ -1,4 +1,4 @@
-import type { MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
+import type { Json, MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
 import { typeFamily } from "@novi/core";
 import { type Diagnostic, formatPath, pathWithin } from "./diagnostics.ts";
 import {
@@ -270,6 +270,20 @@ function orList(values: string[]): string {
  * A filter in words: "Status is Paid", "Created at is in the last 12
  * months". A missing column or value is written `…`.
  */
+/**
+ * "is in the previous 7 days"; a single day reads as the day it is: "is
+ * today", "is yesterday", "is tomorrow".
+ */
+function relativeClause(options: Record<string, Json>): string {
+  const { direction, amount, unit, includeCurrent } = options;
+  if (unit === "day" && (direction === "current" || (amount === 1 && includeCurrent === false))) {
+    if (direction === "current") return "is today";
+    if (direction === "last") return "is yesterday";
+    if (direction === "next") return "is tomorrow";
+  }
+  return `is in ${relativeText(options)}`;
+}
+
 export function filterText(expr: ResolvedExpr): string {
   if (expr.kind !== "call") return exprText(expr, { quote: false });
   const fn = expr.fn;
@@ -298,7 +312,7 @@ export function filterText(expr: ResolvedExpr): string {
 
   switch (fn.name) {
     case "time-relative":
-      return `${column} is in ${relativeText(expr.options)}`;
+      return `${column} ${relativeClause(expr.options)}`;
     case "time-range":
       return `${column} ${rangeText(rest[0], rest[1])}`;
     case "in":

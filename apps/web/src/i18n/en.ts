@@ -12,6 +12,7 @@ export const en: Catalog = {
     one: "Showing the first row",
     other: "Showing the first {count} rows",
   },
+  "First {count} rows": { one: "First row", other: "First {count} rows" },
   "Try again in {count} minutes.": {
     one: "Try again in {count} minute.",
     other: "Try again in {count} minutes.",

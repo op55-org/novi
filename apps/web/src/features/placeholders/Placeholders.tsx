@@ -1,16 +1,14 @@
 import "./placeholders.css";
-import { dashboardRoutes, isNoviError, questionRoutes } from "@novi/core";
+import { dashboardRoutes, isNoviError } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import {
-  ChartColumnBig,
   Database,
   FileQuestion,
   KeyRound,
   LayoutDashboard,
   LogIn,
   Settings,
-  SquareCode,
   Table2,
   Users,
   UsersRound,
@@ -54,62 +52,6 @@ function Coming({
       <PageHeader title={title} />
       <EmptyState icon={icon} title={heading} description={description} headingLevel={2} />
     </Page>
-  );
-}
-
-export function BrowsePage() {
-  return (
-    <Coming
-      title={t("Browse data")}
-      icon={<Database />}
-      heading={t("Your data will be listed here")}
-      description={t(
-        "Each data source and its tables, with what they hold. Opening a table starts a question about it.",
-      )}
-    />
-  );
-}
-
-const newQuestionRoute = getRouteApi("/app/question/new");
-
-export function NewQuestionPage() {
-  const { mode } = newQuestionRoute.useSearch();
-  return mode === "sql" ? (
-    <Coming
-      title={t("New SQL query")}
-      icon={<SquareCode />}
-      heading={t("The SQL editor will be here")}
-      description={t(
-        "Write SQL against a data source with completion for its tables and fields, run it, and chart the result.",
-      )}
-    />
-  ) : (
-    <Coming
-      title={t("New question")}
-      icon={<ChartColumnBig />}
-      heading={t("The question builder will be here")}
-      description={t(
-        "Pick a table, then sum, group, filter, and sort it. The question reads as a sentence you change in place, and the chart follows.",
-      )}
-    />
-  );
-}
-
-const questionRoute = getRouteApi("/app/question/$id");
-
-export function QuestionPage() {
-  const { id } = questionRoute.useParams();
-  const question = useQuery(apiQuery(questionRoutes.get, { params: { id } }));
-  return (
-    <Saved
-      kind="question"
-      state={question}
-      icon={<ChartColumnBig />}
-      heading={t("This question will open here")}
-      description={t(
-        "Its sentence, its chart, and its settings. Opening saved questions comes with the question builder.",
-      )}
-    />
   );
 }
 

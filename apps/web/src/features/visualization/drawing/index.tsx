@@ -7,7 +7,7 @@ import {
   type VisualizationImplementation,
   type VizContext,
 } from "@novi/viz";
-import type { VisualizationClickEvent } from "../contracts.ts";
+import type { HeaderSort, VisualizationClickEvent } from "../contracts.ts";
 import { ChartView } from "./ChartView.tsx";
 import { DrawBoundary } from "./DrawFailure.tsx";
 import { ElementView } from "./ElementView.tsx";
@@ -62,10 +62,20 @@ export interface DrawingViewProps {
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
+  /** How a table's headers sort; tables only. */
+  headerSort?: HeaderSort | undefined;
 }
 
 /** A drawing on screen: a chart, a grid, a pivot, a tile, or an element the visualization draws. */
-export function DrawingView({ drawn, result, size, label, onClick, onRender }: DrawingViewProps) {
+export function DrawingView({
+  drawn,
+  result,
+  size,
+  label,
+  onClick,
+  onRender,
+  headerSort,
+}: DrawingViewProps) {
   const { drawing } = drawn;
   const common = { result, label, onClick, onRender };
   return (
@@ -73,7 +83,7 @@ export function DrawingView({ drawn, result, size, label, onClick, onRender }: D
       {drawing.kind === "chart" ? (
         <ChartView drawing={drawing} {...common} />
       ) : drawing.kind === "grid" ? (
-        <GridView drawing={drawing} {...common} />
+        <GridView drawing={drawing} headerSort={headerSort} {...common} />
       ) : drawing.kind === "pivot" ? (
         <PivotView drawing={drawing} {...common} />
       ) : drawing.kind === "tile" ? (

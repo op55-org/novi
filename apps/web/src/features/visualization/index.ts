@@ -7,6 +7,8 @@
  * pages keep the stored type and sparse settings, and pass a run.
  */
 export type {
+  ColumnSort,
+  HeaderSort,
   ScreenRect,
   VisualizationClickEvent,
   VisualizationRendered,

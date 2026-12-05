@@ -45,6 +45,13 @@ export interface PhraseProps {
   children: ReactNode;
   /** What kind of part it is, said to assistive technology and as the editor's title: "Measure". */
   kind: string;
+  /**
+   * Its accessible name. By default its kind and its words ("Measure: Sum
+   * of Total"), so it is announced with its role in the sentence.
+   */
+  label?: string;
+  /** Whether the editor ends with Done; editors that apply with a button of their own leave it out. */
+  done?: boolean;
   /** Edits this part only; shown in a popover anchored to the phrase. */
   editor: ReactNode | ((api: PhraseEditorApi) => ReactNode);
   /** Removes this part. Offered in the editor, and on Delete or Backspace. */
@@ -67,6 +74,8 @@ export interface PhraseProps {
 export function Phrase({
   children,
   kind,
+  label,
+  done = true,
   editor,
   onRemove,
   placeholder = false,
@@ -105,6 +114,12 @@ export function Phrase({
           className={cx("ui-phrase", className)}
           data-placeholder={placeholder ? "" : undefined}
           data-force={force}
+          aria-label={
+            label ??
+            (typeof children === "string"
+              ? t("{kind}: {text}", { kind, text: children })
+              : undefined)
+          }
           aria-describedby={hintId}
           aria-keyshortcuts={onRemove ? "Delete" : undefined}
           onKeyDown={onKeyDown}
@@ -133,9 +148,11 @@ export function Phrase({
               {t("Remove")}
             </Button>
           ) : null}
-          <Button variant="primary" size="compact" onClick={() => setOpen(false)}>
-            {t("Done")}
-          </Button>
+          {done ? (
+            <Button variant="primary" size="compact" onClick={() => setOpen(false)}>
+              {t("Done")}
+            </Button>
+          ) : null}
         </div>
       </PopoverContent>
     </Primitive.Root>

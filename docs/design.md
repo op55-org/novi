@@ -150,15 +150,16 @@ A question is shown, and edited, as a sentence of parts:
 
 ```
   Sum of Total  from  Orders  by  Created at: Month  and  Product category
-  where  Status is Paid  and  Created at is in the last 12 months
+  where  Status is Paid  and  Created at is in the previous 12 months
   sorted by  Sum of Total, largest first                    [ + add ]
 ```
 
 - Each part (a measure, the table, a grouping, a filter, a sort) is a
   phrase with a mimosa underline. Clicking one opens a popover that edits
   only that part; the rest of the sentence stays put.
-- `+` appears where the grammar allows another part: another measure,
-  another grouping, another filter.
+- Where the grammar allows another part, a quiet prompt offers it: "pick
+  what to measure", "group by", "filter" while there is none, and `+`
+  (another measure, grouping, or filter) once there is one.
 - Connecting words (`from`, `by`, `where`, `and`) are plain text, written
   by the app.
 - The sentence is the question's default name and what a card's subtitle

@@ -53,6 +53,7 @@ import {
   requiredMetadata,
   resolve,
   resolveRelativeTimes,
+  resultSort,
   type ScopePoint,
   scope,
   sentence,
@@ -60,6 +61,7 @@ import {
   setFields,
   setLimit,
   setSource,
+  sortByColumns,
   useDefaultFields,
 } from "../src/index.ts";
 import {
@@ -546,6 +548,7 @@ function checkCase(seed: number): boolean {
   attempt(seed, label("sentence"), () => sentence(q, md));
   attempt(seed, "requiredMetadata", () => requiredMetadata(q));
   attempt(seed, label("requiredMetadata"), () => requiredMetadata(q, md));
+  attempt(seed, label("resultSort"), () => resultSort(q, md));
   attempt(seed, "resolveRelativeTimes", () =>
     resolveRelativeTimes(
       q,
@@ -690,6 +693,18 @@ function checkCase(seed: number): boolean {
     ["useDefaultFields", () => useDefaultFields(q, stageIndex(), context)],
     ["setLimit", () => setLimit(q, stageIndex(), r.pick([undefined, 0, 5.5, 2e6, Number.NaN]))],
     ["setSource", () => setSource(q, r.pick(SOURCES), context)],
+    [
+      "sortByColumns",
+      () =>
+        sortByColumns(
+          q,
+          r.times(0, 2, () => ({
+            column: r.pick([...columns, "nope"]),
+            direction: r.pick(["asc", "desc"] as const),
+          })),
+          context,
+        ),
+    ],
     ["addStage", () => addStage(q)],
     ["removeStage", () => removeStage(q, stageIndex(), context)],
     [
