@@ -63,12 +63,6 @@ export const questionSchema = z.strictObject({
 });
 export type Question = z.infer<typeof questionSchema>;
 
-/** Where a new question goes: a collection, or a dashboard it will belong to. */
-const questionPlacement = z.union([
-  z.strictObject({ collectionId: idSchema, dashboardId: z.undefined().optional() }),
-  z.strictObject({ dashboardId: idSchema, collectionId: z.undefined().optional() }),
-]);
-
 export const questionRoutes = {
   create: defineRoute({
     method: "POST",
@@ -83,7 +77,7 @@ export const questionRoutes = {
         visualization: visualizationSchema.optional(),
         resultColumns: resultColumnsSchema.optional(),
       })
-      .refine((body) => questionPlacement.safeParse(body).success, {
+      .refine((body) => (body.collectionId === undefined) !== (body.dashboardId === undefined), {
         message: "A question goes in a collection or on a dashboard: give one of the two.",
         path: ["collectionId"],
       }),
