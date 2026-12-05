@@ -307,15 +307,21 @@ export async function queueDueSyncs(services: Services): Promise<void> {
   }
 }
 
-/** Queues a sync of one source now, unless one is already waiting or running. */
+/** The key that keeps one sync of a source waiting or running at a time. */
+export const syncKey = (datasourceId: string) => `sync:${datasourceId}`;
+
+/**
+ * Queues a sync of one source now, unless one is already waiting or
+ * running. Returns the new job's id, or null when one was already there.
+ */
 export async function queueSync(
   services: Pick<Services, "jobs">,
   executor: Executor,
   datasourceId: string,
-): Promise<void> {
-  await services.jobs.enqueue(executor, {
+): Promise<string | null> {
+  return services.jobs.enqueue(executor, {
     kind: "sync",
     payload: { datasourceId },
-    dedupeKey: `sync:${datasourceId}`,
+    dedupeKey: syncKey(datasourceId),
   });
 }

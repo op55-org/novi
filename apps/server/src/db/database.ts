@@ -176,6 +176,11 @@ async function migrateChecked(executor: Executor, run: () => Promise<void>): Pro
 export async function openEmbeddedDatabase(dataDir: string | null): Promise<DatabaseHandle> {
   const client = dataDir === null ? new PGlite() : new PGlite(dataDir);
   await client.waitReady;
+  return embeddedDatabase(client);
+}
+
+/** The application database over a PGlite instance that is ready; closing the handle closes it. */
+export function embeddedDatabase(client: PGlite): DatabaseHandle {
   const db = drizzlePglite({ client, schema }) as unknown as Database;
   return {
     db,

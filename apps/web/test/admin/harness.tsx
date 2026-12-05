@@ -213,7 +213,7 @@ export class FakeNovi {
         this.syncSteps = ["running", "ok"];
         const next = { ...detail, sync: { ...detail.sync, status: "pending" as const } };
         this.sources.set(id, next);
-        return ok(next.sync);
+        return ok({ jobId: newId(), status: "queued" });
       }
     }
     const tableMatch = /^\/api\/v1\/tables\/([^/]+)$/.exec(path);
@@ -248,6 +248,7 @@ export class FakeNovi {
       sync: { status: "pending", startedAt: null, lastSyncedAt: null, lastError: null },
       tableCount: 0,
       settings,
+      settingsVersion: 1,
       secrets,
       timeZone: typeof body.timeZone === "string" ? body.timeZone : null,
       syncIntervalMinutes:
@@ -292,6 +293,7 @@ export class FakeNovi {
             settings: Object.fromEntries(
               Object.entries(settings).filter(([key]) => !(key in detail.secrets)),
             ),
+            settingsVersion: detail.settingsVersion + 1,
           }
         : {}),
       updatedAt: NOW,
@@ -374,11 +376,11 @@ export class FakeNovi {
 function summary(detail: DatasourceDetail, isAdmin: boolean) {
   const {
     settings,
+    settingsVersion,
     secrets,
     timeZone,
     syncIntervalMinutes,
     profiling,
-    capabilities,
     createdAt,
     updatedAt,
     tableCount,
@@ -403,6 +405,7 @@ export function savedSource(
     sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null },
     tableCount: 0,
     settings: {},
+    settingsVersion: 1,
     secrets: Object.fromEntries(secretKeys(engine.form).map((key) => [key, { set: false }])),
     timeZone: null,
     syncIntervalMinutes: 60,

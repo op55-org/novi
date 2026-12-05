@@ -75,6 +75,13 @@ export const syncStateSchema = z.strictObject({
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
 
+/** The sync a request to sync is answered with: queued now, or one already waiting or running. */
+export const syncRequestSchema = z.strictObject({
+  jobId: idSchema,
+  status: z.enum(["queued", "running"]),
+});
+export type SyncRequest = z.infer<typeof syncRequestSchema>;
+
 /**
  * Who may use a new data source, which becomes Everyone's grant on it:
  * `query` (everyone may build questions), `view` (everyone may see saved
@@ -101,6 +108,11 @@ export const datasourceSummarySchema = z.strictObject({
   }),
   sync: syncStateSchema,
   /**
+   * What its engine supports, which the question builder needs; null when
+   * the engine is not available on this server.
+   */
+  capabilities: engineCapabilitiesSchema.nullable(),
+  /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.
    */
@@ -112,6 +124,12 @@ export type DatasourceSummary = z.infer<typeof datasourceSummarySchema>;
 export const datasourceDetailSchema = datasourceSummarySchema.extend({
   /** The connection settings, without the secret ones. */
   settings: formValueSchema,
+  /**
+   * The revision of its connection (settings, secrets, and time zone),
+   * raised by each change to it. A change to the connection sends back the
+   * revision it was based on.
+   */
+  settingsVersion: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
   /** The zone dates and times without one are read in; null for UTC. */
@@ -120,7 +138,6 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   syncIntervalMinutes: z.number().int(),
   /** Whether its tables are sampled for field profiles after each sync. */
   profiling: z.boolean(),
-  capabilities: engineCapabilitiesSchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });
@@ -188,12 +205,19 @@ export const datasourceRoutes = {
        */
       settings: formValueSchema.optional(),
       timeZone: timeZoneSchema.nullable().optional(),
+      /**
+       * The connection's revision (`settingsVersion`) the change is based
+       * on: needed with `settings` or a different `timeZone`, and a change
+       * based on an older revision is refused with `conflict`.
+       */
+      settingsVersion: z.number().int().min(1).optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
     }),
     response: datasourceDetailSchema,
-    summary: "Changes a data source. Changing its connection reopens its pool.",
+    summary:
+      "Changes the fields it is given. Changing the connection needs the revision it was based on, and reopens its pool.",
   }),
   delete: defineRoute({
     method: "DELETE",
@@ -231,7 +255,8 @@ export const datasourceRoutes = {
     path: "/api/v1/datasources/:id/sync",
     access: "admin",
     params: idParamsSchema,
-    response: syncStateSchema,
-    summary: "Queues a sync of a data source's tables and fields now.",
+    response: syncRequestSchema,
+    summary:
+      "Queues a sync of a data source's tables and fields now, or says which sync is already waiting or running.",
   }),
 };

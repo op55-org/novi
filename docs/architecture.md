@@ -125,7 +125,9 @@ The application database holds:
   by `core`'s schemas. Each carries a `version`; a version this release does
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
-  over a newer revision is refused with `conflict`.
+  over a newer revision is refused with `conflict`. So does a change to a
+  data source's connection (its `settingsVersion`); any other change to a
+  data source writes only the fields it names.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
 
 ## Queries

@@ -113,6 +113,17 @@ export const datasource: DatasourceSummary = {
   engineAvailable: true,
   access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
   sync: { status: "ok", startedAt: null, lastSyncedAt: null, lastError: null },
+  capabilities: {
+    structured: true,
+    native: true,
+    schemas: false,
+    foreignKeys: true,
+    cancellation: "abandon",
+    readOnly: "connection",
+    binds: true,
+    limits: { time: false, rows: false, bytes: false, read: false },
+    billsByRead: false,
+  },
 };
 
 export const metadata = questionMetadata(datasource, [orders, customers], {});
