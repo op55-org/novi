@@ -9,11 +9,11 @@ import {
   newId,
   type SyncState,
 } from "@novi/core";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { dataSources } from "../db/schema.ts";
+import { dataSources, tables } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
@@ -72,10 +72,25 @@ function syncState(row: SourceRow): SyncState {
   };
 }
 
+/** How many active tables each source has, for administrators' summaries. */
+async function tableCounts(
+  services: Pick<Services, "db">,
+  ids: readonly string[],
+): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await services.db
+    .select({ datasourceId: tables.datasourceId, tables: count() })
+    .from(tables)
+    .where(and(inArray(tables.datasourceId, [...ids]), eq(tables.active, true)))
+    .groupBy(tables.datasourceId);
+  return new Map(rows.map((row) => [row.datasourceId, row.tables]));
+}
+
 async function summarize(
   services: Pick<Services, "drivers">,
   checker: AccessChecker,
   row: SourceRow,
+  counts: ReadonlyMap<string, number>,
 ): Promise<DatasourceSummary> {
   const driver = services.drivers.get(row.engine);
   const source = await checker.sourceAccess(row.id);
@@ -93,6 +108,7 @@ async function summarize(
       canWriteNative: source.native,
     },
     sync: syncState(row),
+    ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }
 
@@ -127,7 +143,8 @@ export async function describeDatasource(
   id: string,
 ): Promise<DatasourceDetail> {
   const row = await loadSource(services, id);
-  return detail(services, await summarize(services, checker, row), row);
+  const counts = checker.isAdmin ? await tableCounts(services, [id]) : new Map<string, number>();
+  return detail(services, await summarize(services, checker, row, counts), row);
 }
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
@@ -136,10 +153,16 @@ export async function listDatasources(
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
+  const counts = checker.isAdmin
+    ? await tableCounts(
+        services,
+        rows.map((row) => row.id),
+      )
+    : new Map<string, number>();
   const out: DatasourceSummary[] = [];
   for (const row of rows) {
     if (!(await checker.hasAnyDataAccess(row.id))) continue;
-    out.push(await summarize(services, checker, row));
+    out.push(await summarize(services, checker, row, counts));
   }
   return out;
 }

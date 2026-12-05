@@ -20,12 +20,16 @@ export interface FakeColumn {
   nullable?: boolean;
   primaryKey?: boolean;
   temporalStorage?: IntrospectedColumn["temporalStorage"];
+  /** The column's comment in the database. */
+  description?: string;
 }
 
 export interface FakeTable {
   schema: string | null;
   name: string;
   kind?: IntrospectedTable["kind"];
+  /** The table's comment in the database. */
+  description?: string;
   columns: FakeColumn[];
   foreignKeys?: IntrospectedTable["foreignKeys"];
 }
@@ -88,7 +92,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             schema: table.schema,
             name: table.name,
             kind: table.kind ?? "table",
-            description: null,
+            description: table.description ?? null,
             rowEstimate: null,
             columns: table.columns.map((column, position) => ({
               name: column.name,
@@ -98,7 +102,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
               nullable: column.nullable ?? true,
               primaryKey: column.primaryKey ?? false,
               position,
-              description: null,
+              description: column.description ?? null,
             })),
             foreignKeys: table.foreignKeys ?? [],
           }));

@@ -465,7 +465,11 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit.
+declare. A sync never overwrites an edit. Sync also records what it read
+from the database (comments, how times are stored, declared keys), so an
+edit can be put back to what sync found, one property at a time; sync then
+keeps that property current again. Administrators see which properties are
+edits.
 
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a

@@ -1,5 +1,5 @@
 import type { IntrospectedTable } from "@novi/connectors";
-import { isNoviError, newId } from "@novi/core";
+import { type FieldEdit, isNoviError, newId, type TableEdit } from "@novi/core";
 import { and, eq, notInArray } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
@@ -18,18 +18,6 @@ import { humanize, inferSemanticType } from "./naming.ts";
 
 /** At most this many tables are read from one source; the rest wait for a narrower schema filter. */
 const MAX_TABLES = 10_000;
-
-/** The properties of a table sync writes when no administrator has edited them. */
-type TableEdit = "displayName" | "description" | "visible";
-/** The same for fields. */
-type FieldEdit =
-  | "displayName"
-  | "description"
-  | "semanticType"
-  | "visibility"
-  | "display"
-  | "temporalStorage"
-  | "foreignKey";
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 
@@ -69,6 +57,7 @@ export async function applyIntrospection(
           ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
             ? { description: table.description }
             : {}),
+          found: { description: table.description },
           updatedAt: now,
         })
         .where(eq(tables.id, tableId));
@@ -86,6 +75,7 @@ export async function applyIntrospection(
         active: true,
         rowEstimate: table.rowEstimate,
         edited: [],
+        found: { description: table.description },
         createdAt: now,
         updatedAt: now,
       });
@@ -140,6 +130,13 @@ async function applyColumns(
       primaryKey: column.primaryKey,
       foreignKey: reference !== undefined,
     });
+    const found = {
+      description: column.description,
+      temporalStorage: column.temporalStorage,
+      foreignKey: reference
+        ? { schema: reference.schema, table: reference.table, column: reference.column }
+        : null,
+    };
     const prior = byName.get(column.name);
     if (prior) {
       seen.push(prior.id);
@@ -175,6 +172,7 @@ async function applyColumns(
           ...(column.description !== null && !edited<FieldEdit>(own, "description")
             ? { description: column.description }
             : {}),
+          found,
           updatedAt: now,
         })
         .where(eq(fields.id, prior.id));
@@ -201,6 +199,7 @@ async function applyColumns(
         fingerprint: null,
         active: true,
         edited: [],
+        found,
         createdAt: now,
         updatedAt: now,
       });
