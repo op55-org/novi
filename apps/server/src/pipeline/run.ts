@@ -24,7 +24,6 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
-  applyParameters,
   type ParameterWiring,
   type ResolvedQuery,
   type ResolveOptions,
@@ -53,6 +52,7 @@ import {
 } from "./hooks.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, tableKey } from "./metadata.ts";
+import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
@@ -196,7 +196,7 @@ export interface RunContext {
   driver: Driver | null;
   dialect: Dialect | null;
   zones: { report: string; source: string; weekStart: WeekStart } | null;
-  bound: { query: Query; tagValues: ParameterValues } | null;
+  bound: Bound | null;
   graph: SourceGraph | null;
   access: GraphAccess | null;
   prepared: PreparedRun | null;
@@ -426,41 +426,7 @@ async function load(context: RunContext): Promise<void> {
     source: source.timeZone ?? "UTC",
     weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
   };
-  context.bound = bind(query, spec);
-}
-
-/** The query with the run's parameter values bound, and a native query's tag values. */
-function bind(query: Query, spec: RunSpec): { query: Query; tagValues: ParameterValues } {
-  const values = spec.values ?? {};
-  if (spec.wiring) {
-    const applied = applyParameters(query, spec.wiring, values);
-    if (applied.diagnostics.length > 0) {
-      throw new NoviError(
-        "invalid-query",
-        applied.diagnostics[0]?.message ?? "A filter's value does not fit.",
-        {
-          details: { diagnostics: applied.diagnostics as unknown as Json },
-        },
-      );
-    }
-    return { query: applied.query, tagValues: applied.tagValues };
-  }
-  const names = Object.keys(values);
-  if (query.type === "structured") {
-    if (names.length > 0) {
-      throw new NoviError(
-        "invalid-request",
-        `This query takes no parameter values, but was sent ${names.map((name) => `"${name}"`).join(", ")}.`,
-      );
-    }
-    return { query, tagValues: {} };
-  }
-  const tags = new Set(query.tags.map((tag) => tag.name));
-  const unknown = names.find((name) => !tags.has(name));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This query has no parameter named "${unknown}".`);
-  }
-  return { query, tagValues: values };
+  context.bound = bindValues(query, spec.wiring, spec.values ?? {});
 }
 
 function resolveOptions(context: RunContext): ResolveOptions {
@@ -489,18 +455,23 @@ async function authorize(context: RunContext): Promise<void> {
   // name tables and columns, so only someone who may read the rest gets them.
   requireFound(access, context.spec.origin);
   // What cannot be bound to a table refuses the run; the diagnostics say where.
+  const bound = need(context.bound, "load");
   if (!access.bound)
     throw (
-      invalidQuery(graph) ??
+      invalidQuery(graph, bound) ??
       new NoviError("forbidden", "What this query reads could not be decided, so it was not run.")
     );
   requireAccess(access, context.spec.origin);
-  const invalid = invalidQuery(graph);
+  const invalid = invalidQuery(graph, bound);
   if (invalid) throw invalid;
 }
 
-/** The refusal for a graph with errors: the root's diagnostics with their paths, or the first invalid question. */
-function invalidQuery(graph: SourceGraph): NoviError | null {
+/**
+ * The refusal for a graph with errors: the dashboard filter wired to what
+ * is gone, the root's diagnostics with their paths, or the first invalid
+ * question.
+ */
+function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   // Built on SQL whose columns are not known for its current query: positions would mislabel them.
   for (const [id, node] of graph.questions) {
     if (node.row.query.type === "native" && node.columns.length === 0) {
@@ -513,6 +484,8 @@ function invalidQuery(graph: SourceGraph): NoviError | null {
   }
   const errors = graphErrors(graph);
   if (!errors) return null;
+  const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
+  if (filter) return staleWire(filter);
   if (errors.questionId !== null) {
     return new NoviError(
       "invalid-query",
@@ -534,6 +507,8 @@ async function prepare(context: RunContext): Promise<void> {
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
+  // A value it needs and lacks: refused once authorized, so the refusal says nothing it should not.
+  if (bound.missing) throw bound.missing;
   const zones = need(context.zones, "load");
   const options = resolveOptions(context);
 
@@ -582,15 +557,22 @@ async function compileStatement(context: RunContext): Promise<void> {
   };
 
   if (prepared.root.type === "native") {
-    const rendered = renderNative(prepared.root, bound.tagValues, dialect, {
-      ...times,
-      now,
-      functions: options.functions,
-      field: (field) =>
-        graph.metadata
-          .get({ schema: field.schema, table: field.table })
-          ?.relation.columns.find((column) => column.name === field.column),
-    });
+    const root = prepared.root;
+    const rendered = (() => {
+      try {
+        return renderNative(root, bound.tagValues, dialect, {
+          ...times,
+          now,
+          functions: options.functions,
+          field: (field) =>
+            graph.metadata
+              .get({ schema: field.schema, table: field.table })
+              ?.relation.columns.find((column) => column.name === field.column),
+        });
+      } catch (error) {
+        throw namingTag(error, context.spec.wiring);
+      }
+    })();
     context.statement = {
       request: { kind: "sql", text: rendered.text, params: rendered.params },
       columns: null,
@@ -1017,7 +999,14 @@ async function rememberColumns(context: RunContext): Promise<void> {
 }
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
-const PUBLIC_DETAILS = new Set(["diagnostics", "issues", "questionId", "retryAfterSeconds"]);
+const PUBLIC_DETAILS = new Set([
+  "diagnostics",
+  "issues",
+  "parameterId",
+  "questionId",
+  "retryAfterSeconds",
+  "tag",
+]);
 
 /**
  * An error as the person running may see it: one of Novi's codes and a

@@ -1,7 +1,19 @@
-import { type DataLevel, dataLevels, isNoviError, type Query, type QueryColumn } from "@novi/core";
-import { outputColumns } from "@novi/query";
+import {
+  call,
+  type DataLevel,
+  dataLevels,
+  isNoviError,
+  NoviError,
+  type Parameter,
+  type ParameterTarget,
+  type ParameterType,
+  type Query,
+  type QueryColumn,
+} from "@novi/core";
+import { filterTargets, outputColumns, parameterFits } from "@novi/query";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
-import { authorizeOnly } from "../pipeline/run.ts";
+import { targetKey } from "../pipeline/parameters.ts";
+import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
@@ -80,16 +92,110 @@ export async function authorizeQuery(
   /** The question being saved over, which the query may not read, directly or not. */
   questionId?: string,
 ): Promise<{ resultColumns: QueryColumn[] | null }> {
-  const graph = await authorizeOnly(
-    {
-      services,
-      subject: checker.subject,
-      scope: scopeFor(services, checker),
-      signal: new AbortController().signal,
-      now: services.clock.now().getTime(),
-    },
-    { kind: "ad-hoc", origin: "composed", source: { type: "query", query }, replaces: questionId },
-  );
+  const graph = await authorizeOnly(environment(services, checker), {
+    kind: "ad-hoc",
+    origin: "composed",
+    source: { type: "query", query },
+    replaces: questionId,
+  });
   const resolved = graph.root.resolved;
   return { resultColumns: resolved ? outputColumns(resolved) : null };
+}
+
+/** An environment for deciding, not running: nothing is executed in it. */
+const environment = (services: Services, checker: AccessChecker): RunEnvironment => ({
+  services,
+  subject: checker.subject,
+  scope: scopeFor(services, checker),
+  signal: new AbortController().signal,
+  now: services.clock.now().getTime(),
+});
+
+/** What a filter of each type takes, in the words of a refusal. */
+const TAKES: Record<ParameterType, string> = {
+  text: "text",
+  number: "numbers",
+  boolean: "true or false",
+  date: "dates",
+  "date-range": "ranges of dates",
+};
+
+/**
+ * Refuses a dashboard filter's wire to a card that the saver may not make.
+ * Wiring is part of a query: the card's question with a condition on the
+ * wired column is authorized as a query the client composed (nothing is
+ * executed), so it needs `query` on everything it reads, and a wire to a
+ * SQL question's tag needs `native` on its source. The target must be one
+ * the builder offers for the question as it is now (a column of that step,
+ * of its joins, one foreign key away, or a custom column; or a tag the SQL
+ * has), and fit the filter's type. Each refusal names the filter.
+ */
+export async function authorizeWire(
+  services: Services,
+  checker: AccessChecker,
+  query: Query,
+  parameter: Parameter,
+  target: ParameterTarget,
+): Promise<void> {
+  const refuse = (message: string) =>
+    new NoviError("invalid-request", message, { details: { parameterId: parameter.id } });
+  const named = `The filter “${parameter.name}”`;
+  if (target.type === "tag") {
+    const tag =
+      query.type === "native" ? query.tags.find((t) => t.name === target.name) : undefined;
+    if (!tag)
+      throw refuse(`${named} is wired to {{${target.name}}}, which the card's SQL does not have.`);
+    if (tag.type !== parameter.type) {
+      throw refuse(
+        `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
+      );
+    }
+    await authorizeWired(services, checker, query, parameter);
+    return;
+  }
+  const stage = query.type === "structured" ? query.stages[target.stage] : undefined;
+  if (query.type !== "structured" || !stage) {
+    throw refuse(`${named} is wired to a column the card's question does not have.`);
+  }
+  const stages = query.stages.slice();
+  stages[target.stage] = {
+    ...stage,
+    filters: [...(stage.filters ?? []), call("not-null", [target.column])],
+  };
+  const graph = await authorizeWired(services, checker, { ...query, stages }, parameter);
+  const columns = new Map(
+    [...graph.questions].map(([id, node]) => [id, { name: node.row.name, columns: node.columns }]),
+  );
+  const offered = filterTargets(query, graph.metadata.provider(columns, "visible"), undefined, {
+    functions: services.pipeline.functions,
+  }).find((candidate) => targetKey({ type: "column", ...candidate }) === targetKey(target));
+  if (!offered) throw refuse(`${named} is wired to a column the card's question does not have.`);
+  if (!parameterFits(parameter.type, offered.baseType)) {
+    throw refuse(`${named} takes ${TAKES[parameter.type]}, and cannot filter “${offered.label}”.`);
+  }
+}
+
+/** Authorizes a wired query as composed; a refusal names the filter. */
+async function authorizeWired(
+  services: Services,
+  checker: AccessChecker,
+  query: Query,
+  parameter: Parameter,
+) {
+  try {
+    return await authorizeOnly(environment(services, checker), {
+      kind: "ad-hoc",
+      origin: "composed",
+      source: { type: "query", query },
+    });
+  } catch (error) {
+    if (!isNoviError(error)) throw error;
+    const message =
+      error.code === "forbidden"
+        ? `You may not filter this card by “${parameter.name}”: that needs permission to query what its question reads${query.type === "native" ? ", and to write SQL on its data source" : ""}. Ask an administrator for it.`
+        : `The filter “${parameter.name}” cannot be wired to this card. ${error.message}`;
+    throw new NoviError(error.code, message, {
+      details: { ...error.details, parameterId: parameter.id },
+    });
+  }
 }

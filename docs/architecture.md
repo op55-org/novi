@@ -705,7 +705,29 @@ scheduled reports use.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   offers to wire it to every card with a matching column: the same field,
   or a field one foreign key away. Lists of values come from the wired
-  columns, through the query pipeline, with search.
+  columns, through the query pipeline, with search (see "Value lists").
+- **Wiring is part of a query.** When a dashboard is saved, each wire that
+  is new or changed (another question, filter, target, or filter type) must
+  be one the builder offers for the card's question as it is now (a column
+  of that step, of its joins, one foreign key away, or a custom column; or
+  a tag of its SQL) and fit the filter's type. It is authorized as the
+  card's question composed with that filter, so it needs `query` on what it
+  reads (`native` for a tag). A refusal names the filter
+  (`details.parameterId`). Wires kept as they were are not judged again,
+  and a card whose question the saver may not see keeps its wiring.
+- **Wiring that stops fitting.** When a card's question changes so that a
+  wire no longer fits (a column, step, or tag it no longer has), the card
+  fails while that filter has a value, naming the filter; it never runs
+  unfiltered. Without a value the filter filters nothing, and the card
+  runs.
+- **Required filters.** A filter marked required, with no value and no
+  default, fails the cards wired to it with `details.parameterId`; the
+  others run. A SQL question's required tag without a value or default
+  fails the run with `details.tag` (and the filter wired to it, if any).
+- **Not done now.** Paging through a stored result: a card shows up to the
+  row limit, and a download gives the rest. Filters that reach inside a
+  question a card's question is built on: a filter applies to the card's
+  own question only.
 - **Time range and refresh.** A date-range parameter has quick ranges
   ("Last 7 days", "This quarter") and a dashboard can refresh on an
   interval. Parameter values live in the URL, so a filtered view is a link.
@@ -792,6 +814,7 @@ and by the admin screens to explain):
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
 
