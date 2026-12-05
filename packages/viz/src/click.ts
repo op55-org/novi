@@ -1,4 +1,4 @@
-import { addUnits, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
+import { bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
 import type { ItemTarget, ProvenanceGroup } from "herceg";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
@@ -148,7 +148,7 @@ export function fromValue(
 ): ClickedValue {
   const value = typeof raw === "boolean" ? raw : resultValue(column, raw);
   if (typeof value === "number" && column.unit !== undefined) {
-    return { column: column.name, from: value, to: addUnits(value, 1, column.unit, timeZone) };
+    return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
   if (typeof value === "number" && column.binning !== undefined) {
     return { column: column.name, from: value, to: value + column.binning.width };

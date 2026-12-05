@@ -1,4 +1,4 @@
-import { addUnits, NoviError, type TimeUnit } from "@novi/core";
+import { bucketEnd, NoviError, type TimeUnit } from "@novi/core";
 import {
   area,
   axis,
@@ -387,7 +387,7 @@ export function fillPeriods(
   for (
     let at = first;
     at <= last && periods.length <= MAX_FILLED;
-    at = addUnits(at, 1, unit, timeZone)
+    at = bucketEnd(at, unit, timeZone)
   ) {
     periods.push(at);
   }
