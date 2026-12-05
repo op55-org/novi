@@ -532,7 +532,31 @@ profiling, and downloads are runs like any other.
 | `POST /api/v1/queries/run` | An ad-hoc query | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
-| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see | JSON |
+| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
+
+**Value lists** (`pipeline/values.ts`) never hold up a filter.
+
+- A list is a statement the engine can stop early: the distinct values of
+  one column, missing ones left out, narrowed by a search (a substring,
+  ignoring case), with a limit (one more than asked, to know whether there
+  are more) and no order. A complete list is sorted on the server; an
+  incomplete one (`truncated`) is in no particular order.
+- At most 1,000 values, and 10 seconds for the whole request
+  (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
+  included. A list out of time is not an error: it says `timedOut`, and
+  the widget becomes a search box.
+- A field whose profile lists every value of the whole table is answered
+  from the profile, searched on the server, with no run, for someone who
+  sees every row of the table. Anyone a row policy limits gets a run.
+- A dashboard filter lists each wired column on the cards the person may
+  see, as a run of what the card reads, with the other filters' values
+  applied through that card's wiring (its own value is left out; filters
+  on a later step of the card's question than the column do not narrow
+  it). Wired to a SQL question's field filter, it lists that field's
+  values, which the other filters do not narrow. Identical lists of
+  several cards run once. When some cards' lists fail and others do not,
+  the answer says `someFailed`; cards the person may not see add nothing
+  and say nothing. When every list fails, the first failure is the answer.
 
 **Transport.** A run answers with a stream of JSON lines: `started` with
 the run's id, `heartbeat` every 10 seconds while the data source works (so
@@ -859,6 +883,7 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
+| `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate

@@ -33,11 +33,22 @@ export const filterValueSchema = z.strictObject({
 });
 export type FilterValue = z.infer<typeof filterValueSchema>;
 
-/** The values a filter widget offers, in order, without missing values. */
+/**
+ * The values a filter widget offers, without missing values. A complete list
+ * is sorted; an incomplete one (`truncated`) is in no particular order, and
+ * the widget offers a search instead.
+ */
 export const filterValuesSchema = z.strictObject({
   values: z.array(filterValueSchema),
-  /** Whether there are more values than were listed: narrow them with a search. */
+  /** Whether there may be more values than were listed: narrow them with a search. */
   truncated: z.boolean(),
+  /**
+   * Whether listing took longer than allowed. The list is then incomplete
+   * (and `truncated`); the widget becomes a search box. Never an error.
+   */
+  timedOut: z.boolean(),
+  /** Whether the values of some of the columns the filter is wired to could not be listed. */
+  someFailed: z.boolean(),
 });
 export type FilterValues = z.infer<typeof filterValuesSchema>;
 
@@ -123,9 +134,13 @@ export const runRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/parameters/:parameterId/values",
     params: z.strictObject({ id: idSchema, parameterId: z.string().min(1).max(64) }),
-    body: z.strictObject(valuesRequestShape),
+    body: z.strictObject({
+      ...valuesRequestShape,
+      /** The other filters' current values, by parameter id: each card's values are those they leave. */
+      parameters: parameterValuesSchema.optional(),
+    }),
     response: filterValuesSchema,
     summary:
-      "The values a dashboard filter offers, from the columns it is wired to on cards the person may see; their row policies apply.",
+      "The values a dashboard filter offers, from the columns it is wired to on cards the person may see, within the other filters' values; their row policies apply.",
   }),
 };

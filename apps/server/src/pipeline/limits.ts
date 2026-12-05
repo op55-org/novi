@@ -45,6 +45,10 @@ export interface RunLimits {
   stallMs: number;
   /** How many runs may wait on one execution of a statement they share. */
   maxWaiters: number;
+  /** How long listing a filter's values may take, in milliseconds; past it the list is incomplete. */
+  valuesTimeoutMs: number;
+  /** The most values one list gives. */
+  valuesMaxRows: number;
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -63,6 +67,8 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   heldResultBytes: 4 * 64 * 1024 * 1024,
   stallMs: 30_000,
   maxWaiters: 1_000,
+  valuesTimeoutMs: 10_000,
+  valuesMaxRows: 1_000,
 };
 
 /**

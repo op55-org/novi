@@ -3,18 +3,12 @@ import { accessFor } from "../access/checker.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import {
-  fieldValues,
-  parameterValues,
-  runAdHoc,
-  runDashboard,
-  runQuestion,
-  statementOf,
-} from "./operations.ts";
+import { runAdHoc, runDashboard, runQuestion, statementOf } from "./operations.ts";
 import { PROFILE_JOB, profileDatasource } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
+import { fieldValues, parameterValues } from "./values.ts";
 
 /**
  * The run routes and the profiling job. Streaming runs answer with
@@ -83,6 +77,7 @@ export function registerPipeline(router: Router, services: Services): void {
       params.parameterId,
       body.search,
       body.limit,
+      body.parameters ?? {},
     ),
   );
 

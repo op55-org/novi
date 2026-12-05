@@ -105,7 +105,12 @@ describe("row policies", () => {
       params: { id: world.ids.fields["customers.country"] as string },
       query: {},
     });
-    expect(countries).toEqual({ values: [{ value: world.country }], truncated: false });
+    expect(countries).toEqual({
+      values: [{ value: world.country }],
+      truncated: false,
+      timedOut: false,
+      someFailed: false,
+    });
     const statuses = await world.clients.regional.ok(runRoutes.fieldValues, {
       params: { id: world.ids.fields["orders.status"] as string },
       query: {},
@@ -127,7 +132,12 @@ describe("row policies", () => {
       params: { id: world.ids.dashboard, parameterId: "country" },
       body: {},
     });
-    expect(countries).toEqual({ values: [{ value: world.country }], truncated: false });
+    expect(countries).toEqual({
+      values: [{ value: world.country }],
+      truncated: false,
+      timedOut: false,
+      someFailed: false,
+    });
     const everyone = await world.clients.viewer.ok(runRoutes.parameterValues, {
       params: { id: world.ids.dashboard, parameterId: "country" },
       body: { search: "an" },

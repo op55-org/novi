@@ -1,28 +1,17 @@
 import {
-  type BaseType,
-  baseTypeSchema,
-  call,
-  col,
-  type FilterValue,
-  type FilterValues,
-  type Json,
   NoviError,
   newId,
-  type Parameter,
-  type ParameterTarget,
   type ParameterValues,
   type Query,
-  type Stage,
   type StructuredQuery,
 } from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
 import { and, eq, inArray } from "drizzle-orm";
-import { contentAllows, dataAllows } from "../access/checker.ts";
-import { dashboardCards, dashboards, fields, tables } from "../db/schema.ts";
-import { compileOnly, type RunEnvironment, type RunSpec, runHeld, runQuery } from "./run.ts";
+import { contentAllows } from "../access/checker.ts";
+import { dashboardCards, dashboards } from "../db/schema.ts";
+import { compileOnly, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
-import { compareValues, searchFilter, valuesOf } from "./values.ts";
 
 /**
  * The operations that run queries, each with its own rules, all through
@@ -34,12 +23,9 @@ import { compareValues, searchFilter, valuesOf } from "./values.ts";
  * | `runDashboard` | Cards' questions with the dashboard's filters through each card's wiring | saved |
  * | `runAdHoc` | A query the client sent | composed |
  * | `statementOf` | Nothing: the SQL a structured query compiles to | composed, and `native` |
- * | `fieldValues` | A field's distinct values | composed |
- * | `parameterValues` | A dashboard filter's values, from the columns it is wired to | saved |
+ *
+ * Value lists for filter widgets are in `values.ts`.
  */
-
-/** Default and largest number of values a filter widget is given. */
-const DEFAULT_VALUES = 100;
 
 /** How a run should read: `fresh` skips the cache (Refresh, auto-refresh). */
 export interface RunChoices {
@@ -115,7 +101,7 @@ export async function runAdHoc(
 }
 
 /** A dashboard the subject may see, or the refusal. */
-async function visibleDashboard(env: RunEnvironment, id: string) {
+export async function visibleDashboard(env: RunEnvironment, id: string) {
   const [dashboard] = await env.services.db.select().from(dashboards).where(eq(dashboards.id, id));
   if (!dashboard) throw new NoviError("not-found", "There is no such dashboard.");
   const level = await env.scope.checker.collectionLevel(dashboard.collectionId);
@@ -209,7 +195,11 @@ async function runCards(
 }
 
 /** Calls `work` for each item, at most `width` at a time. */
-async function inTurns<T>(items: readonly T[], width: number, work: (item: T) => Promise<void>) {
+export async function inTurns<T>(
+  items: readonly T[],
+  width: number,
+  work: (item: T) => Promise<void>,
+) {
   let next = 0;
   const lane = async () => {
     while (next < items.length) {
@@ -226,173 +216,4 @@ export function statementOf(
   query: StructuredQuery,
 ): Promise<{ text: string; params: SqlParam[] }> {
   return compileOnly(env, { kind: "ad-hoc", origin: "composed", source: { type: "query", query } });
-}
-
-// ---------------------------------------------------------------------------
-// Values for filter widgets
-// ---------------------------------------------------------------------------
-
-/**
- * A field's distinct values, for filter widgets while building: a run the
- * client composed (it chose the field), so it needs `query` on the field's
- * table, and the person's row policies apply. Values are sorted and
- * missing ones left out.
- */
-export async function fieldValues(
-  env: RunEnvironment,
-  fieldId: string,
-  search: string | undefined,
-  limit: number | undefined,
-): Promise<FilterValues> {
-  const [row] = await env.services.db
-    .select({
-      name: fields.name,
-      baseType: fields.baseType,
-      tableId: tables.id,
-      schema: tables.schema,
-      table: tables.name,
-      datasourceId: tables.datasourceId,
-    })
-    .from(fields)
-    .innerJoin(tables, eq(tables.id, fields.tableId))
-    .where(and(eq(fields.id, fieldId), eq(fields.active, true), eq(tables.active, true)));
-  if (!row) throw new NoviError("not-found", "There is no such field.");
-  // Decided before the run, so a field of a table the person may not see says no more than this.
-  const access = await env.scope.checker.tableAccess(row.datasourceId, {
-    tableId: row.tableId,
-    schema: row.schema,
-  });
-  if (!dataAllows(access.level, "query")) {
-    throw new NoviError("forbidden", "You do not have access to this field's values.");
-  }
-  const column = col(row.name);
-  const parsed = baseTypeSchema.safeParse(row.baseType);
-  const searched = searchFilter(column, parsed.success ? parsed.data : null, search);
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: row.datasourceId,
-    source: { type: "table", schema: row.schema, table: row.table },
-    stages: [
-      {
-        filters: [call("not-null", [column]), ...(searched ? [searched] : [])],
-        breakouts: [{ name: "value", expr: column }],
-      },
-    ],
-  };
-  const wanted = Math.min(limit ?? DEFAULT_VALUES, 1000);
-  const result = await runQuery(env, {
-    kind: "field-values",
-    origin: "composed",
-    source: { type: "query", query },
-    rowLimit: wanted,
-  });
-  return { values: valuesOf(result), truncated: result.truncated };
-}
-
-/** A question's query cut at a filter's target, returning the distinct values of the target column. */
-function valuesQuery(
-  query: StructuredQuery,
-  target: Extract<ParameterTarget, { type: "column" }>,
-  parameter: Parameter,
-  search: string | undefined,
-): StructuredQuery | null {
-  const stage = query.stages[target.stage];
-  if (!stage) return null;
-  const type: BaseType | null =
-    parameter.type === "text" ? "string" : parameter.type === "number" ? "float" : "boolean";
-  const searched = searchFilter(target.column, parameter.type === "boolean" ? null : type, search);
-  const values: Stage = {
-    filters: [
-      ...(stage.filters ?? []),
-      call("not-null", [target.column]),
-      ...(searched && parameter.type !== "boolean" ? [searched] : []),
-    ],
-    breakouts: [{ name: "value", expr: target.column }],
-  };
-  if (stage.joins) values.joins = stage.joins;
-  if (stage.custom) values.custom = stage.custom;
-  return { ...query, stages: [...query.stages.slice(0, target.stage), values] };
-}
-
-/**
- * The values a saved dashboard's filter offers: its own list, or the
- * distinct values of the columns it is wired to, on the cards the person may
- * see. Each is a run as saved of what the card already reads, so it needs
- * what seeing the card needs, and the person's row policies apply. Cards
- * they may not see add nothing.
- */
-export async function parameterValues(
-  env: RunEnvironment,
-  dashboardId: string,
-  parameterId: string,
-  search: string | undefined,
-  limit: number | undefined,
-): Promise<FilterValues> {
-  const dashboard = await visibleDashboard(env, dashboardId);
-  const parameter = dashboard.parameters.find((candidate) => candidate.id === parameterId);
-  if (!parameter) throw new NoviError("not-found", "This dashboard has no such filter.");
-  const wanted = Math.min(limit ?? DEFAULT_VALUES, 1000);
-  const needle = search?.toLowerCase() ?? "";
-
-  if (parameter.values?.source === "list") {
-    const matching = parameter.values.options.filter(
-      (option) =>
-        needle === "" ||
-        String(option.value).toLowerCase().includes(needle) ||
-        (option.label ?? "").toLowerCase().includes(needle),
-    );
-    return {
-      values: matching
-        .slice(0, wanted)
-        .map((option) =>
-          option.label === undefined
-            ? { value: option.value }
-            : { value: option.value, label: option.label },
-        ),
-      truncated: matching.length > wanted,
-    };
-  }
-  if (parameter.type === "date" || parameter.type === "date-range")
-    return { values: [], truncated: false };
-
-  const cards = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.kind, "question")));
-  const seen = new Set<string>();
-  const found = new Map<string, FilterValue>();
-  let truncated = false;
-  const failures: unknown[] = [];
-  for (const card of cards) {
-    if (card.questionId === null) continue;
-    for (const wire of card.wiring) {
-      if (wire.parameterId !== parameterId || wire.target.type !== "column") continue;
-      const key = JSON.stringify([card.questionId, wire.target] as Json);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const question = await env.scope.question(card.questionId);
-      if (!question || !(await env.scope.canViewQuestion(question))) continue;
-      if (question.query.type !== "structured") continue;
-      const query = valuesQuery(question.query, wire.target, parameter, search);
-      if (!query) continue;
-      try {
-        const result = await runQuery(env, {
-          kind: "parameter-values",
-          origin: "saved",
-          source: { type: "query", query },
-          dashboardId,
-          rowLimit: wanted,
-        });
-        truncated ||= result.truncated;
-        for (const value of valuesOf(result)) found.set(JSON.stringify(value.value), value);
-      } catch (error) {
-        // A card the person may not see the data of adds nothing; other failures are reported.
-        if (!(error instanceof NoviError && error.code === "forbidden")) failures.push(error);
-      }
-    }
-  }
-  if (found.size === 0 && failures.length > 0) throw failures[0];
-  const values = [...found.values()].sort((a, b) => compareValues(a.value, b.value));
-  return { values: values.slice(0, wanted), truncated: truncated || values.length > wanted };
 }
