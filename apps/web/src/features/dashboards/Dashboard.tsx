@@ -256,15 +256,18 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
       const route = routeOf(card);
       const saved = savedCards.get(card.id);
-      const wiring = route.kind === "card" && saved?.kind === "question" ? saved.wiring : [];
-      const wired = wiring.flatMap((wire) => {
-        const parameter = parametersById.get(wire.parameterId);
-        return parameter ? [{ id: parameter.id, value: currentValue(parameter, values) }] : [];
+      // A saved card runs as the dashboard saved it, with the filters the server has.
+      const keyed = route.kind === "card" && saved?.kind === "question" ? saved : card;
+      const key = cardKey({
+        route,
+        card: keyed,
+        parameters: dashboard.parameters,
+        values: runValues,
       });
-      planned.push({ id: card.id, route, key: cardKey(route, wired) });
+      planned.push({ id: card.id, route, key });
     }
     return planned;
-  }, [shown, missingFor, routeOf, savedCards, parametersById, values]);
+  }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
   const planKey = JSON.stringify(plan) + JSON.stringify(runValues);
   useEffect(() => {
     runner.plan(plan, runValues);

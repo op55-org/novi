@@ -1,6 +1,9 @@
 import {
+  type Card,
+  type CardQuestion,
   isNoviError,
   NoviError,
+  type Parameter,
   type ParameterValues,
   type ResultSet,
   routeUrl,
@@ -10,6 +13,7 @@ import { type RunStreamEvent, type RunStreamOptions, runStream } from "../../api
 import { t } from "../../i18n/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/index.ts";
 import type { VisualizationRun } from "../visualization/index.ts";
+import { currentValue } from "./filters.ts";
 
 /**
  * Running a dashboard's cards. The page says what each card needs (its key:
@@ -484,16 +488,95 @@ export class DashboardRunner {
   }
 }
 
+/** A question card as a key reads it: the saved card, or a card of the draft. */
+export type KeyedCard = Pick<
+  Extract<Card, { kind: "question" }>,
+  "id" | "tabId" | "x" | "y" | "w" | "h" | "questionId" | "question" | "overrides" | "wiring"
+>;
+
 /**
- * A card's key: the run route it uses and the values of the filters wired
- * to it, so a change of any other filter leaves its answer current.
+ * A card's key: everything that decides its answer, read from the documents
+ * it is run from, so an answer is current only for all of it.
+ *
+ * - A card run as the dashboard's (`card`): the card, its question as the
+ *   dashboard shows it, and each wire's target with the filter it carries
+ *   and that filter's value now (its default when the address sets none).
+ * - A card not saved yet runs its question alone: the card's question is
+ *   all that decides it.
+ *
+ * Each document is taken whole, less what is known not to change the
+ * statement: a card's place and what it overrides of the drawing; a
+ * question's words and drawing; a filter's name, address name, list of
+ * values, and whether it must have a value (a card without its required
+ * value is not run). So a property added to any of them decides the answer
+ * until it is said here that it does not. The question carries no revision
+ * on a dashboard: a change to it that leaves its columns as they were is
+ * seen at the next refresh.
  */
-export function cardKey(
-  route: CardRoute,
-  wired: readonly { id: string; value: unknown }[],
-): string {
-  const values = [...wired]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((entry) => [entry.id, entry.value]);
-  return JSON.stringify([route.kind === "question" ? route.questionId : "card", values]);
+export function cardKey(input: {
+  route: CardRoute;
+  card: KeyedCard;
+  parameters: readonly Parameter[];
+  values: ParameterValues;
+}): string {
+  const {
+    id: _id,
+    tabId: _tabId,
+    x: _x,
+    y: _y,
+    w: _w,
+    h: _h,
+    overrides: _overrides,
+    question,
+    wiring,
+    ...card
+  } = input.card;
+  const shown = questionDecides(question);
+  if (input.route.kind === "question") return stableJson(["question", card, shown]);
+  const wires = [...wiring]
+    .sort((a, b) => a.parameterId.localeCompare(b.parameterId))
+    .map((wire) => {
+      const parameter = input.parameters.find((each) => each.id === wire.parameterId);
+      return { ...wire, filter: parameter ? filterDecides(parameter, input.values) : null };
+    });
+  return stableJson(["card", card, shown, wires]);
+}
+
+/** What of a card's question decides its answer: all but its words and drawing. */
+function questionDecides(question: CardQuestion): unknown {
+  if (!question.available) return question;
+  const {
+    name: _name,
+    description: _description,
+    visualization: _visualization,
+    canEdit: _canEdit,
+    ownedByDashboard: _owned,
+    ...rest
+  } = question;
+  return rest;
+}
+
+/** What of a filter decides the statements of the cards wired to it, with its value now. */
+function filterDecides(parameter: Parameter, values: ParameterValues): unknown {
+  const {
+    id: _id,
+    name: _name,
+    slug: _slug,
+    default: _default,
+    values: _values,
+    required: _required,
+    ...rest
+  } = parameter;
+  return { ...rest, value: currentValue(parameter, values) };
+}
+
+/** JSON with every object's keys in order, so two equal documents give one text. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : item,
+  );
 }

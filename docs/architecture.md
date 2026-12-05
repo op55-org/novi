@@ -1191,10 +1191,12 @@ scheduled reports use.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
-  many statements from one browser. An answer is kept for the filter
-  values it was asked with: scrolling never runs a card again, and a
-  filter change runs again only the cards wired to it, cancelling the
-  stream under way if it holds one of them. Each card shows its own
+  many statements from one browser. An answer is current for everything
+  that decided it: the card as saved, its question, and each wire's
+  target with its filter's condition and value. Scrolling never runs a
+  card again; a filter change runs again only the cards wired to it, and
+  a save the cards it changed, cancelling the stream under way if it
+  holds one of them. Each card shows its own
   progress (after 200 ms, in the shape of what it will draw), error with
   Retry, or "no access", and can be refreshed alone; identical queries
   running at once run once.

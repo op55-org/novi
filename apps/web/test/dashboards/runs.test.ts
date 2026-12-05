@@ -1,8 +1,8 @@
-import type { ResultSet } from "@novi/core";
+import type { ParameterValue, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import type { RunStreamEvent, RunStreamOptions } from "../../src/api/index.ts";
 import { cardKey, DashboardRunner, type PlannedCard } from "../../src/features/dashboards/runs.ts";
-import { DASHBOARD_ID } from "./fixtures.ts";
+import { columnTarget, DASHBOARD_ID, parameter, questionCard, shown } from "./fixtures.ts";
 
 const result = (value: number): ResultSet => ({
   version: 1,
@@ -55,11 +55,29 @@ function runner(nearBatch = 2) {
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
-const card = (id: string, wired: { id: string; value: unknown }[] = []): PlannedCard => ({
-  id,
-  key: cardKey({ kind: "card" }, wired),
-  route: { kind: "card" },
-});
+/** A saved card of one question, wired to a text filter per entry, each with its value now. */
+function card(id: string, wired: { id: string; value: ParameterValue }[] = []): PlannedCard {
+  const saved = questionCard(
+    shown("Orders"),
+    { x: 0, y: 0, w: 6, h: 4 },
+    {
+      id,
+      questionId: "q1",
+      wiring: wired.map((each) => ({ parameterId: each.id, target: columnTarget("status") })),
+    },
+  );
+  if (saved.kind !== "question") throw new Error("Not a question card.");
+  return {
+    id,
+    key: cardKey({
+      route: { kind: "card" },
+      card: saved,
+      parameters: wired.map((each) => parameter(each.id, "text", { id: each.id })),
+      values: Object.fromEntries(wired.map((each) => [each.id, each.value])),
+    }),
+    route: { kind: "card" },
+  };
+}
 
 /** Answers every card of a stream and ends it. */
 function answerAll(stream: Stream | undefined, value = 1) {
@@ -320,7 +338,7 @@ describe("running a dashboard's cards", () => {
     const { runs, streams } = runner();
     const unsaved: PlannedCard = {
       id: "new",
-      key: cardKey({ kind: "question", questionId: "q1" }, []),
+      key: "q1",
       route: { kind: "question", questionId: "q1" },
     };
     runs.plan([unsaved], {});
