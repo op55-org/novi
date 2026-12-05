@@ -10,7 +10,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { createPersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { groups, memberships, users, userTokens } from "../db/schema.ts";
+import { groups, MANUAL_ORIGIN, memberships, users, userTokens } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import { writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
@@ -119,7 +119,7 @@ export async function insertUser(
       groupIds.map((groupId) => ({
         groupId,
         userId,
-        source: "person" as const,
+        origin: MANUAL_ORIGIN,
         grantedBy: input.grantedBy,
         createdAt: now,
       })),

@@ -218,9 +218,15 @@ export const groups = pgTable(
   (t) => [uniqueIndex("groups_name_key").on(sql`lower(${t.name})`)],
 );
 
-export const MEMBERSHIP_SOURCES = ["person", "provider"] as const;
+/** The origin of a membership an administrator gave. */
+export const MANUAL_ORIGIN = "manual";
 
-/** Who is in which group, and who put them there. Everyone has no rows: every user is in it. */
+/**
+ * Who is in which group, and why: one row per origin, so a person an
+ * administrator added and a provider's claims also place in a group has
+ * two, kept and removed apart. They are a member while any row is there.
+ * Everyone has no rows: every user is in it.
+ */
 export const memberships = pgTable(
   "memberships",
   {
@@ -230,23 +236,23 @@ export const memberships = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    source: text("source", { enum: MEMBERSHIP_SOURCES }).notNull(),
-    /** The person who added them, when a person did. */
+    /** `manual` (an administrator added them), or the id of the sign-in provider whose claims did. */
+    origin: text("origin").notNull(),
+    /** The person who added them, for a manual membership. */
     grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
-    /** The provider whose claims added them, when one did. */
+    /** The provider whose claims added them, when one did; its memberships go with it. */
     providerId: uuid("provider_id").references(() => signInProviders.id, {
       onDelete: "cascade",
     }),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ name: "memberships_pkey", columns: [t.groupId, t.userId] }),
+    primaryKey({ name: "memberships_pkey", columns: [t.groupId, t.userId, t.origin] }),
     index("memberships_user_idx").on(t.userId),
     check("memberships_not_everyone", sql`${t.groupId} <> ${literal(EVERYONE_GROUP_ID)}`),
-    check("memberships_source_check", sql`${t.source} in (${oneOf(MEMBERSHIP_SOURCES)})`),
     check(
-      "memberships_provider_check",
-      sql`(${t.source} = 'provider') = (${t.providerId} is not null)`,
+      "memberships_origin_check",
+      sql`case when ${t.origin} = ${literal(MANUAL_ORIGIN)} then ${t.providerId} is null else ${t.origin} = ${t.providerId}::text end`,
     ),
   ],
 );

@@ -1,14 +1,19 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+import { ADMIN_GROUP_ID } from "@novi/core";
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   type Database,
   type DatabaseHandle,
+  embeddedDatabase,
   openEmbeddedDatabase,
   rowsOf,
   SchemaError,
@@ -137,4 +142,56 @@ describe("a database a newer release upgraded", () => {
     expect(output).not.toMatch(/is listening/);
     expect(output).not.toMatch(/sample data source/);
   }, 60_000);
+});
+
+describe("migrating memberships to origins", () => {
+  it("makes an administrator's membership manual and a provider's its own", async () => {
+    // The migrations before memberships had origins, applied alone.
+    const folder = fileURLToPath(new URL("../drizzle", import.meta.url));
+    const before = await mkdtemp(join(tmpdir(), "novi-migrations-"));
+    roots.push(before);
+    await cp(folder, before, { recursive: true });
+    const journalPath = join(before, "meta", "_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const at = journal.entries.findIndex((entry) => entry.tag === "0008_membership_origins");
+    expect(at).toBeGreaterThan(0);
+    await writeFile(
+      journalPath,
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }),
+    );
+
+    const client = await PGlite.create();
+    await migrate(drizzle({ client }), { migrationsFolder: before });
+    await client.exec(`
+      insert into users (id, email, name, attributes, created_at, updated_at)
+        values ('00000000-0000-7000-8000-0000000000a1', 'ada@example.com', 'Ada', '{}', now(), now());
+      insert into sign_in_providers (id, type, name, slug, settings, admission, group_mappings, attribute_mappings, created_at, updated_at)
+        values ('00000000-0000-7000-8000-0000000000b1', 'oidc', 'Company', 'company', '{}', '{}', '{}', '{}', now(), now());
+      insert into groups (id, name, created_at, updated_at)
+        values ('00000000-0000-7000-8000-0000000000c1', 'Finance', now(), now());
+      insert into memberships (group_id, user_id, source, created_at)
+        values ('${ADMIN_GROUP_ID}', '00000000-0000-7000-8000-0000000000a1', 'person', now());
+      insert into memberships (group_id, user_id, source, provider_id, created_at)
+        values ('00000000-0000-7000-8000-0000000000c1', '00000000-0000-7000-8000-0000000000a1', 'provider', '00000000-0000-7000-8000-0000000000b1', now());
+    `);
+
+    const database = embeddedDatabase(client);
+    await database.migrate();
+    const rows = rowsOf(
+      await database.db.execute(
+        sql`select group_id, origin, provider_id from memberships order by origin`,
+      ),
+    );
+    expect(rows).toEqual([
+      {
+        group_id: "00000000-0000-7000-8000-0000000000c1",
+        origin: "00000000-0000-7000-8000-0000000000b1",
+        provider_id: "00000000-0000-7000-8000-0000000000b1",
+      },
+      { group_id: ADMIN_GROUP_ID, origin: "manual", provider_id: null },
+    ]);
+    await database.close();
+  });
 });

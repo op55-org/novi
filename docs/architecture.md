@@ -106,7 +106,7 @@ The application database holds:
 | User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
-| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership records whether a person or a sign-in provider gave it. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
