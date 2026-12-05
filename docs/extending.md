@@ -356,6 +356,13 @@ and the builder does not offer it there.
 | `packages/sql/test/engines.ts`, `fixtures.ts`, `dialects.ts`, `clock.test.ts`, `extension.test.ts` | An `open` function that starts the engine, its column types for the fixture tables, its dialect in `DIALECTS`, its types for the clock tables, and its id among the writers of the function added from outside. Adding the id to `EngineId` in `fixtures.ts` makes the type checker list every table of types to fill. |
 | `packages/sql/test/<id>.test.ts` | What must hold in its statements as text: parameter types, quoting, declared settings. |
 
+An engine that speaks another's protocol builds on that driver's shared
+module instead of copying it: Redshift's driver is a `WireEngine` (its
+preamble, reset, types, errors, how it stops a statement, and how large a
+row can be) given to `WirePool` in `drivers/postgres/wire.ts`, plus its
+own catalog. A dialect shares pieces the same way
+(`dialects/common.ts`, `dialects/case.ts`).
+
 An engine from outside the repository writes the same two parts anywhere
 and passes them to the server:
 
@@ -392,12 +399,26 @@ In short:
   Novi's; one that fails the statement may be left to the administrator.
 - **Cancelling works at every point**, and `capabilities.cancellation`
   says how firmly: `confirmed` only when the engine is told to stop the
-  statement and answers.
+  statement and answers. The request to stop goes on a connection of its
+  own, not one a statement holds, and a stopped run keeps its place until
+  the engine says the statement ended: hand that moment to
+  `RunOptions.lingering`. Where the driver had to cut the connection
+  instead, nothing says it ended; keep the place until the engine's own
+  time limit for the statement has passed.
+- **Memory is bounded while a row is read, not only after.** A client
+  that holds whole rows holds a read's worth of them: size each read by
+  the bytes that could arrive (the most the columns' types allow, where
+  they say), not only by a row count, and say what bound that gives.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
-- **What a run read** comes from the engine (`RunHandle.read`).
+- **What a run read** comes from the engine (`RunHandle.read`); leave it
+  out where the engine records it only later.
+- **Errors come from the protocol's own error messages**, never from
+  searching rows or text for words that look like one.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine
-  enforces it; a sort key that is not unique is `sortKey`.
+  enforces it; a key it only declares is `declaredPrimaryKey`, and a
+  foreign key it does not check has `enforced: false`; a sort key that is
+  not unique is `sortKey`.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
@@ -430,12 +451,25 @@ covers. What most often needs care:
   instants.
 - **Settings the meaning depends on** (`session.settings`): the driver
   sends them with every statement or sets them on every connection, so a
-  user's profile cannot change what an answer means.
+  user's profile cannot change what an answer means. The driver knows the
+  names it can set and refuses any other, in `test` and in `run`.
+- **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
+  `WHERE` clause (Redshift), say how a condition is made true or false for
+  every row.
+- **Subqueries** (`fence`): leave it out when the engine computes a
+  subquery's columns once. A fence that makes the engine gather rows in
+  one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`): how strings, names, comments, and the
   engine's own placeholders are written, so template tags inside them are
   never taken for tags.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
-  objects, and refused access.
+  objects, and refused access. The server does not call it yet: what
+  people read is the driver's translation, so an error the dialect can
+  cause (Redshift's rule for medians) is explained by the driver too.
+- **Whole numbers**: an engine that keeps arithmetic in the operands' type
+  overflows, or wraps, where others give the number. Test with columns of
+  each of the engine's number types at their smallest and largest values,
+  not only with literals, which engines type wider.
 
 ### Differences to look for
 
@@ -469,6 +503,39 @@ with ClickHouse's answer and what Novi does about it.
 | Which limits cut silently? | Result limits with `break` | Novi's limits replace the profile's for results |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
 
+What Redshift taught, beside ClickHouse's answers:
+
+| Ask | Redshift | Novi |
+| --- | --- | --- |
+| Do some functions run only in one place? | Leader-node functions (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) fail with a table | Not used: `SUBSTRING … FROM … FOR`, `DLOG10`, `GETDATE()` |
+| Where may `IS TRUE` appear? | Only in a `WHERE` clause | `COALESCE(condition, FALSE)` (`definite`) |
+| Do integers overflow? | `SMALLINT + SMALLINT` is a `SMALLINT`, and fails past it | Whole-number arithmetic in `BIGINT` |
+| What is `AVG` of whole numbers? | A whole number | `AVG` of the value as a double |
+| What does dividing whole numbers give? | Whole-number division; there is no `DIV()` | `divide` casts to doubles; `intDivide` to `BIGINT`s |
+| Do trailing spaces count? | Not when text is compared, grouped, or sorted | Documented, as MySQL's collation is |
+| Does the collation change answers? | A database or column may be `CASE_INSENSITIVE` | Matching and case mapping do not depend on it; equality and sorting follow it, documented |
+| Are backslashes escapes? | In every string | The dialect writes no backslash; the lexer reads them as escapes |
+| What does a time zone conversion give at a clock change? | Not documented from a zone; from UTC it is a reading | Conversions from UTC only, checked a day before and after |
+| What is `TEXT`? | `VARCHAR(256)`, lengths in bytes | Bound values are `VARCHAR(65535)` |
+| How are doubles written as text? | 15 significant digits (`extra_float_digits = 0`) | Kept, so text and rounding agree with what Redshift shows |
+| Is a decimal cast to an integer rounded? | Truncated unless `enable_numeric_rounding` | Set on |
+| Are keys enforced? | Primary, unique, and foreign keys are declared only | `declaredPrimaryKey`, foreign keys `enforced: false` |
+| Is variance stable? | No promise; results vary between clusters | Not offered |
+| How many sort-based aggregates in a statement? | Only of one value (`ORDER BY` must match) | Explained when Redshift refuses |
+| How are rows streamed? | A cursor's whole result is gathered on the leader first | Read a few at a time through the protocol's cursor; reads bounded by type sizes |
+| How is a statement stopped? | The protocol's cancel request; `statement_timeout` counts queue time | Cancel request, waited on; `statement_timeout` above the run's limit |
+| How is a statement found? | `query_group`, as `query_label` | The run's label as its query group |
+| Which interface? | The PostgreSQL protocol, or the Data API (polled, capped, text parameters) | The protocol |
+
+An engine that cannot start here runs the compiler's suites on another
+with stand-ins: Redshift's run on PGlite with SQL functions that imitate
+the Redshift functions PostgreSQL lacks, each linked to the documentation
+of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
+parse (`packages/sql/test/redshift-stand-ins.ts`). Its engine in
+`engines.ts` is marked `standIn`, so suites that measure a planner leave it
+out, and it runs on a real cluster when a URL is given. What only the real
+engine can show goes in the dialect's list of assumptions.
+
 ### The suites and how to run them
 
 Every suite runs on every engine it can start. Embedded engines (SQLite,
@@ -476,11 +543,13 @@ DuckDB, PGlite for PostgreSQL) start in the test process; ClickHouse
 starts from its single-file binary (`scripts/clickhouse-test-server.mjs`,
 the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
 `tmp/engines/clickhouse`. Without it, its tests are skipped with a message
-saying so.
+saying so. Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
+([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
+PGlite with stand-ins; its conformance suite is skipped without one.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
-| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection, one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
 | Text | `packages/sql/test/text.test.ts` | Case, matching that ignores case, and variance, alike everywhere. |
@@ -495,14 +564,16 @@ saying so.
 
 ```sh
 export NOVI_TEST_CLICKHOUSE=/path/to/clickhouse    # optional: ClickHouse's suites
+export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
 pnpm --filter @novi/server exec vitest run test/engines.test.ts          # registration
 ```
 
-An engine that cannot run here (MySQL) is checked as SQL text only, and
-says so in its status until it runs against a server.
+An engine that cannot run here (MySQL) is checked as SQL text only, or on
+stand-ins (Redshift), and says so in its status until it runs against a
+server.
 
 ### What to document
 

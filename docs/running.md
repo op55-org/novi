@@ -113,7 +113,7 @@ are under the form's "Advanced".
 
 ### Encryption
 
-PostgreSQL, MySQL, and ClickHouse offer the same choices.
+PostgreSQL, MySQL, ClickHouse, and Redshift offer the same choices.
 
 | Choice | Means |
 | --- | --- |
@@ -248,6 +248,88 @@ UTC.
 `novi-run-<run id>`, so `system.processes` and `system.query_log` show
 which question it was. Cancelling a question kills its statement
 (`KILL QUERY`), which a user may do to its own.
+
+### Amazon Redshift
+
+Experimental: this connection has not yet been tested against a cluster.
+Provisioned clusters and serverless workgroups connect the same way, over
+Redshift's PostgreSQL protocol.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The endpoint's host, without the `:5439/dev` the console shows after it: `examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com`, or `default-workgroup.123456789012.us-east-1.redshift-serverless.amazonaws.com`. |
+| Port | 5439 | |
+| Database name | | `dev` unless the cluster was made with another. |
+| User name, Password | | A user that can only read (below). |
+| Encryption (TLS) | Encrypted and verified | Redshift's certificates come from AWS Certificate Manager, under Amazon's root authorities, which Novi trusts. |
+| CA certificate (PEM) (advanced) | | Only for a connection through a proxy that presents its own certificate. |
+| Connections at most (advanced) | 4 | How many statements Novi runs on Redshift at once. Each takes a slot in a WLM queue; the default queue has five. |
+
+Signing in with AWS IAM instead of a password is planned.
+
+**A user that can only read.** For a schema named `sales` (Redshift wants
+a password of 8 to 64 characters with an uppercase letter, a lowercase
+letter, and a digit):
+
+```sql
+CREATE USER novi_reader PASSWORD 'A-long-random-Passw0rd';
+GRANT USAGE ON SCHEMA sales TO novi_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales TO novi_reader;
+-- Tables the user running this creates later:
+ALTER DEFAULT PRIVILEGES IN SCHEMA sales GRANT SELECT ON TABLES TO novi_reader;
+```
+
+- A late-binding view (`WITH NO SCHEMA BINDING`) is read with its owner's
+  rights to the tables it names; its owner needs `SELECT` on them.
+- Spectrum's external tables: `GRANT USAGE ON SCHEMA <external schema> TO
+  novi_reader;`. Spectrum bills by the data a query scans, unlike the rest
+  of Redshift, and Novi's profiling reads every table it may.
+- Materialized views are shown as such to a user that owns them; to
+  others, Redshift's `SVV_MV_INFO` does not list them, and they are shown
+  as views.
+- Novi lists only tables the user may `SELECT`; a table it may read only
+  some columns of is not listed.
+
+**Reaching the cluster.** Novi's server must reach the endpoint: in the
+same VPC or a peered one, or with the cluster publicly accessible. The
+cluster's or workgroup's VPC security group must allow inbound TCP on
+port 5439 from Novi's server. Add the endpoint to `NOVI_ALLOWED_HOSTS`
+where the operator limits hosts ([What data sources may reach](#what-data-sources-may-reach)).
+A paused cluster refuses connections until it is resumed; testing the
+connection says so.
+
+**Times.** `TIMESTAMPTZ` columns hold instants. `TIMESTAMP` columns hold
+wall-clock times, read in the data source's zone; where they hold UTC, as
+in many warehouses, set the data source's zone to UTC.
+
+**Text.** Redshift compares text without regard to trailing spaces, and
+in a database or column created `CASE_INSENSITIVE`, without regard to
+case; equality, grouping, and sorting of text follow those rules there.
+Filters that match text ("contains", "starts with") match case exactly
+when asked to, whatever the collation.
+
+**Finding Novi's statements.** Each runs with its query group set to
+`novi-run-<run id>`: `SYS_QUERY_HISTORY` shows it as `query_label`
+(`STL_QUERY` keeps its first 30 characters). A WLM queue whose query
+groups include `novi-run-*`, with wildcards on, takes all of Novi's
+statements. Cancelling a question sends Redshift a cancel request; the
+statement stops then, or at its `statement_timeout`, which Novi sets a
+little above the question's time limit, and the question keeps its place
+among the source's queries until it has. Redshift gathers a whole result
+on its leader node before handing it over, so a result larger than the
+leader allows a cursor on that node type fails.
+
+**Checking Novi against a cluster.** With a user that may create schemas
+in the database (not `novi_reader`):
+
+```sh
+export NOVI_TEST_REDSHIFT_URL='postgres://novi_test:Passw0rd@examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com:5439/dev?sslmode=verify-full'
+pnpm --filter @novi/sql test          # the compiler's suites on the cluster
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each run works in a schema of its own (`novi_test_<process id>`,
+`novi_conformance_<process id>`) and drops it at the end.
 
 ## Behind a proxy
 

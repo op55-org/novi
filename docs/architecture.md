@@ -425,6 +425,7 @@ Engine requirements the dialects rely on:
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; integer sums and differences are widened to `Int128` and products to `Int256`, so they do not wrap; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 0 (a double is written and read with its 15 significant digits, as Redshift shows it), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, and products are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement. An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
@@ -432,7 +433,8 @@ added in Unicode 13 and later and symbols with a case such as circled
 letters, which PostgreSQL leaves alone and DuckDB maps. ClickHouse maps
 with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
 that the dialect writes into the statement, built from the Unicode tables
-of the Node that runs Novi.
+of the Node that runs Novi. Redshift maps case, and folds it, with
+such tables for both directions.
 
 ## Time
 
@@ -488,13 +490,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse |
-| --- | --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) | range on the column |
-| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column |
-| date | range on the column | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse | Redshift |
+| --- | --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -568,8 +570,9 @@ written in, registered with the server as one entry
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
   without the engine enforcing it is `declaredPrimaryKey`, shown as
-  declared only. A sort key that is not unique (ClickHouse's primary key)
-  is a sort key, not a primary key. Sync stores each table's partition and
+  declared only (Redshift's primary keys, and its foreign keys, which are
+  reported as not enforced). A sort key that is not unique (ClickHouse's
+  primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
@@ -581,7 +584,16 @@ written in, registered with the server as one entry
   way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
   DuckDB, and ClickHouse read a value off the wire before it can be
   measured; SQLite measures it in its worker thread, so the server's
-  thread never holds it.
+  thread never holds it. Redshift's types bound every value's size, so its
+  driver reads first one row, then as many rows as fit 16 MiB at the most
+  their types allow: the server holds at most that, or one row where a row
+  may be larger (a `SUPER` value can be 16 MiB).
+- A stopped run keeps its places until the engine says its statement has
+  ended. The PostgreSQL and Redshift drivers send the protocol's cancel
+  request on a connection of its own and wait for the statement to fail as
+  cancelled; PostgreSQL's connection is cut if that takes more than 1.5
+  seconds, and the run then keeps its places until the engine's own time
+  limit for the statement has passed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -610,7 +622,7 @@ says how to add one.
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
 | `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
-| `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
+| `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
@@ -1448,8 +1460,10 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL) and on a ClickHouse server the
-  tests start from its single-file binary. Instants around clock changes
+  (SQLite, DuckDB, PGlite for PostgreSQL), on a ClickHouse server the
+  tests start from its single-file binary, and for Redshift on PGlite with
+  stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
+  (`NOVI_TEST_REDSHIFT_URL`). Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
   compared, moved, and put in relative periods on every engine and in
   `time.ts`, against the same values. The limits of R7 are tested to refuse
@@ -1474,4 +1488,5 @@ packages named in configuration is on the [roadmap](roadmap.md).
   behaviour: TLS, pooling, cancellation) need a database server, which
   continuous integration provides. ClickHouse needs only its binary
   (`NOVI_TEST_CLICKHOUSE`, [Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
-  without it, its tests are skipped with a message saying so.
+  without it, its tests are skipped with a message saying so. Redshift's
+  conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)).
