@@ -22,7 +22,23 @@ describe("the page's style nonce", () => {
   });
 
   it("is undefined on a page that carries none", () => {
-    adoptStyleNonce(page(null));
+    const doc = page(null);
+    adoptStyleNonce(doc);
     expect(styleNonce()).toBeUndefined();
+    expect(doc.createElement("style").nonce ?? "").toBe("");
+  });
+
+  it("is carried by each style element the page's scripts make, and by nothing else", () => {
+    const doc = page("q1W2e3R4t5Y6u7I8o9P0aA==");
+    adoptStyleNonce(doc);
+    // As Herceg's grid makes its stylesheet: from the document of its container.
+    const container = doc.createElement("div");
+    doc.body.append(container);
+    const style = container.ownerDocument.createElement("style");
+    expect(style.nonce).toBe("q1W2e3R4t5Y6u7I8o9P0aA==");
+    expect(container.nonce ?? "").toBe("");
+    // A style that arrives as markup was not made by a script, and gets none.
+    container.innerHTML = "<style>p { color: red }</style>";
+    expect(container.querySelector("style")?.nonce ?? "").toBe("");
   });
 });

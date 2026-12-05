@@ -1370,9 +1370,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
   gives it to the scroll lock (`get-nonce`) and to each Radix part that
   takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Herceg's grid** adds `<style>` elements and takes no nonce yet (on
-  Herceg's roadmap). The policy refuses them, so tables are drawn without
-  the grid's stylesheet on a served build.
+- **Styles a script makes.** Herceg's grid adds `<style>` elements and
+  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
+  a table is one column of values. So from the start of the app, every
+  `<style>` element made with the page's `createElement` carries the
+  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
+  only the site's scripts run; a `<style>` that arrives as markup, which
+  is what the policy guards against, is still refused. When Herceg takes
+  a nonce or adopts its stylesheets without `<style>` elements, this goes.
 
 ## Web app
 
