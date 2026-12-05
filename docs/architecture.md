@@ -282,6 +282,13 @@ time zone; null ordering; true division; boolean results; limit and offset
 syntax; `LIKE` escaping and case-insensitive matching; limits on list
 lengths; and how its errors map to Novi's error codes.
 
+Engine requirements the dialects rely on:
+
+| Engine | Needs |
+| --- | --- |
+| SQLite | In a report or source zone other than UTC, two functions registered on each connection: `novi_to_zone(epochMs, zone)`, the zone's wall-clock time as `YYYY-MM-DD HH:MM:SS.sss` (core's `formatLocal`), and `novi_from_zone(text, zone)`, the instant in epoch milliseconds (core's `parseTime`). `SQLITE_ZONE_FUNCTIONS` in `@novi/sql` implements them. |
+| MySQL | The server's time zone tables, for named report and source zones. |
+
 ## Time
 
 - Every run has one **report time zone**: the query's, else the data
@@ -297,7 +304,8 @@ lengths; and how its errors map to Novi's error codes.
   two people in different places see the same bars.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch number). A local date and time is read as
-  wall-clock time in the data source's zone.
+  wall-clock time in the data source's zone; one the zone shows twice (when
+  clocks go back) is the first of the two instants, on every engine.
 - Drivers set their sessions to UTC and parse temporal and large numeric
   types themselves, so results do not depend on the server's own zone.
 
