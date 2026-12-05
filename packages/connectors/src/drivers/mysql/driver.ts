@@ -304,13 +304,9 @@ class MysqlConnection implements Connection {
     let instants: boolean[] = [];
     const meter = new ByteMeter(options.maxBytes);
     try {
-      const limit = RunControl.remaining(options, startedAt);
+      const limit = RunControl.engineLimit(options, startedAt);
       const mariadb = await untilStopped(this.#isMariadb(connection), control);
-      // Set on the session (the reset on release undoes it); MariaDB counts seconds.
-      const setLimit = mariadb
-        ? `SET time_zone = '+00:00', max_statement_time = ${(limit / 1000).toFixed(3)}`
-        : `SET time_zone = '+00:00', max_execution_time = ${limit}`;
-      await untilStopped(query(connection, setLimit), control);
+      await untilStopped(query(connection, sessionSettings(limit, mariadb)), control);
       await untilStopped(query(connection, "START TRANSACTION READ ONLY"), control);
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
       const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
@@ -377,6 +373,18 @@ class MysqlConnection implements Connection {
   async close(): Promise<void> {
     await new Promise<void>((resolve) => this.#pool.end(() => resolve()));
   }
+}
+
+/**
+ * What a run sets on its session before its statement (the reset on release
+ * undoes it): UTC, and the engine's own time limit for the statement in
+ * milliseconds (MariaDB takes seconds).
+ */
+export function sessionSettings(limitMs: number, mariadb: boolean): string {
+  const limit = Math.max(1, Math.floor(limitMs));
+  return mariadb
+    ? `SET time_zone = '+00:00', max_statement_time = ${(limit / 1000).toFixed(3)}`
+    : `SET time_zone = '+00:00', max_execution_time = ${limit}`;
 }
 
 function convert(row: unknown, instants: readonly boolean[]): DriverValue[] {

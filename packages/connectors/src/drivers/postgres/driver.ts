@@ -527,7 +527,7 @@ class PostgresConnection implements Connection {
     };
     try {
       await untilStopped(
-        lease.client.query(preamble(RunControl.remaining(options, startedAt))),
+        lease.client.query(preamble(RunControl.engineLimit(options, startedAt))),
         control,
       );
       // No await between this check and the read, so a stop either came

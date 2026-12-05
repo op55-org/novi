@@ -355,6 +355,11 @@ A driver is an object registered under an id:
   every engine's numbers, booleans, and times arrive alike.
 - Cancelling stops the work in the database, or destroys the connection.
   Connections return to the pool with their session state reset.
+- Where the engine has its own limit for a statement (PostgreSQL's
+  `statement_timeout`, MySQL's `max_execution_time`, MariaDB's
+  `max_statement_time`), the driver sets it a little above the run's time
+  left (at least 2 seconds, or 5%, more), so Novi's own limit stops the run
+  first and says why, and a statement Novi lost track of does not run on.
 - Rows arrive in batches that end at a row count or at about 4 MB. A run
   says how many bytes it may still read; a value larger than that is not
   handed over (its size stands in for it, and reading stops there), and a

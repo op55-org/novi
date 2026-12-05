@@ -1,6 +1,9 @@
 import { NoviError } from "@novi/core";
 import type { DriverValue, RunOptions } from "./types.ts";
 
+/** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
+const ENGINE_MARGIN_MS = 2000;
+
 /** Why a run was stopped before it finished. */
 export type StopReason = "cancelled" | "timeout";
 
@@ -44,9 +47,20 @@ export class RunControl {
     return this.#reason;
   }
 
-  /** The time limit in milliseconds left, at least 1; for engines that take one per statement. */
+  /** The time limit in milliseconds left, at least 1. */
   static remaining(options: RunOptions, startedAt: number): number {
     return Math.max(1, Math.floor(options.timeoutMs - (Date.now() - startedAt)));
+  }
+
+  /**
+   * The limit to set as the engine's own for a statement (PostgreSQL's
+   * `statement_timeout`, MySQL's `max_execution_time`), in milliseconds: a
+   * little above the time left, so Novi's own limit stops the run first and
+   * says why, and the engine's stops a statement Novi lost track of.
+   */
+  static engineLimit(options: RunOptions, startedAt: number): number {
+    const left = RunControl.remaining(options, startedAt);
+    return left + Math.max(ENGINE_MARGIN_MS, Math.ceil(left * 0.05));
   }
 
   /**

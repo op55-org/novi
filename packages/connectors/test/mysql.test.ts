@@ -1,9 +1,10 @@
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, ByteMeter } from "../src/batch-bytes.ts";
-import { readRows } from "../src/drivers/mysql/driver.ts";
+import { readRows, sessionSettings } from "../src/drivers/mysql/driver.ts";
 import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
 import { createConnectContext, mysqlDriver } from "../src/index.ts";
+import { RunControl } from "../src/run-control.ts";
 
 /**
  * The MySQL driver without a server: this machine has none, so what needs a
@@ -195,5 +196,21 @@ describe("reading MySQL's rows in batches", () => {
     expect(batch.rows).toHaveLength(2);
     expect(batch.rows[1]?.[1]).toEqual({ oversize: 2003 });
     expect(batch.done).toBe(false);
+  });
+});
+
+describe("the engine's own time limit", () => {
+  it("is set a little above the run's time left, so Novi's limit stops the run first", () => {
+    const options = { signal: new AbortController().signal, timeoutMs: 10_000 };
+    const limit = RunControl.engineLimit(options, Date.now());
+    expect(limit).toBeGreaterThan(10_000);
+    expect(limit).toBeLessThanOrEqual(12_000);
+    expect(RunControl.engineLimit({ ...options, timeoutMs: 600_000 }, Date.now())).toBe(630_000);
+    expect(sessionSettings(12_000, false)).toBe(
+      "SET time_zone = '+00:00', max_execution_time = 12000",
+    );
+    expect(sessionSettings(12_000, true)).toBe(
+      "SET time_zone = '+00:00', max_statement_time = 12.000",
+    );
   });
 });

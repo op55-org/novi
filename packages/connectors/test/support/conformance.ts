@@ -37,6 +37,11 @@ export interface Engine {
   manyRows(count: number): string;
   /** One statement that returns `count` rows of `(number, text of `width` characters)`. */
   wideRows(count: number, width: number): string;
+  /**
+   * A statement that returns the engine's own time limit for the statement
+   * running it, in milliseconds; absent where the engine has none.
+   */
+  engineLimit?: string;
   /** The schema the fixture's tables are in; null where the engine has none. */
   schema: string | null;
   /** Whether the engine keeps comments on tables and columns. */
@@ -335,6 +340,17 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(outcome.ms).toBeLessThan(engine.stopWithinMs);
       const after = await rowsOf(await run(connection, "SELECT 2 AS two"));
       expect(at(after.columns[0]?.data, 0)).toBe(2);
+    });
+
+    it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
+      if (engine.engineLimit === undefined) {
+        context.skip();
+        return;
+      }
+      const result = await rowsOf(await run(connection, engine.engineLimit, [], 10_000));
+      const limit = Number(at(result.columns[0]?.data, 0));
+      expect(limit).toBeGreaterThan(10_000);
+      expect(limit).toBeLessThanOrEqual(12_000);
     });
 
     it("refuses a run whose signal is already aborted", async () => {
