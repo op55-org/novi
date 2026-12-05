@@ -57,6 +57,8 @@
 # Permissions on data: each group's sentence, changing one, an exception, a row policy, saving.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]|shot=data
   |click=role=combobox[name="What Finance may do on Sample data"]|expect=role=option|shot=level
+# A full-page picture resizes a phone's window, which closes a select: open it again from the keyboard.
+  |press=Escape|focus=role=combobox[name="What Finance may do on Sample data"]|press=Enter
   |click=role=option[name="can see saved questions"]|expect=text=1 change not saved|shot=changed
   |click=role=button[name="Add an exception for Finance"]|expect=role=dialog[name="An exception for Finance"]
   |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
