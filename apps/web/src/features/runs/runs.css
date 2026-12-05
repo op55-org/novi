@@ -1,0 +1,20 @@
+/* A run under way: what it waits on, for how long, and Cancel. */
+
+.run-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.run-status > span[role="status"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-status__time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}

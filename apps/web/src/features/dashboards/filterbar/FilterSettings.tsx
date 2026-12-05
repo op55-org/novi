@@ -1,0 +1,277 @@
+import type { Parameter, ParameterTarget } from "@novi/core";
+import { hasValue } from "@novi/query";
+import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { t } from "../../../i18n/index.ts";
+import {
+  Button,
+  Field,
+  FieldSet,
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  Switch,
+  TextField,
+} from "../../../ui/index.ts";
+import type { ValuesSource } from "../../filters/index.ts";
+import { Drawer } from "../Drawer.tsx";
+import { cardTitle, type QuestionCard } from "../document.ts";
+import type { EditorAction } from "../editor.ts";
+import { slugFor } from "../filters.ts";
+import { type TargetChoice, targetKey } from "../wiring.ts";
+import { FilterControl } from "./FilterControl.tsx";
+import { operatorsOf, valueWords } from "./words.ts";
+
+export interface FilterSettingsProps {
+  parameter: Parameter;
+  /** Every filter of the draft, for its place among them and unique names. */
+  parameters: readonly Parameter[];
+  /** Whether it is saved already: its address name then stays, so links to the dashboard keep working. */
+  saved: boolean;
+  /** The question cards, in reading order. */
+  cards: readonly QuestionCard[];
+  /** What it can be wired to on each card, by card id; absent while a card's question loads. */
+  targets: ReadonlyMap<string, readonly TargetChoice[]>;
+  /** Why saving refused it, if it did. */
+  error: string | undefined;
+  source: ValuesSource | null;
+  dispatch: (action: EditorAction) => void;
+  onClose: () => void;
+}
+
+/** The choice of no column; never a target's key. */
+const NOT_FILTERED = "none";
+
+/**
+ * A filter's settings while editing: its name, how it compares, whether it
+ * takes several values or must have one, its default, and, card by card,
+ * the column it filters there or "Not filtered".
+ */
+export function FilterSettings({
+  parameter,
+  parameters,
+  saved,
+  cards,
+  targets,
+  error,
+  source,
+  dispatch,
+  onClose,
+}: FilterSettingsProps) {
+  const [defaultOpen, setDefaultOpen] = useState(false);
+  const index = parameters.findIndex((each) => each.id === parameter.id);
+  const change = (next: Partial<Omit<Parameter, "id" | "type">>, merge?: string) =>
+    dispatch({
+      type: "change-parameter",
+      id: parameter.id,
+      change: next,
+      ...(merge ? { merge } : {}),
+    });
+  const operators = operatorsOf(parameter.type);
+  const operator = parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
+  const listed = operator === "equals" || operator === "not-equals";
+  const defaultWords = valueWords(parameter, parameter.default ?? null);
+
+  return (
+    <Drawer
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={parameter.name}
+      footer={
+        <>
+          <IconButton
+            size="compact"
+            label={t("Move earlier")}
+            icon={<ArrowLeft />}
+            disabled={index <= 0}
+            onClick={() => dispatch({ type: "move-parameter", id: parameter.id, to: index - 1 })}
+          />
+          <IconButton
+            size="compact"
+            label={t("Move later")}
+            icon={<ArrowRight />}
+            disabled={index === parameters.length - 1}
+            onClick={() => dispatch({ type: "move-parameter", id: parameter.id, to: index + 1 })}
+          />
+          <Button
+            size="compact"
+            variant="danger"
+            icon={<Trash2 aria-hidden />}
+            className="dash-drawer__end"
+            onClick={() => {
+              dispatch({ type: "remove-parameter", id: parameter.id });
+              onClose();
+            }}
+          >
+            {t("Remove filter")}
+          </Button>
+        </>
+      }
+    >
+      {error ? (
+        <p className="dash-drawer__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <Field label={t("Name")}>
+        <TextField
+          value={parameter.name}
+          maxLength={255}
+          onChange={(event) => {
+            const name = event.target.value;
+            if (name.trim() === "") return;
+            const taken = parameters
+              .filter((each) => each.id !== parameter.id)
+              .map((each) => each.slug);
+            change(saved ? { name } : { name, slug: slugFor(name, taken) }, "name");
+          }}
+        />
+      </Field>
+      {operators.length > 0 ? (
+        <Field label={t("Condition")}>
+          <Select
+            value={operator}
+            onValueChange={(next) => {
+              const chosen = operators.find((each) => each.value === next)?.value;
+              // A default made for another condition may not fit this one.
+              if (chosen)
+                change({ operator: chosen === "equals" ? undefined : chosen, default: undefined });
+            }}
+            options={operators}
+          />
+        </Field>
+      ) : null}
+      {(parameter.type === "text" || parameter.type === "number") && listed ? (
+        <Switch
+          checked={parameter.multiple === true}
+          onCheckedChange={(multiple) => change({ multiple, default: undefined })}
+        >
+          {t("Several values")}
+        </Switch>
+      ) : null}
+      <Switch
+        checked={parameter.required === true}
+        onCheckedChange={(required) => change({ required })}
+      >
+        {t("Required")}
+      </Switch>
+      <Field label={t("Default")}>
+        <Popover open={defaultOpen} onOpenChange={setDefaultOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="dash-filter dash-filter--field"
+              data-set={defaultWords ? "" : undefined}
+            >
+              <span className="dash-filter__value">{defaultWords || t("None")}</span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent className="dash-filter__popover" aria-label={t("Default")}>
+            <FilterControl
+              parameter={parameter}
+              value={parameter.default ?? null}
+              source={source}
+              applyLabel={t("Use as default")}
+              onApply={(value) => {
+                setDefaultOpen(false);
+                change({ default: hasValue(value) ? value : undefined });
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+      </Field>
+      <FieldSet legend={t("Questions")}>
+        <div className="dash-wiring">
+          {cards.map((card) => (
+            <WireRow
+              key={card.id}
+              card={card}
+              parameter={parameter}
+              choices={targets.get(card.id)}
+              dispatch={dispatch}
+            />
+          ))}
+          {cards.length === 0 ? (
+            <p className="dash-wiring__none">{t("No questions on this dashboard yet.")}</p>
+          ) : null}
+        </div>
+      </FieldSet>
+    </Drawer>
+  );
+}
+
+/** One card: the column the filter filters there, or "Not filtered". */
+function WireRow({
+  card,
+  parameter,
+  choices,
+  dispatch,
+}: {
+  card: QuestionCard;
+  parameter: Parameter;
+  choices: readonly TargetChoice[] | undefined;
+  dispatch: (action: EditorAction) => void;
+}) {
+  const title = cardTitle(card) ?? t("A question you don't have access to");
+  const wire = card.wiring.find((each) => each.parameterId === parameter.id);
+  const current = wire ? targetKey(wire.target) : NOT_FILTERED;
+  if (!card.question.available || choices === undefined) {
+    return (
+      <Field label={title}>
+        <Select
+          value={NOT_FILTERED}
+          disabled
+          onValueChange={() => {}}
+          options={[
+            {
+              value: NOT_FILTERED,
+              label: !card.question.available
+                ? wire
+                  ? t("Filtered")
+                  : t("Not filtered")
+                : t("Loading…"),
+            },
+          ]}
+        />
+      </Field>
+    );
+  }
+  if (choices.length === 0 && !wire) {
+    return (
+      <Field label={title}>
+        <Select
+          value={NOT_FILTERED}
+          disabled
+          onValueChange={() => {}}
+          options={[{ value: NOT_FILTERED, label: t("No matching column") }]}
+        />
+      </Field>
+    );
+  }
+  const known = choices.some((choice) => targetKey(choice.target) === current);
+  const options = [
+    { value: NOT_FILTERED, label: t("Not filtered") },
+    ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
+    ...(wire && !known ? [{ value: current, label: t("A column it no longer has") }] : []),
+  ];
+  return (
+    <Field label={title}>
+      <Select
+        value={current}
+        onValueChange={(next) => {
+          const target: ParameterTarget | null =
+            next === NOT_FILTERED
+              ? null
+              : (choices.find((choice) => targetKey(choice.target) === next)?.target ?? null);
+          if (next !== NOT_FILTERED && target === null) return;
+          dispatch({ type: "wire", parameterId: parameter.id, cardId: card.id, target });
+        }}
+        options={options}
+      />
+    </Field>
+  );
+}

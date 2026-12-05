@@ -31,7 +31,7 @@ const newRoute = getRouteApi("/app/question/new");
 
 /** `/question/new`: what data, then the question; or the draft the address holds. */
 export function NewQuestionPage() {
-  const { q, mode } = newRoute.useSearch();
+  const { q, mode, dashboard } = newRoute.useSearch();
   const draft = useMemo(() => (q === undefined ? undefined : decodeDraft(q)), [q]);
   if (mode === "sql") {
     return (
@@ -55,13 +55,20 @@ export function NewQuestionPage() {
           title={t("New question")}
           description={t("What data do you want to ask about? Pick a table to see its rows.")}
         />
-        <DataPicker />
+        <DataPicker forDashboard={dashboard} />
       </Page>
     );
   }
   if ("error" in draft) return <BrokenLink message={draft.error} />;
   // A drill or another table opens a new editor; back and forward within one change its draft.
-  return <QuestionEditor key={draft.query.datasourceId} initial={draft} question={null} />;
+  return (
+    <QuestionEditor
+      key={draft.query.datasourceId}
+      initial={draft}
+      question={null}
+      forDashboard={dashboard}
+    />
+  );
 }
 
 const savedRoute = getRouteApi("/app/question/$id");

@@ -1,0 +1,34 @@
+# Looking at the dashboard dashboard.steps built, at every size: answered,
+# its menu, while its answers come, and when they cannot. Run it after
+# dashboard.steps, signed in as the same administrator:
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --sizes desktop,phone --script scripts/walkthroughs/dashboard-view.steps
+#
+# On a phone, dashboard-phone.steps shoots the filters' sheet as well.
+
+/
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
+  expect=role=region[name="Orders" s]
+  wait=3000
+  # The quietest state: answered, nothing open.
+  shot=01-viewing
+  click=role=button[name="Options for Revenue by channel"]
+  expect=role=menuitem[name="Show as table"]
+  wait=300
+  shot=02-card-menu
+  press=Escape
+  # While the answers come: each card in its place, in the shape of what it will draw.
+  api-hold=**/run
+  eval=location.reload()
+  expect=role=region[name="Orders" s]
+  wait=1500
+  shot=03-loading
+  api-reset
+  # When they cannot come: each card says so, with Retry.
+  api-fail=**/run
+  eval=location.reload()
+  expect=role=region[name="Orders" s] >> role=button[name="Retry"]
+  wait=500
+  shot=04-failed
+  api-reset

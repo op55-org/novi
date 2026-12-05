@@ -1098,9 +1098,12 @@ scheduled reports use.
   title and visualization settings. A question made on a dashboard belongs
   to it and is shared with it.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
-  offers to wire it to every card with a matching column: the same field,
-  or a field one foreign key away. Lists of values come from the wired
-  columns, through the query pipeline, with search (see "Value lists").
+  asks its kind (category or text, number, date range, single date, yes or
+  no), names it after the column most of the questions have as their own,
+  and wires it at once to every card that has that field or reaches it one
+  foreign key away; a field another filter of the kind already filters
+  comes last. Lists of values come from the wired columns, through the
+  query pipeline, with search (see "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed (another question, filter, target, or filter type) must
   be one the builder offers for the card's question as it is now (a column
@@ -1124,17 +1127,39 @@ scheduled reports use.
   question a card's question is built on: a filter applies to the card's
   own question only.
 - **Time range and refresh.** A date-range parameter has quick ranges
-  ("Last 7 days", "This quarter") and a dashboard can refresh on an
-  interval. Parameter values live in the URL, so a filtered view is a link.
+  (today, the previous 7 or 30 days, this month, quarter, or year) and a
+  calendar. A dashboard can refresh every 1, 5, 15, or 60 minutes; the
+  refresh waits while the page is hidden or a run is under way, so
+  refreshes never stack. Parameter values live in the URL, so a filtered
+  view is a link and the back button undoes a filter.
 - **Cross-filtering** sets parameters: clicking a bar sets the filter wired
   to its column, and brushing a time axis sets the date range. Cards then
   run again on the server. **Drill-through** opens a new question from a
   click and needs `query` on the data.
-- **Editing** works on one draft of the dashboard, with undo, saved or
-  discarded as a whole.
-- **Loading.** Visible cards run first; each shows its own progress or
-  error and can be refreshed alone; identical queries running at once run
-  once; changing a filter cancels what is still running.
+- **Editing** works on the same page, on one draft of the dashboard, with
+  undo, saved or discarded as a whole. Cards are moved and resized by
+  dragging or from the keyboard; the others move down to make room. A
+  layout packed to the top stays packed, and one laid out with gaps keeps
+  them. A save someone else got ahead of offers to keep the person's
+  changes on top of theirs (a merge by card, tab, and filter, theirs kept
+  where only they changed something) or to discard them. Building a new
+  question from the editor keeps the draft in the browser's session; the
+  saved question belongs to the dashboard and is placed on return.
+- **What is not saved yet.** The dashboard's run and value routes read the
+  saved document. While editing, a card added since the last save runs as
+  its question alone, and a filter added or rewired since then filters
+  once saved; its default is chosen from the values of the first column it
+  is wired to.
+- **Loading.** Cards in view run first, in one stream of the dashboard's
+  run route; cards within a window's height of it follow in batches of
+  four, one stream at a time, so a dashboard of many cards never starts
+  many statements from one browser. An answer is kept for the filter
+  values it was asked with: scrolling never runs a card again, and a
+  filter change runs again only the cards wired to it, cancelling the
+  stream under way if it holds one of them. Each card shows its own
+  progress (after 200 ms, in the shape of what it will draw), error with
+  Retry, or "no access", and can be refreshed alone; identical queries
+  running at once run once.
 
 ## Sign-in
 
@@ -1288,7 +1313,7 @@ Rules for every agent, whatever it runs on:
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
-| Dashboard | `/dashboard/:id` | View and edit. |
+| Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
 | Sign-in | `/auth/*`, `/setup` | |
 
@@ -1300,8 +1325,14 @@ Rules for every agent, whatever it runs on:
   and the back button work; an address of an unknown version is refused.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
-- The browse and question pages, with the query library and the builder,
-  load when first opened; they are not in the app's first bundle.
+- The browse, question, and dashboard pages, with the query library and
+  the builder, load when first opened; they are not in the app's first
+  bundle. The dashboard editor's grid (`react-grid-layout`, behind
+  `features/dashboards/grid`) loads when Edit is pointed at or focused.
+- A dashboard's filters are in its address, under each filter's slug:
+  absent is the default, empty is cleared, and a date range is written
+  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
+  `refresh`, `add`) are never a filter's slug.
 - A question runs one run at a time: a change cancels the run before, and
   after 200 ms the page says whether the run waits for other questions or
   is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
@@ -1314,7 +1345,9 @@ Rules for every agent, whatever it runs on:
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
 - Results are kept out of React state: Herceg tables are cached by run id,
-  and cards are memoized so layout changes do not redraw charts.
+  a dashboard's cards each read their own run from the page's runner, and
+  cards are memoized so layout changes do not redraw charts. While a card
+  is resized, its chart keeps its size and redraws once, when it is let go.
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and

@@ -2,6 +2,7 @@ import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
+import { movedOn } from "./returnFocus.ts";
 
 /**
  * Menus of actions: a dropdown opened from a button, or a context menu
@@ -125,6 +126,10 @@ export function Menu({
           sideOffset={4}
           collisionPadding={8}
           loop
+          // An entry that moved focus itself (to what it made) keeps it there.
+          onCloseAutoFocus={(event) => {
+            if (movedOn()) event.preventDefault();
+          }}
         >
           {header ?? null}
           {renderEntries(entries, Primitive)}

@@ -14,15 +14,21 @@ import {
   type ScopeEntry,
   sameExpr,
   scope,
-  UNIT_WORDS,
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Checkbox, NumberField, Select, TextField } from "../../../ui/index.ts";
+import { Button, Select, TextField } from "../../../ui/index.ts";
+import {
+  DateRange,
+  fieldValuesSource,
+  pickPeriods,
+  RelativePeriod,
+  samePeriod,
+  ValuesEditor,
+} from "../../filters/index.ts";
 import { ChoiceList } from "./ChoiceList.tsx";
 import { type EditorProps, StepHeader } from "./editors.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
-import { ValuesEditor } from "./values.tsx";
 
 /**
  * A filter: a column, then the editor for its type. Operators are the ones
@@ -247,7 +253,7 @@ function OperatorForm({
   } else if (input?.editor === "list") {
     editor = (
       <ValuesEditor
-        field={field}
+        source={fieldValuesSource(field)}
         values={input.values}
         onChange={(values) => setInput({ editor: "list", values })}
         numeric={numeric}
@@ -359,39 +365,16 @@ function BooleanFilter(props: ColumnFilterProps) {
   );
 }
 
-/** The quick periods a time filter offers first, as relative periods. */
-function timePresets(): { label: string; period: RelativeOptions }[] {
-  return [
-    {
-      label: t("Today"),
-      period: { direction: "current", amount: 1, unit: "day", includeCurrent: false },
-    },
-    {
-      label: t("Yesterday"),
-      period: { direction: "last", amount: 1, unit: "day", includeCurrent: false },
-    },
-    {
-      label: t("Previous 7 days"),
-      period: { direction: "last", amount: 7, unit: "day", includeCurrent: false },
-    },
-    {
-      label: t("Previous 30 days"),
-      period: { direction: "last", amount: 30, unit: "day", includeCurrent: false },
-    },
-    {
-      label: t("This month"),
-      period: { direction: "current", amount: 1, unit: "month", includeCurrent: false },
-    },
-    {
-      label: t("Previous month"),
-      period: { direction: "last", amount: 1, unit: "month", includeCurrent: false },
-    },
-    {
-      label: t("This year"),
-      period: { direction: "current", amount: 1, unit: "year", includeCurrent: false },
-    },
-  ];
-}
+/** The quick periods a time filter offers first, in order. */
+const QUICK_PERIODS = [
+  "today",
+  "yesterday",
+  "previous-7-days",
+  "previous-30-days",
+  "this-month",
+  "previous-month",
+  "this-year",
+] as const;
 
 type TimeMode = "quick" | "more";
 
@@ -454,18 +437,14 @@ function TimeFilter(props: ColumnFilterProps) {
     else setError(t("Choose a first day, a last day, or both."));
   };
   const presetIs = (candidate: RelativeOptions) =>
-    readPeriod !== undefined &&
-    readPeriod.direction === candidate.direction &&
-    readPeriod.amount === candidate.amount &&
-    readPeriod.unit === candidate.unit &&
-    readPeriod.includeCurrent === candidate.includeCurrent;
+    readPeriod !== undefined && samePeriod(readPeriod, candidate);
 
   return (
     <div className="question-filter">
       {relative ? (
         <fieldset className="question-filter__presets">
           <legend className="visually-hidden">{t("Quick periods")}</legend>
-          {timePresets().map((preset) => (
+          {pickPeriods(QUICK_PERIODS).map((preset) => (
             <Button
               key={preset.label}
               size="compact"
@@ -520,96 +499,6 @@ function TimeFilter(props: ColumnFilterProps) {
       <Button size="compact" variant="quiet" onClick={() => setMode("more")}>
         {t("More conditions")}
       </Button>
-    </div>
-  );
-}
-
-/** Two days on the calendar, either of which may be left open. */
-function DateRange({
-  input,
-  onChange,
-}: {
-  input: Extract<FilterInput, { editor: "date-range" }>;
-  onChange: (input: Extract<FilterInput, { editor: "date-range" }>) => void;
-}) {
-  return (
-    <div className="question-filter__pair">
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
-        aria-label={t("First day")}
-        value={input.from ?? ""}
-        onChange={(event) => onChange({ ...input, from: event.target.value || null })}
-      />
-      <span aria-hidden>–</span>
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
-        aria-label={t("Last day")}
-        value={input.to ?? ""}
-        onChange={(event) => onChange({ ...input, to: event.target.value || null })}
-      />
-    </div>
-  );
-}
-
-const PERIOD_UNITS = ["day", "week", "month", "quarter", "year"] as const;
-
-/** "The previous 3 months": a direction, a number, a unit, and whether the current one counts. */
-function RelativePeriod({
-  period,
-  onChange,
-}: {
-  period: RelativeOptions;
-  onChange: (period: RelativeOptions) => void;
-}) {
-  const current = period.unit === "day" ? t("Include today") : t("Include the current one");
-  return (
-    <div className="question-filter__relative">
-      <div className="question-filter__pair">
-        <Select
-          aria-label={t("Direction")}
-          size="compact"
-          value={period.direction === "next" ? "next" : "last"}
-          onValueChange={(value) =>
-            onChange({ ...period, direction: value === "next" ? "next" : "last" })
-          }
-          options={[
-            { value: "last", label: t("Previous") },
-            { value: "next", label: t("Next") },
-          ]}
-        />
-        <NumberField
-          aria-label={t("How many")}
-          size="compact"
-          value={period.amount}
-          min={1}
-          max={10_000}
-          integer
-          onValueChange={(value) => {
-            // An emptied field keeps the last amount until a new one is typed.
-            if (value !== null) onChange({ ...period, amount: value });
-          }}
-        />
-        <Select
-          aria-label={t("Unit")}
-          size="compact"
-          value={period.unit}
-          onValueChange={(value) => {
-            const unit = PERIOD_UNITS.find((candidate) => candidate === value);
-            if (unit) onChange({ ...period, unit });
-          }}
-          options={PERIOD_UNITS.map((unit) => ({ value: unit, label: UNIT_WORDS[unit].many }))}
-        />
-      </div>
-      <Checkbox
-        checked={period.includeCurrent}
-        onCheckedChange={(includeCurrent) => onChange({ ...period, includeCurrent })}
-      >
-        {current}
-      </Checkbox>
     </div>
   );
 }

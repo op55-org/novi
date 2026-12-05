@@ -1,0 +1,16 @@
+/* The menu a click on a result opens, at the place clicked. */
+
+/* Its anchor: where the click landed, in the window. */
+.drill-menu__anchor {
+  position: fixed;
+  pointer-events: none;
+}
+
+.drill-menu {
+  max-width: min(360px, calc(100vw - var(--space-4)));
+}
+
+.drill-menu__sub {
+  max-height: min(360px, var(--radix-dropdown-menu-content-available-height, 360px));
+  overflow-y: auto;
+}

@@ -1,0 +1,275 @@
+import type { Parameter, ParameterValue, Question, ResultColumn } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  decodeValue,
+  encodeValue,
+  needsValue,
+  readValues,
+  resetValues,
+  slugFor,
+  uniqueName,
+  writeValue,
+} from "../../src/features/dashboards/filters.ts";
+import {
+  autoWire,
+  type CardTargets,
+  clickFilters,
+  columnName,
+  targetsFor,
+} from "../../src/features/dashboards/wiring.ts";
+import { DATASOURCE, metadata, ordersQuery } from "../questions/fixtures.tsx";
+import { columnTarget, parameter } from "./fixtures.ts";
+
+describe("filters in the address", () => {
+  const status = parameter("Status", "text", { multiple: true });
+  const total = parameter("Total", "number");
+  const gift = parameter("Gift", "boolean");
+  const day = parameter("Day", "date");
+  const created = parameter("Created at", "date-range");
+
+  it("writes each kind of value and reads it back", () => {
+    const cases: [Parameter, ParameterValue][] = [
+      [status, ["Paid", "Shipped"]],
+      [total, 250],
+      [gift, false],
+      [day, "2026-03-01"],
+      [
+        created,
+        { type: "relative", direction: "last", amount: 30, unit: "day", includeCurrent: false },
+      ],
+      [
+        created,
+        {
+          type: "relative",
+          direction: "current",
+          amount: 1,
+          unit: "quarter",
+          includeCurrent: true,
+        },
+      ],
+      [created, { type: "absolute", from: "2026-01-01", to: null }],
+    ];
+    for (const [filter, value] of cases) {
+      const search = writeValue({ tab: "x" }, filter, value);
+      expect(search.tab).toBe("x");
+      expect(readValues([filter], search)).toEqual({ [filter.id]: value });
+    }
+    expect(
+      encodeValue(created, {
+        type: "relative",
+        direction: "last",
+        amount: 30,
+        unit: "day",
+        includeCurrent: true,
+      }),
+    ).toBe("last-30-day-incl");
+    expect(encodeValue(created, { type: "absolute", from: "2026-01-01", to: "2026-01-31" })).toBe(
+      "2026-01-01~2026-01-31",
+    );
+  });
+
+  it("reads numbers and yes or no from the text an address holds", () => {
+    expect(decodeValue(total, "12.5")).toBe(12.5);
+    expect(decodeValue(gift, "true")).toBe(true);
+    expect(decodeValue(status, ["Paid", 3])).toEqual(["Paid", "3"]);
+  });
+
+  it("leaves out a value that does not fit its filter, so the default holds", () => {
+    expect(decodeValue(total, "many")).toBeUndefined();
+    expect(decodeValue(day, "March")).toBeUndefined();
+    expect(decodeValue(created, "last-30-fortnight")).toBeUndefined();
+    expect(decodeValue(created, "~")).toBeUndefined();
+    expect(decodeValue(gift, "maybe")).toBeUndefined();
+    expect(readValues([total], { total: "many" })).toEqual({});
+  });
+
+  it("clears a filter that has a default, and drops one that has none", () => {
+    const withDefault = parameter("Status", "text", { default: "Paid" });
+    expect(writeValue({}, withDefault, null)).toEqual({ status: "" });
+    expect(readValues([withDefault], { status: "" })).toEqual({ [withDefault.id]: null });
+    expect(writeValue({ status: "Paid" }, status, null)).toEqual({});
+    expect(writeValue({ status: "Paid" }, withDefault, undefined)).toEqual({});
+  });
+
+  it("resets every filter and keeps the page's own keys", () => {
+    expect(
+      resetValues({ status: "Paid", total: 3, tab: "t", refresh: 5 }, [status, total]),
+    ).toEqual({ tab: "t", refresh: 5 });
+  });
+
+  it("knows when a required filter waits for a value", () => {
+    const required = parameter("Status", "text", { required: true });
+    expect(needsValue(required, {})).toBe(true);
+    expect(needsValue(required, { [required.id]: "Paid" })).toBe(false);
+    expect(needsValue({ ...required, default: "Paid" }, {})).toBe(false);
+  });
+
+  it("names filters uniquely, with slugs clear of the page's keys", () => {
+    expect(slugFor("Created at", [])).toBe("created-at");
+    expect(slugFor("Tab", [])).toBe("tab-2");
+    expect(slugFor("Créé", ["cree"])).toBe("cree-2");
+    expect(slugFor("!!!", [])).toBe("filter");
+    expect(uniqueName("Status", ["status"])).toBe("Status 2");
+  });
+});
+
+const question = (query: Question["query"]): Question => ({
+  id: "0193b000-0000-7000-8000-00000000aaaa",
+  name: "Orders",
+  description: null,
+  collectionId: null,
+  dashboardId: null,
+  datasourceId: DATASOURCE,
+  query,
+  visualization: { type: "auto", settings: {} },
+  resultColumns: [],
+  revision: 1,
+  archived: false,
+  createdBy: null,
+  updatedBy: null,
+  createdAt: "2026-12-05T10:00:00.000Z",
+  updatedAt: "2026-12-05T10:00:00.000Z",
+  canEdit: true,
+  canEditQuery: true,
+});
+
+describe("wiring a filter", () => {
+  it("offers a question's columns of the filter's type, from the query library", () => {
+    const choices = targetsFor(question(ordersQuery()), metadata, "text");
+    const labels = choices.map((choice) => choice.label);
+    expect(labels).toContain("Status");
+    expect(labels).toContain("Customer → Name");
+    expect(labels).not.toContain("Total");
+    const status = choices.find((choice) => choice.label === "Status");
+    expect(status).toMatchObject({ target: columnTarget("status"), rank: 0 });
+  });
+
+  it("offers a SQL question's variables of the filter's type", () => {
+    const sql: Question["query"] = {
+      type: "native",
+      version: ordersQuery().version,
+      datasourceId: DATASOURCE,
+      text: "select * from orders where status = {{status}} and total > {{least}}",
+      tags: [
+        { name: "status", type: "text", displayName: "Status" },
+        { name: "least", type: "number" },
+      ],
+    } as Question["query"];
+    expect(targetsFor(question(sql), undefined, "text")).toEqual([
+      { target: { type: "tag", name: "status" }, label: "Status", rank: 1 },
+    ]);
+    expect(targetsFor(question(sql), undefined, "number").map((choice) => choice.label)).toEqual([
+      "{{least}}",
+    ]);
+  });
+
+  it("wires a new filter to the column most questions have of their own, named after it", () => {
+    const status = { schema: null, table: "orders", column: "status" };
+    const name = { schema: null, table: "customers", column: "name", via: ["customer_id"] };
+    const ownName = { schema: null, table: "customers", column: "name" };
+    const cards: CardTargets[] = [
+      {
+        cardId: "orders",
+        targets: [
+          { target: columnTarget("status"), label: "Status", field: status, rank: 0 },
+          { target: columnTarget("name"), label: "Customer → Name", field: name, rank: 1 },
+        ],
+      },
+      {
+        cardId: "by-status",
+        targets: [{ target: columnTarget("status"), label: "Status", field: status, rank: 0 }],
+      },
+      {
+        cardId: "customers",
+        targets: [{ target: columnTarget("name"), label: "Name", field: ownName, rank: 1 }],
+      },
+      {
+        cardId: "sql",
+        targets: [{ target: { type: "tag", name: "region" }, label: "{{region}}", rank: 1 }],
+      },
+    ];
+    const wired = autoWire(cards, "Category");
+    expect(wired.name).toBe("Status");
+    expect([...wired.wiring.keys()]).toEqual(["orders", "by-status"]);
+
+    // With Status taken by another filter, the next one goes to the customer's name.
+    const next = autoWire(cards, "Category", new Map([["orders", [columnTarget("status")]]]));
+    expect(next.name).toBe("Name");
+    expect(next.wiring.get("orders")).toEqual(columnTarget("name"));
+    expect(next.wiring.get("customers")).toEqual(columnTarget("name"));
+
+    expect(autoWire([], "Date range")).toEqual({ name: "Date range", wiring: new Map() });
+  });
+
+  it("names a filter after the column, not the path to it", () => {
+    expect(columnName("Product → Category")).toBe("Category");
+    expect(columnName("{{status}}")).toBe("status");
+  });
+});
+
+describe("what a click filters", () => {
+  const statusColumn = {
+    name: "status",
+    displayName: "Status",
+    baseType: "string",
+    field: { schema: null, table: "orders", column: "status" },
+  } as ResultColumn;
+  const createdColumn = {
+    name: "created_at",
+    displayName: "Created at",
+    baseType: "datetime",
+    field: { schema: null, table: "orders", column: "created_at" },
+  } as ResultColumn;
+  const format = (value: string | number | boolean) => String(value);
+  const formatRange = (from: string, to: string) => `${from} – ${to}`;
+
+  it("sets a filter wired to the clicked column's field, as one value or a list", () => {
+    const one = parameter("Status", "text");
+    const several = parameter("State", "text", { multiple: true });
+    const other = parameter("Name", "text");
+    const found = clickFilters(
+      [{ column: "status", value: "Paid" }],
+      [statusColumn],
+      [
+        { parameter: one, field: statusColumn.field },
+        { parameter: several, field: statusColumn.field },
+        { parameter: other, field: { schema: null, table: "customers", column: "name" } },
+      ],
+      format,
+      formatRange,
+    );
+    expect(found).toEqual([
+      { parameter: one, value: "Paid", label: "Status is Paid" },
+      { parameter: several, value: ["Paid"], label: "State is Paid" },
+    ]);
+  });
+
+  it("sets a date range from a brushed range, and nothing from a value it cannot take", () => {
+    const created = parameter("Created at", "date-range");
+    const between = parameter("Status", "text", { operator: "contains" });
+    const found = clickFilters(
+      [
+        { column: "created_at", from: "2026-03-01T00:00:00.000Z", to: "2026-04-01T00:00:00.000Z" },
+        { column: "status", value: "Paid" },
+      ],
+      [createdColumn, statusColumn],
+      [
+        { parameter: created, field: createdColumn.field },
+        { parameter: between, field: statusColumn.field },
+      ],
+      format,
+      formatRange,
+    );
+    expect(found).toEqual([
+      {
+        parameter: created,
+        value: {
+          type: "absolute",
+          from: "2026-03-01T00:00:00.000Z",
+          to: "2026-04-01T00:00:00.000Z",
+        },
+        label: "Created at: 2026-03-01T00:00:00.000Z – 2026-04-01T00:00:00.000Z",
+      },
+    ]);
+  });
+});

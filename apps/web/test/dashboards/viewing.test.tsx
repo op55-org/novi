@@ -1,0 +1,304 @@
+import type { Card, Parameter } from "@novi/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { useBoxes } from "../visualization/harness.tsx";
+import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
+import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
+
+/**
+ * Viewing a dashboard: its cards answered in one run, each card's own
+ * failure, filters of every kind changing only the cards wired to them,
+ * and a click on a bar filtering the dashboard.
+ */
+
+const status = parameter("Status", "text", {
+  id: "status",
+  values: { source: "targets" },
+  multiple: true,
+});
+const total = parameter("Total", "number", { id: "total", operator: "greater-than" });
+const created = parameter("Created at", "date-range", { id: "created" });
+const day = parameter("Day", "date", { id: "day" });
+const gift = parameter("Gift", "boolean", { id: "gift" });
+
+const ORDERS = "0193b000-0000-7000-8000-0000000c0001";
+const BY_STATUS = "0193b000-0000-7000-8000-0000000c0002";
+const CUSTOMERS = "0193b000-0000-7000-8000-0000000c0003";
+const HIDDEN = "0193b000-0000-7000-8000-0000000c0004";
+const BROKEN = "0193b000-0000-7000-8000-0000000c0005";
+const broken = question(
+  "0193b000-0000-7000-8000-00000000a009",
+  "Broken",
+  QUESTIONS.orders.question.query,
+);
+
+function shop(parameters: Parameter[] = [status, total, created, day, gift]) {
+  const api = new FakeDashboardApi();
+  api.questions.set(broken.id, broken);
+  const cards: Card[] = [
+    questionCard(
+      shownOf(QUESTIONS.orders.question),
+      { x: 0, y: 0, w: 6, h: 4 },
+      {
+        id: ORDERS,
+        questionId: QUESTIONS.orders.question.id,
+        wiring: [
+          { parameterId: status.id, target: columnTarget("status") },
+          { parameterId: total.id, target: columnTarget("total") },
+          { parameterId: created.id, target: columnTarget("created_at") },
+          { parameterId: day.id, target: columnTarget("created_at") },
+          { parameterId: gift.id, target: columnTarget("gift") },
+        ].filter((wire) => parameters.some((each) => each.id === wire.parameterId)),
+      },
+    ),
+    questionCard({ available: false }, { x: 0, y: 4, w: 6, h: 4 }, { id: HIDDEN }),
+    questionCard(
+      shownOf(broken),
+      { x: 0, y: 8, w: 6, h: 4 },
+      { id: BROKEN, questionId: broken.id },
+    ),
+    questionCard(
+      shownOf(QUESTIONS.byStatus.question),
+      { x: 12, y: 0, w: 12, h: 7 },
+      {
+        id: BY_STATUS,
+        questionId: QUESTIONS.byStatus.question.id,
+        wiring: parameters.some((each) => each.id === status.id)
+          ? [{ parameterId: status.id, target: columnTarget("status") }]
+          : [],
+      },
+    ),
+    questionCard(
+      shownOf(QUESTIONS.customers.question),
+      { x: 12, y: 7, w: 12, h: 4 },
+      {
+        id: CUSTOMERS,
+        questionId: QUESTIONS.customers.question.id,
+      },
+    ),
+  ];
+  api.board = dashboard({ parameters, cards });
+  const answerOrders = api.answer;
+  api.answer = (questionId, values) =>
+    questionId === broken.id
+      ? { code: "query-failed", message: "The database refused the query." }
+      : questionId === QUESTIONS.orders.question.id
+        ? QUESTIONS.orders.answer(Object.keys(values).length === 0 ? 29521 : 11419)
+        : answerOrders(questionId, values);
+  api.filterValues.set(status.id, {
+    values: [{ value: "Paid" }, { value: "Shipped" }, { value: "Returned" }],
+    truncated: false,
+    timedOut: false,
+    someFailed: false,
+  });
+  return api;
+}
+
+const lastRun = (api: FakeDashboardApi) => {
+  const run = api.runs.at(-1);
+  return run ? { ...run, cardIds: [...run.cardIds].sort() } : undefined;
+};
+
+/** Waits for the next run, and gives it. */
+async function nextRun(api: FakeDashboardApi, before: number) {
+  await waitFor(() => expect(api.runs.length).toBe(before + 1));
+  return lastRun(api);
+}
+
+describe("viewing a dashboard", () => {
+  useBoxes(1200, 800);
+
+  it("answers the cards in one run, each failure on its own card with Retry, and a hidden question without its name", async () => {
+    const api = shop();
+    openDashboard(api);
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop overview" })).toBeDefined();
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(orders).getByText("29,521")).toBeDefined());
+    expect(api.runs).toHaveLength(1);
+    expect(lastRun(api)?.cardIds).toEqual([ORDERS, BROKEN, BY_STATUS, CUSTOMERS].sort());
+
+    const hidden = screen.getByRole("region", { name: "A question you don't have access to" });
+    expect(within(hidden).getByText("You don't have access to this question")).toBeDefined();
+    expect(within(hidden).queryByRole("heading", { level: 2 })).toBeNull();
+
+    const failing = screen.getByRole("region", { name: "Broken" });
+    const alert = await within(failing).findByRole("alert");
+    expect(alert.textContent).toContain("The database refused the query.");
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect((await nextRun(api, 1))?.cardIds).toEqual([BROKEN]);
+    // The others kept their answers.
+    expect(within(orders).getByText("29,521")).toBeDefined();
+  });
+
+  it("refreshes every card past the cache", async () => {
+    const api = shop();
+    openDashboard(api);
+    await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const run = await nextRun(api, 1);
+    expect(run?.fresh).toBe(true);
+    expect(run?.cardIds).toEqual([ORDERS, BROKEN, BY_STATUS, CUSTOMERS].sort());
+  });
+
+  it("says what an empty dashboard needs, in one line and one action", async () => {
+    const api = new FakeDashboardApi();
+    openDashboard(api);
+    expect(await screen.findByRole("heading", { name: "Nothing here yet." })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Add a question" })).toBeDefined();
+  });
+
+  it("refuses a dashboard the person may not see", async () => {
+    const api = new FakeDashboardApi();
+    api.refuseDashboard = {
+      status: 403,
+      body: { error: { code: "forbidden", message: "You may not see this dashboard." } },
+    };
+    openDashboard(api);
+    expect(await screen.findByText("You don't have access to this dashboard")).toBeDefined();
+    expect(api.runs).toHaveLength(0);
+  });
+});
+
+describe("filtering a dashboard", () => {
+  useBoxes(1200, 800);
+
+  async function opened() {
+    const api = shop();
+    const app = openDashboard(api);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(orders).getByText("29,521")).toBeDefined());
+    const filters = screen.getByRole("group", { name: "Filters" });
+    const chip = (name: string) =>
+      within(filters).getByRole("button", { name: new RegExp(`^${name}`) });
+    const popover = () => screen.getByRole("dialog");
+    const search = () => app.router.state.location.search as Record<string, unknown>;
+    return { api, app, orders, chip, popover, search };
+  }
+
+  it("sets and clears each kind of filter, running again only the cards wired to it", async () => {
+    const { api, chip, popover, search } = await opened();
+    const user = userEvent.setup();
+
+    // A list of values from the filter's own route.
+    await user.click(chip("Status"));
+    await user.click(await within(popover()).findByRole("checkbox", { name: "Paid" }));
+    await user.click(within(popover()).getByRole("button", { name: "Apply" }));
+    let run = await nextRun(api, 1);
+    expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
+    expect(run?.parameters).toEqual({ status: ["Paid"] });
+    expect(search().status).toEqual(["Paid"]);
+    expect(chip("Status").textContent).toContain("Paid");
+    expect(api.callsTo("POST", /\/parameters\/status\/values$/)).not.toHaveLength(0);
+
+    // A number.
+    await user.click(chip("Total"));
+    await user.type(within(popover()).getByRole("spinbutton", { name: "Total" }), "100");
+    await user.click(within(popover()).getByRole("button", { name: "Apply" }));
+    run = await nextRun(api, 2);
+    expect(run?.cardIds).toEqual([ORDERS]);
+    expect(run?.parameters).toMatchObject({ total: 100 });
+
+    // A quick range of dates, taken at once.
+    await user.click(chip("Created at"));
+    await user.click(within(popover()).getByRole("button", { name: "Previous 30 days" }));
+    run = await nextRun(api, 3);
+    expect(run?.cardIds).toEqual([ORDERS]);
+    expect(run?.parameters).toMatchObject({
+      created: {
+        type: "relative",
+        direction: "last",
+        amount: 30,
+        unit: "day",
+        includeCurrent: false,
+      },
+    });
+    expect(search()["created-at"]).toBe("last-30-day");
+
+    // One day.
+    await user.click(chip("Day"));
+    fireEvent.change(within(popover()).getByLabelText("Day"), { target: { value: "2026-03-01" } });
+    await user.click(within(popover()).getByRole("button", { name: "Apply" }));
+    run = await nextRun(api, 4);
+    expect(run?.cardIds).toEqual([ORDERS]);
+    expect(run?.parameters).toMatchObject({ day: "2026-03-01" });
+
+    // Yes or no, taken at once.
+    await user.click(chip("Gift"));
+    await user.click(within(popover()).getByRole("button", { name: "Yes" }));
+    run = await nextRun(api, 5);
+    expect(run?.parameters).toMatchObject({ gift: true });
+
+    // Cleared: the value goes, and so does the filter from the address.
+    await user.click(chip("Status"));
+    await user.click(within(popover()).getByRole("button", { name: "Clear" }));
+    run = await nextRun(api, 6);
+    expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
+    expect(run?.parameters).not.toHaveProperty("status");
+    expect(search()).not.toHaveProperty("status");
+
+    // Reset: every filter back to its default; By status had none left to change.
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    run = await nextRun(api, 7);
+    expect(run?.cardIds).toEqual([ORDERS]);
+    expect(run?.parameters).toEqual({});
+    expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull();
+  });
+
+  it("undoes a filter with the browser's back button", async () => {
+    const { api, app, chip, popover } = await opened();
+    const user = userEvent.setup();
+    await user.click(chip("Gift"));
+    await user.click(within(popover()).getByRole("button", { name: "No" }));
+    await nextRun(api, 1);
+    app.router.history.back();
+    const run = await nextRun(api, 2);
+    expect(run?.parameters).toEqual({});
+  });
+
+  it("filters the dashboard by a bar clicked on a card", async () => {
+    const { api, search } = await opened();
+    // What a click means is read from the cards' questions, loaded once the first answers are in.
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
+    );
+    const card = screen.getByRole("region", { name: "Orders by status" });
+    const figure = await waitFor(() => {
+      const found = card.querySelector<HTMLElement>("[role=figure]");
+      if (!found) throw new Error("The bar chart is not drawn yet.");
+      return found;
+    });
+    figure.focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const item = await screen.findByRole("menuitem", {
+      name: "Filter this dashboard by Status is Paid",
+    });
+    await user.click(item);
+    const run = await nextRun(api, 1);
+    expect(run?.cardIds).toEqual([ORDERS, BY_STATUS].sort());
+    expect(run?.parameters).toEqual({ status: ["Paid"] });
+    expect(search().status).toEqual(["Paid"]);
+  });
+
+  it("asks for a required filter's value on the cards that need it, and runs them once it has one", async () => {
+    const required = { ...gift, required: true };
+    const api = shop([required]);
+    openDashboard(api);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    expect(
+      await within(orders).findByRole("heading", { name: "Gift needs a value" }),
+    ).toBeDefined();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.cardIds).not.toContain(ORDERS);
+
+    const user = userEvent.setup();
+    await user.click(within(orders).getByRole("button", { name: "Choose a value" }));
+    await user.click(
+      await within(screen.getByRole("dialog")).findByRole("button", { name: "Yes" }),
+    );
+    const run = await nextRun(api, 1);
+    expect(run?.cardIds).toEqual([ORDERS]);
+  });
+});

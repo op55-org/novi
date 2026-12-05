@@ -1,0 +1,288 @@
+import { isNoviError, newId } from "@novi/core";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ChartColumnBig,
+  Copy,
+  Download,
+  ExternalLink,
+  Filter,
+  History,
+  Paintbrush,
+  Pencil,
+  Replace,
+  RotateCw,
+  Table2,
+  Trash2,
+} from "lucide-react";
+import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
+import { formatRelative } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
+import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
+import { RunStatus } from "../../runs/index.ts";
+import {
+  useVisualizationRegistry,
+  Visualization,
+  type VisualizationClickEvent,
+  type VisualizationRun,
+} from "../../visualization/index.ts";
+import { useDashboard } from "../context.ts";
+import { cardTitle, type QuestionCard as QuestionCardData } from "../document.ts";
+import { type Box, MIN_SIZES } from "../layout.ts";
+import { expectedType } from "../shape.ts";
+import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
+import { TitleDialog } from "./TitleDialog.tsx";
+
+/** The most rows a card's download holds (the server's download limit). */
+export const DOWNLOAD_ROWS = 1_000_000;
+
+export interface QuestionCardProps {
+  card: QuestionCardData;
+  editing: boolean;
+  /** Whether the card is saved on the dashboard as it is: then it runs, and downloads, as the dashboard's card. */
+  saved: boolean;
+  /** A required filter wired to it that has no value: the card asks for one instead of running. */
+  missing: { id: string; name: string } | null;
+  /** The filters with values that are wired to it, in words, for "No rows match". */
+  filtered: string;
+  onPlace: (id: string, box: Box) => void;
+}
+
+const WAITING: VisualizationRun = { status: "running" };
+
+/**
+ * A card that shows a question: its title, its answer drawn as the
+ * question's visualization (or the card's own), its own progress, error,
+ * and Retry, and a menu. A question the person may not see is a quiet frame
+ * that says so, without its title.
+ */
+export const QuestionCard = memo(function QuestionCard({
+  card,
+  editing,
+  saved,
+  missing,
+  filtered,
+  onPlace,
+}: QuestionCardProps) {
+  const { runner, dispatch, actions } = useDashboard();
+  const registry = useVisualizationRegistry();
+  const navigate = useNavigate();
+  const [table, setTable] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const state = useSyncExternalStore(
+    useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
+    () => runner.snapshot(card.id),
+  );
+  const onClick = useCallback(
+    (event: VisualizationClickEvent) => actions.click(card.id, event),
+    [actions, card.id],
+  );
+  const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
+  const onDownload = useCallback(() => actions.download(card.id, "csv"), [actions, card.id]);
+  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
+
+  const question = card.question;
+  const min = MIN_SIZES.chart;
+  if (!question.available) {
+    const menu: MenuEntry[] = editing
+      ? [
+          {
+            label: t("Remove"),
+            icon: <Trash2 aria-hidden />,
+            danger: true,
+            onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+          },
+        ]
+      : [];
+    return (
+      <CardShell
+        card={card}
+        label={t("A question you don't have access to")}
+        menu={menu}
+        editing={editing}
+        min={min}
+        onPlace={place}
+      >
+        <div className="dash-card__state">
+          <NoAccess size="compact" align="center" what={t("this question")} headingLevel={3} />
+        </div>
+      </CardShell>
+    );
+  }
+
+  const title = cardTitle(card) ?? question.name;
+  const visualization = card.overrides.visualization ?? question.visualization;
+  const run = state.run ?? WAITING;
+  const result = run.status === "failed" ? undefined : run.result;
+  // Until an answer arrives, the skeleton takes the shape of what will be drawn.
+  const type =
+    result === undefined && visualization.type === "auto"
+      ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
+      : visualization.type;
+  const failure = run.status === "failed" ? run.error : undefined;
+  const refused = isNoviError(failure) && failure.code === "forbidden";
+
+  const menu: MenuEntry[] = [];
+  if (!editing) {
+    menu.push({
+      label: t("Open the question"),
+      icon: <ExternalLink aria-hidden />,
+      onSelect: () =>
+        void navigate({
+          to: "/question/$id",
+          params: { id: card.questionId },
+          search: { q: undefined },
+        }),
+    });
+    menu.push({
+      label: table ? t("Show as chart") : t("Show as table"),
+      icon: table ? <ChartColumnBig aria-hidden /> : <Table2 aria-hidden />,
+      onSelect: () => setTable(!table),
+    });
+    menu.push({
+      label: t("Refresh"),
+      icon: <RotateCw aria-hidden />,
+      onSelect: () => runner.refreshCard(card.id),
+    });
+    if (saved) {
+      menu.push(
+        { kind: "separator" },
+        { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },
+        {
+          label: t("CSV"),
+          icon: <Download aria-hidden />,
+          onSelect: () => actions.download(card.id, "csv"),
+        },
+        {
+          label: t("JSON lines"),
+          icon: <Download aria-hidden />,
+          onSelect: () => actions.download(card.id, "jsonl"),
+        },
+      );
+    }
+  } else {
+    menu.push(
+      { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
+      {
+        label: t("Change visualization"),
+        icon: <Paintbrush aria-hidden />,
+        onSelect: () => actions.openVisualization(card.id),
+      },
+      {
+        label: t("Replace question"),
+        icon: <Replace aria-hidden />,
+        onSelect: () => actions.replaceQuestion(card.id),
+      },
+      {
+        label: t("Duplicate"),
+        icon: <Copy aria-hidden />,
+        onSelect: () => dispatch({ type: "duplicate-card", id: card.id, newId: newId() }),
+      },
+      { kind: "separator" },
+      {
+        label: t("Remove"),
+        icon: <Trash2 aria-hidden />,
+        danger: true,
+        onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+      },
+    );
+  }
+
+  const cached = result?.cachedAt ?? null;
+  const headerActions =
+    !editing && cached ? (
+      <IconButton
+        size="compact"
+        label={t("Computed {when}. Refresh", { when: formatRelative(cached) })}
+        icon={<History />}
+        onClick={() => runner.refreshCard(card.id)}
+      />
+    ) : null;
+
+  let body: ReactNode;
+  if (missing) {
+    body = (
+      <div className="dash-card__state">
+        <EmptyState
+          size="compact"
+          align="center"
+          icon={<Filter />}
+          title={t("{filter} needs a value", { filter: missing.name })}
+          headingLevel={3}
+          action={
+            editing ? undefined : (
+              <Button onClick={() => actions.openFilter(missing.id)}>{t("Choose a value")}</Button>
+            )
+          }
+        />
+      </div>
+    );
+  } else if (refused) {
+    body = (
+      <div className="dash-card__state">
+        <NoAccess
+          size="compact"
+          align="center"
+          what={t("the data this question reads")}
+          headingLevel={3}
+        />
+      </div>
+    );
+  } else {
+    body = (
+      <Visualization
+        run={run}
+        type={type}
+        settings={visualization.settings}
+        showTable={table}
+        label={title}
+        onClick={editing ? undefined : onClick}
+        onRetry={onRetry}
+        onDownload={saved && !editing ? onDownload : undefined}
+        emptyDescription={filtered || undefined}
+      />
+    );
+  }
+
+  const status =
+    state.startedAt !== null && run.status === "running" && !missing ? (
+      <RunStatus startedAt={state.startedAt} phase={state.phase} />
+    ) : null;
+
+  return (
+    <>
+      <CardShell
+        card={card}
+        title={title}
+        label={title}
+        menu={menu}
+        actions={headerActions}
+        editing={editing}
+        min={min}
+        onPlace={place}
+        status={status}
+      >
+        {body}
+      </CardShell>
+      {renaming ? (
+        <TitleDialog
+          open
+          onOpenChange={setRenaming}
+          title={card.overrides.title ?? ""}
+          placeholder={question.name}
+          onSave={(next) =>
+            dispatch({
+              type: "change-card",
+              id: card.id,
+              change: { kind: "overrides", overrides: { title: next || null } },
+            })
+          }
+        />
+      ) : null}
+    </>
+  );
+});
+
+/** A question card's frame: observed, so it runs when it comes near the window. */
+function CardShell(props: Omit<CardFrameProps, "observed">) {
+  return <CardFrame {...props} observed />;
+}

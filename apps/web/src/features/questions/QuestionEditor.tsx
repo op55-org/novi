@@ -9,7 +9,17 @@ import {
 import { type EditResult, hasErrors, resolve, sameExpr, sentence } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { CircleAlert, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleAlert,
+  Code,
+  Ellipsis,
+  FolderInput,
+  Redo2,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -54,6 +64,11 @@ export interface QuestionEditorProps {
   initial: QuestionDraft;
   /** The saved question being looked at or changed; null for a new one. */
   question: Question | null;
+  /**
+   * The dashboard a new question is built for: saving puts it on that
+   * dashboard, and the page goes back to it with the question placed.
+   */
+  forDashboard?: string | undefined;
 }
 
 const isTyping = (target: EventTarget | null) =>
@@ -67,7 +82,7 @@ const isTyping = (target: EventTarget | null) =>
  * and a shared link all bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question }: QuestionEditorProps) {
+export function QuestionEditor({ initial, question, forDashboard }: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -164,9 +179,12 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
   }, [undo, redo]);
   const onDrill = useCallback(
     (next: StructuredQuery) => {
-      void navigate({ to: "/question/new", search: { q: encodeDraft(draftOf(next)) } });
+      void navigate({
+        to: "/question/new",
+        search: { q: encodeDraft(draftOf(next)), dashboard: forDashboard },
+      });
     },
-    [navigate],
+    [navigate, forDashboard],
   );
 
   // -- Running --
@@ -245,6 +263,16 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>
+      {forDashboard ? (
+        <IconButton
+          label={t("Back to the dashboard")}
+          icon={<ArrowLeft />}
+          variant="quiet"
+          onClick={() =>
+            void navigate({ to: "/dashboard/$id", params: { id: forDashboard }, search: {} })
+          }
+        />
+      ) : null}
       {canQuery || canChangeChart ? (
         <>
           <IconButton
@@ -423,9 +451,19 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
               : suggestedName
           }
           collectionId={question?.collectionId ?? null}
+          dashboardId={question === null ? forDashboard : undefined}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created) => {
             toast({ title: t("Saved"), tone: "success" });
+            if (created.dashboardId && question === null) {
+              void navigate({
+                to: "/dashboard/$id",
+                params: { id: created.dashboardId },
+                search: { add: created.id },
+                ignoreBlocker: true,
+              });
+              return;
+            }
             void navigate({
               to: "/question/$id",
               params: { id: created.id },

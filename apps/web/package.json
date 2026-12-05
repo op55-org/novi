@@ -23,7 +23,8 @@
     "lucide-react": "1.75.0",
     "radix-ui": "1.8.1",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "react-grid-layout": "2.3.0"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",

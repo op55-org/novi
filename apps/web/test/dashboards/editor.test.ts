@@ -1,0 +1,515 @@
+import { type Dashboard, dashboardDocumentSchema } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import { documentOf } from "../../src/features/dashboards/document.ts";
+import {
+  type EditorAction,
+  type EditorState,
+  editorReducer,
+  initialEditor,
+  isDirty,
+} from "../../src/features/dashboards/editor.ts";
+import {
+  columnTarget,
+  dashboard,
+  id,
+  parameter,
+  questionCard,
+  shown,
+  textCard,
+} from "./fixtures.ts";
+
+const run = (state: EditorState, ...actions: EditorAction[]) =>
+  actions.reduce(editorReducer, state);
+const boxOf = (state: EditorState, cardId: string) => {
+  const card = state.present.cards.find((each) => each.id === cardId);
+  return card ? { x: card.x, y: card.y, w: card.w, h: card.h, tabId: card.tabId } : undefined;
+};
+
+/** Two numbers side by side over a chart: packed to the top. */
+function shop() {
+  const orders = questionCard(shown("Orders"), { x: 0, y: 0, w: 6, h: 4 });
+  const revenue = questionCard(shown("Revenue"), { x: 6, y: 0, w: 6, h: 4 });
+  const byMonth = questionCard(shown("Orders by month"), { x: 0, y: 4, w: 12, h: 7 });
+  const board = dashboard({ cards: [orders, revenue, byMonth] });
+  return { board, orders, revenue, byMonth, state: initialEditor(board) };
+}
+
+describe("adding a card", () => {
+  it("puts each kind in the first free space at its size, and every add is one undo", () => {
+    const { state, byMonth } = shop();
+    const textId = id();
+    const headingId = id();
+    const linkId = id();
+    const questionId = id();
+    const next = run(
+      state,
+      {
+        type: "add-card",
+        id: textId,
+        tabId: null,
+        card: { kind: "text", text: "" },
+        size: { w: 12, h: 3 },
+      },
+      {
+        type: "add-card",
+        id: headingId,
+        tabId: null,
+        card: { kind: "heading", text: "" },
+        size: { w: 24, h: 1 },
+      },
+      {
+        type: "add-card",
+        id: linkId,
+        tabId: null,
+        card: { kind: "link", url: "https://example.com", title: "Guide" },
+        size: { w: 8, h: 2 },
+      },
+      {
+        type: "add-card",
+        id: questionId,
+        tabId: null,
+        card: { kind: "question", questionId: id(), question: shown("Customers") },
+        size: { w: 6, h: 4 },
+      },
+    );
+    // The text fits to the right of the numbers; the heading needs a whole row, below the chart.
+    expect(boxOf(next, textId)).toEqual({ x: 12, y: 0, w: 12, h: 3, tabId: null });
+    expect(boxOf(next, headingId)).toEqual({
+      x: 0,
+      y: byMonth.y + byMonth.h,
+      w: 24,
+      h: 1,
+      tabId: null,
+    });
+    expect(boxOf(next, linkId)).toEqual({ x: 12, y: 3, w: 8, h: 2, tabId: null });
+    expect(boxOf(next, questionId)).toEqual({ x: 12, y: 5, w: 6, h: 4, tabId: null });
+    const link = next.present.cards.find((card) => card.id === linkId);
+    expect(link).toMatchObject({ kind: "link", url: "https://example.com", title: "Guide" });
+    expect(next.past).toHaveLength(4);
+    expect(run(next, { type: "undo" }).present.cards).toHaveLength(6);
+  });
+
+  it("puts a card on the tab it is added to, clear of that tab's cards only", () => {
+    const first = id();
+    const second = id();
+    const board = dashboard({
+      tabs: [
+        { id: first, name: "Sales" },
+        { id: second, name: "Stock" },
+      ],
+      cards: [questionCard(shown("Orders"), { x: 0, y: 0, w: 24, h: 4, tabId: first })],
+    });
+    const added = id();
+    const next = run(initialEditor(board), {
+      type: "add-card",
+      id: added,
+      tabId: second,
+      card: { kind: "text", text: "Stock" },
+      size: { w: 12, h: 3 },
+    });
+    expect(boxOf(next, added)).toEqual({ x: 0, y: 0, w: 12, h: 3, tabId: second });
+  });
+});
+
+describe("moving and resizing", () => {
+  it("moves a card, undoes and redoes it, and a new change drops what was undone", () => {
+    const { state, byMonth } = shop();
+    const moved = run(state, {
+      type: "layout",
+      boxes: [{ id: byMonth.id, x: 12, y: 0, w: 12, h: 7 }],
+    });
+    expect(boxOf(moved, byMonth.id)).toMatchObject({ x: 12, y: 0 });
+    expect(isDirty(moved)).toBe(true);
+
+    const undone = run(moved, { type: "undo" });
+    expect(boxOf(undone, byMonth.id)).toMatchObject({ x: 0, y: 4 });
+    expect(isDirty(undone)).toBe(false);
+    expect(undone.future).toHaveLength(1);
+
+    const redone = run(undone, { type: "redo" });
+    expect(boxOf(redone, byMonth.id)).toMatchObject({ x: 12, y: 0 });
+
+    const other = run(undone, { type: "rename", name: "Shop" });
+    expect(other.future).toHaveLength(0);
+    expect(run(other, { type: "redo" })).toBe(other);
+  });
+
+  it("keeps a box inside the grid", () => {
+    const { state, orders } = shop();
+    const next = run(state, {
+      type: "layout",
+      boxes: [{ id: orders.id, x: 30, y: -2, w: 40, h: 0 }],
+    });
+    expect(boxOf(next, orders.id)).toMatchObject({ x: 0, w: 24, h: 1 });
+  });
+
+  it("closes a gap on a dashboard packed to the top", () => {
+    const { state, orders, byMonth } = shop();
+    const next = run(state, { type: "remove-card", id: orders.id });
+    expect(next.packed).toBe(true);
+    // The revenue number stays where it is; nothing was under the removed card but the chart, which moves up.
+    expect(boxOf(next, byMonth.id)).toMatchObject({ y: 4 });
+    const shrunk = run(state, {
+      type: "layout",
+      boxes: [{ id: orders.id, x: 0, y: 0, w: 6, h: 2 }],
+    });
+    expect(boxOf(shrunk, byMonth.id)).toMatchObject({ y: 4 });
+    const both = run(shrunk, {
+      type: "layout",
+      boxes: [{ id: byMonth.id, x: 12, y: 8, w: 12, h: 7 }],
+    });
+    expect(boxOf(both, byMonth.id)).toMatchObject({ x: 12, y: 0 });
+  });
+
+  it("leaves the gaps of a dashboard laid out with gaps", () => {
+    const top = questionCard(shown("Orders"), { x: 0, y: 0, w: 6, h: 4 });
+    const low = questionCard(shown("Revenue"), { x: 0, y: 10, w: 6, h: 4 });
+    const state = initialEditor(dashboard({ cards: [top, low] }));
+    expect(state.packed).toBe(false);
+    const next = run(state, { type: "layout", boxes: [{ id: top.id, x: 6, y: 0, w: 6, h: 4 }] });
+    expect(boxOf(next, low.id)).toMatchObject({ y: 10 });
+  });
+});
+
+describe("changing a card", () => {
+  it("merges typing into one step, and a title put back to the question's is no override", () => {
+    const { state, orders } = shop();
+    const typed = run(
+      state,
+      {
+        type: "change-card",
+        id: orders.id,
+        change: { kind: "overrides", overrides: { title: "O" } },
+        merge: "title",
+      },
+      {
+        type: "change-card",
+        id: orders.id,
+        change: { kind: "overrides", overrides: { title: "Orders today" } },
+        merge: "title",
+      },
+    );
+    expect(typed.past).toHaveLength(1);
+    const card = typed.present.cards.find((each) => each.id === orders.id);
+    expect(card).toMatchObject({ overrides: { title: "Orders today" } });
+
+    const cleared = run(typed, {
+      type: "change-card",
+      id: orders.id,
+      change: { kind: "overrides", overrides: { title: "  " } },
+    });
+    expect(cleared.present.cards.find((each) => each.id === orders.id)).toMatchObject({
+      overrides: {},
+    });
+    expect(isDirty(cleared)).toBe(false);
+  });
+
+  it("changes a text card's words and a link's address", () => {
+    const text = textCard("Before", { x: 0, y: 0, w: 12, h: 3 });
+    const linkId = id();
+    const state = initialEditor(
+      dashboard({
+        cards: [
+          text,
+          {
+            id: linkId,
+            tabId: null,
+            x: 12,
+            y: 0,
+            w: 8,
+            h: 2,
+            kind: "link",
+            url: "https://a.example",
+            title: "A",
+          },
+        ],
+      }),
+    );
+    const next = run(
+      state,
+      { type: "change-card", id: text.id, change: { kind: "text", text: "After" } },
+      {
+        type: "change-card",
+        id: linkId,
+        change: { kind: "link", url: "https://b.example", title: undefined },
+      },
+    );
+    expect(next.present.cards[0]).toMatchObject({ kind: "text", text: "After" });
+    expect(next.present.cards[1]).toEqual({
+      id: linkId,
+      tabId: null,
+      x: 12,
+      y: 0,
+      w: 8,
+      h: 2,
+      kind: "link",
+      url: "https://b.example",
+    });
+  });
+
+  it("replaces a question, dropping the old title and keeping only the wiring given", () => {
+    const status = parameter("Status", "text");
+    const orders = questionCard(
+      shown("Orders"),
+      { x: 0, y: 0, w: 6, h: 4 },
+      { title: "All orders", wiring: [{ parameterId: status.id, target: columnTarget("status") }] },
+    );
+    const state = initialEditor(dashboard({ parameters: [status], cards: [orders] }));
+    const questionId = id();
+    const next = run(state, {
+      type: "replace-question",
+      id: orders.id,
+      questionId,
+      question: shown("Revenue"),
+      wiring: [],
+    });
+    expect(next.present.cards[0]).toMatchObject({ questionId, overrides: {}, wiring: [] });
+  });
+
+  it("duplicates a card into the first free space at its size", () => {
+    const { state, byMonth } = shop();
+    const copy = id();
+    const next = run(state, { type: "duplicate-card", id: byMonth.id, newId: copy });
+    expect(boxOf(next, copy)).toEqual({ x: 12, y: 0, w: 12, h: 7, tabId: null });
+    expect(next.present.cards.find((card) => card.id === copy)).toMatchObject({
+      kind: "question",
+      questionId: byMonth.kind === "question" ? byMonth.questionId : "",
+    });
+  });
+});
+
+describe("tabs", () => {
+  it("puts the cards so far on a first tab when the second is added", () => {
+    const { state } = shop();
+    const second = id();
+    const next = run(state, { type: "add-tab", id: second, name: "Tab 2", firstName: "Tab 1" });
+    expect(next.present.tabs.map((tab) => tab.name)).toEqual(["Tab 1", "Tab 2"]);
+    const first = next.present.tabs[0]?.id;
+    expect(next.present.cards.every((card) => card.tabId === first)).toBe(true);
+  });
+
+  it("renames and reorders tabs, refusing an empty name", () => {
+    const a = id();
+    const b = id();
+    const state = initialEditor(
+      dashboard({
+        tabs: [
+          { id: a, name: "Sales" },
+          { id: b, name: "Stock" },
+        ],
+      }),
+    );
+    const next = run(
+      state,
+      { type: "rename-tab", id: a, name: "  Revenue " },
+      { type: "move-tab", id: b, to: 0 },
+    );
+    expect(next.present.tabs).toEqual([
+      { id: b, name: "Stock" },
+      { id: a, name: "Revenue" },
+    ]);
+    expect(run(next, { type: "rename-tab", id: a, name: " " })).toBe(next);
+  });
+
+  it("moves a removed tab's cards under another's, or removes them with it", () => {
+    const a = id();
+    const b = id();
+    const onA = questionCard(shown("Orders"), { x: 0, y: 2, w: 6, h: 4, tabId: a });
+    const onB = questionCard(shown("Revenue"), { x: 0, y: 0, w: 24, h: 5, tabId: b });
+    const board = dashboard({
+      tabs: [
+        { id: a, name: "Sales" },
+        { id: b, name: "Stock" },
+      ],
+      cards: [onA, onB],
+    });
+    const state = initialEditor(board);
+
+    const moved = run(state, { type: "remove-tab", id: a, destination: b });
+    expect(moved.present.tabs.map((tab) => tab.id)).toEqual([b]);
+    expect(boxOf(moved, onA.id)).toMatchObject({ tabId: b, y: 5 });
+
+    const removed = run(state, { type: "remove-tab", id: a, destination: null });
+    expect(removed.present.cards.map((card) => card.id)).toEqual([onB.id]);
+
+    const last = run(removed, { type: "remove-tab", id: b, destination: null });
+    expect(last.present.tabs).toEqual([]);
+    expect(boxOf(last, onB.id)).toMatchObject({ tabId: null });
+  });
+});
+
+describe("filters", () => {
+  it("adds a filter wired to the cards given, wires, unwires, and removes it with its wiring", () => {
+    const { state, orders, revenue } = shop();
+    const status = parameter("Status", "text", { values: { source: "targets" }, multiple: true });
+    const added = run(state, {
+      type: "add-parameter",
+      parameter: status,
+      wiring: new Map([[orders.id, columnTarget("status")]]),
+    });
+    const wiringOf = (next: EditorState, cardId: string) => {
+      const card = next.present.cards.find((each) => each.id === cardId);
+      return card?.kind === "question" ? card.wiring : [];
+    };
+    expect(wiringOf(added, orders.id)).toEqual([
+      { parameterId: status.id, target: columnTarget("status") },
+    ]);
+    expect(wiringOf(added, revenue.id)).toEqual([]);
+
+    const wired = run(added, {
+      type: "wire",
+      parameterId: status.id,
+      cardId: revenue.id,
+      target: columnTarget("status", 1),
+    });
+    expect(wiringOf(wired, revenue.id)).toEqual([
+      { parameterId: status.id, target: columnTarget("status", 1) },
+    ]);
+    // Wiring it again to the same column changes nothing, so it is no step to undo.
+    expect(
+      run(wired, {
+        type: "wire",
+        parameterId: status.id,
+        cardId: revenue.id,
+        target: columnTarget("status", 1),
+      }),
+    ).toBe(wired);
+
+    const unwired = run(wired, {
+      type: "wire",
+      parameterId: status.id,
+      cardId: orders.id,
+      target: null,
+    });
+    expect(wiringOf(unwired, orders.id)).toEqual([]);
+
+    const removed = run(unwired, { type: "remove-parameter", id: status.id });
+    expect(removed.present.parameters).toEqual([]);
+    expect(wiringOf(removed, revenue.id)).toEqual([]);
+  });
+
+  it("changes settings, leaving out those set to nothing, and reorders filters", () => {
+    const status = parameter("Status", "text");
+    const channel = parameter("Channel", "text");
+    const state = initialEditor(dashboard({ parameters: [status, channel] }));
+    const next = run(
+      state,
+      {
+        type: "change-parameter",
+        id: status.id,
+        change: { required: true, multiple: true, default: ["Paid"] },
+      },
+      { type: "change-parameter", id: status.id, change: { multiple: false, default: undefined } },
+      { type: "move-parameter", id: channel.id, to: 0 },
+    );
+    expect(next.present.parameters).toEqual([channel, { ...status, required: true }]);
+  });
+
+  it("merges typing a filter's name into one step", () => {
+    const status = parameter("Status", "text");
+    const state = initialEditor(dashboard({ parameters: [status] }));
+    const next = run(
+      state,
+      { type: "change-parameter", id: status.id, change: { name: "S" }, merge: "name" },
+      { type: "change-parameter", id: status.id, change: { name: "State" }, merge: "name" },
+    );
+    expect(next.past).toHaveLength(1);
+    expect(next.present.parameters[0]?.name).toBe("State");
+  });
+});
+
+describe("saving", () => {
+  it("is dirty until saved, and what it saves passes the contract without what it shows of questions", () => {
+    const { state, orders } = shop();
+    const changed = run(state, { type: "rename", name: "Shop, weekly" });
+    expect(isDirty(changed)).toBe(true);
+    const document = documentOf(changed.present, changed.revision);
+    expect(dashboardDocumentSchema.safeParse(document).success).toBe(true);
+    const card = document.cards.find((each) => each.id === orders.id);
+    expect(card).not.toHaveProperty("question");
+    expect(card).not.toHaveProperty("overrides");
+    expect(card).not.toHaveProperty("wiring");
+
+    const savedBoard: Dashboard = {
+      ...dashboard(),
+      ...documentOf(changed.present, 2),
+      cards: changed.present.cards,
+    };
+    const saved = run(changed, { type: "saved", dashboard: savedBoard });
+    expect(isDirty(saved)).toBe(false);
+    expect(saved.revision).toBe(2);
+    expect(saved.past).toEqual([]);
+  });
+
+  it("discards back to the dashboard as saved", () => {
+    const { state } = shop();
+    const changed = run(state, { type: "rename", name: "Shop, weekly" });
+    const discarded = run(changed, { type: "discard" });
+    expect(isDirty(discarded)).toBe(false);
+    expect(discarded.present.name).toBe("Shop overview");
+  });
+});
+
+describe("someone else saved first", () => {
+  it("puts my changes on top of theirs, losing neither", () => {
+    const status = parameter("Status", "text");
+    const channel = parameter("Channel", "text");
+    const orders = questionCard(shown("Orders"), { x: 0, y: 0, w: 6, h: 4 });
+    const revenue = questionCard(shown("Revenue"), { x: 6, y: 0, w: 6, h: 4 });
+    const base = dashboard({ parameters: [status, channel], cards: [orders, revenue] });
+
+    // Mine: renamed, a text added where theirs will put a card, Revenue wired to Channel.
+    const text = id();
+    const mine = run(
+      initialEditor(base),
+      { type: "rename", name: "Shop, weekly" },
+      {
+        type: "add-card",
+        id: text,
+        tabId: null,
+        card: { kind: "text", text: "Notes" },
+        size: { w: 12, h: 3 },
+      },
+      {
+        type: "wire",
+        parameterId: channel.id,
+        cardId: revenue.id,
+        target: columnTarget("channel"),
+      },
+    );
+    expect(boxOf(mine, text)).toMatchObject({ x: 12, y: 0 });
+
+    // Theirs: removed Orders and the Channel filter, added a card where my text is.
+    const theirCard = questionCard(shown("Customers"), { x: 12, y: 0, w: 12, h: 7 });
+    const theirs: Dashboard = {
+      ...base,
+      revision: 2,
+      name: "Shop overview (theirs)",
+      parameters: [status],
+      cards: [revenue, theirCard],
+    };
+    const merged = run(mine, { type: "rebase", dashboard: theirs });
+
+    expect(merged.revision).toBe(2);
+    expect(merged.present.name).toBe("Shop, weekly");
+    expect(merged.present.parameters.map((each) => each.id)).toEqual([status.id]);
+    expect(merged.present.cards.map((card) => card.id)).toEqual([revenue.id, theirCard.id, text]);
+    // My wire to their removed filter goes with it; my text moves below their card.
+    const mergedRevenue = merged.present.cards.find((card) => card.id === revenue.id);
+    expect(mergedRevenue).toMatchObject({ wiring: [] });
+    expect(boxOf(merged, text)).toMatchObject({ x: 12, y: 7 });
+    expect(isDirty(merged)).toBe(true);
+    // Undo goes back to my draft from before, so nothing of mine is lost even then.
+    expect(run(merged, { type: "undo" }).present.name).toBe("Shop, weekly");
+  });
+
+  it("discards to theirs", () => {
+    const { board, state } = shop();
+    const changed = run(state, { type: "rename", name: "Mine" });
+    const theirs: Dashboard = { ...board, revision: 3, name: "Theirs" };
+    const discarded = run(changed, { type: "discard", dashboard: theirs });
+    expect(discarded.present.name).toBe("Theirs");
+    expect(discarded.revision).toBe(3);
+    expect(isDirty(discarded)).toBe(false);
+  });
+});

@@ -1,0 +1,209 @@
+import {
+  type DateRange,
+  dateRangeSchema,
+  type Parameter,
+  type ParameterType,
+  type ParameterValue,
+  type ParameterValues,
+  TIME_UNITS,
+} from "@novi/core";
+import { hasValue } from "@novi/query";
+import { t } from "../../i18n/index.ts";
+
+/**
+ * A dashboard's filters in the page's address, so a filtered dashboard is
+ * a link and the back button undoes a filter. Each filter is under its
+ * slug:
+ *
+ * | In the address | Means |
+ * | --- | --- |
+ * | absent | The filter's default (none: not filtered) |
+ * | empty text | Cleared, though it has a default |
+ * | a value | That value: text, a number, a list of either, true or false, a day, or a range (below) |
+ *
+ * A range of dates is written `last-30-day` (relative: direction, amount,
+ * unit, and `-incl` when the current one counts) or `2026-01-01~2026-01-31`
+ * (between two days or instants, either end open). A value that does not
+ * fit its filter is left out, so the filter falls back on its default.
+ */
+
+/** Keys of the address the page itself uses; a filter is never given one of these as its slug. */
+export const PAGE_KEYS = ["tab", "refresh", "add"] as const;
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A range of dates as the address writes it. */
+export function encodeRange(range: DateRange): string {
+  if (range.type === "relative") {
+    return `${range.direction}-${range.amount}-${range.unit}${range.includeCurrent ? "-incl" : ""}`;
+  }
+  return `${range.from ?? ""}~${range.to ?? ""}`;
+}
+
+/** A range of dates from the address; undefined when the text is not one. */
+export function decodeRange(text: string): DateRange | undefined {
+  const relative = /^(last|next|current)-(\d{1,5})-([a-z]+?)(-incl)?$/.exec(text);
+  if (relative) {
+    const parsed = dateRangeSchema.safeParse({
+      type: "relative",
+      direction: relative[1],
+      amount: Number(relative[2]),
+      unit: TIME_UNITS.find((unit) => unit === relative[3]),
+      includeCurrent: relative[4] !== undefined,
+    });
+    return parsed.success ? parsed.data : undefined;
+  }
+  const at = text.indexOf("~");
+  if (at === -1) return undefined;
+  const from = text.slice(0, at) || null;
+  const to = text.slice(at + 1) || null;
+  if (from === null && to === null) return undefined;
+  const parsed = dateRangeSchema.safeParse({ type: "absolute", from, to });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** A value as the address holds it; undefined when the filter is at its default. */
+export function encodeValue(parameter: Parameter, value: ParameterValue): unknown {
+  if (!hasValue(value)) return "";
+  if (parameter.type === "date-range") {
+    const range = dateRangeSchema.safeParse(value);
+    return range.success ? encodeRange(range.data) : "";
+  }
+  return value;
+}
+
+/** A value of the address read for its filter; undefined when it is not one. */
+export function decodeValue(parameter: Parameter, raw: unknown): ParameterValue | undefined {
+  if (raw === "" || raw === null) return null;
+  const list = Array.isArray(raw) ? raw : [raw];
+  switch (parameter.type) {
+    case "text": {
+      const texts = list.filter(
+        (item): item is string | number => typeof item === "string" || typeof item === "number",
+      );
+      if (texts.length !== list.length) return undefined;
+      const values = texts.map(String);
+      return Array.isArray(raw) ? values : values[0];
+    }
+    case "number": {
+      const numbers = list.map((item) =>
+        typeof item === "number"
+          ? item
+          : typeof item === "string" && item.trim() !== ""
+            ? Number(item)
+            : Number.NaN,
+      );
+      if (numbers.some((item) => !Number.isFinite(item))) return undefined;
+      return Array.isArray(raw) ? numbers : numbers[0];
+    }
+    case "boolean":
+      if (raw === true || raw === "true") return true;
+      if (raw === false || raw === "false") return false;
+      return undefined;
+    case "date":
+      return typeof raw === "string" && DAY.test(raw) ? raw : undefined;
+    case "date-range":
+      return typeof raw === "string" ? decodeRange(raw) : undefined;
+  }
+}
+
+/** The values the address sets, by parameter id: only filters it names. */
+export function readValues(
+  parameters: readonly Parameter[],
+  search: Readonly<Record<string, unknown>>,
+): ParameterValues {
+  const values: ParameterValues = {};
+  for (const parameter of parameters) {
+    if (!Object.hasOwn(search, parameter.slug)) continue;
+    const value = decodeValue(parameter, search[parameter.slug]);
+    if (value !== undefined) values[parameter.id] = value;
+  }
+  return values;
+}
+
+/**
+ * The address's search with a filter set: its value, or its default
+ * (`undefined`, which leaves it out).
+ */
+export function writeValue(
+  search: Readonly<Record<string, unknown>>,
+  parameter: Parameter,
+  value: ParameterValue | undefined,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...search };
+  if (value === undefined || (!hasValue(value) && !hasValue(parameter.default ?? null))) {
+    delete next[parameter.slug];
+  } else next[parameter.slug] = encodeValue(parameter, value);
+  return next;
+}
+
+/** The address's search with every filter back to its default. */
+export function resetValues(
+  search: Readonly<Record<string, unknown>>,
+  parameters: readonly Parameter[],
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...search };
+  for (const parameter of parameters) delete next[parameter.slug];
+  return next;
+}
+
+/** The value a filter has now: the one set, or its default. */
+export function currentValue(parameter: Parameter, values: ParameterValues): ParameterValue {
+  return Object.hasOwn(values, parameter.id)
+    ? (values[parameter.id] ?? null)
+    : (parameter.default ?? null);
+}
+
+/** Whether a required filter is waiting for a value. */
+export function needsValue(parameter: Parameter, values: ParameterValues): boolean {
+  return parameter.required === true && !hasValue(currentValue(parameter, values));
+}
+
+/** The kinds of filter "Add a filter" offers, in its order. */
+export function filterKinds(): { type: ParameterType; label: string }[] {
+  return [
+    { type: "text", label: t("Category or text") },
+    { type: "number", label: t("Number") },
+    { type: "date-range", label: t("Date range") },
+    { type: "date", label: t("Single date") },
+    { type: "boolean", label: t("Yes or no") },
+  ];
+}
+
+/** A filter's kind, in words. */
+export function kindName(type: ParameterType): string {
+  return filterKinds().find((kind) => kind.type === type)?.label ?? type;
+}
+
+/** A slug for a filter's name: lower case, dashes, unique among the others and the page's own keys. */
+export function slugFor(name: string, taken: Iterable<string>): string {
+  const base =
+    name
+      .normalize("NFKD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "filter";
+  const used = new Set([...taken, ...PAGE_KEYS]);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const candidate = `${base}-${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/** A name not used by another filter: "Status", then "Status 2". */
+export function uniqueName(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((each) => each.toLowerCase()));
+  if (!used.has(name.toLowerCase())) return name;
+  for (let n = 2; ; n++) {
+    const candidate = `${name} ${n}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+/** The values to send for a run: those the address sets, for the filters the server knows. */
+export function valuesFor(values: ParameterValues, known: ReadonlySet<string>): ParameterValues {
+  return Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
+}
