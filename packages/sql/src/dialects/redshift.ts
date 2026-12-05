@@ -1,0 +1,450 @@
+import { formatLocal, NoviError } from "@novi/core";
+import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
+import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
+import {
+  dateTrunc,
+  doubleDivide,
+  errorField,
+  extractPart,
+  ISO_LOCAL,
+  ISO_ZONED,
+  likeMatch,
+  limitClause,
+  NUMBER_GRAMMAR,
+  nullsLast,
+  plainOutput,
+  quoted,
+  quoteWith,
+  spaced,
+  sqlstateError,
+} from "./common.ts";
+
+/**
+ * Amazon Redshift, provisioned and serverless. Redshift speaks PostgreSQL's
+ * protocol and much of its SQL, but runs statements that read tables on
+ * compute nodes with their own functions and types, so this dialect is
+ * written from Redshift's own reference, not from the PostgreSQL dialect.
+ * It is tested on PostgreSQL with stand-ins for the Redshift functions
+ * PostgreSQL lacks (`test/redshift-stand-ins.ts`), and on a real cluster
+ * only when one is given to the tests.
+ *
+ * Time values are typed by what they are; the session's time zone is UTC
+ * (`SETTINGS`), so Redshift converts between its two timestamp types
+ * without moving the instant:
+ *
+ * | Kind | Redshift value |
+ * | --- | --- |
+ * | `instant` | A `TIMESTAMPTZ`, or a `TIMESTAMP` holding the instant's UTC reading. |
+ * | `source-local`, `report-local` | A `TIMESTAMP` whose reading is the wall-clock time. |
+ * | `date` | A `DATE`. |
+ *
+ * Wall-clock times are read as instants with `CONVERT_TIMEZONE` from UTC
+ * only, the direction that has one answer at a clock change (see
+ * `fromLocal`). Functions that run only on the leader node (`SUBSTR`, `LOG`,
+ * `NOW`, `GENERATE_SERIES`) fail on a statement that reads a table, and are
+ * not used.
+ */
+
+/**
+ * The settings every run's session has, which the driver sets in its
+ * transaction:
+ *
+ * - `timezone`: `TIMESTAMP` and `TIMESTAMPTZ` convert without moving an
+ *   instant.
+ * - `extra_float_digits`: a double written as text has its 15 significant
+ *   digits, as Redshift shows it; `round` rounds that text.
+ * - `enable_numeric_rounding`: a decimal cast to an integer or a smaller
+ *   scale is rounded, as on other engines, not truncated.
+ * - `enable_case_sensitive_identifier`: a quoted name is the name exactly as
+ *   the catalog holds it, upper case included.
+ */
+const SETTINGS = {
+  timezone: "UTC",
+  extra_float_digits: 0,
+  enable_numeric_rounding: "on",
+  enable_case_sensitive_identifier: "true",
+} as const;
+
+/**
+ * A constant of Novi's own as SQL text. Redshift reads a backslash in a
+ * string as an escape, so a constant holding one would not read as written;
+ * none does, and one that did is a programming error.
+ */
+function literal(text: string): Sql {
+  if (text.includes("\\")) throw new Error("A Redshift constant must not hold a backslash.");
+  return quoted(text);
+}
+
+const zone = (name: string): Sql => param(name, "zone");
+
+/** An instant (a `TIMESTAMP` UTC reading or a `TIMESTAMPTZ`) as the reading of `zone`'s clock. */
+const reading = (instant: Sql, at: Sql): Sql => sql`CONVERT_TIMEZONE('UTC', ${at}, ${instant})`;
+
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`. Redshift does not document what `AT TIME ZONE`
+ * or `CONVERT_TIMEZONE` from a zone give for a reading a clock change skips
+ * or shows twice, so the instant is found with conversions from UTC alone:
+ * the reading read with the offset a day before (`first`) and a day after
+ * (`second`). Away from a change they agree. When clocks go back, `first`
+ * is the first of two instants while it still shows the reading; when they
+ * go forward, a skipped reading shows on neither, and `first` is the
+ * reading with the offset before the change.
+ */
+function fromLocal(local: Sql, name: string): Sql {
+  if (name === "UTC") return local;
+  const at = zone(name);
+  const offset = (instant: Sql) => sql`DATEDIFF('second', ${instant}, ${reading(instant, at)})`;
+  const back = (seconds: Sql) => sql`DATEADD('second', CAST(- ${seconds} AS INTEGER), ${local})`;
+  const first = back(offset(sql`DATEADD('day', -1, ${local})`));
+  const second = back(offset(sql`DATEADD('day', 1, ${local})`));
+  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
+}
+
+const EPOCH = raw("TIMESTAMP '1970-01-01 00:00:00'");
+
+/** Seconds since 1970 as an instant's UTC reading. */
+const fromEpochSeconds = (seconds: Sql): Sql => sql`(${EPOCH} + ${seconds} * INTERVAL '1 second')`;
+
+/** The offset at the end of ISO text, in minutes east of UTC; `Z` is 0. */
+function isoOffsetMinutes(text: Sql): Sql {
+  // Redshift gives empty text where PostgreSQL gives NULL for no match.
+  const offset = sql`COALESCE(NULLIF(REGEXP_SUBSTR(${text}, '[+-][0-9]{2}(:?[0-9]{2})?$'), ''), '+00')`;
+  const digits = sql`REPLACE(SUBSTRING(${offset} FROM 2), ':', '')`;
+  const minutes = sql`(CAST(LEFT(${digits}, 2) AS INTEGER) * 60 + (CASE WHEN CHAR_LENGTH(${digits}) = 4 THEN CAST(RIGHT(${digits}, 2) AS INTEGER) ELSE 0 END))`;
+  return sql`(CASE WHEN LEFT(${offset}, 1) = '-' THEN - ${minutes} ELSE ${minutes} END)`;
+}
+
+/**
+ * ISO text without its offset as a `TIMESTAMP`: `T` written as a space, and
+ * a fraction of more than six digits cut to microseconds, Redshift's
+ * resolution.
+ */
+const isoReading = (text: Sql): Sql =>
+  sql`CAST(LEFT(TRANSLATE(${text}, 'T', ' '), 26) AS TIMESTAMP)`;
+
+const ADD_UNITS = { hour: "'hour'", day: "'day'", month: "'month'" } as const;
+
+const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
+
+/** Characters replaced one by one by a table of Novi's, which holds no quote or backslash. */
+const translate = (text: Sql, table: CharTable): Sql =>
+  sql`TRANSLATE(${text}, ${literal(table.from)}, ${literal(table.to)})`;
+
+/** Unicode's simple case folding, by Node's tables (Redshift's own are not documented). */
+const fold = (text: Sql): Sql => translate(text, foldTable());
+
+/**
+ * Whether `text` holds `needle` where asked. Matching with case compares
+ * case-sensitively whatever the column's or database's collation; text is
+ * made `VARCHAR` first, which drops the padding of a `CHAR`.
+ */
+function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
+  if (!caseSensitive) return likeMatch(redshift, fold, text, needle, where, false);
+  const exact = sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+  return likeMatch(redshift, (value) => value, exact, needle, where, true);
+}
+
+/** A value as text, as Redshift writes it; Redshift does not cast a boolean to text. */
+function asText(value: Compiled): Sql {
+  if (value.type === "string") return value.sql;
+  if (value.type === "boolean") {
+    return sql`(CASE WHEN ${value.sql} THEN 'true' WHEN NOT ${value.sql} THEN 'false' END)`;
+  }
+  return sql`CAST(${value.sql} AS VARCHAR(65535))`;
+}
+
+/** The whitespace `to-number` allows around a number. */
+const SPACE = " \t\r\n";
+
+/**
+ * Text read as a double by the grammar of `to-number`. Redshift fails a
+ * statement that casts text outside a double's range, so the text's order
+ * of magnitude is read from its digits first: a number past the largest
+ * double is missing, and one below the smallest is zero, as on other
+ * engines.
+ */
+function toNumber(text: Sql): Sql {
+  const trimmed = sql`BTRIM(${text}, ${literal(SPACE)})`;
+  // Each pattern can match once, so Redshift's REGEXP_REPLACE (every match)
+  // and PostgreSQL's (the first) agree.
+  const mantissa = sql`REGEXP_REPLACE(REGEXP_REPLACE(${trimmed}, '[eE].*$', ''), '^[-+]', '')`;
+  const exponent = sql`(CASE WHEN ${trimmed} ~ '[eE]' THEN CAST(REGEXP_REPLACE(${trimmed}, '^.*[eE]', '') AS INTEGER) ELSE 0 END)`;
+  const digits = sql`REPLACE(${mantissa}, '.', '')`;
+  const significant = sql`LTRIM(${digits}, '0')`;
+  const whole = sql`(CASE WHEN POSITION('.' IN ${mantissa}) > 0 THEN POSITION('.' IN ${mantissa}) - 1 ELSE CHAR_LENGTH(${mantissa}) END)`;
+  // The number lies in [10^(m-1), 10^m).
+  const magnitude = sql`(${whole} - (CHAR_LENGTH(${digits}) - CHAR_LENGTH(${significant})) + ${exponent})`;
+  const zero = raw("CAST(0 AS DOUBLE PRECISION)");
+  return sql`(CASE WHEN NOT (${text} ~ ${literal(NUMBER_GRAMMAR)}) THEN NULL WHEN ${significant} = '' THEN ${zero} WHEN ${magnitude} > 309 OR (${magnitude} = 309 AND RTRIM(${significant}, '0') > '17976931348623157') THEN NULL WHEN ${magnitude} < -323 THEN ${zero} ELSE CAST(${trimmed} AS DOUBLE PRECISION) END)`;
+}
+
+/**
+ * A continuous percentile of a number, as a double. The fraction is a
+ * constant (Redshift takes no other) checked to be a number from 0 to 1.
+ * Redshift computes in one statement only percentiles and medians of the
+ * same value.
+ */
+function percentile(fraction: number): FunctionWriter {
+  if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
+    throw new Error(`A percentile is a number from 0 to 1, not ${fraction}.`);
+  }
+  return (context) => ({
+    sql: sql`PERCENTILE_CONT(${raw(String(fraction))}) WITHIN GROUP (ORDER BY CAST(${first(context).sql} AS DOUBLE PRECISION))`,
+    type: "float",
+  });
+}
+
+const functions: Record<string, FunctionWriter> = {
+  // Redshift's VAR_SAMP and STDDEV_SAMP make no promise of a numerically
+  // stable computation, and a stable one cannot be written in one aggregate
+  // (aggregates and window functions cannot be nested), so neither is offered.
+  ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
+  lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
+  upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
+  length: (context) => ({ sql: sql`CHAR_LENGTH(${first(context).sql})`, type: "integer" }),
+  substring: (context) => {
+    // SUBSTR runs only on the leader node.
+    const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
+    const from = sql`CAST(${start.sql} AS INTEGER)`;
+    return {
+      sql:
+        length === undefined
+          ? sql`SUBSTRING(${text.sql} FROM ${from})`
+          : sql`SUBSTRING(${text.sql} FROM ${from} FOR CAST(${length.sql} AS INTEGER))`,
+      type: "string",
+    };
+  },
+  concat: (context) => ({
+    // Redshift's CONCAT takes two values and is missing when either is.
+    sql: sql`(${join(
+      context.args.map((arg) => sql`COALESCE(${asText(arg)}, '')`),
+      " || ",
+    )})`,
+    type: "string",
+  }),
+  "to-text": (context) => ({ sql: asText(first(context)), type: "string" }),
+  "to-number": (context) => {
+    const value = first(context);
+    if (value.type !== "string") {
+      return { sql: sql`CAST(${value.sql} AS DOUBLE PRECISION)`, type: "float" };
+    }
+    return { sql: toNumber(value.sql), type: "float" };
+  },
+  round: (context) => {
+    // Decimals round halves away from zero. A double is rounded as it is
+    // written (its 15 significant digits, read as a decimal) where that text
+    // has no exponent; elsewhere the double itself is rounded.
+    const value = first(context);
+    const digits = raw(String(roundDigits(context)));
+    const type = context.call.type;
+    let rounded: Sql;
+    if (value.type === "float") {
+      const written = sql`CAST(CAST(${value.sql} AS VARCHAR(64)) AS DECIMAL(38, 18))`;
+      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) ELSE ROUND(${value.sql}, ${digits}) END)`;
+    } else if (value.type === "integer") {
+      rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;
+    } else {
+      rounded = sql`ROUND(${value.sql}, ${digits})`;
+    }
+    if (type === "integer") rounded = sql`CAST(${rounded} AS BIGINT)`;
+    else if (type === "float") rounded = sql`CAST(${rounded} AS DOUBLE PRECISION)`;
+    return { sql: rounded, type };
+  },
+  log: (context) => {
+    // LOG runs only on the leader node; DLOG10 on every node.
+    const value = first(context).sql;
+    return { sql: sql`DLOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, type: "float" };
+  },
+  // AVG of whole numbers is a whole number in Redshift, and of decimals keeps their scale.
+  avg: (context) => ({
+    sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`,
+    type: "float",
+  }),
+  median: percentile(0.5),
+  percentile: (context) => percentile(Number(context.call.options.p))(context),
+  "approx-distinct": (context) => ({
+    sql: sql`APPROXIMATE COUNT(DISTINCT ${first(context).sql})`,
+    type: "integer",
+  }),
+};
+
+/** Digits as text (`-12.50`) as the precision and scale of the `DECIMAL` that holds them exactly. */
+function decimalOf(text: string): { precision: number; scale: number } | null {
+  const match = /^[-+]?([0-9]+)(?:[.]([0-9]+))?$/.exec(text.trim());
+  if (match === null) return null;
+  const whole = (match[1] as string).replace(/^0+/, "").length;
+  const scale = (match[2] ?? "").length;
+  const precision = Math.max(1, whole + scale);
+  // Redshift holds 38 digits, at most 37 of them after the point.
+  return precision > 38 || scale > 37 ? null : { precision, scale };
+}
+
+/** Redshift's error for sort-based aggregates of different values in one statement. */
+const SORT_AGGREGATES = /within group ORDER BY clauses for aggregate functions must be the same/i;
+
+export const redshift: Dialect = {
+  id: "redshift",
+  displayName: "Amazon Redshift",
+  // The protocol's count of parameters is a 16-bit number.
+  maxParams: 32_767,
+  maxInList: 10_000,
+  // No fence: the only ones Redshift's planner is known to respect (LIMIT,
+  // OFFSET) make it gather a subquery's rows in one place.
+  joinStrategies: new Set(["left", "inner", "right", "full"]),
+  functions,
+  quoteIdentifier: quoteWith('"'),
+  bind(index, value, type) {
+    const placeholder = `$${index}`;
+    switch (type) {
+      case "text":
+      case "zone":
+        // VARCHAR alone is 256 bytes in Redshift; text is cast to the most a VARCHAR holds.
+        return { text: `CAST(${placeholder} AS VARCHAR(65535))`, value };
+      case "integer":
+        return { text: `CAST(${placeholder} AS BIGINT)`, value };
+      case "number": {
+        // A decimal where the number's shortest digits fit one, so a decimal
+        // column compared with it is compared as stored; a double otherwise.
+        const decimal = typeof value === "number" ? decimalOf(String(value)) : null;
+        if (decimal === null) return { text: `CAST(${placeholder} AS DOUBLE PRECISION)`, value };
+        return {
+          text: `CAST(${placeholder} AS DECIMAL(${decimal.precision}, ${decimal.scale}))`,
+          value: String(value),
+        };
+      }
+      case "exact": {
+        // DECIMAL without a precision is DECIMAL(18, 0) in Redshift.
+        const decimal = decimalOf(String(value)) ?? { precision: 38, scale: 0 };
+        return {
+          text: `CAST(${placeholder} AS DECIMAL(${decimal.precision}, ${decimal.scale}))`,
+          value,
+        };
+      }
+      case "boolean":
+        return { text: `CAST(${placeholder} AS BOOLEAN)`, value };
+      case "date":
+        return { text: `CAST(${placeholder} AS DATE)`, value };
+      case "local":
+        return { text: `CAST(${placeholder} AS TIMESTAMP)`, value: spaced(String(value)) };
+      case "instant":
+        return {
+          text: `CAST(${placeholder} AS TIMESTAMPTZ)`,
+          value: `${spaced(formatLocal(value as number, "UTC"))}+00`,
+        };
+    }
+  },
+  time: {
+    read(column, storage, context) {
+      switch (storage) {
+        case "instant":
+          return { sql: column, time: "instant" };
+        case "local":
+          return { sql: column, time: "source-local" };
+        case "date":
+          return { sql: column, time: "date" };
+        case "iso-text": {
+          const local = sql`(${column} ~ ${literal(ISO_LOCAL)})`;
+          const zoned = sql`(${column} ~ ${literal(ISO_ZONED)})`;
+          if (context.type === "date") {
+            return {
+              sql: sql`(CASE WHEN ${local} OR ${zoned} THEN CAST(LEFT(${column}, 10) AS DATE) END)`,
+              time: "date",
+            };
+          }
+          const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '')`;
+          const instant = sql`DATEADD('minute', CAST(- ${isoOffsetMinutes(column)} AS INTEGER), ${isoReading(written)})`;
+          const reading = fromLocal(isoReading(column), context.sourceZone);
+          return {
+            sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
+            time: "instant",
+          };
+        }
+        case "epoch-seconds":
+          return {
+            sql: fromEpochSeconds(sql`CAST(${column} AS DOUBLE PRECISION)`),
+            time: "instant",
+          };
+        case "epoch-ms":
+          return {
+            sql: fromEpochSeconds(sql`CAST(${column} AS DOUBLE PRECISION) / 1000`),
+            time: "instant",
+          };
+      }
+    },
+    ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    toLocal: (instant, name) =>
+      name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
+    fromLocal,
+    dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
+    localToDate: (local) => sql`CAST(${local} AS DATE)`,
+    truncate(local, unit, weekStart) {
+      if (unit !== "week") return dateTrunc(unit, local);
+      const back = sql`((CAST(EXTRACT(DOW FROM ${local}) AS INTEGER) + 7 - ${weekStart}) % 7)`;
+      return sql`DATEADD('day', CAST(- ${back} AS INTEGER), DATE_TRUNC('day', ${local}))`;
+    },
+    part: extractPart,
+    addLocal: (local, amount, unit) =>
+      sql`DATEADD(${word(ADD_UNITS, unit)}, CAST(${amount} AS INTEGER), ${local})`,
+    addMinutes: (instant, minutes) =>
+      sql`DATEADD('minute', CAST(${minutes} AS INTEGER), ${instant})`,
+    // Microseconds are counted exactly; a double would not hold them past 2^53.
+    epochSeconds: (value) => sql`(DATEDIFF('microsecond', ${EPOCH}, ${value}) / 1000000.0)`,
+    now: () => raw("GETDATE()"),
+    // Instants reach the driver as TIMESTAMPTZ, with their offset.
+    output: (value, time) => (time === "instant" ? sql`CAST(${value} AS TIMESTAMPTZ)` : value),
+  },
+  orderKey: nullsLast,
+  divide: doubleDivide,
+  // DIV() is not in Redshift; whole numbers divided are truncated toward zero.
+  intDivide: (a, b) => sql`(CAST(${a} AS BIGINT) / CAST(${b} AS BIGINT))`,
+  truncate: (value) => sql`TRUNC(${value})`,
+  toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
+  textMatch,
+  // IS TRUE is accepted only in a WHERE clause.
+  definite: (condition, negate) =>
+    negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,
+  joinText: (parts) => sql`(${join(parts, " || ")})`,
+  output: (value) => plainOutput(redshift, value),
+  limit: limitClause,
+  mapError(error) {
+    const state = String(errorField(error, "code") ?? "");
+    const message = String(errorField(error, "message") ?? "");
+    const details =
+      state === "" ? { cause: error } : { cause: error, details: { sqlstate: state } };
+    if (state === "42501" || /permission denied/i.test(message)) {
+      return new NoviError(
+        "forbidden",
+        "The database user Novi signs in with may not read this. Ask the database's administrator to grant it.",
+        details,
+      );
+    }
+    if (SORT_AGGREGATES.test(message)) {
+      return new NoviError(
+        "query-failed",
+        "Redshift computes medians and percentiles of only one value per step of a question. Keep those of one column, or put the others in a question of their own.",
+        details,
+      );
+    }
+    // A statement past statement_timeout is "canceled on user's request" too;
+    // the driver knows which of its own limits stopped a run.
+    return sqlstateError(error, (text) =>
+      /WLM timeout|timed out|timeout/i.test(text) ? "query-timeout" : "query-cancelled",
+    );
+  },
+  syntax: {
+    // Redshift reads backslash escapes in every string.
+    strings: [{ quote: "'", backslash: true }],
+    escapeStrings: false,
+    dollarQuotes: true,
+    identifiers: ['"'],
+    dashCommentNeedsSpace: false,
+    hashComments: false,
+    nestedBlockComments: true,
+    placeholders: { question: false, dollarNumber: true, named: [] },
+  },
+  defaultTemporalStorage: "instant",
+  session: { settings: SETTINGS },
+};
