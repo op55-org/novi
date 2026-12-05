@@ -11,6 +11,7 @@ import {
   type IntrospectedTable,
   sqliteDriver,
 } from "../src/index.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 const base = mkdtempSync(join(tmpdir(), "novi-sample-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -132,7 +133,7 @@ describe("createSampleDatabase", { timeout: 30_000 }, () => {
           text: "SELECT category, sum(quantity * unit_price) AS revenue FROM order_items JOIN products ON products.id = product_id GROUP BY category ORDER BY revenue DESC",
           params: [],
         },
-        { signal: new AbortController().signal, timeoutMs: 10_000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
       );
       const result = await collect(handle, {
         maxRows: 100,

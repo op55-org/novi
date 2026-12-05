@@ -4,7 +4,7 @@ import {
   EVERYONE_GROUP_ID,
   exprSchema,
   fieldDisplaySchema,
-  fieldRefSchema,
+  fieldForeignKeySchema,
   fingerprintSchema,
   formValueSchema,
   jsonSchema,
@@ -18,6 +18,7 @@ import {
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   boolean,
   check,
   doublePrecision,
@@ -295,6 +296,9 @@ export const dataSources = pgTable(
 
 export const TABLE_KINDS = ["table", "view", "materialized-view", "external"] as const;
 
+/** The column names of a table's partition or sort key, in order. */
+const keyColumnsSchema = z.array(z.string()).max(64);
+
 export const tables = pgTable(
   "tables",
   {
@@ -313,6 +317,15 @@ export const tables = pgTable(
     /** False once a sync no longer finds it; true again if it returns. */
     active: boolean("active").notNull().default(true),
     rowEstimate: doublePrecision("row_estimate"),
+    /** The columns the engine partitions it by, in order; what sync last found. */
+    partitionKey: document(
+      keyColumnsSchema,
+      "partition key",
+    )("partition_key")
+      .notNull()
+      .default([]),
+    /** The columns the engine keeps it sorted by, in order; what sync last found. */
+    sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
     /** Properties an administrator changed, which sync leaves alone. */
@@ -346,12 +359,12 @@ export const fields = pgTable(
     temporalStorage: text("temporal_storage"),
     position: integer("position").notNull(),
     nullable: boolean("nullable").notNull(),
+    /** Part of a primary key the engine enforces as unique. */
     primaryKey: boolean("primary_key").notNull(),
-    /** The column it refers to, and whether the database or an administrator said so. */
-    foreignKey: document(
-      fieldRefSchema.extend({ declaredBy: z.enum(["database", "admin"]) }).nullable(),
-      "foreign key",
-    )("foreign_key"),
+    /** Part of a primary key the table declares and the engine does not enforce. */
+    declaredPrimaryKey: boolean("declared_primary_key").notNull().default(false),
+    /** The column it refers to, whether the database or an administrator said so, and whether it is checked. */
+    foreignKey: document(fieldForeignKeySchema.nullable(), "foreign key")("foreign_key"),
     visibility: text("visibility", { enum: FIELD_VISIBILITIES }).notNull().default("visible"),
     display: document(fieldDisplaySchema.nullable(), "field display")("display"),
     fingerprint: document(fingerprintSchema.nullable(), "field fingerprint")("fingerprint"),
@@ -714,6 +727,11 @@ export const queryExecutions = pgTable(
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
     errorCode: text("error_code"),
+    /** What the statement read in the engine, by its account; null where it does not say, or nothing ran. */
+    rowsRead: bigint("rows_read", { mode: "number" }),
+    bytesRead: bigint("bytes_read", { mode: "number" }),
+    /** Bytes the engine billed for, where it bills by data read. */
+    bytesBilled: bigint("bytes_billed", { mode: "number" }),
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),

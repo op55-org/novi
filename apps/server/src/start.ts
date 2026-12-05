@@ -1,0 +1,188 @@
+import { serve } from "@hono/node-server";
+import { createConnectContext } from "@novi/connectors";
+import { NoviError } from "@novi/core";
+import { createApp } from "./app.ts";
+import { type Config, ConfigError, loadConfig } from "./config.ts";
+import type { ConnectContextFactory } from "./datasources/connections.ts";
+import { ensureSampleDatasource } from "./datasources/sample.ts";
+import type { EngineDefinition } from "./engines.ts";
+import { DEFAULT_WEB_DIST } from "./http/web.ts";
+import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
+import { DataDirectoryError } from "./platform/data-dir.ts";
+import { createLogger, type Logger } from "./platform/logger.ts";
+import { createSecretBox } from "./platform/secret-box.ts";
+import { openRuntime } from "./runtime.ts";
+
+/**
+ * Starting the server: the commands of `main.ts`, for any set of engines.
+ * Novi's own entry point starts it with the built-in engines; a build that
+ * adds engines of its own calls `startNovi` with those too:
+ *
+ * ```ts
+ * import { builtinEngines } from "./engines.ts";
+ * import { startNovi } from "./start.ts";
+ * await startNovi({ engines: [...builtinEngines(), myEngine] });
+ * ```
+ *
+ * ```sh
+ * node src/main.ts                       # serve (the default)
+ * node src/main.ts migrate               # apply migrations and exit
+ * node src/main.ts recovery-link <email> # print a password reset link for a locked-out person
+ * ```
+ */
+
+/** What the server starts with. */
+export interface StartOptions {
+  /** The engines data sources may use, in the order the admin screen lists them. */
+  engines: readonly EngineDefinition[];
+}
+
+/**
+ * What drivers may reach: the hosts in `NOVI_ALLOWED_HOSTS`, and files under
+ * the data directory's `files` folder and the folders in `NOVI_FILE_ROOTS`,
+ * never the rest of the data directory.
+ */
+const connectContextOf =
+  (config: Config): ConnectContextFactory =>
+  ({ sourceTimeZone, session }) =>
+    createConnectContext({
+      allowedHosts: config.allowedHosts,
+      fileRoots: [config.filesDir, ...config.fileRoots],
+      deniedDirectories: [config.dataDir],
+      sourceTimeZone,
+      session,
+    });
+
+async function runServer(
+  config: Config,
+  logger: Logger,
+  engines: readonly EngineDefinition[],
+): Promise<void> {
+  const runtime = await openRuntime(config, logger);
+  logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  await runtime.database.migrate();
+
+  const novi = createApp({
+    config,
+    db: runtime.database.db,
+    ready: runtime.database.ready,
+    engines,
+    connectContext: connectContextOf(config),
+    logger,
+    secrets: createSecretBox(runtime.secretKeys),
+    webDist: DEFAULT_WEB_DIST,
+  });
+  try {
+    await ensureSampleDatasource(novi.services);
+  } catch (error) {
+    // The sample is a welcome, not a need: a server that cannot add it still serves.
+    logger.warn("Novi could not add the sample data source.", { error });
+  }
+  novi.services.jobs.start();
+
+  const setupUrl = await ensureSetupLink(novi.services);
+  if (setupUrl) {
+    // A warning, so that it is still printed when the log level hides ordinary lines:
+    // the link is the only way into a new installation.
+    logger.warn(
+      "Novi is not set up yet. Open the setup link to create the first administrator; it works once.",
+      { setupUrl },
+    );
+  }
+
+  const server = serve(
+    { fetch: novi.app.fetch, port: config.port, hostname: config.host },
+    (info) =>
+      logger.info(
+        `Novi is listening on ${config.host}:${info.port}; people open ${config.site.origin}.`,
+      ),
+  );
+
+  let stopping = false;
+  const stop = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    logger.info("Novi is stopping.", { signal });
+    setTimeout(() => {
+      logger.error("Stopping took too long; exiting.");
+      process.exit(1);
+    }, 15_000).unref();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await novi.close();
+    await runtime.close();
+    logger.info("Novi stopped.");
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void stop("SIGINT"));
+  process.on("SIGTERM", () => void stop("SIGTERM"));
+}
+
+async function runMigrations(config: Config, logger: Logger): Promise<void> {
+  const runtime = await openRuntime(config, logger);
+  try {
+    await runtime.database.migrate();
+    logger.info("Migrations are applied.", { mode: config.mode });
+  } finally {
+    await runtime.close();
+  }
+}
+
+async function printRecoveryLink(
+  config: Config,
+  logger: Logger,
+  engines: readonly EngineDefinition[],
+  email: string | undefined,
+) {
+  if (!email) throw new Error("Give the person's email: recovery-link <email>.");
+  const runtime = await openRuntime(config, logger);
+  try {
+    await runtime.database.migrate();
+    const novi = createApp({
+      config,
+      db: runtime.database.db,
+      ready: runtime.database.ready,
+      engines,
+      connectContext: connectContextOf(config),
+      logger,
+      secrets: createSecretBox(runtime.secretKeys),
+    });
+    const link = await recoveryLink(novi.services, email);
+    process.stdout.write(
+      `Open this link within an hour to choose a new password for ${email}:\n${link.url}\n`,
+    );
+  } finally {
+    await runtime.close();
+  }
+}
+
+/** Runs the command in `process.argv` (serving by default) with `options.engines`. */
+export async function startNovi(options: StartOptions): Promise<void> {
+  const [command = "serve", ...args] = process.argv.slice(2);
+  let config: Config;
+  try {
+    config = loadConfig(process.env);
+  } catch (error) {
+    process.stderr.write(`${error instanceof ConfigError ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+  const logger = createLogger({ level: config.logLevel });
+  try {
+    if (command === "serve") await runServer(config, logger, options.engines);
+    else if (command === "migrate") await runMigrations(config, logger);
+    else if (command === "recovery-link") {
+      await printRecoveryLink(config, logger, options.engines, args[0]);
+    } else {
+      process.stderr.write(
+        `Unknown command "${command}". Commands: serve (the default), migrate, recovery-link <email>.\n`,
+      );
+      process.exit(2);
+    }
+  } catch (error) {
+    if (error instanceof DataDirectoryError || error instanceof NoviError) {
+      logger.error(error.message);
+    } else {
+      logger.error("Novi could not start.", { error });
+    }
+    process.exit(1);
+  }
+}

@@ -18,18 +18,38 @@ import {
  * encrypted and never sent back: responses say only whether each is set.
  */
 
-/** What an engine supports, as its driver declares it. */
+/**
+ * What an engine supports, as its driver declares it (`DriverCapabilities`
+ * in `@novi/connectors`, where each member's rules are written).
+ */
 export const engineCapabilitiesSchema = z.strictObject({
   structured: z.boolean(),
   native: z.boolean(),
   schemas: z.boolean(),
   foreignKeys: z.boolean(),
-  cancellation: z.boolean(),
+  /**
+   * How cancelling reaches the engine: it confirms the statement stopped;
+   * the connection is destroyed and the engine is expected to stop; or the
+   * engine may run the statement to its end.
+   */
+  cancellation: z.enum(["confirmed", "disconnect", "abandon"]),
   /**
    * How firmly runs are kept from writing: a read-only transaction rolled
-   * back, a connection opened read-only, or only the credentials.
+   * back, a connection opened read-only, each statement in the engine's
+   * read-only mode, or only the credentials.
    */
-  readOnly: z.enum(["transaction", "connection", "none"]),
+  readOnly: z.enum(["transaction", "connection", "statement", "none"]),
+  /** Whether the engine takes bound values; without them only SQL without tags runs. */
+  binds: z.boolean(),
+  /** Which of a run's limits the engine itself enforces, besides Novi's own. */
+  limits: z.strictObject({
+    time: z.boolean(),
+    rows: z.boolean(),
+    bytes: z.boolean(),
+    read: z.boolean(),
+  }),
+  /** Whether the engine bills by the data a statement reads (profiling is then off by default). */
+  billsByRead: z.boolean(),
 });
 export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
 

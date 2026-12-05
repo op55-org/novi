@@ -118,7 +118,7 @@ The application database holds:
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each save, with who saved it. |
 | Audit event | Who did what to which entity, when, from where. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
@@ -411,14 +411,14 @@ arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results; limit and offset syntax; `LIKE` escaping and case-insensitive
 matching by simple case folding; a `fence` that keeps a subquery from
 being merged; the functions it needs registered on each connection
-(`connectionFunctions`); limits on list lengths; and how its errors map to
+(`session`, with the settings its SQL's meaning depends on); limits on list lengths; and how its errors map to
 Novi's error codes.
 
 Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`connectionFunctions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
+| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
 
@@ -502,31 +502,70 @@ in DuckDB's query plan.
 
 ### Drivers
 
-A driver is an object registered under an id:
+An engine is a driver and, when it speaks SQL, the dialect its SQL is
+written in, registered with the server as one entry
+(`apps/server/src/engines.ts`). The driver is an object with an id:
 
 | Member | Does |
 | --- | --- |
-| `id`, `displayName`, `dialect` | Names it and the SQL dialect it speaks. |
+| `id`, `displayName` | Names it; the id is stored on each data source. |
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, help. The admin form is rendered from it. |
-| `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access. Planned with the warehouse engines: whether it binds values, which limits the engine itself enforces, how well cancelling works, and whether the engine bills by the data a statement reads. |
-| `connect(config, context)` | Opens a pool and returns a connection with the members below. |
-| `test()` | Checks reachability and credentials, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, primary and foreign keys, in pages, with schema filters. |
-| `run(request, options)` | Runs one statement and returns its columns and an async iterator of row batches; `options` carry the abort signal, the time zone, and row, byte, and time limits. |
+| `capabilities` | What it supports and how firmly (below). |
+| `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
+| `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
+| `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
-- A request is `{ kind: "sql", text, params }` or a kind of the driver's
-  own, so engines that are not SQL (Prometheus, Elasticsearch) fit the same
-  contract with native queries only.
+| Capability | Says |
+| --- | --- |
+| `structured`, `native` | Whether it runs compiled questions, and SQL people write. |
+| `schemas`, `foreignKeys` | Whether tables live in schemas, and whether it reports foreign keys. |
+| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The admin screen shows it; nothing promises more. |
+| `readOnly` | How firmly a run is kept from writing: a read-only transaction rolled back, a connection opened read-only, each statement in the engine's read-only mode, or only the credentials. |
+| `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
+| `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
+| `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
+
+- A request is `{ kind: "sql", text, params, kinds }` or a kind of the
+  driver's own, so engines that are not SQL fit the same contract with
+  native queries only. `kinds` says what each value is (text, a whole
+  number, a number, an exact number, a boolean, a day, a wall-clock time,
+  an instant, a zone), as the compiler knew it, so an engine with typed
+  parameters declares each from that rather than from the value.
+- Options carry Novi's id for the run, the abort signal, and the limits:
+  time, rows, bytes, and optionally the most the statement may read. A
+  driver gives the run's id to the engine as the statement's id, label,
+  or comment where the engine has one (`novi-run-<id>` in PostgreSQL's
+  `application_name` and MySQL's process list), so an administrator finds
+  the run in the engine's own log and cancelling reaches exactly that
+  statement; the handle says what the engine called it.
+- A limit the engine can enforce is set as the engine's own as well, never
+  tighter than Novi's: a time limit a little above the run's time left (at
+  least 2 seconds, or 5%, more), so Novi's limit stops the run first and
+  says why and a statement Novi lost track of does not run on; a row limit
+  above the rows asked for; a byte limit at a margin above Novi's measure.
+  What the engine cannot enforce, Novi enforces on what arrives.
+- Cancelling works before a run's columns have arrived (the promise of
+  `run` rejects) as well as after (the batches end with the error), and a
+  caller that stops reading early (`return()` on the batches) releases the
+  connection and stops the rest of the work in the engine where it can.
+- An error the engine reports after rows began to arrive ends the batches
+  with that error: a result cut short never looks complete.
+- What a statement read (rows and bytes, and the bytes billed where the
+  engine bills by data read) is given by the handle while it runs, where
+  the engine says, and as totals once it ends. The pipeline records the
+  totals on the run's `query_executions` row.
+- Keys are reported as the engine keeps them. A primary key the engine
+  enforces is `primaryKey`, and only it is trusted to be unique (the
+  warning that a join repeats rows relies on it). A key a table declares
+  without the engine enforcing it is `declaredPrimaryKey`, shown as
+  declared only. A sort key that is not unique (ClickHouse's primary key)
+  is a sort key, not a primary key. Sync stores each table's partition and
+  sort columns.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
-- Cancelling stops the work in the database, or destroys the connection.
-  Connections return to the pool with their session state reset.
-- Where the engine has its own limit for a statement (PostgreSQL's
-  `statement_timeout`, MySQL's `max_execution_time`, MariaDB's
-  `max_statement_time`), the driver sets it a little above the run's time
-  left (at least 2 seconds, or 5%, more), so Novi's own limit stops the run
-  first and says why, and a statement Novi lost track of does not run on.
+- Connections return to the pool with their session state reset.
 - Rows arrive in batches that end at a row count or at about 4 MB. A run
   says how many bytes it may still read; a value larger than that is not
   handed over (its size stands in for it, and reading stops there), and a
@@ -545,6 +584,11 @@ A driver is an object registered under an id:
   place past that limit for as long as the step takes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
+
+The contract's rules are written in full beside its types
+(`packages/connectors/src/types.ts`), and the conformance suite holds every
+driver to them. [Adding a data source engine](extending.md#adding-a-data-source-engine)
+says how to add one.
 
 | Driver | Covers | Status |
 | --- | --- | --- |
@@ -587,7 +631,8 @@ explore. It is offered once; deleting it does not bring it back.
 
 After a source is added, and on a schedule, Novi:
 
-1. **Introspects** it and upserts tables and fields. New fields get a
+1. **Introspects** it and upserts tables and fields, with each table's
+   partition and sort columns and which keys the engine enforces. New fields get a
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
@@ -667,7 +712,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    caching is on.
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
-   rows, whether the cache answered, the error code. It holds a hash of the
+   rows, whether the cache answered, the error code, and what the engine
+   says the statement read (rows, bytes, and bytes billed; nothing for a
+   run the cache or another run answered). It holds a hash of the
    statement's text, never parameter values, SQL with values in it, or
    rows.
 
@@ -846,7 +893,7 @@ bounded.
 
 | Rule | How | Status |
 | --- | --- | --- |
-| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read. A sample is stored as a sample: it never stands for the whole table. | Exists; the default by engine comes with the first engine that bills by data read |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
 | Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists in the server; the filter controls and lists from another column are planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. | Exists for periods; asserted per storage kind and dialect in progress |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
@@ -1260,7 +1307,7 @@ proxy in front, new versions, backups, and AWS.
 
 | To add | Implement | Register with |
 | --- | --- | --- |
-| A database engine | A dialect and a driver | The dialect and driver registries |
+| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
 | A sign-in method | A provider of one of the three shapes | The provider registry |

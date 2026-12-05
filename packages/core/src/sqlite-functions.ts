@@ -4,9 +4,11 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  * The functions a SQLite connection must have for `@novi/sql`'s SQLite
  * dialect to mean what the other dialects mean: SQLite has no time zones,
  * folds only ASCII letters, reads numbers loosely, ignores negative rounding
- * digits, and has no stable variance. This list is the one place they are
- * declared: the dialect calls exactly these names (its `connectionFunctions`),
- * and a SQLite driver registers exactly this list on every connection.
+ * digits, and has no stable variance. This is the one place they are
+ * implemented: the dialect declares the names it calls (its
+ * `session.functions`), and a SQLite driver registers exactly those, from
+ * here, on every connection. They live in `core` because they are built from
+ * the same code as `time.ts`, which every engine is held to.
  *
  * Like the zone clock, the functions are made by a factory whose code uses
  * nothing from outside its own body but JavaScript's built-ins and the zone

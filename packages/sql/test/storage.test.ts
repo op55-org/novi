@@ -2,7 +2,8 @@ import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TemporalStorage }
 import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { builtinDialects, compile, type Dialect } from "../src/index.ts";
+import { compile, type Dialect } from "../src/index.ts";
+import { DIALECTS, dialect as dialectById } from "./dialects.ts";
 import { type Engine, openEngines, run } from "./engines.ts";
 import { DATASOURCE, SCHEMAS } from "./fixtures.ts";
 
@@ -115,7 +116,7 @@ function whereOf(dialect: Dialect, name: string, filter: Expr): string {
 }
 
 describe("filters on stored times", () => {
-  for (const dialect of builtinDialects().list()) {
+  for (const dialect of DIALECTS) {
     for (const spec of STORAGES) {
       const covered = dialect.time.ordered.has(spec.storage);
       if (!covered) continue;
@@ -141,7 +142,7 @@ describe("filters on stored times", () => {
   }
 
   it("keep a coarse range on a local column beside the exact condition near a clock change", () => {
-    for (const dialect of builtinDialects().list()) {
+    for (const dialect of DIALECTS) {
       if (!dialect.time.ordered.has("local")) continue;
       const stored = `t0.${dialect.quoteIdentifier("local")}`;
       // 06:30 UTC on 1 November is 01:30 EST, a reading New York's clock shows twice.
@@ -159,16 +160,16 @@ describe("filters on stored times", () => {
 
   it("are converted where the stored text may not sort as its time does", () => {
     // ISO text everywhere, and SQLite's text instants and readings: R1 first.
-    for (const dialect of builtinDialects().list()) {
+    for (const dialect of DIALECTS) {
       for (const spec of STORAGES) {
         if (dialect.time.ordered.has(spec.storage)) continue;
         const where = whereOf(dialect, spec.storage, filters(spec.name)[0]?.[1] as Expr);
         expect(where).toContain(dialect.quoteIdentifier(spec.name));
       }
     }
-    expect(builtinDialects().get("sqlite")?.time.ordered.has("instant")).toBe(false);
+    expect(dialectById("sqlite").time.ordered.has("instant")).toBe(false);
     for (const id of ["postgres", "duckdb", "mysql"]) {
-      expect(builtinDialects().get(id)?.time.ordered.has("iso-text")).toBe(false);
+      expect(dialectById(id).time.ordered.has("iso-text")).toBe(false);
     }
   });
 });

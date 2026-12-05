@@ -43,12 +43,12 @@ export function describeEngine(driver: Driver): Engine {
   };
 }
 
-export function listEngines(services: Pick<Services, "drivers">): Engine[] {
-  return services.drivers.list().map(describeEngine);
+export function listEngines(services: Pick<Services, "engines">): Engine[] {
+  return services.engines.list().map((engine) => describeEngine(engine.driver));
 }
 
-function requireDriver(services: Pick<Services, "drivers">, engine: string): Driver {
-  const driver = services.drivers.get(engine);
+function requireDriver(services: Pick<Services, "engines">, engine: string): Driver {
+  const driver = services.engines.get(engine)?.driver;
   if (!driver) {
     throw new NoviError("invalid-request", `This server has no engine "${engine}".`, {
       details: { field: "engine" },
@@ -73,11 +73,11 @@ function syncState(row: SourceRow): SyncState {
 }
 
 async function summarize(
-  services: Pick<Services, "drivers">,
+  services: Pick<Services, "engines">,
   checker: AccessChecker,
   row: SourceRow,
 ): Promise<DatasourceSummary> {
-  const driver = services.drivers.get(row.engine);
+  const driver = services.engines.get(row.engine)?.driver;
   const source = await checker.sourceAccess(row.id);
   const grants = checker.isAdmin ? [] : await checker.dataGrants(row.id);
   return {
@@ -97,11 +97,11 @@ async function summarize(
 }
 
 function detail(
-  services: Pick<Services, "drivers">,
+  services: Pick<Services, "engines">,
   summary: DatasourceSummary,
   row: SourceRow,
 ): DatasourceDetail {
-  const driver = services.drivers.get(row.engine);
+  const driver = services.engines.get(row.engine)?.driver;
   const secretKeys = new Set([
     ...(driver ? secretControlKeys(driver.form) : []),
     ...Object.keys(row.secrets),
@@ -122,7 +122,7 @@ function detail(
 }
 
 export async function describeDatasource(
-  services: Pick<Services, "drivers" | "db">,
+  services: Pick<Services, "engines" | "db">,
   checker: AccessChecker,
   id: string,
 ): Promise<DatasourceDetail> {
@@ -132,7 +132,7 @@ export async function describeDatasource(
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
 export async function listDatasources(
-  services: Pick<Services, "drivers" | "db">,
+  services: Pick<Services, "engines" | "db">,
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
@@ -195,7 +195,8 @@ export async function createDatasource(
         secrets: sealSecrets(services, id, {}, secrets),
         timeZone: input.timeZone ?? null,
         syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
-        profiling: input.profiling ?? true,
+        // Profiling reads every table; where the engine bills by data read, it is asked for.
+        profiling: input.profiling ?? !driver.capabilities.billsByRead,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
@@ -300,7 +301,7 @@ export async function deleteDatasource(
       details: { name: current.name, engine: current.engine },
     });
   });
-  await services.connections.invalidate(id);
+  await services.connections.forget(id);
 }
 
 /** Runs a connection's test with a time limit, turning surprises into an actionable error. */

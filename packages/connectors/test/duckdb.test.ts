@@ -12,6 +12,7 @@ import {
   type IntrospectedTable,
 } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 const FIXTURE = `
 CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL);
@@ -86,6 +87,7 @@ describeConformance(
     schema: "main",
     comments: true,
     wideDecimals: true,
+    createdAt: "local",
     stopWithinMs: 1500,
     failures: [
       {
@@ -130,7 +132,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     collect(
       await connection.run(
         { kind: "sql", text, params: [] },
-        { signal: new AbortController().signal, timeoutMs: 10_000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
       ),
       limits,
     );
@@ -212,7 +214,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
     try {
       const handle = await source.run(
         { kind: "sql", text: "SELECT region FROM sales ORDER BY region", params: [] },
-        { signal: new AbortController().signal, timeoutMs: 5000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
       );
       const result = await collect(handle, limits);
       expect([0, 1].map((row) => valueAt(result.columns[0]?.data ?? [], row))).toEqual([
@@ -222,7 +224,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
       await expect(
         source.run(
           { kind: "sql", text: "CREATE TABLE t AS SELECT 1", params: [] },
-          { signal: new AbortController().signal, timeoutMs: 5000 },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
         ),
       ).rejects.toMatchObject({ code: "invalid-query" });
     } finally {

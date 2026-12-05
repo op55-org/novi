@@ -22,7 +22,13 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedSocket, connectChecked } from "../../net.ts";
-import { type BatchSource, BatchStream, RunControl, untilStopped } from "../../run-control.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  RunControl,
+  runLabel,
+  untilStopped,
+} from "../../run-control.ts";
 import { POSTGRES_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
@@ -201,15 +207,19 @@ export function postgresDriver(): Driver {
   return {
     id: "postgres",
     displayName: "PostgreSQL",
-    dialect: "postgres",
     form: serverForm(5432),
     capabilities: {
       structured: true,
       native: true,
       schemas: true,
       foreignKeys: true,
-      cancellation: true,
+      // A cancel request through the protocol; the statement then fails as
+      // cancelled. One that does not stop in time has its connection destroyed.
+      cancellation: "confirmed",
       readOnly: "transaction",
+      binds: true,
+      limits: { time: true, rows: false, bytes: false, read: false },
+      billsByRead: false,
     },
     async connect(config, context) {
       return new PostgresConnection(readServerSettings(config, 5432), context);
@@ -221,11 +231,16 @@ const READS = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]);
 
 const types = { getTypeParser: (oid: number) => postgresTypeParser(oid) };
 
-/** What every run sets first, inside its transaction, so `ROLLBACK` undoes it. */
-function preamble(timeoutMs: number): string {
+/**
+ * What every run sets first, inside its transaction, so `ROLLBACK` undoes
+ * it. `label` names the run in `pg_stat_activity` and the server's log
+ * (`application_name`); `runLabel` makes it safe to write.
+ */
+function preamble(timeoutMs: number, label = "Novi"): string {
   const limit = Math.max(1, Math.min(2_147_483_647, Math.floor(timeoutMs)));
   return [
     "BEGIN READ ONLY",
+    `SET LOCAL application_name = '${label}'`,
     "SET LOCAL TimeZone = 'UTC'",
     "SET LOCAL DateStyle = 'ISO, YMD'",
     "SET LOCAL IntervalStyle = 'postgres'",
@@ -490,6 +505,7 @@ class PostgresConnection implements Connection {
     const text = request.text;
     const params = request.params as SqlParam[];
     checkStatement(text, { lexer: POSTGRES_LEXER, reads: READS });
+    const label = runLabel(options.runId);
     const startedAt = Date.now();
     const control = new RunControl(options);
     let lease: Lease;
@@ -527,7 +543,7 @@ class PostgresConnection implements Connection {
     };
     try {
       await untilStopped(
-        lease.client.query(preamble(RunControl.engineLimit(options, startedAt))),
+        lease.client.query(preamble(RunControl.engineLimit(options, startedAt), label)),
         control,
       );
       // No await between this check and the read, so a stop either came
@@ -575,7 +591,11 @@ class PostgresConnection implements Connection {
       release: () => this.#finish(lease),
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, take(first.rows)) };
+    return {
+      columns,
+      batches: new BatchStream(source, control, take(first.rows)),
+      engineId: label,
+    };
   }
 
   async close(): Promise<void> {
@@ -633,7 +653,12 @@ function sendCancel(
 const RELATIONS = `
 SELECT c.oid::int8 AS oid, n.nspname AS schema, c.relname AS name, c.relkind AS kind,
        obj_description(c.oid, 'pg_class') AS description,
-       CASE WHEN c.relkind IN ('r', 'm') AND c.reltuples >= 0 THEN c.reltuples::float8 END AS estimate
+       CASE WHEN c.relkind IN ('r', 'm') AND c.reltuples >= 0 THEN c.reltuples::float8 END AS estimate,
+       (SELECT array_agg(a.attname ORDER BY k.ord)
+          FROM pg_catalog.pg_partitioned_table pt
+          CROSS JOIN LATERAL unnest(pt.partattrs::int2[]) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = k.attnum
+         WHERE pt.partrelid = c.oid) AS partition_key
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
@@ -714,6 +739,9 @@ async function readCatalogPage(
       rowEstimate: estimate !== null && Number.isFinite(estimate) ? estimate : null,
       columns: [],
       foreignKeys: [],
+      // Columns of the partition key; one written as an expression is left out.
+      partitionKey: Array.isArray(row.partition_key) ? row.partition_key.map(String) : [],
+      sortKey: [],
     };
     byTable.set(String(row.oid), table);
     return table;
@@ -729,6 +757,7 @@ async function readCatalogPage(
       temporalStorage: postgresTemporalStorage(oid),
       nullable: row.not_null !== true,
       primaryKey: primary.has(`${String(row.rel)}\u0000${String(row.name)}`),
+      declaredPrimaryKey: false,
       position: table.columns.length,
       description: typeof row.description === "string" ? row.description : null,
     });
@@ -741,6 +770,7 @@ async function readCatalogPage(
         table: String(row.ref_table),
         column: String(row.ref_column),
       },
+      enforced: true,
     });
   }
   return tables;

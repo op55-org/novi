@@ -1,11 +1,8 @@
-import { createDialectRegistry, type DialectRegistry } from "../dialect.ts";
-import { duckdb } from "./duckdb.ts";
-import { mysql } from "./mysql.ts";
-import { postgres } from "./postgres.ts";
-import { sqlite } from "./sqlite.ts";
-
-export { duckdb, mysql, postgres, sqlite };
-
-/** A registry of the dialects Novi ships: PostgreSQL, SQLite, DuckDB, and MySQL. */
-export const builtinDialects = (): DialectRegistry =>
-  createDialectRegistry([postgres, sqlite, duckdb, mysql]);
+/**
+ * The dialects Novi ships. Each is paired with its driver, and registered,
+ * as an engine of the server (`apps/server/src/engines.ts`).
+ */
+export { duckdb } from "./duckdb.ts";
+export { mysql } from "./mysql.ts";
+export { postgres } from "./postgres.ts";
+export { sqlite } from "./sqlite.ts";

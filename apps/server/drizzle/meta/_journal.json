@@ -29,6 +29,13 @@
       "when": 1796497609315,
       "tag": "0003_profiling",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796502150224,
+      "tag": "0004_engine_contract",
+      "breakpoints": true
     }
   ]
 }

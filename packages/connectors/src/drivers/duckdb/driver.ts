@@ -96,15 +96,18 @@ export function duckdbDriver(): Driver {
   return {
     id: "duckdb",
     displayName: "DuckDB",
-    dialect: "duckdb",
     form,
     capabilities: {
       structured: true,
       native: true,
       schemas: true,
       foreignKeys: true,
-      cancellation: true,
+      // DuckDB interrupts the connection's query in-process; it then fails as interrupted.
+      cancellation: "confirmed",
       readOnly: "connection",
+      binds: true,
+      limits: { time: false, rows: false, bytes: false, read: false },
+      billsByRead: false,
     },
     async connect(config, context) {
       return new DuckdbSource(readSettings(config), context);
@@ -451,7 +454,7 @@ class DuckdbSource implements Connection {
       },
       translate,
     };
-    return { columns, batches: new BatchStream(source, control, firstRows) };
+    return { columns, batches: new BatchStream(source, control, firstRows), engineId: null };
   }
 
   async close(): Promise<void> {
@@ -517,6 +520,7 @@ async function readCatalog(
           table: String(referencedTable),
           column: String(referencedNames[0]),
         },
+        enforced: true,
       });
       foreign.set(id, list);
     }
@@ -533,6 +537,7 @@ async function readCatalog(
       temporalStorage: type.temporalStorage,
       nullable: nullable === true,
       primaryKey: primary.get(id)?.has(String(name)) ?? false,
+      declaredPrimaryKey: false,
       position: list.length,
       description: typeof comment === "string" && comment !== "" ? comment : null,
     });
@@ -552,6 +557,8 @@ async function readCatalog(
         rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
         columns: columnsOf.get(id) ?? [],
         foreignKeys: foreign.get(id) ?? [],
+        partitionKey: [],
+        sortKey: [],
       };
     });
 }

@@ -10,6 +10,7 @@ import {
 import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
 import { createConnectContext, mysqlDriver } from "../src/index.ts";
 import { RunControl } from "../src/run-control.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 /**
  * The MySQL driver without a server: this machine has none, so what needs a
@@ -59,7 +60,7 @@ describe("the MySQL driver", () => {
         await expect(
           source.run(
             { kind: "sql", text, params: [] },
-            { signal: new AbortController().signal, timeoutMs: 1000 },
+            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 1000 },
           ),
         ).rejects.toMatchObject({ code: "invalid-query" });
       }
@@ -106,7 +107,7 @@ describe("the MySQL driver", () => {
       await expect(
         source.run(
           { kind: "sql", text: "SELECT 1", params: [] },
-          { signal: controller.signal, timeoutMs: 1000 },
+          { runId: TEST_RUN, signal: controller.signal, timeoutMs: 1000 },
         ),
       ).rejects.toMatchObject({ code: "query-cancelled" });
     } finally {
@@ -244,7 +245,7 @@ describe("reading MySQL's rows in batches", () => {
 
 describe("the engine's own time limit", () => {
   it("is set a little above the run's time left, so Novi's limit stops the run first", () => {
-    const options = { signal: new AbortController().signal, timeoutMs: 10_000 };
+    const options = { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 };
     const limit = RunControl.engineLimit(options, Date.now());
     expect(limit).toBeGreaterThan(10_000);
     expect(limit).toBeLessThanOrEqual(12_000);

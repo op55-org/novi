@@ -1,6 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { createDriverRegistry } from "@novi/connectors";
 import {
   authRoutes,
   collectionRoutes,
@@ -13,6 +12,7 @@ import {
   ROOT_COLLECTION_ID,
   settingsRoutes,
 } from "@novi/core";
+import { postgres } from "@novi/sql";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp, type NoviApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -69,7 +69,7 @@ beforeAll(async () => {
     config,
     db: database.db,
     ready: database.ready,
-    drivers: createDriverRegistry([createFakeDriver(fake)]),
+    engines: [{ driver: createFakeDriver(fake), dialect: postgres }],
     connectContext: permissiveContext,
     logger: memoryLogger(),
     secrets: createSecretBox([TEST_KEY]),

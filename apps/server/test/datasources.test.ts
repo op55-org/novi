@@ -25,7 +25,11 @@ const ORDERS: FakeTable = {
     { name: "status", baseType: "string" },
   ],
   foreignKeys: [
-    { column: "customer_id", references: { schema: "public", table: "customers", column: "id" } },
+    {
+      column: "customer_id",
+      references: { schema: "public", table: "customers", column: "id" },
+      enforced: true,
+    },
   ],
 };
 const CUSTOMERS: FakeTable = {
@@ -219,6 +223,7 @@ describe("sync", () => {
       table: "customers",
       column: "id",
       declaredBy: "database",
+      enforced: true,
     });
     expect(orders.fields[3]?.temporalStorage).toBe("instant");
     const customers = byName(tables, "customers");

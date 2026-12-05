@@ -6,6 +6,7 @@ import { SQLITE_FUNCTIONS, valueAt } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { collect, createConnectContext, sqliteDriver } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 const FIXTURE = `
 CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -46,7 +47,15 @@ writeFileSync(
 writeFileSync(join(outside, "elsewhere.db"), "");
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-const context = createConnectContext({ fileRoots: [root] });
+/** Every function Novi has for SQLite, as the SQLite dialect asks for them. */
+const ALL_FUNCTIONS = [
+  ...Object.keys(SQLITE_FUNCTIONS.scalar),
+  ...Object.keys(SQLITE_FUNCTIONS.aggregate),
+];
+const context = createConnectContext({
+  fileRoots: [root],
+  session: { functions: ALL_FUNCTIONS },
+});
 
 describeConformance(
   "SQLite",
@@ -66,6 +75,7 @@ describeConformance(
     schema: null,
     comments: false,
     wideDecimals: false,
+    createdAt: "iso-text",
     stopWithinMs: 1500,
     failures: [
       {
@@ -107,7 +117,7 @@ describe("SQLite specifics", () => {
       return await collect(
         await connection.run(
           { kind: "sql", text, params },
-          { signal: new AbortController().signal, timeoutMs: 5000 },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
         ),
         limits,
       );
@@ -141,11 +151,8 @@ describe("SQLite specifics", () => {
     ]);
   });
 
-  it("has every function the SQLite dialect declares, and no other", async () => {
-    const names = [
-      ...Object.keys(SQLITE_FUNCTIONS.scalar),
-      ...Object.keys(SQLITE_FUNCTIONS.aggregate),
-    ];
+  it("registers exactly the functions its session names", async () => {
+    const names = ALL_FUNCTIONS;
     const listed = await run(
       `SELECT name FROM pragma_function_list WHERE name LIKE 'novi\\_%' ESCAPE '\\' ORDER BY name`,
     );
@@ -163,6 +170,32 @@ describe("SQLite specifics", () => {
       "école",
       expect.closeTo(24.416666666666668, 6),
     ]);
+  });
+
+  it("registers only what the session names, and refuses a name it does not have", async () => {
+    const own = createConnectContext({ fileRoots: [root], session: { functions: ["novi_fold"] } });
+    const connection = await sqliteDriver().connect({ path }, own);
+    try {
+      const listed = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT name FROM pragma_function_list WHERE name LIKE 'novi\\_%' ESCAPE '\\'",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+      expect(valueAt(listed.columns[0]?.data ?? [], 0)).toBe("novi_fold");
+      expect(listed.rowCount).toBe(1);
+    } finally {
+      await connection.close();
+    }
+    const unknown = createConnectContext({ fileRoots: [root], session: { functions: ["nope"] } });
+    await expect(sqliteDriver().connect({ path }, unknown)).rejects.toMatchObject({
+      code: "unsupported",
+    });
   });
 
   it("binds booleans as 1 and 0", async () => {
@@ -229,6 +262,7 @@ describe("a stopped SQLite run", () => {
       const running = connection.run(
         { kind: "sql", text: LONG_STEP, params: [] },
         {
+          runId: TEST_RUN,
           signal: controller.signal,
           timeoutMs: 60_000,
           lingering: (stopped) => lingering.push(stopped),
@@ -248,7 +282,7 @@ describe("a stopped SQLite run", () => {
       // run starts only once it has exited, so threads never pile up.
       const next = await connection.run(
         { kind: "sql", text: "SELECT 1 AS one", params: [] },
-        { signal: new AbortController().signal, timeoutMs: 60_000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 60_000 },
       );
       const startedAt = Date.now();
       const result = await collect(next, limits);

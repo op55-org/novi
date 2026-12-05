@@ -70,6 +70,7 @@ describe("toRelationInfo", () => {
       position,
       nullable: true,
       primaryKey: false,
+      declaredPrimaryKey: false,
       foreignKey: null,
       visibility: "visible" as const,
       display: null,
@@ -88,6 +89,8 @@ describe("toRelationInfo", () => {
       visible: true,
       active: true,
       rowEstimate: null,
+      partitionKey: [],
+      sortKey: [],
       fields: [
         field("customer_id", 2, {
           foreignKey: { schema: "public", table: "customers", column: "id", declaredBy: "admin" },

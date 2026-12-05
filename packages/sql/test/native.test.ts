@@ -101,6 +101,8 @@ describe("renderNative", () => {
       "select * from orders o where status = CAST($1 AS text) and id in (CAST($2 AS bigint), CAST($3 AS bigint)) and created_at >= CAST($4 AS date)",
     );
     expect(rendered.params).toEqual(["paid", 1, 2, "2026-01-01"]);
+    // What each value is travels with it, for engines whose parameters are typed.
+    expect(rendered.kinds).toEqual(["text", "integer", "integer", "date"]);
   });
 
   it("keeps an optional clause only when its tags have values", () => {
@@ -111,6 +113,7 @@ describe("renderNative", () => {
     expect(renderNative(query, {}, postgres, options)).toEqual({
       text: "select * from orders o where 1 = 1  ",
       params: [],
+      kinds: [],
     });
     expect(renderNative(query, { status: "paid" }, postgres, options).text).toBe(
       "select * from orders o where 1 = 1  and status = CAST($1 AS text)  ",

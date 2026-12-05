@@ -41,6 +41,7 @@ export function describeField(row: FieldRow): Field {
     position: row.position,
     nullable: row.nullable,
     primaryKey: row.primaryKey,
+    declaredPrimaryKey: row.declaredPrimaryKey,
     foreignKey: row.foreignKey,
     visibility: row.visibility,
     display: row.display,
@@ -65,6 +66,8 @@ function describeTable(
     visible: row.visible,
     active: row.active,
     rowEstimate: row.rowEstimate,
+    partitionKey: row.partitionKey,
+    sortKey: row.sortKey,
     fields: fieldRows.sort((a, b) => a.position - b.position).map(describeField),
     access,
   };
