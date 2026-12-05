@@ -246,6 +246,14 @@ export interface Dialect extends RenderTarget {
    * applies exactly this. Absent when it needs nothing.
    */
   session?: SessionNeeds | undefined;
+  /**
+   * How a native question's date-and-time column reads when a question is
+   * built on it, from the type its driver reported: as instants, or as
+   * wall-clock times on the source zone. Absent, a type that names a time
+   * zone (`timestamp with time zone`, `timestamptz`) holds instants and any
+   * other holds wall-clock times.
+   */
+  nativeTime?: ((databaseType: string) => "instant" | "source-local") | undefined;
 }
 
 /**
