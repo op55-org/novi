@@ -24,7 +24,8 @@
 //          name=<label> (names the file instead of a hash of the steps)
 //
 // A whole page taller than about 16,000 pixels does not come out whole:
-// shoot its sections with `element=` instead.
+// shoot its sections with `element=` instead. An element is shot at the top
+// of a window as tall as it is, wherever it is on the page.
 //
 // Pages behind sign-in need a session: set NOVI_SCREENSHOT_EMAIL and
 // NOVI_SCREENSHOT_PASSWORD and the script signs in first.
@@ -164,6 +165,32 @@ async function runSteps(page, steps) {
   return element;
 }
 
+/**
+ * Shoots one element. Chrome draws a capture far down a long page wrongly,
+ * so the element is scrolled to the top of a window made as tall as it is,
+ * and the window is shot; the window's size is put back afterwards.
+ */
+async function shootElement(page, selector, path) {
+  const element = page.locator(selector).first();
+  await element.scrollIntoViewIfNeeded();
+  const box = await element.boundingBox();
+  if (box === null) throw new Error(`${selector} is not on the page.`);
+  const viewport = page.viewportSize();
+  const top = await page.evaluate((y) => window.scrollY + y, box.y);
+  await page.setViewportSize({ width: viewport.width, height: Math.ceil(box.height) });
+  await page.evaluate((y) => window.scrollTo(0, y), top);
+  // Two frames for anything that follows the window's size.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  const at = await element.boundingBox();
+  await page.screenshot({
+    path,
+    clip: { x: at?.x ?? box.x, y: at?.y ?? 0, width: box.width, height: box.height },
+  });
+  await page.setViewportSize(viewport);
+}
+
 async function signIn(context, base) {
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
   const password = process.env.NOVI_SCREENSHOT_PASSWORD;
@@ -212,7 +239,7 @@ async function main() {
           const element = await runSteps(page, steps);
           const name = `${fileName(spec)}-${size}-${theme}.png`;
           const path = join(options.out, name);
-          if (element) await page.locator(element).first().screenshot({ path });
+          if (element) await shootElement(page, element, path);
           else await page.screenshot({ path, fullPage: options.fullPage });
           console.log(`${join(options.out, name)}`);
         }
