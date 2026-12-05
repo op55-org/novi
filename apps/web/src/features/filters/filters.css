@@ -1,0 +1,141 @@
+/*
+ * Filter controls the question builder and a dashboard's filter bar share:
+ * value lists (a checklist, or typed values with suggestions) and the
+ * controls of time (two days, a period before or after today).
+ */
+
+.filter-values {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.filter-values__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+}
+
+.filter-values__search:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+.filter-values__search svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.filter-values__search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  outline: none;
+}
+
+.filter-values__search input:where(:focus-visible) {
+  box-shadow: none;
+}
+
+.filter-values__list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 240px;
+  margin: 0;
+  padding: var(--space-1) 2px;
+  overflow-y: auto;
+  border: 0;
+}
+
+.filter-values__none,
+.filter-values__hint {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.filter-values__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-values__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 2px 0 var(--space-2);
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  font: var(--text-small);
+}
+
+.filter-values__chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-values__chip button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.filter-values__chip button:where(:hover) {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.filter-values__chip button:where(:focus-visible) {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.filter-values__chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.filter-values__suggestions {
+  max-height: 200px;
+  padding: 0;
+}
+
+.filter-values__loading {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.filter-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.filter-pair > :not(span) {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-relative {
+  display: grid;
+  gap: var(--space-2);
+}

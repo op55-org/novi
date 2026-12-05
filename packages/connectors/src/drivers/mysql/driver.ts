@@ -14,7 +14,13 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { connectChecked } from "../../net.ts";
-import { type BatchSource, BatchStream, RunControl, untilStopped } from "../../run-control.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  RunControl,
+  runLabel,
+  untilStopped,
+} from "../../run-control.ts";
 import { MYSQL_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
@@ -118,19 +124,19 @@ export function checkServer(version: string, zoneProbe: unknown): string {
 export function mysqlDriver(): Driver {
   return {
     id: "mysql",
-    displayName: "MySQL / MariaDB",
-    dialect: "mysql",
-    form: serverForm(
-      3306,
-      "Experimental. Needs MySQL 8.0.17 or later, or MariaDB, with its time zone tables loaded.",
-    ),
+    displayName: "MySQL / MariaDB (experimental)",
+    form: serverForm(3306),
     capabilities: {
       structured: true,
       native: true,
       schemas: true,
       foreignKeys: true,
-      cancellation: true,
+      // `KILL QUERY` from a connection of its own; the statement then fails as interrupted.
+      cancellation: "confirmed",
       readOnly: "transaction",
+      binds: true,
+      limits: { time: true, rows: false, bytes: false, read: false },
+      billsByRead: false,
     },
     async connect(config, context) {
       return new MysqlConnection(readServerSettings(config, 3306), context);
@@ -343,9 +349,15 @@ class MysqlConnection implements Connection {
     ) {
       throw new NoviError("unsupported", "MySQL runs SQL statements only.");
     }
-    const text = request.text;
+    checkStatement(request.text, {
+      lexer: MYSQL_LEXER,
+      reads: READS,
+      refusedWords: REFUSED_WORDS,
+    });
+    // The run's id as a comment, which the server's process list and logs show.
+    const label = runLabel(options.runId);
+    const text = `/* ${label} */ ${request.text}`;
     const params = request.params as SqlParam[];
-    checkStatement(text, { lexer: MYSQL_LEXER, reads: READS, refusedWords: REFUSED_WORDS });
     const startedAt = Date.now();
     const control = new RunControl(options);
     let connection: PoolConnection;
@@ -431,7 +443,7 @@ class MysqlConnection implements Connection {
       },
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, first) };
+    return { columns, batches: new BatchStream(source, control, first), engineId: label };
   }
 
   async close(): Promise<void> {
@@ -537,6 +549,8 @@ async function readCatalog(
       rowEstimate: estimate !== null && Number.isFinite(estimate) ? estimate : null,
       columns: [],
       foreignKeys: [],
+      partitionKey: [],
+      sortKey: [],
     });
   }
   for (const [schema, table, name, dataType, columnType, nullable, key, comment] of columns) {
@@ -550,6 +564,7 @@ async function readCatalog(
       temporalStorage: type.temporalStorage,
       nullable: nullable === "YES",
       primaryKey: key === "PRI",
+      declaredPrimaryKey: false,
       position: target.columns.length,
       description: typeof comment === "string" && comment !== "" ? comment : null,
     });
@@ -566,6 +581,8 @@ async function readCatalog(
     tables.get(id(row[0], row[1]))?.foreignKeys.push({
       column: String(row[3]),
       references: { schema: String(row[4]), table: String(row[5]), column: String(row[6]) },
+      // InnoDB checks the keys it lists; engines that ignore keys list none.
+      enforced: true,
     });
   }
   return [...tables.values()];

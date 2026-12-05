@@ -84,10 +84,10 @@ the screen they belong to.
 ## Data sources
 
 **What a data source is.** A database Novi reads: PostgreSQL, MySQL or
-MariaDB, or a DuckDB or SQLite file. Once it is connected, Novi lists its
-tables and fields (a sync), and people can ask questions of them. To add
-one you need the database's address, its name, and an account that can only
-read it.
+MariaDB, ClickHouse, or a DuckDB or SQLite file. Once it is connected,
+Novi lists its tables and fields (a sync), and people can ask questions of
+them. To add one you need the database's address, its name, and an account
+that can only read it.
 
 **Adding one.** Fill in how Novi reaches it, test the connection, then
 connect. Saving a connection that changed tests it first. When the test
@@ -95,31 +95,12 @@ fails because the database cannot be reached, the source can be saved
 anyway, for a database that is not reachable yet; its sync fails until it
 is. When a setting is wrong, it cannot be saved.
 
-**Reading only.** Novi only reads from data sources. Where the database asks
-for an account, give Novi one that can only read. How firmly each engine
-holds Novi to reading:
-
-| Engine | Read-only by | What it means |
-| --- | --- | --- |
-| PostgreSQL, MySQL / MariaDB | Transaction | Every query runs in a read-only transaction that Novi rolls back, so even an account that could write cannot change data through Novi. |
-| SQLite, DuckDB | Connection | The file is opened read-only, so nothing can be written through Novi. DuckDB queries cannot read any file but the ones given. |
-| An engine that cannot be told to only read | Nothing | An account that can only read is what keeps the data safe. The form says so in one line. |
-
-**The connection form.**
-
-| Control | Notes |
-| --- | --- |
-| Name | What people see it called: "Shop", "Warehouse", "Billing". |
-| Host | The database server's name or address, as Novi's server reaches it. |
-| User name | An account that can only read. Novi never writes, but an account that cannot makes sure. |
-| Encryption (TLS) | *Encrypted and verified* checks that the server's certificate is valid for the host: the safest choice. *Encrypted, not verified* encrypts without checking the certificate. *Off* only on a network you trust. |
-| CA certificate | The certificate of the authority that signed the server's, in PEM form (it starts with `-----BEGIN CERTIFICATE-----`). Empty trusts the usual public authorities. |
-| Connections at once | How many connections Novi may open to the database at the same time. |
-| SQLite: Database file | The full path of the file on Novi's server, such as `/data/shop.db`, in a folder the server's operator allows (`NOVI_FILE_ROOTS`, or the data directory's `files`). Opened read-only. |
-| SQLite: Queries at once | How many queries may read the file at the same time; each runs in a background thread of its own. |
-| DuckDB: Database file and Data files | A DuckDB database file, data files, or both. Data files are CSV, Parquet, or JSON, one full path per line; each becomes a table named after its file (`/data/sales.csv` becomes `sales`). Without a database file, only the data files are queried. |
-| DuckDB: Memory limit (MB) | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
-| MySQL / MariaDB | Experimental: not yet tested against a running MySQL or MariaDB server. Needs MySQL 8.0.17 or later, or MariaDB, with the server's time zone tables loaded. |
+**The connection form.** What each engine's settings mean, how each engine
+keeps Novi to reading, and the account to give it are in
+[Connecting data sources](running.md#connecting-data-sources). The form
+says one line, "Give Novi an account that can only read.", only for an
+engine that cannot be told to only read. *Name* is what people see it
+called: "Shop", "Warehouse", "Billing".
 
 **Who may use it** (asked when adding a source; changed later in
 Permissions, group by group):
@@ -134,9 +115,9 @@ Permissions, group by group):
 
 - *Sample tables after each sync.* After each sync, Novi reads up to 10,000
   rows of each table to learn what its fields hold. That gives filters lists
-  of values and charts sensible bins. On a warehouse that bills by the data
-  it reads, each sample is a query that reads rows nobody asked for, and
-  costs money: turn it off there.
+  of values and charts sensible bins. On an engine that bills by the data a
+  statement reads, each sample is a query that reads rows nobody asked for,
+  and costs money, so it starts off there.
 - *Database time zone.* Dates and times the database stores without a time
   zone are read as this zone's local time. UTC by default.
 - *Sync tables and fields.* How often Novi reads the list of tables and
@@ -260,5 +241,3 @@ sampled yet is sampled after the next sync, if sampling is on.
 
 - **SQL editor**: write SQL against a data source with completion for its
   tables and fields, run it, and chart the result.
-- **Dashboards**: cards, filters, and tabs, with an editing mode to arrange
-  them.

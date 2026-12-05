@@ -1,0 +1,101 @@
+import type { DownloadFormat } from "@novi/core";
+import { createContext, type Dispatch, useContext } from "react";
+import type { VisualizationClickEvent } from "../visualization/index.ts";
+import type { EditorAction } from "./editor.ts";
+import type { DashboardRunner, Visibility } from "./runs.ts";
+
+/**
+ * What every card of a dashboard shares, given once by the page: the
+ * runner, where cards are, and the page's actions. The actions are read
+ * through the page's latest state, so they keep their identity and a card
+ * is not drawn again when the page changes around it.
+ */
+export interface CardActions {
+  /** A click on a card's visualization: its menu, or a filter set at once (a brush). */
+  click(cardId: string, event: VisualizationClickEvent): void;
+  download(cardId: string, format: DownloadFormat): void;
+  /** Opens a filter's control in the bar (its settings while editing). */
+  openFilter(parameterId: string): void;
+  /** Opens the drawer that changes how a card is drawn, here only. */
+  openVisualization(cardId: string): void;
+  /** Asks which saved question a card shows instead. */
+  replaceQuestion(cardId: string): void;
+  /** Says something to assistive technology: where a card moved. */
+  announce(text: string): void;
+}
+
+export interface DashboardEnvironment {
+  dashboardId: string;
+  runner: DashboardRunner;
+  /** Follows a card's element: whether it is in the window, near it, or far. */
+  observe(element: HTMLElement, id: string): () => void;
+  dispatch: Dispatch<EditorAction>;
+  actions: CardActions;
+}
+
+export const DashboardContext = createContext<DashboardEnvironment | null>(null);
+
+/** The dashboard a card is on; a card outside one is a mistake in the code. */
+export function useDashboard(): DashboardEnvironment {
+  const environment = useContext(DashboardContext);
+  if (!environment) throw new Error("A dashboard card was rendered outside its dashboard.");
+  return environment;
+}
+
+/**
+ * Follows cards' elements and tells the runner where each is: in the
+ * window, within a window's height of it (run ahead), or far (not run).
+ * Without `IntersectionObserver` every card counts as in view.
+ */
+export class VisibilityTracker {
+  readonly #report: (id: string, visibility: Visibility) => void;
+  readonly #visible: IntersectionObserver | null;
+  readonly #near: IntersectionObserver | null;
+  #ids = new WeakMap<Element, string>();
+  #state = new Map<string, { visible: boolean; near: boolean }>();
+
+  constructor(report: (id: string, visibility: Visibility) => void) {
+    this.#report = report;
+    if (typeof IntersectionObserver === "undefined") {
+      this.#visible = null;
+      this.#near = null;
+      return;
+    }
+    this.#visible = new IntersectionObserver((entries) => this.#update(entries, "visible"));
+    this.#near = new IntersectionObserver((entries) => this.#update(entries, "near"), {
+      rootMargin: "100% 0px 100% 0px",
+    });
+  }
+
+  observe = (element: HTMLElement, id: string): (() => void) => {
+    this.#ids.set(element, id);
+    if (!this.#visible || !this.#near) {
+      this.#report(id, "visible");
+      return () => {};
+    }
+    this.#visible.observe(element);
+    this.#near.observe(element);
+    return () => {
+      this.#visible?.unobserve(element);
+      this.#near?.unobserve(element);
+      this.#state.delete(id);
+      this.#report(id, "far");
+    };
+  };
+
+  disconnect(): void {
+    this.#visible?.disconnect();
+    this.#near?.disconnect();
+  }
+
+  #update(entries: IntersectionObserverEntry[], which: "visible" | "near"): void {
+    for (const entry of entries) {
+      const id = this.#ids.get(entry.target);
+      if (id === undefined) continue;
+      const state = this.#state.get(id) ?? { visible: false, near: false };
+      state[which] = entry.isIntersecting;
+      this.#state.set(id, state);
+      this.#report(id, state.visible ? "visible" : state.near ? "near" : "far");
+    }
+  }
+}

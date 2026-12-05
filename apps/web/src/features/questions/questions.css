@@ -287,11 +287,6 @@
   min-width: 0;
 }
 
-.question-filter__relative {
-  display: grid;
-  gap: var(--space-2);
-}
-
 .question-filter__error {
   color: var(--danger);
 }
@@ -303,126 +298,6 @@
 
 .question-filter > .ui-button[data-variant="quiet"] {
   justify-self: start;
-}
-
-.question-values {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.question-values__search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  color: var(--ink-2);
-}
-
-.question-values__search:focus-within {
-  box-shadow: var(--focus-ring);
-}
-
-.question-values__search svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
-.question-values__search input {
-  flex: 1;
-  min-width: 0;
-  background: none;
-  border: 0;
-  color: var(--ink);
-  outline: none;
-}
-
-.question-values__search input:where(:focus-visible) {
-  box-shadow: none;
-}
-
-.question-values__list {
-  display: grid;
-  gap: var(--space-1);
-  max-height: 240px;
-  margin: 0;
-  padding: var(--space-1) 2px;
-  overflow-y: auto;
-  border: 0;
-}
-
-.question-values__none,
-.question-values__hint {
-  color: var(--ink-2);
-  font: var(--text-small);
-}
-
-.question-values__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.question-values__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  max-width: 100%;
-  height: 26px;
-  padding: 0 2px 0 var(--space-2);
-  background: var(--stone-2);
-  border-radius: var(--radius-chip);
-  font: var(--text-small);
-}
-
-.question-values__chip > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.question-values__chip button {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-chip);
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.question-values__chip button:where(:hover) {
-  background: var(--line);
-  color: var(--ink);
-}
-
-.question-values__chip button:where(:focus-visible) {
-  box-shadow: var(--focus-ring);
-  outline: none;
-}
-
-.question-values__chip svg {
-  width: 14px;
-  height: 14px;
-}
-
-.question-values__suggestions {
-  max-height: 200px;
-  padding: 0;
-}
-
-.question-values__loading {
-  display: grid;
-  gap: var(--space-2);
 }
 
 /* -- The notice after an edit ---------------------------------------------------------- */
@@ -465,17 +340,6 @@
   display: flex;
   align-items: center;
   margin-left: auto;
-}
-
-.question-run {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-2);
-}
-
-.question-run__time {
-  font-variant-numeric: tabular-nums;
 }
 
 .question-result__body {
@@ -581,17 +445,6 @@
 .question-empty__filter svg {
   width: 14px;
   height: 14px;
-}
-
-/* The drill menu's anchor: where the click landed, in the window. */
-.question-drill__anchor {
-  position: fixed;
-  pointer-events: none;
-}
-
-.question-drill__sub {
-  max-height: min(360px, var(--radix-dropdown-menu-content-available-height, 360px));
-  overflow-y: auto;
 }
 
 /* -- New question: what data? ----------------------------------------------------------------- */

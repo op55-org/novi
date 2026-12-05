@@ -22,6 +22,8 @@ import {
   NoAccess,
   SegmentedControl,
 } from "../../../ui/index.ts";
+import { DrillMenu } from "../../drills/index.ts";
+import { formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
@@ -33,8 +35,6 @@ import {
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
 import type { QuestionRunner, RunSnapshot } from "../runs.ts";
-import { DrillMenu } from "./DrillMenu.tsx";
-import { formatDuration, RunStatus } from "./RunStatus.tsx";
 
 export interface ResultAreaProps {
   snapshot: RunSnapshot;

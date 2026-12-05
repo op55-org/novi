@@ -139,6 +139,26 @@ describe("adding a data source from nothing", () => {
     });
   });
 
+  it("does not sample an engine that bills by the data read unless told to", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const sqlite = engine("sqlite");
+    api.engines = api.engines.map((each) =>
+      each.id === "sqlite"
+        ? { ...sqlite, capabilities: { ...sqlite.capabilities, billsByRead: true } }
+        : each,
+    );
+    openApp("/admin/datasources/new?engine=sqlite", api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), "Warehouse");
+    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
+    const sample = screen.getByRole("switch", { name: /Sample tables/ }) as HTMLInputElement;
+    expect(sample.checked).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
+    expect(sent(api, "POST", /^\/api\/v1\/datasources$/)).toMatchObject({ profiling: false });
+  });
+
   it("asks for an account that can only read only where the engine cannot be held to reading", async () => {
     // PostgreSQL runs each query in a read-only transaction: no words needed.
     openApp("/admin/datasources/new?engine=postgres", new FakeNovi());

@@ -1,0 +1,323 @@
+import type { ResultSet } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import type { RunStreamEvent, RunStreamOptions } from "../../src/api/index.ts";
+import { cardKey, DashboardRunner, type PlannedCard } from "../../src/features/dashboards/runs.ts";
+import { DASHBOARD_ID } from "./fixtures.ts";
+
+const result = (value: number): ResultSet => ({
+  version: 1,
+  runId: `run-${value}`,
+  timeZone: "UTC",
+  columns: [
+    {
+      name: "count",
+      displayName: "Count",
+      baseType: "integer",
+      kind: "aggregation",
+      role: "measure",
+      encoding: "f64",
+    },
+  ],
+  data: [[value]],
+  rowCount: 1,
+  truncated: false,
+  durationMs: 3,
+  cachedAt: null,
+});
+
+interface Stream {
+  url: string;
+  body: { cardIds?: string[]; parameters?: unknown; fresh?: boolean };
+  send: (event: RunStreamEvent) => void;
+  /** Ends the stream as the server does after its last event. */
+  end: () => void;
+  aborted: () => boolean;
+}
+
+/** A runner over streams the test answers, one record per stream asked for. */
+function runner(nearBatch = 2) {
+  const streams: Stream[] = [];
+  const stream = (url: string, body: unknown, options: RunStreamOptions) =>
+    new Promise<void>((resolve, reject) => {
+      options.signal?.addEventListener("abort", () =>
+        reject(new DOMException("The run was cancelled.", "AbortError")),
+      );
+      streams.push({
+        url,
+        body: body as Stream["body"],
+        send: (event) => options.onEvent(event),
+        end: resolve,
+        aborted: () => options.signal?.aborted === true,
+      });
+    });
+  return { runs: new DashboardRunner(DASHBOARD_ID, { stream, nearBatch }), streams };
+}
+
+const settle = () => new Promise((done) => setTimeout(done, 0));
+
+const card = (id: string, wired: { id: string; value: unknown }[] = []): PlannedCard => ({
+  id,
+  key: cardKey({ kind: "card" }, wired),
+  route: { kind: "card" },
+});
+
+/** Answers every card of a stream and ends it. */
+function answerAll(stream: Stream | undefined, value = 1) {
+  if (!stream) throw new Error("No stream was asked for.");
+  for (const id of stream.body.cardIds ?? []) {
+    stream.send({ type: "result", key: id, result: result(value) });
+  }
+  stream.send({ type: "done" });
+  stream.end();
+}
+
+describe("running a dashboard's cards", () => {
+  it("asks for the cards in view first in one stream, then those near in batches, never those far", async () => {
+    const { runs, streams } = runner(2);
+    runs.plan([card("a"), card("b"), card("c"), card("d"), card("e"), card("f")], {});
+    await settle();
+    expect(streams).toHaveLength(0);
+    // Reports of one moment make one batch: the cards in view, whatever order they came in.
+    runs.setVisibility("c", "near");
+    runs.setVisibility("d", "near");
+    runs.setVisibility("e", "near");
+    runs.setVisibility("f", "far");
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    expect(streams).toHaveLength(1);
+    expect(streams[0]?.url).toBe(`/api/v1/dashboards/${DASHBOARD_ID}/run`);
+    expect(streams[0]?.body.cardIds).toEqual(["a", "b"]);
+    expect(runs.busy).toBe(true);
+
+    answerAll(streams[0]);
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["c", "d"]);
+    answerAll(streams[1]);
+    await settle();
+    expect(streams[2]?.body.cardIds).toEqual(["e"]);
+    answerAll(streams[2]);
+    await settle();
+    expect(streams).toHaveLength(3);
+    expect(runs.busy).toBe(false);
+    expect(runs.snapshot("a").run).toMatchObject({ status: "done", result: { rowCount: 1 } });
+    expect(runs.snapshot("f").run).toBeNull();
+  });
+
+  it("waits for every report of one moment, even ones in separate callbacks, before choosing a batch", async () => {
+    const { runs, streams } = runner(2);
+    runs.plan([card("a"), card("b"), card("c")], {});
+    // The observer of what is near reports first; the one of what is in view, in its own callback.
+    runs.setVisibility("b", "near");
+    runs.setVisibility("c", "near");
+    queueMicrotask(() => runs.setVisibility("a", "visible"));
+    await settle();
+    expect(streams[0]?.body.cardIds).toEqual(["a"]);
+  });
+
+  it("does not ask again for a card scrolled out of view and back", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    runs.setVisibility("a", "far");
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(streams).toHaveLength(1);
+  });
+
+  it("asks again only for the cards a filter is wired to", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a", [{ id: "status", value: null }]), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+
+    runs.plan([card("a", [{ id: "status", value: "Paid" }]), card("b")], { status: "Paid" });
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(streams[1]?.body).toEqual({ cardIds: ["a"], parameters: { status: "Paid" } });
+    // The answer shown stays while the next one comes.
+    expect(runs.snapshot("a").run).toMatchObject({ status: "running", result: { rowCount: 1 } });
+    expect(runs.snapshot("b").run).toMatchObject({ status: "done" });
+  });
+
+  it("cancels a stream a change made stale, and asks again with the latest values", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a", [{ id: "status", value: "Paid" }])], { status: "Paid" });
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(streams).toHaveLength(1);
+
+    runs.plan([card("a", [{ id: "status", value: "Shipped" }])], { status: "Shipped" });
+    await settle();
+    expect(streams[0]?.aborted()).toBe(true);
+    expect(streams).toHaveLength(2);
+    expect(streams[1]?.body.parameters).toEqual({ status: "Shipped" });
+
+    // A late answer for the stale stream is not shown.
+    streams[0]?.send({ type: "result", key: "a", result: result(7) });
+    answerAll(streams[1], 3);
+    await settle();
+    expect(runs.snapshot("a").run).toMatchObject({ status: "done", result: { runId: "run-3" } });
+  });
+
+  it("keeps a stream whose cards are still current when another card changes", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b", [{ id: "status", value: null }])], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(streams[0]?.body.cardIds).toEqual(["a"]);
+    runs.setVisibility("b", "far");
+    runs.plan([card("a"), card("b", [{ id: "status", value: "Paid" }])], { status: "Paid" });
+    await settle();
+    expect(streams[0]?.aborted()).toBe(false);
+    expect(streams).toHaveLength(1);
+  });
+
+  it("refreshes past the cache: cards in view now, the others when they come near", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    runs.setVisibility("b", "far");
+    await settle();
+
+    runs.refresh();
+    await settle();
+    expect(streams[1]?.body).toEqual({ cardIds: ["a"], parameters: {}, fresh: true });
+    answerAll(streams[1]);
+    await settle();
+    runs.setVisibility("b", "near");
+    await settle();
+    expect(streams[2]?.body).toEqual({ cardIds: ["b"], parameters: {}, fresh: true });
+  });
+
+  it("refreshes one card past the cache", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    runs.refreshCard("b");
+    await settle();
+    expect(streams[1]?.body).toEqual({ cardIds: ["b"], parameters: {}, fresh: true });
+  });
+
+  it("shows a card's own error, and asks again on Retry", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    const stream = streams[0];
+    stream?.send({ type: "result", key: "a", result: result(1) });
+    stream?.send({
+      type: "error",
+      key: "b",
+      error: { code: "query-failed", message: "The database refused the query." },
+    });
+    stream?.send({ type: "done" });
+    stream?.end();
+    await settle();
+    expect(runs.snapshot("a").run?.status).toBe("done");
+    const failed = runs.snapshot("b").run;
+    expect(failed?.status).toBe("failed");
+    expect(failed?.status === "failed" ? String(failed.error) : "").toContain("refused");
+
+    runs.retry("b");
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["b"]);
+  });
+
+  it("says which cards wait their turn and which run", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    streams[0]?.send({ type: "heartbeat", waiting: ["b"] });
+    expect(runs.snapshot("a").phase).toBe("running");
+    expect(runs.snapshot("b").phase).toBe("queued");
+  });
+
+  it("fails what a stream ended without answering, and every card on an error for the whole stream", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    streams[0]?.send({ type: "done" });
+    streams[0]?.end();
+    await settle();
+    expect(runs.snapshot("a").run?.status).toBe("failed");
+
+    runs.setVisibility("b", "visible");
+    await settle();
+    streams[1]?.send({
+      type: "error",
+      error: { code: "forbidden", message: "You may not see this dashboard." },
+    });
+    streams[1]?.end();
+    await settle();
+    expect(runs.snapshot("b").run?.status).toBe("failed");
+  });
+
+  it("asks for a card not saved yet through its question", async () => {
+    const { runs, streams } = runner();
+    const unsaved: PlannedCard = {
+      id: "new",
+      key: cardKey({ kind: "question", questionId: "q1" }, []),
+      route: { kind: "question", questionId: "q1" },
+    };
+    runs.plan([unsaved], {});
+    runs.setVisibility("new", "visible");
+    await settle();
+    expect(streams[0]?.url).toBe("/api/v1/questions/q1/run");
+    expect(streams[0]?.body).toEqual({});
+  });
+
+  it("cancels what runs when the page goes, and asks again if it comes back", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a")], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    runs.dispose();
+    await settle();
+    expect(streams[0]?.aborted()).toBe(true);
+    expect(runs.busy).toBe(false);
+    runs.plan([card("a")], {});
+    await settle();
+    expect(streams).toHaveLength(2);
+    // Nothing asked for in the moment the page goes is sent after it has gone.
+    runs.retry("a");
+    runs.dispose();
+    await settle();
+    expect(streams).toHaveLength(2);
+  });
+
+  it("tells each card's reader once per change about that card", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    await settle();
+    let heardA = 0;
+    let heardB = 0;
+    runs.subscribe("a", () => heardA++);
+    runs.subscribe("b", () => heardB++);
+    runs.setVisibility("a", "visible");
+    await settle();
+    expect(heardA).toBe(1);
+    answerAll(streams[0]);
+    await settle();
+    expect(heardA).toBe(2);
+    expect(heardB).toBe(0);
+  });
+});

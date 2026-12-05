@@ -57,10 +57,17 @@ const wallInstantOf = (row: { wall: string }) => parseTime(row.wall, NY) as numb
 const iso = (epoch: number) => new Date(epoch).toISOString();
 const utc = (text: string) => Date.parse(text);
 
-const TYPES: Record<EngineId, { at: string; wall: string; ms: string }> = {
-  postgres: { at: "timestamptz", wall: "timestamp", ms: "bigint" },
-  duckdb: { at: "TIMESTAMPTZ", wall: "TIMESTAMP", ms: "BIGINT" },
-  sqlite: { at: "TEXT", wall: "TEXT", ms: "INTEGER" },
+const TYPES: Record<EngineId, { id: string; at: string; wall: string; ms: string }> = {
+  postgres: { id: "integer", at: "timestamptz", wall: "timestamp", ms: "bigint" },
+  duckdb: { id: "INTEGER", at: "TIMESTAMPTZ", wall: "TIMESTAMP", ms: "BIGINT" },
+  sqlite: { id: "INTEGER", at: "TEXT", wall: "TEXT", ms: "INTEGER" },
+  // A wall-clock time is a reading on UTC (see the ClickHouse dialect).
+  clickhouse: {
+    id: "Int32",
+    at: "DateTime64(3, 'UTC')",
+    wall: "DateTime64(3, 'UTC')",
+    ms: "Int64",
+  },
 };
 
 function clockRelation(engine: EngineId): RelationInfo {
@@ -98,18 +105,21 @@ beforeAll(async () => {
   engines = await openEngines();
   for (const engine of engines) {
     const types = TYPES[engine.id];
-    const table = SCHEMAS[engine.id] === null ? "clock" : `${SCHEMAS[engine.id]}.clock`;
-    await engine.raw(
-      `CREATE TABLE ${table} ("id" INTEGER, "at" ${types.at}, "ms" ${types.ms}, "wall" ${types.wall})`,
-      [],
+    await engine.create(
+      "clock",
+      [
+        ["id", types.id],
+        ["at", types.at],
+        ["ms", types.ms],
+        ["wall", types.wall],
+      ],
+      ROWS.map((row, index) => [
+        index + 1,
+        engine.id === "sqlite" ? new Date(instantOf(row)).toISOString() : row.at,
+        instantOf(row),
+        row.wall,
+      ]),
     );
-    for (const [index, row] of ROWS.entries()) {
-      const at = engine.id === "sqlite" ? new Date(instantOf(row)).toISOString() : row.at;
-      await engine.raw(
-        `INSERT INTO ${table} VALUES (${index + 1}, '${at}', ${instantOf(row)}, '${row.wall}')`,
-        [],
-      );
-    }
   }
 });
 afterAll(async () => {

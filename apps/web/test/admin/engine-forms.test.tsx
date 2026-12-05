@@ -24,8 +24,11 @@ const NEWCOMER: Engine = {
     native: true,
     schemas: true,
     foreignKeys: false,
-    cancellation: true,
+    cancellation: "abandon",
     readOnly: "none",
+    binds: true,
+    limits: { time: false, rows: false, bytes: false, read: false },
+    billsByRead: false,
   },
   form: {
     sections: [

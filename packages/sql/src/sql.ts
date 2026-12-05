@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, type ParamKind } from "@novi/core";
 
 /**
  * SQL fragments. Statements are built from fragments, never from strings:
@@ -29,32 +29,7 @@ export const MAX_STATEMENT_SIZE = 4_000_000;
 /** A parameter of a statement, as drivers bind it. */
 export type SqlParam = string | number | boolean | null;
 
-/**
- * What a bound value stands for, which decides the cast a dialect writes
- * around its placeholder and the form the value is bound in:
- *
- * | Kind | Value given | Means |
- * | --- | --- | --- |
- * | `text` | string | Text. |
- * | `integer` | number | A whole number. |
- * | `number` | number | Any number. |
- * | `exact` | decimal digits as text (`-12.50`) | A number kept exactly, of any size a database's exact numbers hold. |
- * | `boolean` | boolean | True or false. |
- * | `date` | `YYYY-MM-DD` | A calendar day. |
- * | `local` | `YYYY-MM-DDTHH:MM:SS.sss` | A wall-clock date and time without a zone. |
- * | `instant` | epoch milliseconds | A point in time. |
- * | `zone` | string | An IANA time zone name. |
- */
-export type ParamKind =
-  | "text"
-  | "integer"
-  | "number"
-  | "exact"
-  | "boolean"
-  | "date"
-  | "local"
-  | "instant"
-  | "zone";
+export type { ParamKind };
 
 export type Chunk =
   | { kind: "text"; text: string }
@@ -202,16 +177,19 @@ export interface RenderTarget {
   ): { text: string; value: SqlParam };
 }
 
-/** A statement's text and parameters. */
+/** A statement's text, its parameters, and what each parameter stands for. */
 export interface RenderedSql {
   text: string;
   params: SqlParam[];
+  /** The kind of each parameter, by position, as the compiler knew it. */
+  kinds: ParamKind[];
 }
 
 /** Writes a fragment out: identifiers quoted, placeholders numbered in order of appearance. */
 export function render(fragment: Sql, target: RenderTarget): RenderedSql {
   const texts: string[] = [];
   const params: SqlParam[] = [];
+  const kinds: ParamKind[] = [];
   // Depth-first without recursion: shared fragments are written out at each use.
   const stack: { parts: readonly (Chunk | Sql)[]; next: number }[] = [
     { parts: fragment.parts, next: 0 },
@@ -233,10 +211,11 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
     else {
       const bound = target.bind(params.length + 1, part.value, part.type);
       params.push(bound.value);
+      kinds.push(part.type);
       texts.push(bound.text);
     }
   }
-  return { text: texts.join(""), params };
+  return { text: texts.join(""), params, kinds };
 }
 
 /** How many parameters a fragment binds. */

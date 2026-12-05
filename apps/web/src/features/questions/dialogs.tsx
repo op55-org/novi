@@ -35,6 +35,8 @@ export interface SaveDialogProps {
   suggestedName: string;
   /** Where it goes unless the person picks another collection. */
   collectionId: string | null;
+  /** The dashboard it goes on instead of a collection: it then belongs to that dashboard. */
+  dashboardId?: string | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
   onSaved: (question: Question) => void;
@@ -48,6 +50,7 @@ export function SaveDialog({
   metadata,
   suggestedName,
   collectionId,
+  dashboardId,
   title,
   onSaved,
 }: SaveDialogProps) {
@@ -73,7 +76,7 @@ export function SaveDialog({
         body: {
           name: input.name,
           description: input.description || null,
-          collectionId: input.collectionId,
+          ...(dashboardId ? { dashboardId } : { collectionId: input.collectionId }),
           query: draft.query,
           visualization: draft.visualization,
           resultColumns: describeQuery(draft.query, metadata.provider),
@@ -88,12 +91,16 @@ export function SaveDialog({
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
   const collectionError =
-    tried && collection === null ? t("Choose where the question goes.") : undefined;
+    tried && collection === null && !dashboardId ? t("Choose where the question goes.") : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || collection === null) return;
-    save.mutate({ name: name.trim(), description: description.trim(), collectionId: collection });
+    if (name.trim() === "" || (collection === null && !dashboardId)) return;
+    save.mutate({
+      name: name.trim(),
+      description: description.trim(),
+      collectionId: collection ?? "",
+    });
   };
 
   return (
@@ -121,14 +128,16 @@ export function SaveDialog({
             rows={2}
           />
         </Field>
-        <Field label={t("Where it goes")} error={collectionError} required>
-          <CollectionPicker value={collection} onValueChange={setCollection} />
-        </Field>
+        {dashboardId ? null : (
+          <Field label={t("Where it goes")} error={collectionError} required>
+            <CollectionPicker value={collection} onValueChange={setCollection} />
+          </Field>
+        )}
         <DialogError error={save.isError ? save.error : null} />
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={save.isPending}>
-            {t("Save")}
+            {dashboardId ? t("Add to dashboard") : t("Save")}
           </Button>
         </DialogFooter>
       </form>

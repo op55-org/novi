@@ -1,4 +1,11 @@
-import type { BaseType, Join, NoviError, TemporalStorage, TimeUnit } from "@novi/core";
+import type {
+  BaseType,
+  Join,
+  NoviError,
+  SessionNeeds,
+  TemporalStorage,
+  TimeUnit,
+} from "@novi/core";
 import type { FunctionRegistry, ResolvedCall } from "@novi/query";
 import { writerFor } from "./functions.ts";
 import type { LexerSyntax } from "./native/lexer.ts";
@@ -232,34 +239,21 @@ export interface Dialect extends RenderTarget {
   /** How a field filter's column is assumed to store times when its metadata is unknown. */
   defaultTemporalStorage: TemporalStorage;
   /**
-   * Functions the engine does not have that the dialect's SQL calls, which a
-   * driver must register on every connection (SQLite's, listed in
-   * `SQLITE_FUNCTIONS` of `@novi/core`). Absent when it needs none.
+   * What the dialect's SQL needs of every connection or statement beyond
+   * the engine itself: functions to register (SQLite's, from
+   * `SQLITE_FUNCTIONS` of `@novi/core`), settings its meaning depends on
+   * (ClickHouse's). The server hands it to the engine's driver, which
+   * applies exactly this. Absent when it needs nothing.
    */
-  connectionFunctions?: readonly string[] | undefined;
-}
-
-/** The dialects a server offers. An instance, so tests and plugins can make their own. */
-export interface DialectRegistry {
-  get(id: string): Dialect | undefined;
-  list(): Dialect[];
-  /** Adds a dialect. Throws when the id is taken: that is a programming error. */
-  register(dialect: Dialect): void;
-}
-
-export function createDialectRegistry(dialects: readonly Dialect[] = []): DialectRegistry {
-  const byId = new Map<string, Dialect>();
-  const registry: DialectRegistry = {
-    get: (id) => byId.get(id),
-    list: () => [...byId.values()],
-    register(dialect) {
-      if (byId.has(dialect.id))
-        throw new Error(`The dialect "${dialect.id}" is already registered.`);
-      byId.set(dialect.id, dialect);
-    },
-  };
-  for (const dialect of dialects) registry.register(dialect);
-  return registry;
+  session?: SessionNeeds | undefined;
+  /**
+   * How a native question's date-and-time column reads when a question is
+   * built on it, from the type its driver reported: as instants, or as
+   * wall-clock times on the source zone. Absent, a type that names a time
+   * zone (`timestamp with time zone`, `timestamptz`) holds instants and any
+   * other holds wall-clock times.
+   */
+  nativeTime?: ((databaseType: string) => "instant" | "source-local") | undefined;
 }
 
 /**

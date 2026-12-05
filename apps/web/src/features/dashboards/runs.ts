@@ -1,0 +1,423 @@
+import { NoviError, type ParameterValues, type ResultSet, routeUrl, runRoutes } from "@novi/core";
+import { type RunStreamEvent, type RunStreamOptions, runStream } from "../../api/index.ts";
+import { t } from "../../i18n/index.ts";
+import { type RunPhase, runError, runPhaseAfter } from "../runs/index.ts";
+import type { VisualizationRun } from "../visualization/index.ts";
+
+/**
+ * Running a dashboard's cards. The page says what each card needs (its key:
+ * the values of the filters wired to it) and where each card is (in view,
+ * near it, or far); the runner asks the server for the cards that need an
+ * answer, those in view first, then those coming near, as one stream per
+ * batch whose events arrive per card.
+ *
+ * - One stream at a time: the server runs a stream's cards as many at a
+ *   time as one person may run, so a dashboard of fifty cards never starts
+ *   fifty statements from one browser. Identical cards are one execution on
+ *   the server already; the runner never splits them to defeat it.
+ * - A card that has its answer for its key is not asked again, however
+ *   often it scrolls in and out of view.
+ * - A change that makes a card in the stream under way stale (a filter
+ *   wired to it, a refresh) cancels that stream; its cards that are still
+ *   current are asked again with the next batch.
+ * - Results stay out of React state: each card reads its own snapshot,
+ *   which changes once per event about it.
+ */
+
+/** Where a card's answer is asked for: the dashboard's run route, or its question alone (a card not saved yet). */
+export type CardRoute = { kind: "card" } | { kind: "question"; questionId: string };
+
+/** What the page plans for a card. */
+export interface PlannedCard {
+  id: string;
+  /** What its answer depends on; an answer for another key is stale. */
+  key: string;
+  route: CardRoute;
+}
+
+/** How near the window a card is: in it, near enough to run ahead, or far. */
+export type Visibility = "visible" | "near" | "far";
+
+/** A card's run, as the card reads it. */
+export interface CardRunState {
+  /** What the visualization is given; null before the card is first asked for. */
+  run: VisualizationRun | null;
+  phase: RunPhase | null;
+  /** When the run under way was sent (`Date.now()`). */
+  startedAt: number | null;
+  /** When the answer shown arrived (`Date.now()`). */
+  finishedAt: number | null;
+}
+
+const IDLE: CardRunState = { run: null, phase: null, startedAt: null, finishedAt: null };
+
+interface Entry {
+  id: string;
+  key: string;
+  route: CardRoute;
+  visibility: Visibility;
+  /** The key (with the refresh it belongs to) of the answer or failure shown. */
+  doneKey: string | null;
+  /** The refresh the answer shown was asked at. */
+  doneAt: number;
+  /** The key being asked for, while it is. */
+  runningKey: string | null;
+  /** Its next answer skips the cache (Refresh on the card). */
+  forceFresh: boolean;
+  state: CardRunState;
+  listeners: Set<() => void>;
+}
+
+interface Batch {
+  controller: AbortController;
+  /** The key each card was asked with. */
+  keys: Map<string, string>;
+  /** Cards with no answer yet. */
+  pending: Set<string>;
+}
+
+type Stream = (url: string, body: unknown, options: RunStreamOptions) => Promise<void>;
+
+export interface DashboardRunnerOptions {
+  /** Reads a run's stream; the API client's by default. */
+  stream?: Stream;
+  /** How many cards near the window, not in it, are asked for in one stream. */
+  nearBatch?: number;
+}
+
+/** A dashboard's card runs. One per page; `dispose` when the page goes. */
+export class DashboardRunner {
+  readonly #dashboardId: string;
+  readonly #stream: Stream;
+  readonly #nearBatch: number;
+  #entries = new Map<string, Entry>();
+  #values: ParameterValues = {};
+  /** Raised by each refresh: every answer from before it is stale, and asked for afresh. */
+  #generation = 0;
+  #batch: Batch | null = null;
+  #scheduled = false;
+  /** Set when the page goes; planning again starts it once more. */
+  #stopped = false;
+  #busyListeners = new Set<() => void>();
+
+  constructor(dashboardId: string, options: DashboardRunnerOptions = {}) {
+    this.#dashboardId = dashboardId;
+    this.#stream = options.stream ?? runStream;
+    this.#nearBatch = options.nearBatch ?? 4;
+  }
+
+  // -- What cards read -----------------------------------------------------
+
+  subscribe = (id: string, listener: () => void): (() => void) => {
+    const entry = this.#entry(id);
+    entry.listeners.add(listener);
+    return () => entry.listeners.delete(listener);
+  };
+
+  snapshot = (id: string): CardRunState => this.#entries.get(id)?.state ?? IDLE;
+
+  /** Whether a stream is under way. */
+  get busy(): boolean {
+    return this.#batch !== null;
+  }
+
+  subscribeBusy = (listener: () => void): (() => void) => {
+    this.#busyListeners.add(listener);
+    return () => this.#busyListeners.delete(listener);
+  };
+
+  // -- What the page says ---------------------------------------------------
+
+  /**
+   * The cards and the filters' values now. A card whose key changed has a
+   * stale answer; the stream under way is cancelled when it holds one.
+   */
+  plan(cards: readonly PlannedCard[], values: ParameterValues): void {
+    this.#stopped = false;
+    this.#values = values;
+    const planned = new Set<string>();
+    for (const card of cards) {
+      planned.add(card.id);
+      const entry = this.#entry(card.id);
+      entry.key = card.key;
+      entry.route = card.route;
+    }
+    for (const id of [...this.#entries.keys()]) {
+      const entry = this.#entries.get(id);
+      if (!planned.has(id) && entry && entry.listeners.size === 0 && entry.runningKey === null) {
+        this.#entries.delete(id);
+      }
+    }
+    this.#cancelStale();
+    this.#schedule();
+  }
+
+  /** Where a card is now; a card coming into view or near it is asked for if it needs to be. */
+  setVisibility(id: string, visibility: Visibility): void {
+    const entry = this.#entry(id);
+    if (entry.visibility === visibility) return;
+    entry.visibility = visibility;
+    this.#schedule();
+  }
+
+  /** Asks for every card afresh, past the cache; those out of view when they come near. */
+  refresh(): void {
+    this.#generation += 1;
+    this.#cancelStale();
+    this.#schedule();
+  }
+
+  /** Asks for one card again. */
+  retry(id: string): void {
+    const entry = this.#entries.get(id);
+    if (!entry) return;
+    entry.doneKey = null;
+    this.#schedule();
+  }
+
+  /** Asks for one card afresh, past the cache. */
+  refreshCard(id: string): void {
+    const entry = this.#entries.get(id);
+    if (!entry || entry.runningKey !== null) return;
+    entry.doneKey = null;
+    entry.forceFresh = true;
+    this.#schedule();
+  }
+
+  /**
+   * Cancels what is running: the page is leaving. Cards it was asking for
+   * are asked for again if the page plans them again.
+   */
+  dispose(): void {
+    this.#stopped = true;
+    const batch = this.#batch;
+    if (!batch) return;
+    batch.controller.abort();
+    for (const id of batch.pending) {
+      const entry = this.#entries.get(id);
+      if (entry) entry.runningKey = null;
+    }
+    this.#finish(batch);
+  }
+
+  // -- Inside ------------------------------------------------------------------
+
+  #entry(id: string): Entry {
+    let entry = this.#entries.get(id);
+    if (!entry) {
+      entry = {
+        id,
+        key: "",
+        route: { kind: "card" },
+        visibility: "far",
+        doneKey: null,
+        doneAt: -1,
+        runningKey: null,
+        forceFresh: false,
+        state: IDLE,
+        listeners: new Set(),
+      };
+      this.#entries.set(id, entry);
+    }
+    return entry;
+  }
+
+  #fullKey(entry: Entry): string {
+    return `${entry.key}\u0000${this.#generation}`;
+  }
+
+  #set(entry: Entry, next: Partial<CardRunState>): void {
+    entry.state = { ...entry.state, ...next };
+    for (const listener of entry.listeners) listener();
+  }
+
+  #needs(entry: Entry): boolean {
+    if (entry.key === "" || entry.visibility === "far") return false;
+    const key = this.#fullKey(entry);
+    return entry.doneKey !== key && entry.runningKey !== key;
+  }
+
+  /** Cancels the stream under way when one of its cards is now asked for with another key. */
+  #cancelStale(): void {
+    const batch = this.#batch;
+    if (!batch) return;
+    const stale = [...batch.pending].some((id) => {
+      const entry = this.#entries.get(id);
+      return !entry || this.#fullKey(entry) !== batch.keys.get(id);
+    });
+    if (!stale) return;
+    batch.controller.abort();
+    for (const id of batch.pending) {
+      const entry = this.#entries.get(id);
+      if (entry) entry.runningKey = null;
+    }
+    this.#finish(batch);
+  }
+
+  #finish(batch: Batch): void {
+    if (this.#batch !== batch) return;
+    this.#batch = null;
+    for (const listener of this.#busyListeners) listener();
+  }
+
+  /**
+   * Starts the next batch in a task of its own, after the reports of one
+   * moment: the observers of what is in view and what is near report in
+   * separate callbacks of one task, and a plan comes with the visibility
+   * after it. They make one batch, not a stream for the first report and
+   * another for the rest.
+   */
+  #schedule(): void {
+    if (this.#scheduled) return;
+    this.#scheduled = true;
+    setTimeout(() => {
+      this.#scheduled = false;
+      this.#pump();
+    }, 0);
+  }
+
+  /** Starts the next batch, if nothing is under way and a card needs an answer. */
+  #pump(): void {
+    if (this.#stopped || this.#batch !== null) return;
+    const waiting = [...this.#entries.values()].filter((entry) => this.#needs(entry));
+    if (waiting.length === 0) return;
+    const visible = waiting.filter((entry) => entry.visibility === "visible");
+    const first = (visible.length > 0 ? visible : waiting)[0];
+    if (!first) return;
+    const fresh = this.#fresh(first);
+    let chosen: Entry[];
+    if (first.route.kind === "question") chosen = [first];
+    else {
+      const pool = (visible.length > 0 ? visible : waiting).filter(
+        (entry) => entry.route.kind === "card" && this.#fresh(entry) === fresh,
+      );
+      chosen = visible.length > 0 ? pool : pool.slice(0, this.#nearBatch);
+    }
+    this.#start(chosen, fresh);
+  }
+
+  /** Whether a card's next answer must skip the cache: it had one from before a refresh. */
+  #fresh(entry: Entry): boolean {
+    return entry.forceFresh || (entry.doneKey !== null && entry.doneAt < this.#generation);
+  }
+
+  #start(entries: Entry[], fresh: boolean): void {
+    const controller = new AbortController();
+    const batch: Batch = {
+      controller,
+      keys: new Map(entries.map((entry) => [entry.id, this.#fullKey(entry)])),
+      pending: new Set(entries.map((entry) => entry.id)),
+    };
+    this.#batch = batch;
+    for (const listener of this.#busyListeners) listener();
+    const now = Date.now();
+    for (const entry of entries) {
+      entry.runningKey = this.#fullKey(entry);
+      entry.forceFresh = false;
+      const previous = entry.state.run;
+      const shown: ResultSet | undefined =
+        previous?.status === "done" || previous?.status === "running" ? previous.result : undefined;
+      this.#set(entry, {
+        run: shown ? { status: "running", result: shown } : { status: "running" },
+        phase: null,
+        startedAt: now,
+      });
+    }
+    const generation = this.#generation;
+    const single =
+      entries.length === 1 && entries[0]?.route.kind === "question" ? entries[0] : null;
+    const url =
+      single && single.route.kind === "question"
+        ? routeUrl(runRoutes.question.path, { id: single.route.questionId })
+        : routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
+    const body = single
+      ? fresh
+        ? { fresh: true }
+        : {}
+      : {
+          cardIds: entries.map((entry) => entry.id),
+          parameters: this.#values,
+          ...(fresh ? { fresh: true } : {}),
+        };
+    const live = () => this.#batch === batch && !controller.signal.aborted;
+    const settle = (id: string, next: Partial<CardRunState>) => {
+      const entry = this.#entries.get(id);
+      if (!entry || !batch.pending.has(id)) return;
+      batch.pending.delete(id);
+      entry.runningKey = null;
+      entry.doneKey = batch.keys.get(id) ?? null;
+      entry.doneAt = generation;
+      this.#set(entry, { ...next, phase: null, startedAt: null });
+    };
+    const failAll = (error: unknown) => {
+      for (const id of [...batch.pending]) settle(id, { run: { status: "failed", error } });
+    };
+    this.#stream(url, body, {
+      signal: controller.signal,
+      onEvent: (event: RunStreamEvent) => {
+        if (!live()) return;
+        const key = "key" in event ? event.key : undefined;
+        const id = key ?? single?.id;
+        switch (event.type) {
+          case "result":
+            if (id)
+              settle(id, { run: { status: "done", result: event.result }, finishedAt: Date.now() });
+            break;
+          case "error":
+            if (key === undefined && !single) failAll(runError(event));
+            else if (id) settle(id, { run: { status: "failed", error: runError(event) } });
+            break;
+          case "heartbeat": {
+            const waiting = event.waiting ? new Set(event.waiting) : null;
+            for (const pending of batch.pending) {
+              const entry = this.#entries.get(pending);
+              if (!entry) continue;
+              const phase = waiting
+                ? waiting.has(pending)
+                  ? "queued"
+                  : "running"
+                : runPhaseAfter(event, entry.state.phase);
+              if (phase !== entry.state.phase) this.#set(entry, { phase });
+            }
+            break;
+          }
+          default:
+            break;
+        }
+      },
+    })
+      .then(() => {
+        if (!live()) return;
+        // Every card is answered before `done`; one that was not says so.
+        failAll(
+          new NoviError(
+            "internal",
+            t("Novi's server ended the run without an answer for this question. Try again."),
+          ),
+        );
+      })
+      .catch((error: unknown) => {
+        if (!live()) return;
+        failAll(error);
+      })
+      .finally(() => {
+        if (this.#batch !== batch) return;
+        this.#finish(batch);
+        this.#pump();
+      });
+  }
+}
+
+/**
+ * A card's key: the run route it uses and the values of the filters wired
+ * to it, so a change of any other filter leaves its answer current.
+ */
+export function cardKey(
+  route: CardRoute,
+  wired: readonly { id: string; value: unknown }[],
+): string {
+  const values = [...wired]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((entry) => [entry.id, entry.value]);
+  return JSON.stringify([route.kind === "question" ? route.questionId : "card", values]);
+}

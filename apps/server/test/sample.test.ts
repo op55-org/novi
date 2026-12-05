@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { builtinDrivers, createConnectContext, createDriverRegistry } from "@novi/connectors";
+import { createConnectContext } from "@novi/connectors";
 import { authRoutes, datasourceRoutes, metadataRoutes } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
@@ -9,6 +9,7 @@ import { loadConfig } from "../src/config.ts";
 import { ensureSampleDatasource } from "../src/datasources/sample.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
 import { settings } from "../src/db/schema.ts";
+import { builtinEngines } from "../src/engines.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
@@ -28,12 +29,13 @@ async function realServer(dataDir: string, shared?: DatabaseHandle) {
     config,
     db: database.db,
     ready: database.ready,
-    drivers: createDriverRegistry(builtinDrivers()),
-    connectContext: ({ sourceTimeZone }) =>
+    engines: builtinEngines(),
+    connectContext: ({ sourceTimeZone, session }) =>
       createConnectContext({
         fileRoots: [config.filesDir, ...config.fileRoots],
         deniedDirectories: [config.dataDir],
         sourceTimeZone,
+        session,
       }),
     logger: memoryLogger("debug"),
     secrets: createSecretBox([TEST_KEY]),

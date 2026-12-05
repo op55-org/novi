@@ -255,7 +255,8 @@ describe("saved questions as sources", () => {
         type: "native",
         version: 1,
         datasourceId: DATASOURCE,
-        text: `select name as "who", id as "who" from ${table} where id <= {{max}} -- trailing comment`,
+        // Names that clash where names ignore case (ClickHouse refuses two the same).
+        text: `select name as "who", id as "WHO" from ${table} where id <= {{max}} -- trailing comment`,
         tags: [{ name: "max", kind: "value", type: "number" }],
       };
       const metadata = metadataFrom(relations(engine.id), {

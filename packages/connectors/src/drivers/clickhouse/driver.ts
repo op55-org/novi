@@ -1,0 +1,1065 @@
+import { randomUUID } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import type { Socket } from "node:net";
+import type { Readable } from "node:stream";
+import { type ClickHouseClient, ClickHouseLogLevel, createClient } from "@clickhouse/client";
+import { type FormSpec, type FormValue, NoviError, type SessionNeeds } from "@novi/core";
+import { ByteMeter } from "../../batch-bytes.ts";
+import {
+  choiceSetting,
+  integerSetting,
+  requiredText,
+  secretSetting,
+  textSetting,
+} from "../../config.ts";
+import {
+  errorField,
+  invalidSetting,
+  messageOf,
+  networkMessage,
+  notReadOnly,
+  queryFailed,
+  redact,
+  tlsMessage,
+  unavailable,
+} from "../../errors.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  RunControl,
+  runLabel,
+  untilStopped,
+} from "../../run-control.ts";
+import type { LexerDialect } from "../../sql-lexer.ts";
+import { checkStatement } from "../../statement-gate.ts";
+import type {
+  ConnectContext,
+  Connection,
+  Driver,
+  DriverValue,
+  IntrospectedTable,
+  IntrospectOptions,
+  RunColumn,
+  RunHandle,
+  RunOptions,
+  RunRead,
+  RunRequest,
+  SqlParam,
+} from "../../types.ts";
+import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
+
+/**
+ * ClickHouse over HTTP or HTTPS, through `@clickhouse/client`. Each run is
+ * one statement in its own request, with the dialect's settings, the read-
+ * only mode at level 2 (reads, and settings may be sent), the run's limits
+ * as the server's own, and Novi's run label as its query id. Rows stream as
+ * `JSONCompactEachRowWithProgress`, which keeps exact values as text and
+ * reports what the statement read as it goes. Parameters travel in the
+ * request's body (`multipart/form-data`), never in its URL.
+ */
+
+const ROWS_PER_BATCH = 2000;
+/** How long a run that stops may wait for the server to confirm its statement ended. */
+const KILL_GRACE_MS = 5000;
+/** A pooled connection unused this long is closed: the server closes them after 30 s idle. */
+const IDLE_SOCKET_MS = 2500;
+/** The time limit for reading the catalog. */
+const INTROSPECT_TIMEOUT_MS = 60_000;
+const PAGE_SIZE = 100;
+/**
+ * The server's result limit in bytes, as a multiple of Novi's byte budget.
+ * ClickHouse counts a block's bytes in memory, which for empty text in a
+ * `Nullable` column is about 3.4 times what Novi counts; at 8 times, a
+ * result the server cuts short has always passed Novi's own budget first,
+ * so Novi knows it was cut.
+ */
+const RESULT_BYTES_FACTOR = 8;
+/** The oldest ClickHouse whose SQL the dialect writes (the analyzer, `enable_analyzer`). */
+const OLDEST = [24, 3] as const;
+
+const TLS_MODES = ["verify", "require", "disable"] as const;
+type TlsMode = (typeof TLS_MODES)[number];
+
+/**
+ * ClickHouse's SQL as the statement gate reads it: backslash escapes in
+ * strings and quoted names, `$$` strings, nested comments, and `#` comments.
+ */
+const CLICKHOUSE_LEXER: LexerDialect = {
+  backslashEscapes: "always",
+  dollarQuotes: true,
+  nestedComments: true,
+  mysqlComments: false,
+  bracketNames: false,
+  backtickNames: true,
+  backslashInNames: true,
+  hashComments: true,
+};
+
+const READS = new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "EXISTS"]);
+
+/** Clauses a statement may not have: Novi decides how results come back and what runs with them. */
+const REFUSED = new Map([
+  [
+    "SETTINGS",
+    "Novi sets the settings of every query itself. Remove the SETTINGS clause, or ask an administrator to add the setting to the data source. (A column named settings must be quoted.)",
+  ],
+  ["OUTFILE", "Novi does not write query results to files. Remove INTO OUTFILE."],
+]);
+
+/** The output Novi reads, and how the server must end a statement that fails or is stopped. */
+const OUTPUT = {
+  default_format: "JSONCompactEachRowWithProgress",
+  output_format_json_quote_64bit_integers: 1,
+  output_format_json_quote_64bit_floats: 0,
+  output_format_json_quote_decimals: 1,
+  output_format_json_quote_denormals: 1,
+  output_format_json_validate_utf8: 1,
+  output_format_json_named_tuples_as_objects: 1,
+  output_format_decimal_trailing_zeros: 0,
+  date_time_output_format: "iso",
+  http_write_exception_in_output_format: 1,
+  cancel_http_readonly_queries_on_client_close: 1,
+  wait_end_of_query: 0,
+  send_progress_in_http_headers: 0,
+  // Compiled statements carry long constants (uppercase's table, in-lists).
+  max_query_size: 16 * 1024 * 1024,
+} as const;
+
+/** Settings Novi sends with every statement, which an administrator may not set. */
+const OWN_SETTINGS = new Set([
+  ...Object.keys(OUTPUT),
+  "readonly",
+  "max_execution_time",
+  "max_result_rows",
+  "max_result_bytes",
+  "result_overflow_mode",
+  "max_bytes_to_read",
+]);
+
+/** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
+const FORM: FormSpec = {
+  sections: [
+    {
+      controls: [
+        {
+          key: "host",
+          kind: "text",
+          label: "Host",
+          placeholder: "clickhouse.example.com",
+          required: true,
+        },
+        {
+          key: "port",
+          kind: "number",
+          label: "HTTP port",
+          min: 1,
+          max: 65_535,
+          integer: true,
+          default: 8443,
+        },
+        { key: "database", kind: "text", label: "Database", placeholder: "default" },
+        {
+          key: "user",
+          kind: "text",
+          label: "User name",
+          placeholder: "novi_reader",
+          required: true,
+        },
+        { key: "password", kind: "secret", label: "Password" },
+      ],
+    },
+    {
+      title: "Security",
+      controls: [
+        {
+          key: "tls",
+          kind: "choice",
+          label: "Encryption (TLS)",
+          options: [
+            { value: "verify", label: "Encrypted and verified" },
+            { value: "require", label: "Encrypted, certificate not checked" },
+            { value: "disable", label: "Off (trusted networks only)" },
+          ],
+          default: "verify",
+        },
+        {
+          key: "caCertificate",
+          kind: "secret",
+          multiline: true,
+          label: "CA certificate (PEM)",
+          visibleWhen: { key: "tls", in: ["verify"] },
+          advanced: true,
+        },
+      ],
+    },
+    {
+      title: "Limits",
+      controls: [
+        {
+          key: "settings",
+          kind: "text",
+          multiline: true,
+          label: "Settings for every query",
+          placeholder: "max_threads = 8",
+          advanced: true,
+        },
+        {
+          key: "maxConnections",
+          kind: "number",
+          label: "Connections at most",
+          min: 1,
+          max: 50,
+          integer: true,
+          default: 5,
+          advanced: true,
+        },
+      ],
+    },
+  ],
+};
+
+interface Settings {
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  password: string | undefined;
+  tls: TlsMode;
+  ca: string | undefined;
+  /** The administrator's settings for every query, by name. */
+  extra: Record<string, string>;
+  size: number;
+}
+
+function readSettings(config: FormValue): Settings {
+  return {
+    host: requiredText(config, "host", "Enter the host of the ClickHouse server."),
+    port: integerSetting(config, "port", 8443, { min: 1, max: 65_535, label: "The port" }),
+    database: textSetting(config, "database") ?? "default",
+    user: requiredText(config, "user", "Enter the user name Novi signs in with."),
+    password: secretSetting(config, "password"),
+    tls: choiceSetting(config, "tls", TLS_MODES, "verify"),
+    ca: textSetting(config, "caCertificate"),
+    extra: readExtraSettings(textSetting(config, "settings")),
+    size: integerSetting(config, "maxConnections", 5, {
+      min: 1,
+      max: 50,
+      label: "Connections at most",
+    }),
+  };
+}
+
+/**
+ * An administrator's settings: `name = value`, one a line or separated by
+ * commas. Names are ClickHouse's; the server checks the values.
+ */
+function readExtraSettings(text: string | undefined): Record<string, string> {
+  const settings: Record<string, string> = {};
+  if (text === undefined) return settings;
+  for (const entry of text.split(/[\n,]/)) {
+    if (entry.trim() === "") continue;
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(entry);
+    if (match === null) {
+      throw invalidSetting(
+        `Write each setting as name = value: "${entry.trim().slice(0, 60)}" is not one.`,
+      );
+    }
+    const [, name, value] = match as unknown as [string, string, string];
+    if (OWN_SETTINGS.has(name)) {
+      throw invalidSetting(`Novi sets ${name} itself; remove it from the settings.`);
+    }
+    settings[name] = value.replace(/^'(.*)'$/s, "$1");
+  }
+  return settings;
+}
+
+/** ClickHouse, over its HTTP interface. */
+export function clickhouseDriver(): Driver {
+  return {
+    id: "clickhouse",
+    displayName: "ClickHouse",
+    form: FORM,
+    capabilities: {
+      structured: true,
+      native: true,
+      schemas: true,
+      foreignKeys: false,
+      // KILL QUERY by the run's query id, which returns once the statement has ended.
+      cancellation: "confirmed",
+      // Each statement runs with `readonly = 2`; there are no transactions.
+      readOnly: "statement",
+      binds: true,
+      limits: { time: true, rows: true, bytes: true, read: true },
+      billsByRead: false,
+    },
+    async connect(config, context) {
+      return new ClickHouseConnection(readSettings(config), context);
+    },
+  };
+}
+
+/** What one run holds: its request, and how far it got. */
+interface Lease {
+  queryId: string;
+  /** Aborts the request; the server cancels a read-only statement whose client went away. */
+  controller: AbortController;
+  /** The response's lines, once its headers arrived. */
+  lines: LineReader | null;
+  /** Whether every line was read. */
+  complete: boolean;
+  /** The confirmation that the statement ended, once asked for. */
+  killing: Promise<void> | null;
+}
+
+const ignore = () => undefined;
+
+class ClickHouseConnection implements Connection {
+  readonly #settings: Settings;
+  readonly #context: ConnectContext;
+  readonly #client: ClickHouseClient;
+  readonly #agent: http.Agent;
+  readonly #where: string;
+  readonly #leases = new Set<Lease>();
+  /** The check of the host, made once (names are checked again for every socket). */
+  #checked: Promise<void> | null = null;
+  #closed = false;
+
+  constructor(settings: Settings, context: ConnectContext) {
+    this.#settings = settings;
+    this.#context = context;
+    this.#where = `${settings.host}:${settings.port}`;
+    this.#agent = makeAgent(settings, context);
+    const scheme = settings.tls === "disable" ? "http" : "https";
+    this.#client = createClient({
+      url: `${scheme}://${settings.host}:${settings.port}`,
+      username: settings.user,
+      password: settings.password ?? "",
+      database: settings.database,
+      application: "Novi",
+      http_agent: this.#agent,
+      // Novi's own limits end requests; the client's would cut a slow statement short.
+      request_timeout: 2_147_483_647,
+      // Errors reach Novi through the run; the client logs nothing of its own.
+      log: { level: ClickHouseLogLevel.OFF },
+    });
+  }
+
+  /** Maps a failure to a `NoviError` a person can act on, with secrets removed. */
+  #translate = (error: unknown): unknown => {
+    if (error instanceof NoviError) return error;
+    const secrets = [this.#settings.password];
+    const network = networkMessage(error, this.#where);
+    if (network !== undefined) return unavailable(network);
+    const tls = tlsMessage(error);
+    if (tls !== undefined) return unavailable(tls);
+    const message = messageOf(error);
+    const field = errorField(error, "code");
+    const code = typeof field === "string" && /^\d+$/.test(field) ? Number(field) : Number.NaN;
+    if (Number.isNaN(code)) {
+      if (/socket hang up|ECONNRESET|aborted/i.test(message)) {
+        return unavailable(
+          "The connection to ClickHouse closed before the result was complete. Try again; if it keeps happening, check the server's logs.",
+        );
+      }
+      if (/wrong version number|EPROTO|packet length too long/i.test(message)) {
+        return unavailable(
+          "The server did not answer over TLS. Check the port (8443 is ClickHouse's HTTPS port, 8123 its plain one) and the encryption setting.",
+        );
+      }
+      return unavailable(redact(`Novi could not use ClickHouse: ${message}`, secrets));
+    }
+    switch (code) {
+      case 516:
+      case 192:
+      case 193:
+      case 194:
+      case 195:
+        return unavailable(
+          "ClickHouse refused the user name or password. Check them, and that this user may connect from Novi's server.",
+        );
+      case 81:
+        return unavailable(
+          `There is no database named "${this.#settings.database}" on the server, or this user may not see it. Check the database name.`,
+        );
+      case 159:
+      case 160:
+        return new NoviError(
+          "query-timeout",
+          "The query took longer than allowed and was stopped. Narrow it with filters, or ask an administrator to raise the time limit.",
+        );
+      case 394:
+        return new NoviError("query-cancelled", "The query was cancelled.");
+      case 158:
+      case 307:
+      case 396:
+        return new NoviError(
+          "query-failed",
+          "This query reads more data than this data source allows. Narrow it with filters, or ask an administrator to raise the limit.",
+          { details: { databaseCode: String(code) } },
+        );
+      case 164:
+        // Changing a setting in read-only mode, or writing.
+        if (/Cannot modify|setting/i.test(message)) return profileForbids(message);
+        return notReadOnly();
+      case 452:
+        return profileForbids(message);
+      case 115:
+        return unavailable(
+          `This ClickHouse server does not know a setting Novi needs. Novi needs ClickHouse ${OLDEST.join(".")} or later.`,
+        );
+      case 202:
+        return unavailable(
+          "ClickHouse is running as many queries as it allows for this user. Try again in a moment.",
+        );
+      default:
+        return queryFailed(redact(message, secrets), { code });
+    }
+  };
+
+  /** The host checked once, before the first request (a socket checks a name again as it connects). */
+  #check(): Promise<void> {
+    if (this.#closed) {
+      return Promise.reject(unavailable("This connection to ClickHouse was closed."));
+    }
+    this.#checked ??= this.#context
+      .resolveHost(this.#settings.host, this.#settings.port)
+      .then(ignore);
+    return this.#checked;
+  }
+
+  /** The settings of a statement: the administrator's, the dialect's, then Novi's own. */
+  #statementSettings(extra: Record<string, string | number> = {}): Record<string, string | number> {
+    const session = this.#context.session;
+    return {
+      ...this.#settings.extra,
+      ...sessionSettings(session),
+      readonly: 2,
+      ...OUTPUT,
+      ...extra,
+    };
+  }
+
+  /**
+   * Sends a statement and resolves once the response's headers arrived: a
+   * statement the server refused before sending anything fails here.
+   */
+  async #send(
+    lease: Lease,
+    text: string,
+    params: readonly SqlParam[],
+    settings: Record<string, string | number>,
+  ): Promise<LineReader> {
+    await this.#check();
+    const boundary = `----novi-${randomUUID()}`;
+    const parts = [part(boundary, "query", text)];
+    params.forEach((value, index) => {
+      parts.push(part(boundary, `param_p${index + 1}`, paramText(value)));
+    });
+    const result = await this.#client.exec({
+      query: `${parts.join("")}--${boundary}--\r\n`,
+      query_id: lease.queryId,
+      abort_signal: lease.controller.signal,
+      clickhouse_settings: settings as never,
+      http_headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+    });
+    const lines = new LineReader(result.stream as Readable);
+    lease.lines = lines;
+    return lines;
+  }
+
+  #lease(queryId: string): Lease {
+    const lease: Lease = {
+      queryId,
+      controller: new AbortController(),
+      lines: null,
+      complete: false,
+      killing: null,
+    };
+    this.#leases.add(lease);
+    return lease;
+  }
+
+  /**
+   * Stops a run's statement in the server: the request is aborted, and
+   * `KILL QUERY` by its id returns once the statement has ended.
+   */
+  #stop(lease: Lease): Promise<void> {
+    if (lease.killing === null) {
+      lease.controller.abort();
+      lease.lines?.destroy();
+      lease.killing = this.#kill(lease.queryId);
+    }
+    return lease.killing;
+  }
+
+  async #kill(queryId: string): Promise<void> {
+    const killer = this.#lease(`novi-kill-${randomUUID()}`);
+    const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
+    timer.unref();
+    try {
+      const lines = await this.#send(
+        killer,
+        "KILL QUERY WHERE query_id = {p1:String} SYNC",
+        [queryId],
+        { readonly: 2, default_format: "JSONCompactEachRowWithProgress" },
+      );
+      while ((await lines.next()) !== null) {
+        // The answer lists the statements it stopped; it is enough that it came.
+      }
+    } catch {
+      // The statement ends anyway when its request is gone (the server cancels it).
+    } finally {
+      clearTimeout(timer);
+      this.#leases.delete(killer);
+    }
+  }
+
+  /** Gives back what a run holds: its request read to the end, or stopped in the server. */
+  async #release(lease: Lease): Promise<void> {
+    try {
+      if (!lease.complete) await this.#stop(lease);
+    } finally {
+      this.#leases.delete(lease);
+    }
+  }
+
+  /** Every row of a statement of Novi's own (the catalog, the version). */
+  async #rows(text: string, params: readonly SqlParam[] = []): Promise<unknown[][]> {
+    const lease = this.#lease(runLabel(randomUUID()));
+    const timer = setTimeout(() => lease.controller.abort(), INTROSPECT_TIMEOUT_MS);
+    timer.unref();
+    try {
+      const lines = await this.#send(
+        lease,
+        text,
+        params,
+        this.#statementSettings({ max_execution_time: INTROSPECT_TIMEOUT_MS / 1000 }),
+      );
+      const rows: unknown[][] = [];
+      for (;;) {
+        const message = await lines.next();
+        if (message === null) break;
+        if (message.row !== undefined) rows.push(message.row);
+      }
+      lease.complete = true;
+      return rows;
+    } catch (error) {
+      throw this.#translate(error);
+    } finally {
+      clearTimeout(timer);
+      await this.#release(lease);
+    }
+  }
+
+  async test(): Promise<{ version: string }> {
+    checkSession(this.#context.session);
+    // With every setting a query runs with, so a profile that forbids one says so here.
+    const [row] = await this.#rows("SELECT version()");
+    const version = String(row?.[0] ?? "");
+    const [major, minor] = version.split(".").map(Number);
+    if (
+      major === undefined ||
+      minor === undefined ||
+      major < OLDEST[0] ||
+      (major === OLDEST[0] && minor < OLDEST[1])
+    ) {
+      throw unavailable(
+        `This server runs ClickHouse ${version}; Novi needs ${OLDEST.join(".")} or later.`,
+      );
+    }
+    return { version: `ClickHouse ${version}` };
+  }
+
+  async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
+    const schemas =
+      options.schemas === undefined || options.schemas.length === 0 ? null : [...options.schemas];
+    let after: [string, string] = ["", ""];
+    while (true) {
+      if (options.signal?.aborted) {
+        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+      }
+      const page = await this.#catalogPage(schemas, after);
+      if (page.length === 0) return;
+      yield page;
+      const last = page[page.length - 1];
+      if (page.length < PAGE_SIZE || last === undefined) return;
+      after = [last.schema ?? "", last.name];
+    }
+  }
+
+  /** One page of tables after `after` (database, name), with their columns and keys. */
+  async #catalogPage(
+    schemas: string[] | null,
+    after: [string, string],
+  ): Promise<IntrospectedTable[]> {
+    const only = schemas === null ? "" : "AND database IN {p3:Array(String)}";
+    const params: SqlParam[] = [after[0], after[1]];
+    if (schemas !== null) params.push(arrayText(schemas));
+    const tables = await this.#rows(
+      `SELECT database, name, engine, comment, total_rows, partition_key, sorting_key
+       FROM system.tables
+       WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+         AND NOT is_temporary
+         AND (database, name) > ({p1:String}, {p2:String}) ${only}
+       ORDER BY database, name
+       LIMIT ${PAGE_SIZE}`,
+      params,
+    );
+    if (tables.length === 0) return [];
+    const first = tables[0] as unknown[];
+    const last = tables[tables.length - 1] as unknown[];
+    const columns = await this.#rows(
+      `SELECT database, table, name, type, comment, is_in_partition_key
+       FROM system.columns
+       WHERE (database, table) >= ({p1:String}, {p2:String})
+         AND (database, table) <= ({p3:String}, {p4:String})
+       ORDER BY database, table, position`,
+      [String(first[0]), String(first[1]), String(last[0]), String(last[1])],
+    );
+    const byTable = new Map<string, IntrospectedTable>();
+    const keys = new Map<string, { partition: string; sorting: string }>();
+    const result = tables.map((row) => {
+      const [database, name, engine, comment, total, partition, sorting] = row as [
+        string,
+        string,
+        string,
+        string,
+        string | null,
+        string,
+        string,
+      ];
+      const estimate = total === null ? null : Number(total);
+      const table: IntrospectedTable = {
+        schema: database,
+        name,
+        kind: kindOf(engine),
+        description: comment === "" ? null : comment,
+        rowEstimate: estimate !== null && Number.isFinite(estimate) ? estimate : null,
+        columns: [],
+        foreignKeys: [],
+        partitionKey: [],
+        sortKey: [],
+      };
+      const key = JSON.stringify([database, name]);
+      byTable.set(key, table);
+      keys.set(key, { partition, sorting });
+      return table;
+    });
+    const partitioned = new Map<string, string[]>();
+    for (const row of columns) {
+      const [database, tableName, name, type, comment, inPartition] = row as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        number,
+      ];
+      const key = JSON.stringify([database, tableName]);
+      const table = byTable.get(key);
+      if (table === undefined) continue;
+      table.columns.push({
+        name,
+        databaseType: type,
+        baseType: clickhouseBaseType(type),
+        temporalStorage: clickhouseTemporalStorage(type),
+        nullable: innerType(type).nullable,
+        // ClickHouse's primary key is a prefix of the sort key, not unique.
+        primaryKey: false,
+        declaredPrimaryKey: false,
+        position: table.columns.length,
+        description: comment === "" ? null : comment,
+      });
+      if (Number(inPartition) === 1) partitioned.set(key, [...(partitioned.get(key) ?? []), name]);
+    }
+    for (const [key, table] of byTable) {
+      const expressions = keys.get(key) as { partition: string; sorting: string };
+      const names = new Set(table.columns.map((column) => column.name));
+      table.sortKey = sortColumns(expressions.sorting, names);
+      // The partition key's columns, in the order the expression names them.
+      const position = (name: string) => expressions.partition.indexOf(name);
+      table.partitionKey = (partitioned.get(key) ?? []).sort((a, b) => position(a) - position(b));
+    }
+    return result;
+  }
+
+  async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
+    if (
+      request.kind !== "sql" ||
+      typeof request.text !== "string" ||
+      !Array.isArray(request.params)
+    ) {
+      throw new NoviError("unsupported", "ClickHouse runs SQL statements only.");
+    }
+    checkSession(this.#context.session);
+    const text = request.text;
+    const params = request.params as SqlParam[];
+    checkClauses(
+      checkStatement(text, { lexer: CLICKHOUSE_LEXER, reads: READS, refusedWords: REFUSED }),
+    );
+    const label = runLabel(options.runId);
+    const startedAt = Date.now();
+    const control = new RunControl(options);
+    control.throwIfStopped();
+    const lease = this.#lease(label);
+    control.onStop(() => {
+      void this.#stop(lease);
+    });
+    const read: { rows: number | null; bytes: number | null; final: boolean } = {
+      rows: null,
+      bytes: null,
+      final: false,
+    };
+    const progress = (message: Message) => {
+      if (message.progress === undefined) return;
+      read.rows = Number(message.progress.read_rows);
+      read.bytes = Number(message.progress.read_bytes);
+    };
+    // The result limits are always Novi's: a profile's own, cut short with
+    // `break`, would end a result early without saying so. A limit on what is
+    // read fails the statement (`read_overflow_mode` is `throw`), so the
+    // profile's own stays when the run sets none.
+    const settings = this.#statementSettings({
+      max_execution_time: RunControl.engineLimit(options, startedAt) / 1000,
+      max_result_rows: options.maxRows ?? 0,
+      max_result_bytes:
+        options.maxBytes === undefined ? 0 : Math.ceil(options.maxBytes * RESULT_BYTES_FACTOR),
+      result_overflow_mode: "break",
+      ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
+    });
+    let lines: LineReader;
+    let columns: RunColumn[];
+    let readers: ((value: unknown) => DriverValue)[];
+    try {
+      lines = await untilStopped(this.#send(lease, text, params, settings), control);
+      // The columns come first; progress may come before them.
+      let meta: Message["meta"];
+      for (;;) {
+        const message = await untilStopped(lines.next(), control);
+        if (message === null) throw new Error("ClickHouse sent no columns.");
+        progress(message);
+        if (message.meta !== undefined) {
+          meta = message.meta;
+          break;
+        }
+      }
+      columns = meta.map((column) => ({
+        name: column.name,
+        databaseType: column.type,
+        baseType: clickhouseBaseType(column.type),
+      }));
+      readers = meta.map((column) => valueReader(column.type));
+    } catch (error) {
+      control.dispose();
+      const releasing = this.#release(lease);
+      if (control.reason === null) await releasing;
+      throw control.settle(this.#translate(error));
+    }
+    const meter = new ByteMeter(options.maxBytes);
+    const source: BatchSource = {
+      read: async () => {
+        const batch: DriverValue[][] = [];
+        meter.begin();
+        while (batch.length < ROWS_PER_BATCH) {
+          const message = await lines.next();
+          if (message === null) {
+            lease.complete = true;
+            read.final = true;
+            break;
+          }
+          progress(message);
+          if (message.row === undefined) continue;
+          const row = message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
+          batch.push(row);
+          if (!meter.add(row)) break;
+        }
+        return batch.length === 0 && lease.complete ? null : batch;
+      },
+      release: () => this.#release(lease),
+      translate: this.#translate,
+    };
+    return {
+      columns,
+      batches: new BatchStream(source, control, null),
+      engineId: label,
+      read: (): RunRead => ({
+        rows: read.rows,
+        bytes: read.bytes,
+        billedBytes: null,
+        final: read.final,
+      }),
+    };
+  }
+
+  async close(): Promise<void> {
+    // Runs in flight end at once: their requests are aborted, and their
+    // statements killed; nothing new starts.
+    const stopping = [...this.#leases].map((lease) => this.#stop(lease).catch(ignore));
+    this.#closed = true;
+    await Promise.all(stopping);
+    await this.#client.close().catch(ignore);
+    this.#agent.destroy();
+  }
+}
+
+const valueReaderOf = valueReader("String");
+
+/** The dialect's settings, as the server sends them. */
+function sessionSettings(session: SessionNeeds): Record<string, string | number> {
+  const settings: Record<string, string | number> = {};
+  for (const [name, value] of Object.entries(session.settings ?? {})) {
+    settings[name] = typeof value === "boolean" ? (value ? 1 : 0) : value;
+  }
+  return settings;
+}
+
+/** Refuses what the dialect needs that ClickHouse has no means for. */
+function checkSession(session: SessionNeeds): void {
+  const functions = session.functions ?? [];
+  if (functions.length > 0) {
+    throw new NoviError(
+      "unsupported",
+      `ClickHouse has no functions to register (${functions.join(", ")}).`,
+    );
+  }
+}
+
+/** `FORMAT` is refused as a clause, not as the function `format(…)`. */
+function checkClauses(statement: ReturnType<typeof checkStatement>): void {
+  const tokens = statement.tokens;
+  tokens.forEach((token, index) => {
+    if (token.kind === "word" && token.text === "FORMAT" && tokens[index + 1]?.text !== "(") {
+      throw new NoviError(
+        "invalid-query",
+        "Novi chooses how results come back. Remove the FORMAT clause.",
+      );
+    }
+  });
+}
+
+/** The message for a settings profile that forbids a setting Novi sends. */
+function profileForbids(message: string): NoviError {
+  const name = /(?:setting|Setting)\s+'?`?([A-Za-z_][A-Za-z0-9_]*)/.exec(message)?.[1];
+  const which = name === undefined ? "the settings" : `the setting ${name}`;
+  return unavailable(
+    `This user's settings profile forbids ${which}, which Novi sends with every query so that answers mean what they mean on other engines. Set readonly = 2 for the user, and allow the setting (Novi's documentation on connecting ClickHouse lists them).`,
+  );
+}
+
+/** One part of a `multipart/form-data` body. */
+const part = (boundary: string, name: string, value: string): string =>
+  `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+
+/**
+ * A parameter's value as the server reads one (its "escaped" text format):
+ * `\N` for missing, backslash escapes for what would end the value.
+ */
+function paramText(value: SqlParam): string {
+  if (value === null) return "\\N";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "nan";
+    if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
+    return String(value);
+  }
+  return escapeText(value);
+}
+
+const ESCAPES: Record<string, string> = {
+  "\\": "\\\\",
+  "\t": "\\t",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\u0000": "\\0",
+  "'": "\\'",
+};
+
+const escapeText = (text: string): string => {
+  let escaped = "";
+  for (const char of text) escaped += ESCAPES[char] ?? char;
+  return escaped;
+};
+
+/** A list of text as an `Array(String)` parameter's value. */
+const arrayText = (values: readonly string[]): string =>
+  `[${values.map((value) => `'${escapeText(value)}'`).join(",")}]`;
+
+/** What kind of relation an engine makes. */
+function kindOf(engine: string): IntrospectedTable["kind"] {
+  if (engine === "View") return "view";
+  if (engine === "MaterializedView") return "materialized-view";
+  if (
+    /MergeTree$|^(Memory|Log|TinyLog|StripeLog|Distributed|Dictionary|Join|Set|Buffer|Merge|Null)$/.test(
+      engine,
+    )
+  ) {
+    return "table";
+  }
+  return "external";
+}
+
+/**
+ * The columns of a sort key (`sorting_key`, as `a, b, toDate(c)`), in
+ * order, up to the first part that is not a column of the table.
+ */
+function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
+  const columns: string[] = [];
+  let depth = 0;
+  let current = "";
+  const parts: string[] = [];
+  for (const char of sorting) {
+    if (char === "(") depth++;
+    if (char === ")") depth--;
+    if (char === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else current += char;
+  }
+  if (current.trim() !== "") parts.push(current);
+  for (const raw of parts) {
+    const name = raw.trim().replace(/^`(.*)`$/s, "$1");
+    if (!names.has(name)) break;
+    columns.push(name);
+  }
+  return columns;
+}
+
+/**
+ * An HTTP agent whose sockets connect only to addresses the context has
+ * checked (every new socket resolves and checks the host again), with the
+ * TLS the form asks for, and whose idle sockets close before the server's
+ * do.
+ */
+function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
+  const lookup = (
+    hostname: string,
+    options: { all?: boolean },
+    callback: (...args: unknown[]) => void,
+  ) => {
+    context.resolveHost(hostname, settings.port).then(
+      ({ address, family }) => {
+        if (options.all) callback(null, [{ address, family }]);
+        else callback(null, address, family);
+      },
+      (error: unknown) => callback(error),
+    );
+  };
+  const common = {
+    keepAlive: true,
+    maxSockets: settings.size,
+    maxFreeSockets: settings.size,
+    lookup,
+  };
+  const agent =
+    settings.tls === "disable"
+      ? new http.Agent(common as http.AgentOptions)
+      : new https.Agent({
+          ...(common as https.AgentOptions),
+          rejectUnauthorized: settings.tls === "verify",
+          ...(settings.tls === "verify" && settings.ca !== undefined ? { ca: settings.ca } : {}),
+        });
+  // Whether each pooled connection is idle. Its listener is added once; each
+  // statement only starts and stops the idle timer.
+  const idle = new WeakMap<Socket, boolean>();
+  agent.on("free", (socket: Socket) => {
+    if (!idle.has(socket)) {
+      socket.on("timeout", () => {
+        if (idle.get(socket) === true) socket.destroy();
+      });
+    }
+    idle.set(socket, true);
+    socket.setTimeout(IDLE_SOCKET_MS);
+  });
+  const reuse = agent.reuseSocket.bind(agent);
+  agent.reuseSocket = (socket, request) => {
+    idle.set(socket as Socket, false);
+    (socket as Socket).setTimeout(0);
+    reuse(socket, request);
+  };
+  return agent;
+}
+
+/** One line of `JSONCompactEachRowWithProgress`. */
+interface Message {
+  meta?: { name: string; type: string }[];
+  row?: unknown[];
+  progress?: { read_rows: string; read_bytes: string };
+}
+
+/**
+ * The response's lines, as messages. A statement that fails after rows
+ * were sent ends with an `exception` line (`http_write_exception_in_output_format`),
+ * or with the tagged block newer servers write instead; either fails the
+ * read, so a result cut short by an error never looks complete.
+ */
+class LineReader {
+  readonly #stream: Readable;
+  readonly #iterator: AsyncIterator<Buffer>;
+  readonly #decoder = new TextDecoder();
+  #pending = "";
+  #lines: string[] = [];
+  #index = 0;
+  #done = false;
+
+  constructor(stream: Readable) {
+    this.#stream = stream;
+    this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  }
+
+  /** The next message; null once the response has ended. */
+  async next(): Promise<Message | null> {
+    for (;;) {
+      if (this.#index < this.#lines.length) {
+        const line = this.#lines[this.#index++] as string;
+        if (line === "") continue;
+        return this.#parse(line);
+      }
+      if (this.#done) {
+        if (this.#pending.trim() === "") return null;
+        const line = this.#pending;
+        this.#pending = "";
+        return this.#parse(line);
+      }
+      const { done, value } = await this.#iterator.next();
+      if (done) {
+        this.#done = true;
+        this.#pending += this.#decoder.decode();
+        continue;
+      }
+      const text = this.#pending + this.#decoder.decode(value, { stream: true });
+      const lines = text.split("\n");
+      this.#pending = lines.pop() ?? "";
+      this.#lines = lines;
+      this.#index = 0;
+    }
+  }
+
+  #parse(line: string): Message {
+    // JSON text never holds a bare carriage return: this is the tagged error block.
+    if (line.endsWith("\r") || line.includes("__exception__")) {
+      throw serverError([line, ...this.#lines.slice(this.#index), this.#pending].join("\n"));
+    }
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      throw serverError(line);
+    }
+    if (typeof message !== "object" || message === null) throw serverError(line);
+    const exception = (message as { exception?: unknown }).exception;
+    if (typeof exception === "string") throw serverError(exception);
+    return message as Message;
+  }
+
+  destroy(): void {
+    this.#stream.destroy();
+  }
+}
+
+/** An error the server wrote into the response, with its code (`Code: 395. DB::Exception: …`). */
+function serverError(text: string): Error {
+  const code = /Code: (\d+)\./.exec(text)?.[1];
+  const message = text.replace(/__exception__|\r/g, "").trim();
+  return code === undefined ? new Error(message) : Object.assign(new Error(message), { code });
+}

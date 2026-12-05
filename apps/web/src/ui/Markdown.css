@@ -1,0 +1,77 @@
+/* Markdown people write, in a text card: the body type, quiet marks. */
+
+.ui-markdown {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+
+.ui-markdown > * {
+  margin: 0;
+}
+
+.ui-markdown h3 {
+  font: var(--text-title);
+}
+
+.ui-markdown h4 {
+  font: var(--text-heading);
+}
+
+.ui-markdown h5 {
+  color: var(--ink-2);
+  font: var(--text-heading);
+}
+
+.ui-markdown ul,
+.ui-markdown ol {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-5);
+}
+
+.ui-markdown ul {
+  list-style: disc;
+}
+
+.ui-markdown ol {
+  list-style: decimal;
+}
+
+.ui-markdown blockquote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line);
+  color: var(--ink-2);
+}
+
+.ui-markdown code {
+  padding: 0 var(--space-1);
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  font: var(--text-code);
+}
+
+.ui-markdown pre {
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  background: var(--stone-2);
+  border-radius: var(--radius-control);
+}
+
+.ui-markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.ui-markdown hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.ui-markdown__image {
+  color: var(--ink-2);
+  font-style: italic;
+}

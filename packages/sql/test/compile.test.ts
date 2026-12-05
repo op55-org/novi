@@ -3,7 +3,6 @@ import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import {
-  builtinDialects,
   compile,
   type Dialect,
   duckdb,
@@ -79,6 +78,8 @@ describe("the SQL each dialect writes", () => {
       "paid",
       "2026-01-01T05:00:00.000Z",
     ]);
+    // What each value stands for, as the compiler knew it, for engines with typed parameters.
+    expect(compiled.request.kinds).toEqual(["zone", "text", "instant"]);
     expect(compiled.decoding).toEqual([
       { baseType: "datetime", time: "report-local" },
       { baseType: "string" },
@@ -265,11 +266,6 @@ describe("what a dialect cannot do", () => {
     expect(supportedFunctions(postgres, functions).size).toBe(functions.list().length - 1);
     expect(supportedFunctions(postgres, functions).has("approx-distinct")).toBe(false);
     expect(supportedFunctions(duckdb, functions).has("approx-distinct")).toBe(true);
-    expect(
-      builtinDialects()
-        .list()
-        .map((dialect) => dialect.id),
-    ).toEqual(["postgres", "sqlite", "duckdb", "mysql"]);
   });
 
   it("refuses full joins in MySQL, unresolved relative dates, and queries with errors", () => {

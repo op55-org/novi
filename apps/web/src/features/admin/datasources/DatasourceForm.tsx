@@ -68,7 +68,9 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     description: saved?.description ?? "",
     settings: initialFormValue(engine.form, saved?.settings),
     access: "none",
-    profiling: saved?.profiling ?? true,
+    // Sampling reads rows nobody asked for, which an engine that bills by
+    // the data read charges for: off by default there, as the server does.
+    profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
   };

@@ -1,5 +1,3 @@
-import type { DriverRegistry } from "@novi/connectors";
-import { createDriverRegistry } from "@novi/connectors";
 import {
   authRoutes,
   type ErrorBody,
@@ -13,10 +11,12 @@ import {
   routeUrl,
   userRoutes,
 } from "@novi/core";
+import { postgres } from "@novi/sql";
 import { expect } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import type { Clock } from "../../src/platform/clock.ts";
@@ -71,7 +71,8 @@ export interface TestServer extends NoviApp {
 
 export interface TestServerOptions {
   env?: Record<string, string>;
-  drivers?: DriverRegistry;
+  /** The engines it offers; one fake engine over tables in memory when absent. */
+  engines?: readonly EngineDefinition[];
   /** A built web app to serve. */
   webDist?: string;
   /** Lower limits for query runs. */
@@ -93,7 +94,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     config,
     db: database.db,
     ready: database.ready,
-    drivers: options.drivers ?? createDriverRegistry([createFakeDriver(fake)]),
+    engines: options.engines ?? [{ driver: createFakeDriver(fake), dialect: postgres }],
     connectContext: permissiveContext,
     logger: logs,
     secrets: createSecretBox([TEST_KEY]),

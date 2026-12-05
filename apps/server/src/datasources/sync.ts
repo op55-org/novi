@@ -53,6 +53,8 @@ export async function applyIntrospection(
         .set({
           kind: table.kind,
           rowEstimate: table.rowEstimate,
+          partitionKey: table.partitionKey,
+          sortKey: table.sortKey,
           active: true,
           ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
             ? { description: table.description }
@@ -74,6 +76,8 @@ export async function applyIntrospection(
         visible: true,
         active: true,
         rowEstimate: table.rowEstimate,
+        partitionKey: table.partitionKey,
+        sortKey: table.sortKey,
         edited: [],
         found: { description: table.description },
         createdAt: now,
@@ -110,7 +114,7 @@ async function applyColumns(
 ): Promise<{ count: number; changed: boolean }> {
   const existing = await executor.select().from(fields).where(eq(fields.tableId, tableId));
   const byName = new Map(existing.map((row) => [row.name, row]));
-  const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk.references]));
+  const keys = new Map(table.foreignKeys.map((fk) => [fk.column, fk]));
   const seen: string[] = [];
   let changed = false;
 
@@ -118,24 +122,24 @@ async function applyColumns(
     const reference = keys.get(column.name);
     const foreignKey = reference
       ? {
-          schema: reference.schema,
-          table: reference.table,
-          column: reference.column,
+          schema: reference.references.schema,
+          table: reference.references.table,
+          column: reference.references.column,
           declaredBy: "database" as const,
+          enforced: reference.enforced,
         }
       : null;
     const inferred = inferSemanticType({
       name: column.name,
       baseType: column.baseType,
-      primaryKey: column.primaryKey,
+      // A key the engine only declares still names its rows.
+      primaryKey: column.primaryKey || column.declaredPrimaryKey,
       foreignKey: reference !== undefined,
     });
     const found = {
       description: column.description,
       temporalStorage: column.temporalStorage,
-      foreignKey: reference
-        ? { schema: reference.schema, table: reference.table, column: reference.column }
-        : null,
+      foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
     };
     const prior = byName.get(column.name);
     if (prior) {
@@ -148,6 +152,7 @@ async function applyColumns(
         prior.position !== column.position ||
         prior.nullable !== column.nullable ||
         prior.primaryKey !== column.primaryKey ||
+        prior.declaredPrimaryKey !== column.declaredPrimaryKey ||
         (!edited<FieldEdit>(own, "temporalStorage") &&
           prior.temporalStorage !== column.temporalStorage) ||
         (!edited<FieldEdit>(own, "foreignKey") &&
@@ -162,6 +167,7 @@ async function applyColumns(
           baseType: column.baseType,
           nullable: column.nullable,
           primaryKey: column.primaryKey,
+          declaredPrimaryKey: column.declaredPrimaryKey,
           position: column.position,
           active: true,
           ...(edited<FieldEdit>(own, "temporalStorage")
@@ -193,6 +199,7 @@ async function applyColumns(
         position: column.position,
         nullable: column.nullable,
         primaryKey: column.primaryKey,
+        declaredPrimaryKey: column.declaredPrimaryKey,
         foreignKey,
         visibility: "visible",
         display: null,

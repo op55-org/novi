@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
-import { NoviError } from "@novi/core";
+import { NoviError, type SessionNeeds } from "@novi/core";
 import {
   type AddressBlock,
   formatAddress,
@@ -36,6 +36,10 @@ export interface ConnectContextOptions {
   deniedDirectories?: readonly string[] | undefined;
   /** The data source's zone for dates and times stored without one. `UTC` when absent. */
   sourceTimeZone?: string | undefined;
+  /** What the engine's dialect needs on every connection or statement. None when absent. */
+  session?: SessionNeeds | undefined;
+  /** The data source's own folder for temporary files (`ConnectContext.workDirectory`). */
+  workDirectory?: (() => Promise<string>) | undefined;
   /** Name resolution, for tests. The system resolver when absent. */
   lookup?: HostLookup | undefined;
 }
@@ -236,5 +240,7 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
     resolveHost,
     resolveFile,
     sourceTimeZone: options.sourceTimeZone ?? "UTC",
+    session: options.session ?? {},
+    ...(options.workDirectory === undefined ? {} : { workDirectory: options.workDirectory }),
   };
 }

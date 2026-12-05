@@ -9,10 +9,11 @@ import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
  * (`sqliteWorkerSource`) so that it works the same from source, under the
  * test runner, and in the bundled server. It must therefore use nothing from
  * outside its own body except Node's built-in modules, which it loads with
- * `process.getBuiltinModule`, and what it is called with: the functions the
- * SQLite dialect needs on every connection (`SQLITE_FUNCTIONS` of
- * `@novi/core`), also sent as source text, which it registers on the database
- * exactly as listed; and `valueBytes`, which measures what it hands over.
+ * `process.getBuiltinModule`, and what it is called with: the functions a
+ * dialect may need on every connection (`SQLITE_FUNCTIONS` of `@novi/core`),
+ * also sent as source text, of which it registers exactly those the open
+ * request names (`ConnectContext.session.functions`); and `valueBytes`,
+ * which measures what it hands over.
  *
  * The thread serves one request at a time and holds at most one open cursor.
  * Rows leave it in batches that end at a row count or at `BATCH_BYTES`; a
@@ -53,7 +54,13 @@ export interface WorkerTable {
 }
 
 export type WorkerRequest =
-  | { type: "open"; path: string; busyTimeoutMs: number }
+  | {
+      type: "open";
+      path: string;
+      busyTimeoutMs: number;
+      /** The functions to register, by name; one the thread does not have is an error. */
+      functions: readonly string[];
+    }
   | {
       type: "run";
       sql: string;
@@ -229,11 +236,15 @@ export function sqliteWorkerMain(
         // Called by statements only, never from the file's own views or
         // triggers. Integers arrive as BigInts, so none loses digits.
         const options = { deterministic: true, directOnly: true, useBigIntArguments: true };
-        for (const [name, fn] of Object.entries(functions.scalar)) {
-          db.function(name, options, fn as never);
-        }
-        for (const [name, aggregate] of Object.entries(functions.aggregate)) {
-          db.aggregate(name, { ...options, ...aggregate } as never);
+        for (const name of request.functions) {
+          const scalar = Object.hasOwn(functions.scalar, name) ? functions.scalar[name] : undefined;
+          const aggregate = Object.hasOwn(functions.aggregate, name)
+            ? functions.aggregate[name]
+            : undefined;
+          if (scalar !== undefined) db.function(name, options, scalar as never);
+          else if (aggregate !== undefined) {
+            db.aggregate(name, { ...options, ...aggregate } as never);
+          } else throw new Error(`Novi has no SQLite function named ${name}.`);
         }
         // Reading the schema fails at once for a file that is not a database.
         all("SELECT count(*) FROM sqlite_schema");

@@ -1,0 +1,18 @@
+# The built dashboard on a phone: one column, and the filters in a sheet.
+# Run it after dashboard.steps:
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --sizes phone --script scripts/walkthroughs/dashboard-phone.steps
+
+/
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Shop%20overview%2C%20weekly&type=dashboard&limit=50")).json(); const latest = found.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; location.assign(`/dashboard/${latest.id}`); })()
+  expect=role=region[name="Orders" s]
+  wait=3000
+  click=role=button[name=/^Filters/]
+  expect=role=dialog[name="Filters"]
+  wait=300
+  shot=01-filter-sheet
+  click=role=dialog >> role=button[name=/^Status/]
+  expect=role=checkbox[name="Completed"]
+  wait=300
+  shot=02-filter-sheet-status

@@ -5,6 +5,7 @@ import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Connection, collect, createConnectContext, postgresDriver } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
+import { TEST_RUN } from "./support/run-id.ts";
 
 /**
  * The PostgreSQL driver against PGlite, served over the wire protocol from a
@@ -98,6 +99,7 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
     schema: "public",
     comments: true,
     wideDecimals: true,
+    createdAt: "local",
     stopWithinMs: 1500,
     failures: [
       {
@@ -151,7 +153,7 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
   const value = async (text: string) => {
     const handle = await connection.run(
       { kind: "sql", text, params: [] },
-      { signal: new AbortController().signal, timeoutMs: 10_000 },
+      { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
     );
     const result = await collect(handle, limits);
     return valueAt(result.columns[0]?.data ?? [], 0);
@@ -183,13 +185,13 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
           text: "WITH gone AS (DELETE FROM orders RETURNING *) SELECT count(*) FROM gone",
           params: [],
         },
-        { signal: new AbortController().signal, timeoutMs: 5000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
       ),
     ).rejects.toMatchObject({ code: "invalid-query" });
     await expect(
       connection.run(
         { kind: "sql", text: "SELECT nextval('x')", params: [] },
-        { signal: new AbortController().signal, timeoutMs: 5000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
       ),
     ).rejects.toMatchObject({ code: "query-failed" });
     expect(await value("SELECT count(*) FROM orders")).toBe(3);
@@ -206,7 +208,7 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     const error = await connection
       .run(
         { kind: "sql", text: "SELECT missing_column FROM orders", params: [] },
-        { signal: new AbortController().signal, timeoutMs: 5000 },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
       )
       .catch(
         (caught: unknown) =>

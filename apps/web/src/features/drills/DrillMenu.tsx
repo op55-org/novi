@@ -1,14 +1,24 @@
+import "./drills.css";
 import type { StructuredQuery } from "@novi/core";
 import type { Drill } from "@novi/query";
 import { ChevronRight, Filter, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
-import { t } from "../../../i18n/index.ts";
-import type { ScreenRect } from "../../visualization/index.ts";
+import { t } from "../../i18n/index.ts";
+import type { ScreenRect } from "../visualization/index.ts";
+
+/** An action a page offers for a click before the drills: "Filter this dashboard by Category is Toys". */
+export interface ClickAction {
+  label: string;
+  icon?: ReactNode;
+  onSelect: () => void;
+}
 
 export interface DrillMenuProps {
   /** What the click allows, from `drills`; the menu is closed when null. */
   drills: readonly Drill[] | null;
+  /** The page's own actions for the click, listed first. */
+  actions?: readonly ClickAction[] | undefined;
   /** Where the click was, in the viewport. */
   anchor: ScreenRect | null;
   /** Opens the question a drill leads to. */
@@ -26,13 +36,14 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 };
 
 /**
- * The menu a click on a result opens, at the place clicked: filter by the
- * value, see the rows, zoom in, break out by another column. Escape closes
- * it and returns focus to the chart or table when the click came from the
- * keyboard.
+ * The menu a click on a result opens, at the place clicked: the page's own
+ * actions, then filter by the value, see the rows, zoom in, break out by
+ * another column. Escape closes it and returns focus to the chart or table
+ * when the click came from the keyboard.
  */
-export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillMenuProps) {
+export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo }: DrillMenuProps) {
   const open = drills !== null && anchor !== null;
+  const own = actions ?? [];
   return (
     <DropdownMenu.Root
       open={open}
@@ -43,7 +54,7 @@ export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillM
     >
       <DropdownMenu.Trigger asChild>
         <span
-          className="question-drill__anchor"
+          className="drill-menu__anchor"
           aria-hidden
           tabIndex={-1}
           style={
@@ -60,7 +71,7 @@ export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillM
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="ui-floating question-drill"
+          className="ui-floating drill-menu"
           align="start"
           sideOffset={4}
           collisionPadding={8}
@@ -70,10 +81,23 @@ export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillM
             if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
           }}
         >
-          {drills?.length === 0 ? (
+          {drills?.length === 0 && own.length === 0 ? (
             <DropdownMenu.Label className="ui-floating__label">
               {t("Nothing to explore from here.")}
             </DropdownMenu.Label>
+          ) : null}
+          {own.map((action, index) => (
+            <DropdownMenu.Item
+              key={`action-${index}`}
+              className="ui-item"
+              onSelect={() => action.onSelect()}
+            >
+              {action.icon ?? <Filter aria-hidden />}
+              <span className="ui-item__label">{action.label}</span>
+            </DropdownMenu.Item>
+          ))}
+          {own.length > 0 && (drills?.length ?? 0) > 0 ? (
+            <DropdownMenu.Separator className="ui-floating__separator" />
           ) : null}
           {drills?.map((drill, index) =>
             drill.kind === "breakout" && drill.options ? (
@@ -87,7 +111,7 @@ export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillM
                 </DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.SubContent
-                    className="ui-floating question-drill question-drill__sub"
+                    className="ui-floating drill-menu drill-menu__sub"
                     sideOffset={2}
                     collisionPadding={8}
                   >

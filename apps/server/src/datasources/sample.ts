@@ -40,7 +40,7 @@ const exists = (path: string): Promise<boolean> =>
  */
 export async function ensureSampleDatasource(services: Services): Promise<void> {
   const { config, db, logger } = services;
-  if (!services.drivers.get("sqlite")) return;
+  if (!services.engines.get("sqlite")) return;
   const path = join(config.filesDir, SAMPLE_FILE);
   await mkdir(config.filesDir, { recursive: true });
 

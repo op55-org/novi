@@ -118,7 +118,7 @@ The application database holds:
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each save, with who saved it. |
 | Audit event | Who did what to which entity, when, from where. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
@@ -413,21 +413,25 @@ arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results; limit and offset syntax; `LIKE` escaping and case-insensitive
 matching by simple case folding; a `fence` that keeps a subquery from
 being merged; the functions it needs registered on each connection
-(`connectionFunctions`); limits on list lengths; and how its errors map to
+(`session`, with the settings its SQL's meaning depends on); limits on list lengths; and how its errors map to
 Novi's error codes.
 
 Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`connectionFunctions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
+| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; integer sums and differences are widened to `Int128` and products to `Int256`, so they do not wrap; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
 added in Unicode 13 and later and symbols with a case such as circled
-letters, which PostgreSQL leaves alone and DuckDB maps.
+letters, which PostgreSQL leaves alone and DuckDB maps. ClickHouse maps
+with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
+that the dialect writes into the statement, built from the Unicode tables
+of the Node that runs Novi.
 
 ## Time
 
@@ -483,13 +487,13 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL | SQLite |
-| --- | --- | --- | --- | --- |
-| instant | range on the column | range on the column | range on the column | converted (text) |
-| local date and time | range on the column | range on the column | range on the column | converted (text) |
-| date | range on the column | range on the column | range on the column | range on the column |
-| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column |
-| ISO text | converted | converted | converted | converted |
+| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse |
+| --- | --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) | range on the column |
+| local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column |
+| date | range on the column | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted | converted |
 
 "Converted" storage kinds are text that may not sort as its time does
 (offsets and forms may be mixed), so no range on the raw text is correct:
@@ -498,44 +502,85 @@ change a local column keeps the range on the stored column as a coarse
 filter and adds the exact condition beside it. A comparison of a number
 after binning (the drill from a histogram bar) is a range of the column
 too. Tests assert the range form in the SQL of every dialect, and check it
-in DuckDB's query plan.
+in DuckDB's query plan and in ClickHouse's account of the parts and
+granules it reads.
 
 ## Data sources
 
 ### Drivers
 
-A driver is an object registered under an id:
+An engine is a driver and, when it speaks SQL, the dialect its SQL is
+written in, registered with the server as one entry
+(`apps/server/src/engines.ts`). The driver is an object with an id:
 
 | Member | Does |
 | --- | --- |
-| `id`, `displayName`, `dialect` | Names it and the SQL dialect it speaks. |
+| `id`, `displayName` | Names it; the id is stored on each data source. |
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
-| `capabilities` | What it supports: structured queries, native queries, schemas, foreign keys, cancellation, how firmly it can enforce read-only access. Planned with the warehouse engines: whether it binds values, which limits the engine itself enforces, how well cancelling works, and whether the engine bills by the data a statement reads. |
-| `connect(config, context)` | Opens a pool and returns a connection with the members below. |
-| `test()` | Checks reachability and credentials, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, primary and foreign keys, in pages, with schema filters. |
-| `run(request, options)` | Runs one statement and returns its columns and an async iterator of row batches; `options` carry the abort signal, the time zone, and row, byte, and time limits. |
+| `capabilities` | What it supports and how firmly (below). |
+| `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
+| `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
+| `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
-- A request is `{ kind: "sql", text, params }` or a kind of the driver's
-  own, so engines that are not SQL (Prometheus, Elasticsearch) fit the same
-  contract with native queries only.
+| Capability | Says |
+| --- | --- |
+| `structured`, `native` | Whether it runs compiled questions, and SQL people write. |
+| `schemas`, `foreignKeys` | Whether tables live in schemas, and whether it reports foreign keys. |
+| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The admin screen shows it; nothing promises more. |
+| `readOnly` | How firmly a run is kept from writing: a read-only transaction rolled back, a connection opened read-only, each statement in the engine's read-only mode, or only the credentials. |
+| `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
+| `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
+| `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
+
+- A request is `{ kind: "sql", text, params, kinds }` or a kind of the
+  driver's own, so engines that are not SQL fit the same contract with
+  native queries only. `kinds` says what each value is (text, a whole
+  number, a number, an exact number, a boolean, a day, a wall-clock time,
+  an instant, a zone), as the compiler knew it, so an engine with typed
+  parameters declares each from that rather than from the value.
+- Options carry Novi's id for the run, the abort signal, and the limits:
+  time, rows, bytes, and optionally the most the statement may read. A
+  driver gives the run's id to the engine as the statement's id, label,
+  or comment where the engine has one (`novi-run-<id>` in PostgreSQL's
+  `application_name` and MySQL's process list), so an administrator finds
+  the run in the engine's own log and cancelling reaches exactly that
+  statement; the handle says what the engine called it.
+- A limit the engine can enforce is set as the engine's own as well, never
+  tighter than Novi's: a time limit a little above the run's time left (at
+  least 2 seconds, or 5%, more), so Novi's limit stops the run first and
+  says why and a statement Novi lost track of does not run on; a row limit
+  above the rows asked for; a byte limit at a margin above Novi's measure.
+  What the engine cannot enforce, Novi enforces on what arrives.
+- Cancelling works before a run's columns have arrived (the promise of
+  `run` rejects) as well as after (the batches end with the error), and a
+  caller that stops reading early (`return()` on the batches) releases the
+  connection and stops the rest of the work in the engine where it can.
+- An error the engine reports after rows began to arrive ends the batches
+  with that error: a result cut short never looks complete.
+- What a statement read (rows and bytes, and the bytes billed where the
+  engine bills by data read) is given by the handle while it runs, where
+  the engine says, and as totals once it ends. The pipeline records the
+  totals on the run's `query_executions` row.
+- Keys are reported as the engine keeps them. A primary key the engine
+  enforces is `primaryKey`, and only it is trusted to be unique (the
+  warning that a join repeats rows relies on it). A key a table declares
+  without the engine enforcing it is `declaredPrimaryKey`, shown as
+  declared only. A sort key that is not unique (ClickHouse's primary key)
+  is a sort key, not a primary key. Sync stores each table's partition and
+  sort columns.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
-- Cancelling stops the work in the database, or destroys the connection.
-  Connections return to the pool with their session state reset.
-- Where the engine has its own limit for a statement (PostgreSQL's
-  `statement_timeout`, MySQL's `max_execution_time`, MariaDB's
-  `max_statement_time`), the driver sets it a little above the run's time
-  left (at least 2 seconds, or 5%, more), so Novi's own limit stops the run
-  first and says why, and a statement Novi lost track of does not run on.
+- Connections return to the pool with their session state reset.
 - Rows arrive in batches that end at a row count or at about 4 MB. A run
   says how many bytes it may still read; a value larger than that is not
   handed over (its size stands in for it, and reading stops there), and a
   binary value is handed over as its length only. Bytes are counted one
-  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL, and
-  DuckDB read a value off the wire before it can be measured; SQLite
-  measures it in its worker thread, so the server's thread never holds it.
+  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
+  DuckDB, and ClickHouse read a value off the wire before it can be
+  measured; SQLite measures it in its worker thread, so the server's
+  thread never holds it.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -545,8 +590,17 @@ A driver is an object registered under an id:
   its person and its source: stopping and restarting a query cannot grow
   threads without bound, and a run stopped at its time limit can keep a
   place past that limit for as long as the step takes.
+- DuckDB uses no disk when a query outgrows its memory limit, unless its
+  form turns that on: queries may then write to the source's work folder
+  under Novi's data directory, within DuckDB's own cap on temporary space,
+  and the folder is emptied when the source opens and closes.
 - Limits: a pool size per source, a queue with a bound, and per-user and
   per-source limits on concurrent runs.
+
+The contract's rules are written in full beside its types
+(`packages/connectors/src/types.ts`), and the conformance suite holds every
+driver to them. [Adding a data source engine](extending.md#adding-a-data-source-engine)
+says how to add one.
 
 | Driver | Covers | Status |
 | --- | --- | --- |
@@ -554,18 +608,21 @@ A driver is an object registered under an id:
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse, over HTTP | First release, planned |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless | First release, planned; experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 **Reading only.** Novi never needs to write to a data source, and says so
-in three layers: documentation and the connection form ask for credentials
-that can only read; each statement runs in a read-only transaction that is
-rolled back where the engine has one (which also undoes session changes);
-and only one statement is accepted per run, through the engine's prepared
-statement protocol. A driver's `capabilities` say which of these it
-enforces, and the admin screen shows it.
+in three layers: documentation asks for credentials that can only read;
+each statement runs in a read-only transaction that is rolled back where
+the engine has one (which also undoes session changes), or in the engine's
+own read-only mode where it has no transactions (ClickHouse's
+`readonly = 2`, which refuses writes and schema changes whatever the
+account may do); and only one statement is accepted per run, through the
+engine's prepared statement protocol or its single-statement requests. A
+driver's `capabilities` say which of these it enforces, and the admin
+screen shows it.
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
@@ -589,7 +646,8 @@ explore. It is offered once; deleting it does not bring it back.
 
 After a source is added, and on a schedule, Novi:
 
-1. **Introspects** it and upserts tables and fields. New fields get a
+1. **Introspects** it and upserts tables and fields, with each table's
+   partition and sort columns and which keys the engine enforces. New fields get a
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
@@ -673,7 +731,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    caching is on.
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
-   rows, whether the cache answered, the error code. It holds a hash of the
+   rows, whether the cache answered, the error code, and what the engine
+   says the statement read (rows, bytes, and bytes billed; nothing for a
+   run the cache or another run answered). It holds a hash of the
    statement's text, never parameter values, SQL with values in it, or
    rows.
 
@@ -852,9 +912,9 @@ bounded.
 
 | Rule | How | Status |
 | --- | --- | --- |
-| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read. A sample is stored as a sample: it never stands for the whole table. | Exists; the default by engine comes with the first engine that bills by data read |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
 | Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists in the server; the filter controls and lists from another column are planned |
-| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. | Exists for periods; asserted per storage kind and dialect in progress |
+| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
 | Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
@@ -1038,9 +1098,12 @@ scheduled reports use.
   title and visualization settings. A question made on a dashboard belongs
   to it and is shared with it.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
-  offers to wire it to every card with a matching column: the same field,
-  or a field one foreign key away. Lists of values come from the wired
-  columns, through the query pipeline, with search (see "Value lists").
+  asks its kind (category or text, number, date range, single date, yes or
+  no), names it after the column most of the questions have as their own,
+  and wires it at once to every card that has that field or reaches it one
+  foreign key away; a field another filter of the kind already filters
+  comes last. Lists of values come from the wired columns, through the
+  query pipeline, with search (see "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed (another question, filter, target, or filter type) must
   be one the builder offers for the card's question as it is now (a column
@@ -1064,17 +1127,39 @@ scheduled reports use.
   question a card's question is built on: a filter applies to the card's
   own question only.
 - **Time range and refresh.** A date-range parameter has quick ranges
-  ("Last 7 days", "This quarter") and a dashboard can refresh on an
-  interval. Parameter values live in the URL, so a filtered view is a link.
+  (today, the previous 7 or 30 days, this month, quarter, or year) and a
+  calendar. A dashboard can refresh every 1, 5, 15, or 60 minutes; the
+  refresh waits while the page is hidden or a run is under way, so
+  refreshes never stack. Parameter values live in the URL, so a filtered
+  view is a link and the back button undoes a filter.
 - **Cross-filtering** sets parameters: clicking a bar sets the filter wired
   to its column, and brushing a time axis sets the date range. Cards then
   run again on the server. **Drill-through** opens a new question from a
   click and needs `query` on the data.
-- **Editing** works on one draft of the dashboard, with undo, saved or
-  discarded as a whole.
-- **Loading.** Visible cards run first; each shows its own progress or
-  error and can be refreshed alone; identical queries running at once run
-  once; changing a filter cancels what is still running.
+- **Editing** works on the same page, on one draft of the dashboard, with
+  undo, saved or discarded as a whole. Cards are moved and resized by
+  dragging or from the keyboard; the others move down to make room. A
+  layout packed to the top stays packed, and one laid out with gaps keeps
+  them. A save someone else got ahead of offers to keep the person's
+  changes on top of theirs (a merge by card, tab, and filter, theirs kept
+  where only they changed something) or to discard them. Building a new
+  question from the editor keeps the draft in the browser's session; the
+  saved question belongs to the dashboard and is placed on return.
+- **What is not saved yet.** The dashboard's run and value routes read the
+  saved document. While editing, a card added since the last save runs as
+  its question alone, and a filter added or rewired since then filters
+  once saved; its default is chosen from the values of the first column it
+  is wired to.
+- **Loading.** Cards in view run first, in one stream of the dashboard's
+  run route; cards within a window's height of it follow in batches of
+  four, one stream at a time, so a dashboard of many cards never starts
+  many statements from one browser. An answer is kept for the filter
+  values it was asked with: scrolling never runs a card again, and a
+  filter change runs again only the cards wired to it, cancelling the
+  stream under way if it holds one of them. Each card shows its own
+  progress (after 200 ms, in the shape of what it will draw), error with
+  Retry, or "no access", and can be refreshed alone; identical queries
+  running at once run once.
 
 ## Sign-in
 
@@ -1228,7 +1313,7 @@ Rules for every agent, whatever it runs on:
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
-| Dashboard | `/dashboard/:id` | View and edit. |
+| Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
 | Sign-in | `/auth/*`, `/setup` | |
 
@@ -1240,8 +1325,14 @@ Rules for every agent, whatever it runs on:
   and the back button work; an address of an unknown version is refused.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
-- The browse and question pages, with the query library and the builder,
-  load when first opened; they are not in the app's first bundle.
+- The browse, question, and dashboard pages, with the query library and
+  the builder, load when first opened; they are not in the app's first
+  bundle. The dashboard editor's grid (`react-grid-layout`, behind
+  `features/dashboards/grid`) loads when Edit is pointed at or focused.
+- A dashboard's filters are in its address, under each filter's slug:
+  absent is the default, empty is cleared, and a date range is written
+  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
+  `refresh`, `add`) are never a filter's slug.
 - A question runs one run at a time: a change cancels the run before, and
   after 200 ms the page says whether the run waits for other questions or
   is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
@@ -1254,7 +1345,9 @@ Rules for every agent, whatever it runs on:
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
 - Results are kept out of React state: Herceg tables are cached by run id,
-  and cards are memoized so layout changes do not redraw charts.
+  a dashboard's cards each read their own run from the page's runner, and
+  cards are memoized so layout changes do not redraw charts. While a card
+  is resized, its chart keeps its size and redraws once, when it is let go.
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
@@ -1332,7 +1425,7 @@ proxy in front, new versions, backups, and AWS.
 
 | To add | Implement | Register with |
 | --- | --- | --- |
-| A database engine | A dialect and a driver | The dialect and driver registries |
+| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
 | A sign-in method | A provider of one of the three shapes | The provider registry |
@@ -1354,13 +1447,15 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL). Instants around clock changes
+  (SQLite, DuckDB, PGlite for PostgreSQL) and on a ClickHouse server the
+  tests start from its single-file binary. Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
   compared, moved, and put in relative periods on every engine and in
   `time.ts`, against the same values. The limits of R7 are tested to refuse
   in milliseconds.
 - `connectors`: a conformance suite every driver runs (types, nulls, time
-  zones, limits, cancellation, introspection, refusing writes).
+  zones, limits, cancellation, introspection, refusing writes), ClickHouse's
+  against the same server.
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
@@ -1376,4 +1471,6 @@ packages named in configuration is on the [roadmap](roadmap.md).
   main flows.
 - Engines without an embedded form (MySQL, and PostgreSQL's own driver
   behaviour: TLS, pooling, cancellation) need a database server, which
-  continuous integration provides.
+  continuous integration provides. ClickHouse needs only its binary
+  (`NOVI_TEST_CLICKHOUSE`, [Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
+  without it, its tests are skipped with a message saying so.

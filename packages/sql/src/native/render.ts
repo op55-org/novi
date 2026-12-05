@@ -27,10 +27,10 @@ import {
   join,
   numberParam,
   param,
+  type RenderedSql,
   raw,
   render,
   type Sql,
-  type SqlParam,
   sql,
 } from "../sql.ts";
 import { lex, type Token } from "./lexer.ts";
@@ -116,13 +116,13 @@ const textProblem = (start: number, message: string): Diagnostic => ({
   severity: "error",
 });
 
-/** A native query's text and parameters, ready for a driver. */
+/** A native query's text, parameters, and their kinds, ready for a driver. */
 export function renderNative(
   query: NativeQuery,
   values: ParameterValues,
   dialect: Dialect,
   options: NativeOptions,
-): { text: string; params: SqlParam[] } {
+): RenderedSql {
   return render(nativeFragment(query, values, dialect, options), dialect);
 }
 

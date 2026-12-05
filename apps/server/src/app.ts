@@ -1,6 +1,5 @@
-import type { DriverRegistry } from "@novi/connectors";
+import { join } from "node:path";
 import { isNoviError, NoviError, newId } from "@novi/core";
-import { builtinDialects, type DialectRegistry } from "@novi/sql";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -8,6 +7,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import type { Database } from "./db/database.ts";
+import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
@@ -38,9 +38,11 @@ export interface AppDependencies {
   db: Database;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
-  drivers: DriverRegistry;
-  /** The SQL dialects; Novi's own when missing. */
-  dialects?: DialectRegistry;
+  /**
+   * The engines data sources may use (`builtinEngines()`, and any a build
+   * adds), registered in this order.
+   */
+  engines: readonly EngineDefinition[];
   /** Limits of query runs beyond those configuration sets (tests lower them). */
   runLimits?: Partial<RunLimits>;
   connectContext: ConnectContextFactory;
@@ -68,6 +70,7 @@ const BODY_LIMIT_BYTES = 4 * 1024 * 1024;
 export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
   const signIn = deps.signIn ?? createSignInRegistry();
+  const engines = createEngineRegistry(deps.engines);
   if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
   const services: Services = {
     config: deps.config,
@@ -76,15 +79,15 @@ export function createApp(deps: AppDependencies): NoviApp {
     logger: deps.logger,
     secrets: deps.secrets,
     passwords: deps.passwords ?? createPasswordHasher(),
-    drivers: deps.drivers,
-    dialects: deps.dialects ?? builtinDialects(),
+    engines,
     pipeline: createPipeline({ ...deps.config.queries, ...deps.runLimits }),
     connections: createConnectionManager({
       db: deps.db,
       secrets: deps.secrets,
-      drivers: deps.drivers,
+      engines,
       connectContext: deps.connectContext,
       logger: deps.logger,
+      workRoot: join(deps.config.dataDir, "work"),
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger }),
     signIn,

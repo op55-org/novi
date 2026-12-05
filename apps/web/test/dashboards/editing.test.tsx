@@ -1,0 +1,333 @@
+import type { CardInput, Dashboard } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { useBoxes } from "../visualization/harness.tsx";
+import { DASHBOARD_ID, dashboard, questionCard, textCard } from "./fixtures.ts";
+import {
+  column,
+  FakeDashboardApi,
+  openDashboard,
+  QUESTIONS,
+  question,
+  shownOf,
+} from "./harness.tsx";
+
+/**
+ * Editing a dashboard on its own page: placing cards from the keyboard,
+ * adding each kind of card, adding a filter that wires itself, and a save
+ * that someone else's save got ahead of.
+ */
+
+const ORDERS = "0193b000-0000-7000-8000-0000000d0001";
+const BY_STATUS = "0193b000-0000-7000-8000-0000000d0002";
+const CUSTOMERS = "0193b000-0000-7000-8000-0000000d0003";
+const HIDDEN = "0193b000-0000-7000-8000-0000000d0004";
+
+function shop() {
+  const api = new FakeDashboardApi();
+  api.board = dashboard({
+    cards: [
+      questionCard(
+        shownOf(QUESTIONS.orders.question),
+        { x: 0, y: 0, w: 6, h: 4 },
+        {
+          id: ORDERS,
+          questionId: QUESTIONS.orders.question.id,
+        },
+      ),
+      questionCard({ available: false }, { x: 0, y: 4, w: 6, h: 4 }, { id: HIDDEN }),
+      questionCard(
+        shownOf(QUESTIONS.byStatus.question),
+        { x: 12, y: 0, w: 12, h: 7 },
+        {
+          id: BY_STATUS,
+          questionId: QUESTIONS.byStatus.question.id,
+        },
+      ),
+      questionCard(
+        shownOf(QUESTIONS.customers.question),
+        { x: 12, y: 7, w: 12, h: 4 },
+        {
+          id: CUSTOMERS,
+          questionId: QUESTIONS.customers.question.id,
+        },
+      ),
+    ],
+  });
+  return api;
+}
+
+async function editing(api: FakeDashboardApi) {
+  const app = openDashboard(api);
+  await screen.findByRole("region", { name: "Orders" });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await screen.findByRole("button", { name: "Save" });
+  // The editor's grid is loaded when editing starts.
+  await waitFor(() => expect(document.querySelector(".react-grid-layout")).not.toBeNull());
+  return { app, user };
+}
+
+const saved = (api: FakeDashboardApi) => {
+  const document = api.saves.at(-1);
+  if (!document) throw new Error("Nothing was saved.");
+  return document;
+};
+const cardIn = (cards: readonly CardInput[], id: string) => cards.find((card) => card.id === id);
+
+describe("editing a dashboard", () => {
+  useBoxes(1200, 800);
+
+  it("moves and resizes a card from the keyboard, says so, undoes it, and saves it", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    const orders = screen.getByRole("region", { name: "Orders" });
+    orders.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(await screen.findByText("Orders: column 2, row 1")).toBeDefined();
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(await screen.findByText("Orders: 6 columns wide, 5 rows tall")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const document = saved(api);
+    expect(document.revision).toBe(1);
+    expect(cardIn(document.cards, ORDERS)).toMatchObject({ x: 1, y: 0, w: 6, h: 5 });
+    // The card under it made room.
+    expect(cardIn(document.cards, HIDDEN)).toMatchObject({ x: 0, y: 5 });
+    expect(await screen.findByText("Saved")).toBeDefined();
+  });
+
+  it("adds each kind of card in the first free space, and saves them", async () => {
+    const api = shop();
+    const revenue = {
+      ...question(
+        "0193b000-0000-7000-8000-00000000a010",
+        "Revenue",
+        QUESTIONS.orders.question.query,
+      ),
+      resultColumns: [column("sum_total", "Sum of Total", "aggregation", "decimal")],
+    };
+    api.questions.set(revenue.id, revenue);
+    const { user } = await editing(api);
+
+    // A saved question, found by its name.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    await user.type(screen.getByRole("combobox", { name: "Search questions" }), "Rev");
+    await user.click(await screen.findByRole("option", { name: /Revenue/ }));
+    expect(await screen.findByRole("region", { name: "Revenue" })).toBeDefined();
+
+    // Text, written in Markdown in place.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Text" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Text, in Markdown" }),
+      "Refunds show as **Returned**.",
+    );
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect((await screen.findByText("Returned")).tagName).toBe("STRONG");
+
+    // A heading, typed where it shows.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Heading" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Heading" })),
+    );
+    await user.keyboard("Customers");
+
+    // A link.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Link" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a link" });
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Address" }),
+      "javascript:alert(1)",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Add link" }));
+    expect(
+      within(dialog).getByText("Give an address starting with https://, http://, or mailto:"),
+    ).toBeDefined();
+    await user.clear(within(dialog).getByRole("textbox", { name: "Address" }));
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Address" }),
+      "https://example.com/pricing",
+    );
+    await user.type(within(dialog).getByRole("textbox", { name: /Text/ }), "Pricing guide");
+    await user.click(within(dialog).getByRole("button", { name: "Add link" }));
+    // While editing, a link is not followed: a click there selects the card.
+    expect(await screen.findByRole("region", { name: "Pricing guide" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(screen.getByRole("link", { name: /Pricing guide/ }).getAttribute("href")).toBe(
+      "https://example.com/pricing",
+    );
+    const added = saved(api).cards.slice(4);
+    expect(added.map((card) => card.kind)).toEqual(["question", "text", "heading", "link"]);
+    // A number is small and goes in the first space free, beside Orders.
+    expect(added[0]).toMatchObject({ questionId: revenue.id, x: 6, y: 0, w: 6, h: 4 });
+    expect(added[1]).toMatchObject({ text: "Refunds show as **Returned**.", w: 12, h: 3 });
+    expect(added[2]).toMatchObject({ text: "Customers", w: 24, h: 1 });
+    expect(added[3]).toMatchObject({ url: "https://example.com/pricing", title: "Pricing guide" });
+  });
+
+  it("puts the keyboard in the first heading of an empty dashboard, once the editor's grid has it", async () => {
+    const api = new FakeDashboardApi();
+    openDashboard(api);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a question" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Heading" }));
+    await waitFor(() => {
+      expect(document.querySelector(".dash-edit-grid")).not.toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Heading" }));
+    });
+    await user.keyboard("Sales");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(saved(api).cards).toMatchObject([{ kind: "heading", text: "Sales" }]);
+  });
+
+  it("builds a new question for the dashboard, keeping what was being edited", async () => {
+    const api = shop();
+    const { app, user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "New question" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
+    expect(app.router.state.location.search).toMatchObject({ dashboard: DASHBOARD_ID });
+  });
+
+  it("adds a filter wired at once to the column most questions have, card by card", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    // What each question offers is read while editing.
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Add a filter" }));
+    await user.click(screen.getByRole("menuitem", { name: "Date range" }));
+    const drawer = await screen.findByRole("dialog", { name: "Created at" });
+    const choice = (card: string) => within(drawer).getByRole("combobox", { name: card });
+    expect(choice("Orders").textContent).toContain("Created at");
+    expect(choice("Orders by status").textContent).toContain("Created at");
+    expect(choice("Customers").textContent).toContain("No matching column");
+    expect(
+      choice("Customers").hasAttribute("disabled") ||
+        choice("Customers").getAttribute("data-disabled") !== null,
+    ).toBe(true);
+    expect(choice("A question you don't have access to").textContent).toContain("Not filtered");
+
+    // Not filtered on one card.
+    await user.click(choice("Orders by status"));
+    await user.click(await screen.findByRole("option", { name: "Not filtered" }));
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const document = saved(api);
+    expect(document.parameters).toMatchObject([
+      { name: "Created at", slug: "created-at", type: "date-range" },
+    ]);
+    const parameterId = document.parameters[0]?.id;
+    expect(cardIn(document.cards, ORDERS)).toMatchObject({
+      wiring: [
+        {
+          parameterId,
+          target: { type: "column", stage: 0, column: { type: "column", name: "created_at" } },
+        },
+      ],
+    });
+    expect(cardIn(document.cards, BY_STATUS)).not.toHaveProperty("wiring");
+    // The new filter is in the bar.
+    expect(
+      within(screen.getByRole("group", { name: "Filters" })).getByRole("button", {
+        name: /^Created at/,
+      }),
+    ).toBeDefined();
+  });
+
+  it("keeps my changes on top of someone else's save, losing neither", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Shop, weekly");
+
+    const theirs: Dashboard = {
+      ...api.board,
+      revision: 2,
+      name: "Shop (theirs)",
+      cards: [...api.board.cards, textCard("Their note", { x: 6, y: 0, w: 6, h: 3 })],
+    };
+    api.theirs = theirs;
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else saved this dashboard",
+    });
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Their note")).toBeDefined();
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Shop, weekly",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const document = saved(api);
+    expect(document.revision).toBe(2);
+    expect(document.name).toBe("Shop, weekly");
+    expect(document.cards.some((card) => card.kind === "text" && card.text === "Their note")).toBe(
+      true,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Shop, weekly" })).toBeDefined();
+  });
+
+  it("discards back to the dashboard as it was", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Options for Customers" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    expect(screen.queryByRole("region", { name: "Customers" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByRole("region", { name: "Customers" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+    expect(api.saves).toHaveLength(0);
+  });
+
+  it("adds tabs, and asks where a removed tab's cards go", async () => {
+    const api = shop();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Tab" }));
+    const tabs = screen.getByRole("tablist", { name: "Tabs" });
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Tab 1", "Tab 2"]);
+    // The new tab is shown, empty; the cards so far are on the first.
+    expect(within(tabs).getByRole("tab", { name: "Tab 2" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.queryByRole("region", { name: "Orders" })).toBeNull();
+
+    await user.click(within(tabs).getByRole("tab", { name: "Tab 1" }));
+    await user.click(screen.getByRole("button", { name: "Options for Tab 1" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove “Tab 1”?" });
+    expect(within(dialog).getByRole("radio", { name: "Move to Tab 2" })).toBeDefined();
+    await user.click(within(dialog).getByRole("button", { name: "Remove tab" }));
+    // One tab left: its cards stay, and the dashboard needs no tabs.
+    await user.click(screen.getByRole("button", { name: "Options for Tab 2" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(await screen.findByRole("region", { name: "Orders" })).toBeDefined();
+  });
+});

@@ -17,11 +17,7 @@ import { SignInPage } from "../features/auth/SignInPage.tsx";
 import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
-import {
-  AdminAreaPage,
-  AdminHomePage,
-  DashboardPage,
-} from "../features/placeholders/Placeholders.tsx";
+import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
@@ -122,12 +118,19 @@ const trashRoute = createRoute({
 const draftSearch = (q: unknown): string | undefined =>
   typeof q === "string" && q !== "" ? q : undefined;
 
+/** The dashboard a new question is built for, which it is saved to and goes back to. */
+const dashboardSearch = (id: unknown): string | undefined =>
+  typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
+
 const newQuestionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/new",
-  validateSearch: (search: { mode?: "sql"; q?: string } & SearchSchemaInput) => ({
+  validateSearch: (
+    search: { mode?: "sql"; q?: string; dashboard?: string } & SearchSchemaInput,
+  ) => ({
     mode: search.mode === "sql" ? ("sql" as const) : undefined,
     q: draftSearch(search.q),
+    dashboard: dashboardSearch(search.dashboard),
   }),
   component: lazyRouteComponent(() => import("../features/questions/index.tsx"), "NewQuestionPage"),
 });
@@ -142,10 +145,30 @@ const questionRoute = createRoute({
   ),
 });
 
+/**
+ * A dashboard's address: its filters by slug, the tab shown, and the
+ * auto-refresh interval (see `features/dashboards/filters.ts`). Values are
+ * kept as the address has them; the page reads each for its filter.
+ */
+const dashboardSearchValues = (search: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(search).filter(
+      ([, value]) =>
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean" ||
+        (Array.isArray(value) &&
+          value.every((item) => typeof item === "string" || typeof item === "number")),
+    ),
+  );
+
+// The dashboard page, its editor, and the grid library are loaded when a dashboard is first opened.
 const dashboardRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "dashboard/$id",
-  component: DashboardPage,
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
+    dashboardSearchValues(search),
+  component: lazyRouteComponent(() => import("../features/dashboards/index.tsx"), "DashboardPage"),
 });
 
 const accountRoute = createRoute({

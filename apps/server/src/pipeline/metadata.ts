@@ -141,6 +141,8 @@ export class SourceMetadata {
           visible: row.visible,
           active: row.active,
           rowEstimate: row.rowEstimate,
+          partitionKey: row.partitionKey,
+          sortKey: row.sortKey,
           fields: fieldRows
             .filter((field) => field.tableId === row.id)
             .map(describeField)

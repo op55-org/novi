@@ -1,4 +1,11 @@
-import { type ColumnData, type FormValue, valueAt } from "@novi/core";
+import {
+  type ColumnData,
+  type FormValue,
+  formSpecSchema,
+  type ParamKind,
+  type TemporalStorage,
+  valueAt,
+} from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BATCH_BYTES, valueBytes } from "../../src/batch-bytes.ts";
 import {
@@ -9,18 +16,22 @@ import {
   type DriverValue,
   type IntrospectedTable,
   type RunHandle,
+  type RunOptions,
 } from "../../src/index.ts";
 
 /**
  * The suite every driver passes. Each engine's test file starts the engine
  * with the fixture below written in its own SQL, and describes how to reach
- * it; the suite checks behaviour that must not differ between engines.
+ * it; the suite checks behaviour that must not differ between engines, and
+ * holds each driver to what its `capabilities` claim.
  *
  * The fixture:
  *
  * - `customers (id, name)`: 3 rows; the table's comment is "People who buy"
- *   and `name`'s is "Full name", where the engine keeps comments.
- * - `orders (id, customer_id -> customers.id, total, created_at)`: 3 rows.
+ *   and `name`'s is "Full name", where the engine keeps comments. `id` is
+ *   its primary key, or its sort key where the engine has no unique keys.
+ * - `orders (id, customer_id -> customers.id, total, created_at)`: 3 rows;
+ *   the reference is a foreign key where the engine has them.
  * - `big_orders`: a view of orders with `total > 100`.
  * - `types_demo`: one row of every base type and one row of nulls, below.
  */
@@ -29,9 +40,12 @@ export interface Engine {
   /** Settings that reach the fixture, with one connection at most, so that a leak shows. */
   config: FormValue;
   context: ConnectContext;
-  /** The placeholder for the `n`th parameter, from 1. */
-  param(n: number): string;
-  /** One statement that keeps the engine busy for several seconds. */
+  /** The placeholder for the `n`th parameter, from 1, which stands for a value of `kind`. */
+  param(n: number, kind: ParamKind): string;
+  /**
+   * One statement that keeps the engine busy for several seconds, reading
+   * all along, and returns no row before it ends.
+   */
   slowQuery: string;
   /** One statement that returns `count` rows of `(number, text)`. */
   manyRows(count: number): string;
@@ -48,6 +62,10 @@ export interface Engine {
   comments: boolean;
   /** Whether the engine holds decimals wider than a double (SQLite does not). */
   wideDecimals: boolean;
+  /** How `orders.created_at` stores its times in this engine. */
+  createdAt: TemporalStorage;
+  /** Columns of `types_demo` the engine has no type for, left out of its fixture. */
+  lacks?: readonly string[];
   /** Settings that fail, with the error code and words the message must hold. */
   failures: {
     name: string;
@@ -58,18 +76,34 @@ export interface Engine {
   }[];
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
+  /**
+   * The rows the engine says a statement of the run `runId` has read, while
+   * it runs there; null once nothing of it runs. Read from the engine's own
+   * process list, apart from the driver. Absent where the test cannot see it.
+   */
+  running?: (runId: string) => Promise<number | null>;
   stop(): Promise<void>;
 }
 
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
 const signal = () => new AbortController().signal;
+let runs = 0;
+/** A fresh run id, as the pipeline gives one to every run. */
+const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
+const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
+  runId: runId(),
+  signal: signal(),
+  timeoutMs: 20_000,
+  ...extra,
+});
 const run = (
   connection: Connection,
   text: string,
   params: (string | number | boolean | null)[] = [],
+  kinds: ParamKind[] = [],
   timeoutMs = 20_000,
-) => connection.run({ kind: "sql", text, params }, { signal: signal(), timeoutMs });
+) => connection.run({ kind: "sql", text, params, kinds }, options({ timeoutMs }));
 const limits = { maxRows: 10_000, maxBytes: 10_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
 
 async function rowsOf(handle: RunHandle, timeZone = "UTC") {
@@ -90,24 +124,89 @@ async function failure(work: Promise<unknown>): Promise<{ code?: string; message
   throw new Error("Expected the work to fail.");
 }
 
-/** Runs `text` to its end and returns the error it ended with, and how long it took. */
-async function stopped(work: () => Promise<RunHandle>): Promise<{ code?: string; ms: number }> {
+/**
+ * Runs to the end and returns the error it ended with, where (before the
+ * columns, or while rows arrived), and how long it took.
+ */
+async function stopped(
+  work: () => Promise<RunHandle>,
+): Promise<{ code?: string; ms: number; before: boolean }> {
   const started = Date.now();
+  let handle: RunHandle;
   try {
-    const handle = await work();
+    handle = await work();
+  } catch (error) {
+    return { code: (error as { code?: string }).code, ms: Date.now() - started, before: true };
+  }
+  try {
     for await (const _ of handle.batches) {
       // Read everything.
     }
   } catch (error) {
-    return { code: (error as { code?: string }).code, ms: Date.now() - started };
+    return { code: (error as { code?: string }).code, ms: Date.now() - started, before: false };
   }
-  return { code: undefined, ms: Date.now() - started };
+  return { code: undefined, ms: Date.now() - started, before: false };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits until `check` holds, for at most `ms`; true if it did. */
+async function eventually(check: () => Promise<boolean>, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await check()) return true;
+    await sleep(50);
+  }
+  return check();
+}
+
+/**
+ * What a driver's capabilities must say, and what they promise, checked
+ * without an engine: every capability present with a known value, and a
+ * form the admin screen can render.
+ */
+export function checkCapabilities(driver: Driver): void {
+  const capabilities = driver.capabilities;
+  expect(Object.keys(capabilities).sort()).toEqual(
+    [
+      "billsByRead",
+      "binds",
+      "cancellation",
+      "foreignKeys",
+      "limits",
+      "native",
+      "readOnly",
+      "schemas",
+      "structured",
+    ].sort(),
+  );
+  expect(["confirmed", "disconnect", "abandon"]).toContain(capabilities.cancellation);
+  expect(["transaction", "connection", "statement", "none"]).toContain(capabilities.readOnly);
+  expect(Object.keys(capabilities.limits).sort()).toEqual(["bytes", "read", "rows", "time"]);
+  // Structured queries bind every value they compare with.
+  if (capabilities.structured) expect(capabilities.binds).toBe(true);
+  expect(() => formSpecSchema.parse(driver.form)).not.toThrow();
+  for (const control of driver.form.sections.flatMap((section) => section.controls)) {
+    expect(control.label.length).toBeGreaterThan(2);
+    if (/password|secret|certificate|key/i.test(control.key) && control.kind !== "choice") {
+      expect({ key: control.key, kind: control.kind }).toEqual({
+        key: control.key,
+        kind: "secret",
+      });
+    }
+  }
 }
 
 export function describeConformance(name: string, start: () => Promise<Engine>): void {
   describe(`${name} conformance`, { timeout: 60_000 }, () => {
     let engine: Engine;
     let connection: Connection;
+    /**
+     * Rows for a statement that is still producing them when the test acts:
+     * many where the test can see the engine's work, enough to read past the
+     * first batch elsewhere.
+     */
+    const endless = () => (engine.running ? 50_000_000 : 50_000);
 
     beforeAll(async () => {
       engine = await start();
@@ -117,6 +216,10 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     afterAll(async () => {
       await connection?.close();
       await engine?.stop();
+    });
+
+    it("declares every capability, and a form that renders", () => {
+      checkCapabilities(engine.driver);
     });
 
     it("reaches the database and names its version", async () => {
@@ -145,7 +248,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         ["bytes", ["binary"], "<2 bytes>"],
         ["label", ["string"], "héllo"],
       ];
+      const lacks = new Set(engine.lacks ?? []);
       for (const [columnName, baseTypes, value] of expectations) {
+        if (lacks.has(columnName)) continue;
         const found = column(columnName);
         expect({ columnName, baseType: found.baseType }).toEqual({
           columnName,
@@ -169,7 +274,11 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       }
     });
 
-    it("hands over binary values as their length, never their content", async () => {
+    it("hands over binary values as their length, never their content", async (context) => {
+      if (engine.lacks?.includes("bytes")) {
+        context.skip();
+        return;
+      }
       const handle = await run(connection, "SELECT * FROM types_demo ORDER BY id");
       const index = handle.columns.findIndex((column) => column.name === "bytes");
       const values: DriverValue[] = [];
@@ -199,8 +308,8 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("does not hand over a value larger than what the run may still read", async () => {
       const handle = await connection.run(
-        { kind: "sql", text: engine.wideRows(5, 2000), params: [] },
-        { signal: signal(), timeoutMs: 20_000, maxBytes: 3000 },
+        { kind: "sql", text: engine.wideRows(5, 2000), params: [], kinds: [] },
+        options({ maxBytes: 3000 }),
       );
       const iterator = handle.batches[Symbol.asyncIterator]();
       let batch: DriverValue[][] = [];
@@ -216,8 +325,8 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(two?.[1]).toEqual({ oversize: 2003 });
       const result = await collect(
         await connection.run(
-          { kind: "sql", text: engine.wideRows(5, 2000), params: [] },
-          { signal: signal(), timeoutMs: 20_000, maxBytes: 3000 },
+          { kind: "sql", text: engine.wideRows(5, 2000), params: [], kinds: [] },
+          options({ maxBytes: 3000 }),
         ),
         limits,
       );
@@ -226,13 +335,22 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(at(after.columns[0]?.data, 0)).toBe(4);
     });
 
-    it("binds parameters as values, never as SQL", async () => {
-      const text = `SELECT name FROM customers WHERE id = ${engine.param(1)} OR name = ${engine.param(2)} ORDER BY id`;
-      const result = await rowsOf(await run(connection, text, [1, "x' OR '1'='1"]));
+    it("binds parameters as values, never as SQL", async (context) => {
+      if (!engine.driver.capabilities.binds) {
+        const error = await failure(
+          run(connection, `SELECT ${engine.param(1, "integer")}`, [1], ["integer"]),
+        );
+        expect(error.code).toBe("unsupported");
+        context.skip();
+        return;
+      }
+      const text = `SELECT name FROM customers WHERE id = ${engine.param(1, "integer")} OR name = ${engine.param(2, "text")} ORDER BY id`;
+      const kinds: ParamKind[] = ["integer", "text"];
+      const result = await rowsOf(await run(connection, text, [1, "x' OR '1'='1"], kinds));
       expect(result.rowCount).toBe(1);
       expect(at(result.columns[0]?.data, 0)).toBe("Ann Okafor");
       const quoted = await rowsOf(
-        await run(connection, text, [999, "O'Brien; DROP TABLE customers"]),
+        await run(connection, text, [999, "O'Brien; DROP TABLE customers"], kinds),
       );
       expect(quoted.rowCount).toBe(1);
       expect(at(quoted.columns[0]?.data, 0)).toBe("O'Brien; DROP TABLE customers");
@@ -249,25 +367,40 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(customers?.kind).toBe("table");
       expect(view?.kind).toBe("view");
       expect(customers?.columns.map((column) => column.name)).toEqual(["id", "name"]);
-      expect(customers?.columns[0]).toMatchObject({
-        primaryKey: true,
-        baseType: "integer",
-        position: 0,
-      });
+      expect(customers?.columns[0]).toMatchObject({ baseType: "integer", position: 0 });
       expect(customers?.columns[1]).toMatchObject({
         primaryKey: false,
+        declaredPrimaryKey: false,
         nullable: false,
         baseType: "string",
       });
-      expect(orders?.foreignKeys).toEqual([
-        {
-          column: "customer_id",
-          references: { schema: engine.schema, table: "customers", column: "id" },
-        },
-      ]);
+      // `id` is the key: enforced where the engine has unique keys, else what it sorts by.
+      const id = customers?.columns[0];
+      expect(id?.primaryKey === true || customers?.sortKey[0] === "id").toBe(true);
+      if (id?.primaryKey !== true) expect(id?.declaredPrimaryKey).toBe(false);
+      for (const table of tables) {
+        expect(Array.isArray(table.partitionKey) && Array.isArray(table.sortKey)).toBe(true);
+        const names = new Set(table.columns.map((column) => column.name));
+        for (const column of [...table.partitionKey, ...table.sortKey]) {
+          expect({ table: table.name, column, known: names.has(column) }).toMatchObject({
+            known: true,
+          });
+        }
+      }
+      if (engine.driver.capabilities.foreignKeys) {
+        expect(orders?.foreignKeys).toEqual([
+          {
+            column: "customer_id",
+            references: { schema: engine.schema, table: "customers", column: "id" },
+            enforced: expect.any(Boolean),
+          },
+        ]);
+      } else {
+        expect(tables.flatMap((table) => table.foreignKeys)).toEqual([]);
+      }
       const created = orders?.columns.find((column) => column.name === "created_at");
       expect(created?.baseType).toBe("datetime");
-      expect(created?.temporalStorage).toBe(engine.schema === null ? "iso-text" : "local");
+      expect(created?.temporalStorage).toBe(engine.createdAt);
       const total = orders?.columns.find((column) => column.name === "total");
       expect(total?.baseType).toBe("decimal");
       if (engine.comments) {
@@ -284,7 +417,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(
         tables.every(
           (table) =>
-            !/^(pg_|sqlite_|information_schema)/.test(`${table.schema ?? ""}${table.name}`),
+            !/^(pg_|sqlite_|information_schema|system$|INFORMATION_SCHEMA)/.test(
+              table.schema ?? "",
+            ) && !/^(pg_|sqlite_)/.test(table.name),
         ),
       ).toBe(true);
     });
@@ -314,17 +449,46 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(at(count.columns[1]?.data, 0)).toBe("Ann Okafor");
     });
 
-    it("cancels a slow query, and stays usable", async () => {
+    it("cancels a slow query before its columns arrive, and stays usable", async () => {
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), 200);
-      const outcome = await stopped(() =>
-        connection.run(
-          { kind: "sql", text: engine.slowQuery, params: [] },
-          { signal: controller.signal, timeoutMs: 60_000 },
-        ),
+      const id = runId();
+      const started = connection.run(
+        { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
       );
-      expect(outcome.code).toBe("query-cancelled");
-      expect(outcome.ms).toBeLessThan(engine.stopWithinMs);
+      started.catch(() => undefined);
+      // Stopped while it reads in the engine, where the test can see that.
+      if (engine.running) {
+        const reading = await eventually(async () => ((await engine.running?.(id)) ?? 0) > 0, 5000);
+        expect(reading).toBe(true);
+      } else {
+        await sleep(200);
+      }
+      controller.abort();
+      const outcome = await stopped(() => started);
+      expect(outcome).toMatchObject({ code: "query-cancelled", before: true });
+      if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
+        expect(await engine.running(id)).toBeNull();
+      }
+      const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
+      expect(at(after.columns[0]?.data, 0)).toBe(1);
+    });
+
+    it("cancels a query while its rows arrive", async () => {
+      const controller = new AbortController();
+      const handle = await connection.run(
+        { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
+        { runId: runId(), signal: controller.signal, timeoutMs: 60_000 },
+      );
+      const started = Date.now();
+      let code: string | undefined;
+      try {
+        for await (const _ of handle.batches) controller.abort();
+      } catch (error) {
+        code = (error as { code?: string }).code;
+      }
+      expect(code).toBe("query-cancelled");
+      expect(Date.now() - started).toBeLessThan(engine.stopWithinMs);
       const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
       expect(at(after.columns[0]?.data, 0)).toBe(1);
     });
@@ -332,8 +496,8 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     it("stops a slow query at its time limit", async () => {
       const outcome = await stopped(() =>
         connection.run(
-          { kind: "sql", text: engine.slowQuery, params: [] },
-          { signal: signal(), timeoutMs: 250 },
+          { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+          options({ timeoutMs: 250 }),
         ),
       );
       expect(outcome.code).toBe("query-timeout");
@@ -343,14 +507,51 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     });
 
     it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
+      expect(engine.engineLimit !== undefined).toBe(engine.driver.capabilities.limits.time);
       if (engine.engineLimit === undefined) {
         context.skip();
         return;
       }
-      const result = await rowsOf(await run(connection, engine.engineLimit, [], 10_000));
+      const result = await rowsOf(await run(connection, engine.engineLimit, [], [], 10_000));
       const limit = Number(at(result.columns[0]?.data, 0));
       expect(limit).toBeGreaterThan(10_000);
       expect(limit).toBeLessThanOrEqual(12_000);
+    });
+
+    it("stops producing rows at the run's row limit, where the engine has one", async (context) => {
+      if (!engine.driver.capabilities.limits.rows) {
+        context.skip();
+        return;
+      }
+      const handle = await connection.run(
+        { kind: "sql", text: engine.manyRows(50_000_000), params: [], kinds: [] },
+        options({ maxRows: 1000 }),
+      );
+      let rows = 0;
+      for await (const batch of handle.batches) rows += batch.length;
+      // At least what was asked for; the engine stops soon after, without failing.
+      expect(rows).toBeGreaterThanOrEqual(1000);
+      expect(rows).toBeLessThan(1_000_000);
+    });
+
+    it("refuses to read more than the run may, where the engine enforces it", async (context) => {
+      if (!engine.driver.capabilities.limits.read) {
+        context.skip();
+        return;
+      }
+      const error = await failure(
+        (async () => {
+          const handle = await connection.run(
+            { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+            options({ maxReadBytes: 1_000_000 }),
+          );
+          for await (const _ of handle.batches) {
+            // Read everything.
+          }
+        })(),
+      );
+      expect(error.code).toBe("query-failed");
+      expect(error.message).toMatch(/reads more data/);
     });
 
     it("refuses a run whose signal is already aborted", async () => {
@@ -358,20 +559,29 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       controller.abort();
       const error = await failure(
         connection.run(
-          { kind: "sql", text: "SELECT 1", params: [] },
-          { signal: controller.signal, timeoutMs: 1000 },
+          { kind: "sql", text: "SELECT 1", params: [], kinds: [] },
+          { runId: runId(), signal: controller.signal, timeoutMs: 1000 },
         ),
       );
       expect(error.code).toBe("query-cancelled");
     });
 
-    it("releases the connection when reading stops early", async () => {
+    it("releases the connection, and stops the work, when reading stops early", async () => {
       for (let i = 0; i < 3; i++) {
-        const handle = await run(connection, engine.manyRows(50_000));
+        const id = runId();
+        const handle = await connection.run(
+          { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
+          { runId: id, signal: signal(), timeoutMs: 60_000 },
+        );
         expect(handle.columns).toHaveLength(2);
         for await (const batch of handle.batches) {
           expect(batch.length).toBeGreaterThan(0);
           break;
+        }
+        if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
+          expect(await eventually(async () => (await engine.running?.(id)) === null, 2000)).toBe(
+            true,
+          );
         }
       }
       // A handle never read at all is released by return() too.
@@ -394,13 +604,24 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(whole.truncated).toBe(false);
     });
 
+    it("says what the engine calls a run, and what it read, where the engine says", async () => {
+      const handle = await run(connection, engine.manyRows(5000));
+      expect(handle.engineId === null || typeof handle.engineId === "string").toBe(true);
+      for await (const _ of handle.batches) {
+        // Read everything.
+      }
+      const read = handle.read?.();
+      if (read === undefined) return;
+      expect(read.final).toBe(true);
+      expect(read.rows).toBeGreaterThan(0);
+      expect(read.bytes).toBeGreaterThan(0);
+      if (!engine.driver.capabilities.billsByRead) expect(read.billedBytes).toBeNull();
+    });
+
     it("ends runs in flight when it is closed", async () => {
       const own = await engine.driver.connect(engine.config, engine.context);
       const work = stopped(() =>
-        own.run(
-          { kind: "sql", text: engine.slowQuery, params: [] },
-          { signal: signal(), timeoutMs: 60_000 },
-        ),
+        own.run({ kind: "sql", text: engine.slowQuery, params: [], kinds: [] }, options()),
       );
       await new Promise((resolve) => setTimeout(resolve, 300));
       const closing = own.close();

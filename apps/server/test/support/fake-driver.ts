@@ -5,7 +5,7 @@ import type {
   IntrospectedColumn,
   IntrospectedTable,
 } from "@novi/connectors";
-import { type FormValue, NoviError } from "@novi/core";
+import { type FormValue, NoviError, type SessionNeeds } from "@novi/core";
 
 /**
  * A driver over tables held in memory, for server tests. Its form has a
@@ -19,6 +19,7 @@ export interface FakeColumn {
   baseType: IntrospectedColumn["baseType"];
   nullable?: boolean;
   primaryKey?: boolean;
+  declaredPrimaryKey?: boolean;
   temporalStorage?: IntrospectedColumn["temporalStorage"];
   /** The column's comment in the database. */
   description?: string;
@@ -32,6 +33,8 @@ export interface FakeTable {
   description?: string;
   columns: FakeColumn[];
   foreignKeys?: IntrospectedTable["foreignKeys"];
+  partitionKey?: string[];
+  sortKey?: string[];
 }
 
 export interface FakeState {
@@ -52,7 +55,6 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
   return {
     id,
     displayName: "Fake engine",
-    dialect: "postgres",
     form: {
       sections: [
         {
@@ -71,8 +73,11 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
       native: true,
       schemas: true,
       foreignKeys: true,
-      cancellation: false,
+      cancellation: "abandon",
       readOnly: "transaction",
+      binds: true,
+      limits: { time: false, rows: false, bytes: false, read: false },
+      billsByRead: false,
     },
     async connect(config, context): Promise<Connection> {
       state.connects.push({ config, context });
@@ -101,10 +106,13 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
               temporalStorage: column.temporalStorage ?? null,
               nullable: column.nullable ?? true,
               primaryKey: column.primaryKey ?? false,
+              declaredPrimaryKey: column.declaredPrimaryKey ?? false,
               position,
               description: column.description ?? null,
             })),
             foreignKeys: table.foreignKeys ?? [],
+            partitionKey: table.partitionKey ?? [],
+            sortKey: table.sortKey ?? [],
           }));
           // Two batches, as a paging driver would send them.
           const half = Math.ceil(tables.length / 2);
@@ -123,8 +131,12 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
 }
 
 /** A context that allows every host and file, for tests. */
-export const permissiveContext = (options: { sourceTimeZone: string }): ConnectContext => ({
+export const permissiveContext = (options: {
+  sourceTimeZone: string;
+  session: SessionNeeds;
+}): ConnectContext => ({
   resolveHost: async () => ({ address: "127.0.0.1", family: 4 }),
   resolveFile: async (path) => path,
   sourceTimeZone: options.sourceTimeZone,
+  session: options.session,
 });
