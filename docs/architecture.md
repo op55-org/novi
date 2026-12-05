@@ -703,6 +703,9 @@ startup.
   Balancer with RDS for PostgreSQL and secrets in Secrets Manager, with
   migrations as a task of their own.
 
+[Running Novi](running.md) has the steps: the image, the compose file, a
+proxy in front, new versions, backups, and AWS.
+
 ## Extension points
 
 | To add | Implement | Register with |

@@ -1,0 +1,18 @@
+# What the image build does not need. The build context is the repository root.
+.git
+**/node_modules
+**/dist
+**/test
+**/*.tsbuildinfo
+tmp
+.novi
+.env
+.env.*
+docs
+deploy
+coverage
+test-results
+playwright-report
+.DS_Store
+.idea
+.vscode
