@@ -322,6 +322,23 @@ describe("defaults people would choose", () => {
     expect(series[0]?.key).toBe("sum_total");
   });
 
+  it("keeps a small card's room for the data: no legend, axis titles, or slice names", async () => {
+    const card = { ...interactiveContext(), width: 240, height: 160 };
+    const page = { ...interactiveContext(), width: 960, height: 480 };
+    const result = fixtures.revenueByMonthAndCategory();
+    const settings = { xTitle: "Month", yTitle: "Revenue" };
+    const small = chart((await draw("line", result, settings, card)).drawing).options;
+    const large = chart((await draw("line", result, settings, page)).drawing).options;
+    expect(small.legend).toBe(false);
+    expect(large.legend).not.toBe(false);
+    expect(small.x).not.toHaveProperty("title");
+    expect(small.y).not.toHaveProperty("title");
+    expect(large.x).toHaveProperty("title", "Month");
+    expect(large.y).toHaveProperty("title", "Revenue");
+    const pie = chart((await draw("pie", fixtures.revenueByCategory(), {}, card)).drawing);
+    expect(JSON.stringify(pie.options.marks[0]?.spec)).toContain('"labels":false');
+  });
+
   it("totals only the columns that add up", async () => {
     const result = fixtures.revenueByMonth();
     const { drawing } = await draw("table", result, { totals: true });

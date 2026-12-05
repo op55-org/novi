@@ -14,7 +14,7 @@ import {
   text,
   time,
 } from "herceg";
-import { colorScale } from "../colors.ts";
+import { chosenColor, colorScale } from "../colors.ts";
 import {
   columnNamed,
   family,
@@ -60,6 +60,7 @@ import { nestedNames } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
+  axisTitle,
   baseOptions,
   categoryValues,
   isSmall,
@@ -546,7 +547,11 @@ export function buildCartesian(
     : {};
   // One measure and no split: the palette's first color, the chart's accent.
   const singleKey = seriesKeys[0] ?? "";
-  if (single) scale.map[singleKey] = overrides[singleKey] ?? paletteColor(0, context.theme);
+  if (single) {
+    const own = overrides[singleKey];
+    scale.map[singleKey] =
+      own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
+  }
   const singleColor = single ? { color: scale.map[singleKey] ?? "" } : {};
   for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
@@ -679,8 +684,7 @@ export function buildCartesian(
         );
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
-    ...(settings.yTitle.trim() !== "" && kind !== "row" ? { title: settings.yTitle } : {}),
-    ...(kind === "row" && settings.xTitle.trim() !== "" ? { title: settings.xTitle } : {}),
+    ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
     ...(settings.yMin !== null || settings.yMax !== null
@@ -689,14 +693,13 @@ export function buildCartesian(
   };
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
-    ...(kind !== "row" && settings.xTitle.trim() !== "" ? { title: settings.xTitle } : {}),
-    ...(kind === "row" && settings.yTitle.trim() !== "" ? { title: settings.yTitle } : {}),
+    ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && yNames[0]) {
     groupAxis.domain = sortedCategories(data, x.name, yNames[0], settings.sort);
   }
 
-  const legend = legendOption(settings.legend, seriesKeys.length);
+  const legend = legendOption(settings.legend, seriesKeys.length, context);
   const options: ChartConfig = {
     ...baseOptions(input, settings),
     fields,
@@ -738,6 +741,8 @@ export function buildCartesian(
     options,
     series: seriesInfo,
     marks: drawn.info,
+    // Brushing a time axis selects a range of periods.
+    ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,
   };
 }

@@ -1,6 +1,7 @@
 import { bar, renderToSVG, table } from "herceg";
 import { describe, expect, it } from "vitest";
 import {
+  chosenColor,
   colorScale,
   PALETTE_SIZE,
   paletteColor,
@@ -8,7 +9,8 @@ import {
   seriesColors,
   seriesSlots,
 } from "../src/index.ts";
-import { random } from "./fixtures.ts";
+import { random, revenueByCategory } from "./fixtures.ts";
+import { draw, interactiveContext } from "./helpers.ts";
 
 const NAMES = [
   "Kitchen",
@@ -82,6 +84,31 @@ describe("series colors", () => {
     const colors = seriesColors(["Kitchen", "Books"], "dark", { Books: "#ff0000" });
     expect(colors.Books).toBe("#ff0000");
     expect(Object.values(SERIES_PALETTE.dark)).toContain(colors.Kitchen);
+  });
+
+  it("keep a chosen palette color's hue in light and dark", () => {
+    const cobalt = SERIES_PALETTE.light[0];
+    const choice = { Books: cobalt };
+    expect(seriesColors(["Books"], "dark", choice).Books).toBe(SERIES_PALETTE.dark[0]);
+    expect(seriesColors(["Books"], "light", choice).Books).toBe(cobalt);
+    expect(seriesColors(["Books"], "auto", choice).Books).toBe(paletteColor(0, "auto"));
+    // Chosen in the dark shade, or in capitals, it is the same color.
+    expect(chosenColor(SERIES_PALETTE.dark[3].toUpperCase(), "light")).toBe(
+      SERIES_PALETTE.light[3],
+    );
+  });
+
+  it("draw a single series in its chosen color, in the page's shade of it", async () => {
+    const result = revenueByCategory();
+    const drawn = await draw(
+      "bar",
+      result,
+      { seriesSettings: { sum_total: { color: SERIES_PALETTE.light[2] } } },
+      interactiveContext(),
+    );
+    expect(drawn.drawing.kind === "chart" && drawn.drawing.series[0]?.color).toBe(
+      paletteColor(2, "auto"),
+    );
   });
 
   it("follow the page's light or dark colors in the web app", () => {

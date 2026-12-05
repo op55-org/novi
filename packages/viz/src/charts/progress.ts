@@ -90,6 +90,7 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
         // Past the goal, the palette's viridian; short of it, the accent.
         color: paletteColor(share !== null && share >= 1 ? 2 : 0, context.theme),
       },
+      source: table.length > 0 ? { row: 0, column: column.name } : null,
       truncated: result.truncated,
     };
   },

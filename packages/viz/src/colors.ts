@@ -1,4 +1,4 @@
-import { type Appearance, PALETTE_SIZE, paletteColor } from "./theme.ts";
+import { type Appearance, PALETTE_SIZE, paletteColor, SERIES_PALETTE } from "./theme.ts";
 
 /**
  * Series colors by value. A series' color is a function of what it stands
@@ -40,6 +40,20 @@ export function seriesSlots(values: readonly string[]): Map<string, number> {
 }
 
 /**
+ * A color a person chose, as an appearance draws it. One of the palette's
+ * colors, in either mode's shade, is that palette slot in the appearance,
+ * so a series given the palette's cobalt is cobalt in light and in dark;
+ * any other color is drawn as given.
+ */
+export function chosenColor(color: string, appearance: Appearance): string {
+  const lower = color.toLowerCase();
+  const light: readonly string[] = SERIES_PALETTE.light;
+  const dark: readonly string[] = SERIES_PALETTE.dark;
+  const slot = light.includes(lower) ? light.indexOf(lower) : dark.indexOf(lower);
+  return slot >= 0 ? paletteColor(slot, appearance) : color;
+}
+
+/**
  * Colors by value for the series present: each value's palette color in
  * the appearance, unless `overrides` (a person's choice, by value) gives one.
  */
@@ -51,7 +65,9 @@ export function seriesColors(
   const slots = seriesSlots(values);
   const colors: Record<string, string> = {};
   for (const [value, slot] of slots) {
-    colors[value] = overrides?.[value] ?? paletteColor(slot, appearance);
+    const chosen = overrides?.[value];
+    colors[value] =
+      chosen === undefined ? paletteColor(slot, appearance) : chosenColor(chosen, appearance);
   }
   return colors;
 }

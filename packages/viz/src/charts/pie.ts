@@ -7,7 +7,7 @@ import {
   table,
   text,
 } from "herceg";
-import { colorScale } from "../colors.ts";
+import { chosenColor, colorScale } from "../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../contracts.ts";
 import { fieldKind } from "../fields.ts";
 import {
@@ -27,6 +27,7 @@ import { chromeColors } from "../theme.ts";
 import {
   baseOptions,
   categoryValues,
+  isSmall,
   legendOption,
   requireColumn,
   withSeriesTitles,
@@ -211,7 +212,11 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       if (own?.title) titles[key] = own.title;
     }
     const scale = colorScale(keys, context.theme, overrides);
-    if (gathered) scale.map[OTHER] = overrides[OTHER] ?? chromeColors(context.theme).faint;
+    if (gathered) {
+      const own = overrides[OTHER];
+      scale.map[OTHER] =
+        own === undefined ? chromeColors(context.theme).faint : chosenColor(own, context.theme);
+    }
     const fields = withSeriesTitles(input.fields, dimension.name, titles);
     const series: SeriesInfo[] = keys.map((key) => ({
       key,
@@ -225,7 +230,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         category: dimension.name,
         value: measure.name,
         innerRadius: settings.style === "donut" ? 0.6 : 0,
-        labels: settings.labels,
+        labels: settings.labels && !isSmall(context),
         sort: "value",
       }),
     ];
@@ -252,7 +257,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       ...baseOptions(input, settings, { notes }),
       fields,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length),
+      legend: legendOption(settings.legend, keys.length, context),
       marks,
     };
     return {

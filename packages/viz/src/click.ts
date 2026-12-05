@@ -24,6 +24,38 @@ export interface CellClick {
   column: string;
 }
 
+/** A click on a tile: it stands for the cell the tile shows (`TileDrawing.source`). */
+export interface TileClick {
+  kind: "tile";
+}
+
+/**
+ * A brush across a chart's time axis (`ChartDrawing.brush`), from Herceg's
+ * selection: its x range in epoch milliseconds.
+ */
+export interface BrushClick {
+  kind: "brush";
+  from: number;
+  to: number;
+}
+
+/**
+ * A click on a pivot table's cell, as Herceg's pivot grid names it: the
+ * value of the rows grouping its row stands for, and for a cell of a value
+ * column, the value of the grouping across and the measure it shows.
+ * `pivot` is left out for a cell of a totals column, and `measure` for the
+ * cell that names the row.
+ */
+export interface PivotCellClick {
+  kind: "pivot-cell";
+  rows: string | number | null;
+  pivot?: string | number | null | undefined;
+  measure?: string | undefined;
+}
+
+/** Any click a drawing reports, by the kind of drawing it was on. */
+export type VisualizationClick = ChartClick | CellClick | TileClick | BrushClick | PivotCellClick;
+
 /** What a click is read against: the result and what was drawn of it. */
 export interface DrawingContext {
   result: Pick<ResultSet, "columns" | "data" | "rowCount" | "timeZone">;
@@ -36,13 +68,32 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
 /**
  * The values a click stands for, groupings first, then the measure clicked
  * where it is one row's. Empty when the click was on nothing that stands
- * for values (the plot, a legend, an "Other" slice).
+ * for values (the plot, a legend, an "Other" slice, a brush over no
+ * periods).
+ *
+ * | Click | Stands for |
+ * | --- | --- |
+ * | A chart's item | Its groupings (a range for a time bucket or a bin), and its measure where it is one row's |
+ * | A table's cell | Its value, after its row's groupings in a summary |
+ * | A tile | The cell it shows, as a table's cell |
+ * | A brush across a time axis | The range of the periods it touches |
+ * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping |
  */
-export function clickedValues(
-  click: ChartClick | CellClick,
-  context: DrawingContext,
-): ClickedValue[] {
-  if ("kind" in click && click.kind === "cell") return cellValues(click, context);
+export function clickedValues(click: VisualizationClick, context: DrawingContext): ClickedValue[] {
+  if ("kind" in click) {
+    switch (click.kind) {
+      case "cell":
+        return cellValues(click, context);
+      case "tile": {
+        const source = context.drawing.kind === "tile" ? context.drawing.source : null;
+        return source === null ? [] : cellValues({ kind: "cell", ...source }, context);
+      }
+      case "brush":
+        return brushValues(click, context);
+      case "pivot-cell":
+        return pivotValues(click, context);
+    }
+  }
   const target = "target" in click ? click.target : undefined;
   if (!isItem(target) || context.drawing.kind !== "chart") return [];
   const mark = target.markId === undefined ? undefined : context.drawing.marks[target.markId];
@@ -195,4 +246,67 @@ function cellValues(click: CellClick, context: DrawingContext): ClickedValue[] {
   }
   out.push(clicked);
   return out;
+}
+
+/**
+ * A brush's range as the periods it touches: from the start of the first
+ * period whose span meets it to the end of the last, read from the periods
+ * the result holds (so weeks start where the result's do). A time column
+ * that is not truncated takes the range as brushed.
+ */
+function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[] {
+  const { drawing, result } = context;
+  if (drawing.kind !== "chart" || drawing.brush === undefined) return [];
+  const index = result.columns.findIndex((column) => column.name === drawing.brush);
+  const column = result.columns[index];
+  const data = result.data[index];
+  if (!column || !data) return [];
+  const from = Math.min(click.from, click.to);
+  const to = Math.max(click.from, click.to);
+  if (column.unit === undefined) return [{ column: column.name, from, to }];
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < result.rowCount; row++) {
+    const start = valueAt(data, row);
+    if (typeof start !== "number") continue;
+    if (start >= to || addUnits(start, 1, column.unit, result.timeZone) <= from) continue;
+    first = Math.min(first, start);
+    last = Math.max(last, start);
+  }
+  if (!Number.isFinite(first)) return [];
+  return [
+    { column: column.name, from: first, to: addUnits(last, 1, column.unit, result.timeZone) },
+  ];
+}
+
+/**
+ * A pivot cell's values: the result row of its combination (the pivot
+ * holds one row per pair of groupings), read as a table's cell is; a
+ * totals cell or the row's own cell, its row's grouping alone.
+ */
+function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedValue[] {
+  const { drawing, result } = context;
+  if (drawing.kind !== "pivot") return [];
+  const data = (name: string) =>
+    result.data[result.columns.findIndex((column) => column.name === name)];
+  const rowsData = data(drawing.rows);
+  const pivotData = data(drawing.pivot);
+  if (!rowsData || !pivotData) return [];
+  // The keys as Herceg's table holds them: booleans by their labels.
+  const same = (values: typeof rowsData, row: number, key: string | number | null) => {
+    const value = valueAt(values, row);
+    return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
+  };
+  let found = -1;
+  for (let row = 0; row < result.rowCount && found < 0; row++) {
+    if (!same(rowsData, row, click.rows)) continue;
+    if (click.pivot !== undefined && !same(pivotData, row, click.pivot)) continue;
+    found = row;
+  }
+  if (found < 0) return [];
+  if (click.pivot !== undefined && click.measure !== undefined) {
+    return cellValues({ kind: "cell", row: found, column: click.measure }, context);
+  }
+  const column = columnNamed(result.columns, drawing.rows);
+  return column ? [fromValue(column, valueAt(rowsData, found), result.timeZone)] : [];
 }

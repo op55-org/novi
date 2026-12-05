@@ -4,8 +4,17 @@
  */
 
 export { autoVisualization } from "./auto.ts";
-export { type CellClick, type ChartClick, clickedValues, type DrawingContext } from "./click.ts";
-export { colorScale, seriesColors, seriesSlots } from "./colors.ts";
+export {
+  type BrushClick,
+  type CellClick,
+  type ChartClick,
+  clickedValues,
+  type DrawingContext,
+  type PivotCellClick,
+  type TileClick,
+  type VisualizationClick,
+} from "./click.ts";
+export { chosenColor, colorScale, isColor, seriesColors, seriesSlots } from "./colors.ts";
 export {
   family,
   isAdditive,
@@ -40,7 +49,13 @@ export type {
 } from "./contracts.ts";
 export { VISUALIZATION_GROUPS } from "./contracts.ts";
 export { BUILTIN_IDS, type BuiltinId, builtinVisualizations } from "./definitions.ts";
-export { chartToSVG, type Drawn, drawVisualization, type VisualizationChoice } from "./draw.ts";
+export {
+  chartToSVG,
+  type Drawn,
+  drawVisualization,
+  drawWith,
+  type VisualizationChoice,
+} from "./draw.ts";
 export {
   type ColumnSettings,
   type DisplayIssue,

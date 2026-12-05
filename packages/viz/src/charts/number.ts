@@ -31,6 +31,7 @@ export const implementation: VisualizationImplementation<SingleSettings> = {
         text: chosenText(written, settings.compact, context.width),
         compact: written.compact,
       },
+      source: table.length > 0 ? { row: 0, column: column.name } : null,
       truncated: result.truncated,
     };
   },

@@ -1,7 +1,13 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { autoVisualization } from "./auto.ts";
-import type { Drawing, SettingIssue, StoredSettings, VizContext } from "./contracts.ts";
+import type {
+  Drawing,
+  SettingIssue,
+  StoredSettings,
+  VisualizationImplementation,
+  VizContext,
+} from "./contracts.ts";
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
@@ -39,7 +45,24 @@ export async function drawVisualization(
   const stats = resultStats(result);
   const type = choice.type === "auto" ? autoVisualization(result.columns, stats) : choice.type;
   const implementation = await registry.load(type);
-  const resolved = implementation.resolve(result.columns, stats, choice.settings);
+  return drawWith(implementation, type, result, choice.settings, context, stats);
+}
+
+/**
+ * `drawVisualization` once the implementation is loaded: synchronous, so
+ * a page that redraws as settings or its size change draws in the same
+ * frame. `type` is the visualization's id (not "auto"); `stats` are
+ * `resultStats(result)`, computed again when left out.
+ */
+export function drawWith(
+  implementation: VisualizationImplementation,
+  type: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  context: VizContext,
+  stats: ResultStats = resultStats(result),
+): Drawn {
+  const resolved = implementation.resolve(result.columns, stats, settings);
   const columnSettings = columnSettingsOf(resolved.settings);
   const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings);
   const drawing = implementation.build({

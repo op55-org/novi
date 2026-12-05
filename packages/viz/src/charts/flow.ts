@@ -261,7 +261,7 @@ export const radarImplementation: VisualizationImplementation<RadarSettings> = {
       ...baseOptions(input, settings),
       fields,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length),
+      legend: legendOption(settings.legend, keys.length, context),
       marks: [
         radar(input.table, {
           id: "radar",

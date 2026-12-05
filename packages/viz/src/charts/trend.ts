@@ -169,6 +169,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
         good,
         sparkline,
       },
+      source: { row: last, column: column.name },
       truncated: result.truncated,
     };
   },

@@ -30,9 +30,9 @@ import {
 import { statsOf } from "../stats.ts";
 import { paletteColor } from "../theme.ts";
 import {
+  axisTitle,
   baseOptions,
   categoryValues,
-  legendOption,
   requireColumn,
   valueAxisFormat,
 } from "./common.ts";
@@ -183,10 +183,10 @@ export const histogramImplementation: VisualizationImplementation<HistogramSetti
       marks: [mark],
       legend: false,
       x: {
-        ...(settings.xTitle.trim() ? { title: settings.xTitle } : {}),
+        ...axisTitle(settings.xTitle, context),
         ...(xFormat ? { format: xFormat } : {}),
       },
-      y: { ...(settings.yTitle.trim() ? { title: settings.yTitle } : {}) },
+      y: axisTitle(settings.yTitle, context),
     };
     return {
       kind: "chart",
@@ -284,7 +284,7 @@ export const heatmapImplementation: VisualizationImplementation<HeatmapSettings>
   },
 
   build(input): ChartDrawing {
-    const { result, settings } = input;
+    const { result, settings, context } = input;
     const x = requireColumn(result.columns, settings.x, "a grouping for the columns");
     const y = requireColumn(result.columns, settings.y, "a grouping for the rows");
     const color = requireColumn(result.columns, settings.color, "a number to color the cells by");
@@ -302,8 +302,8 @@ export const heatmapImplementation: VisualizationImplementation<HeatmapSettings>
           ...(banded(y) ? { yBanded: true } : {}),
         }),
       ],
-      x: { ...(settings.xTitle.trim() ? { title: settings.xTitle } : {}) },
-      y: { ...(settings.yTitle.trim() ? { title: settings.yTitle } : {}) },
+      x: axisTitle(settings.xTitle, context),
+      y: axisTitle(settings.yTitle, context),
     };
     return {
       kind: "chart",
@@ -434,10 +434,10 @@ export const boxPlotImplementation: VisualizationImplementation<BoxPlotSettings>
         }),
       ],
       scales: { color: scale },
-      legend: legendOption("none", keys.length),
-      x: { ...(settings.xTitle.trim() ? { title: settings.xTitle } : {}) },
+      legend: false,
+      x: axisTitle(settings.xTitle, context),
       y: {
-        ...(settings.yTitle.trim() ? { title: settings.yTitle } : {}),
+        ...axisTitle(settings.yTitle, context),
         ...(yFormat ? { format: yFormat } : {}),
       },
     };

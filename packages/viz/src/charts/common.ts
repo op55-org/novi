@@ -141,9 +141,22 @@ export function withMeasureTitles(
 /** Whether a column is drawn along a time axis. */
 export const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
 
-/** The size class of a drawing: small cards drop decoration. */
-export function isSmall(context: VizContext): boolean {
+/**
+ * Whether a drawing is for a small card. Below 360 by 220 pixels charts
+ * keep their room for the data: no legend (tooltips and the description
+ * still name the series), no axis titles, no names beside pie slices, and
+ * no values written along lines.
+ */
+export function isSmall(context: Pick<VizContext, "width" | "height">): boolean {
   return context.width < 360 || context.height < 220;
+}
+
+/** An axis' title, where it has one and there is room for it. */
+export function axisTitle(
+  text: string,
+  context: Pick<VizContext, "width" | "height">,
+): { title?: string } {
+  return text.trim() !== "" && !isSmall(context) ? { title: text } : {};
 }
 
 /** A round number at or above `value`: 1, 2, 2.5, 5 times a power of ten. */
@@ -165,12 +178,13 @@ export function nonNegative(stats: ResultStats, column: string): boolean {
 /** The format the rules give a column, for tiles that write values outside a chart. */
 export { formatOf };
 
-/** The legend for a placement: none for one series. */
+/** The legend for a placement: none for one series, and none on a small card. */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   count: number,
+  context: Pick<VizContext, "width" | "height">,
 ): false | { place: { side: "top" | "bottom" | "right" } } {
-  if (place === "none" || count < 2) return false;
+  if (place === "none" || count < 2 || isSmall(context)) return false;
   if (place === "right") return { place: { side: "right" } };
   if (place === "bottom") return { place: { side: "bottom" } };
   return { place: { side: "top" } };

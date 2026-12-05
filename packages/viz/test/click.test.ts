@@ -1,4 +1,4 @@
-import { type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
+import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   type ChartClick,
@@ -193,6 +193,93 @@ describe("clickedValues", () => {
     expect(clickedValues({ kind: "cell", row: 99, column: "status" }, { result, drawing })).toEqual(
       [],
     );
+  });
+
+  it("reads a tile as the cell it shows: a number's first row, a trend's last period", async () => {
+    const total = fixtures.totalRevenue();
+    const number = (await draw("number", total)).drawing;
+    expect(clickedValues({ kind: "tile" }, { result: total, drawing: number })).toEqual([
+      { column: "sum_total", value: 1_368_253.1 },
+    ]);
+
+    const result = fixtures.revenueTrend();
+    const trend = (await draw("trend", result)).drawing;
+    const last = result.rowCount - 1;
+    const month = resultValue(result, "created_at_month", last);
+    expect(typeof month).toBe("number");
+    expect(clickedValues({ kind: "tile" }, { result, drawing: trend })).toEqual([
+      {
+        column: "created_at_month",
+        from: month,
+        to: addUnits(month as number, 1, "month", "UTC"),
+      },
+      { column: "sum_total", value: resultValue(result, "sum_total", last) },
+    ]);
+
+    const empty = fixtures.makeResult(total.columns, []);
+    const none = (await draw("number", empty)).drawing;
+    expect(clickedValues({ kind: "tile" }, { result: empty, drawing: none })).toEqual([]);
+  });
+
+  it("reads a brush across months as the months it touches, in the result's zone", async () => {
+    const result = fixtures.revenueByMonth(BERLIN);
+    const drawing = chart((await draw("line", result, { y: ["sum_total"] })).drawing);
+    expect(drawing.brush).toBe("created_at_month");
+    // From the middle of March 2024 (winter time) into May (summer time).
+    const from = zonedToEpoch({ year: 2024, month: 3, day: 15 }, BERLIN);
+    const to = zonedToEpoch({ year: 2024, month: 5, day: 2 }, BERLIN);
+    expect(clickedValues({ kind: "brush", from, to }, { result, drawing })).toEqual([
+      {
+        column: "created_at_month",
+        from: zonedToEpoch({ year: 2024, month: 3, day: 1 }, BERLIN),
+        to: zonedToEpoch({ year: 2024, month: 6, day: 1 }, BERLIN),
+      },
+    ]);
+    // A brush past the last period touches none.
+    const later = zonedToEpoch({ year: 2030, month: 1, day: 1 }, BERLIN);
+    expect(
+      clickedValues({ kind: "brush", from: later, to: later + 86_400_000 }, { result, drawing }),
+    ).toEqual([]);
+    // Bars along names have no time to brush.
+    const bars = chart((await draw("bar", fixtures.ordersByStatus())).drawing);
+    expect(bars.brush).toBeUndefined();
+  });
+
+  it("reads a pivot's cell as its row's and column's groupings and its measure", async () => {
+    const result = fixtures.revenueByCategoryAndStatus();
+    const { drawing } = await draw("pivot", result, {
+      rows: "product__category",
+      pivot: "status",
+      measures: ["count", "sum_total"],
+    });
+    const row = 6; // Outdoor, Paid
+    const category = resultValue(result, "product__category", row);
+    const status = resultValue(result, "status", row);
+    expect([category, status]).toEqual(["Outdoor", "Paid"]);
+    const context = { result, drawing };
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "Outdoor", pivot: "Paid", measure: "sum_total" },
+        context,
+      ),
+    ).toEqual([
+      { column: "product__category", value: "Outdoor" },
+      { column: "status", value: "Paid" },
+      { column: "sum_total", value: resultValue(result, "sum_total", row) },
+    ]);
+    // A totals column's cell, and the cell naming the row: the row's grouping.
+    expect(
+      clickedValues({ kind: "pivot-cell", rows: "Outdoor", measure: "sum_total" }, context),
+    ).toEqual([{ column: "product__category", value: "Outdoor" }]);
+    expect(clickedValues({ kind: "pivot-cell", rows: "Outdoor" }, context)).toEqual([
+      { column: "product__category", value: "Outdoor" },
+    ]);
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "Lamps", pivot: "Paid", measure: "count" },
+        context,
+      ),
+    ).toEqual([]);
   });
 
   it("reads clicks on nothing that stands for values as nothing", async () => {

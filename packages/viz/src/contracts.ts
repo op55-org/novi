@@ -107,6 +107,12 @@ export interface ChartDrawing {
   series: SeriesInfo[];
   /** The marks drawn, by their `id`. */
   marks: Readonly<Record<string, MarkInfo>>;
+  /**
+   * The time column along the x axis, where brushing across the plot
+   * selects a range of it (read with a `BrushClick`); absent where a brush
+   * would mean nothing.
+   */
+  brush?: string | undefined;
   truncated: boolean;
 }
 
@@ -192,6 +198,11 @@ export interface ProgressTile {
 export interface TileDrawing {
   kind: "tile";
   tile: NumberTile | TrendTile | ProgressTile;
+  /**
+   * The cell of the result the tile shows: its row and column, which a
+   * click on the tile stands for (a `TileClick`); null where it shows none.
+   */
+  source: { row: number; column: string } | null;
   truncated: boolean;
 }
 

@@ -1,5 +1,5 @@
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
-import { colorScale } from "../colors.ts";
+import { chosenColor, colorScale } from "../colors.ts";
 import { columnNamed, isDimension, isMeasure, isNumber, type VizColumn } from "../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../contracts.ts";
 import {
@@ -25,6 +25,7 @@ import {
 import { statsOf } from "../stats.ts";
 import { paletteColor } from "../theme.ts";
 import {
+  axisTitle,
   baseOptions,
   categoryValues,
   legendOption,
@@ -215,7 +216,11 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       if (own?.title) titles[key] = own.title;
     }
     const scale = colorScale(keys, context.theme, overrides);
-    if (!color) scale.map[y.name] = overrides[y.name] ?? paletteColor(0, context.theme);
+    if (!color) {
+      const own = overrides[y.name];
+      scale.map[y.name] =
+        own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
+    }
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
     const series: SeriesInfo[] = color
       ? keys.map((key) => ({ key, label: titles[key] ?? key, color: scale.map[key] ?? "" }))
@@ -253,18 +258,18 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       fields,
       marks,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length),
+      legend: legendOption(settings.legend, keys.length, context),
       x: {
         show: settings.showXAxis,
         zero: false,
-        ...(settings.xTitle.trim() ? { title: settings.xTitle } : {}),
+        ...axisTitle(settings.xTitle, context),
         ...(settings.xScale === "log" ? { type: "log" as const } : {}),
         ...(xFormat ? { format: xFormat } : {}),
       },
       y: {
         show: settings.showYAxis,
         zero: false,
-        ...(settings.yTitle.trim() ? { title: settings.yTitle } : {}),
+        ...axisTitle(settings.yTitle, context),
         ...(settings.yScale === "log" ? { type: "log" as const } : {}),
         ...(yFormat ? { format: yFormat } : {}),
         ...(settings.yMin !== null && settings.yMax !== null && settings.yMin < settings.yMax

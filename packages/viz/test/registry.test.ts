@@ -5,6 +5,7 @@ import {
   builtinVisualizations,
   createVisualizationRegistry,
   type Drawing,
+  drawWith,
   resultStats,
   type VisualizationDefinition,
 } from "../src/index.ts";
@@ -187,6 +188,20 @@ describe("drawVisualization", () => {
     const text = render(drawing, result);
     for (const status of ["Delivered", "Shipped", "Paid", "Cancelled"])
       expect(text).toContain(status);
+  });
+
+  it("draws synchronously once the implementation is loaded, as drawVisualization does", async () => {
+    const result = fixtures.revenueByMonthAndCategory();
+    const context = interactiveContext();
+    const settings = { stack: "stacked" };
+    const loaded = await registry.load("area");
+    const now = drawWith(loaded, "area", result, settings, context);
+    const later = await draw("area", result, settings, context);
+    expect(now.type).toBe("area");
+    expect(now.settings).toEqual(later.settings);
+    expect(now.issues).toEqual(later.issues);
+    if (now.drawing.kind !== "chart" || later.drawing.kind !== "chart") throw new Error();
+    expect(now.drawing.series).toEqual(later.drawing.series);
   });
 
   it("draws the same result again from its cached table", async () => {
