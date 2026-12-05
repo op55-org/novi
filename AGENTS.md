@@ -49,8 +49,8 @@ Run from the repository root.
 ```sh
 pnpm install             # install everything
 pnpm dev                 # server on :3000 and web on :5173, both reloading
-pnpm build               # build the web app and bundle the server
-pnpm start               # run the built server (serves the web app)
+pnpm build               # build the web app into apps/web/dist
+pnpm start               # run the server, which serves the built web app
 pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
 pnpm format              # biome: apply formatting and safe fixes
@@ -68,8 +68,8 @@ Keep this list in step with `package.json`.
   properties, or decorators (`erasableSyntaxOnly`). Relative imports end in
   `.ts` or `.tsx`. Types are imported with `import type`.
 - **Packages export their source** (`"exports": "./src/index.ts"`); there
-  is no build step for packages. The server is bundled for production; the
-  web app is built by Vite.
+  is no build step for packages. Node runs the server's TypeScript as it
+  is; the web app is built by Vite.
 - **Contracts are zod schemas in `core`.** Infer types from them. Anything
   that crosses a package or the network is parsed at the boundary, and
   stored documents carry a `version`; an unknown version is refused, not

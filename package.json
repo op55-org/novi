@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @novi/server --filter @novi/web dev",
-    "build": "pnpm --filter @novi/web build && pnpm --filter @novi/server build",
+    "build": "pnpm --filter @novi/web build",
     "start": "pnpm --filter @novi/server start",
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
