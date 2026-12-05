@@ -1,15 +1,9 @@
 import "./settings.css";
-import {
-  authRoutes,
-  type InstanceSettings,
-  isNoviError,
-  settingsRoutes,
-  type WeekStart,
-} from "@novi/core";
+import { type InstanceSettings, isNoviError, settingsRoutes, type WeekStart } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useRef, useState } from "react";
-import { apiKey, apiQuery, call } from "../../../api/index.ts";
+import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -105,8 +99,10 @@ function SettingsForm({ saved, onSaved }: { saved: InstanceSettings; onSaved: ()
     onSuccess: async (next) => {
       justSaved.current = true;
       queryClient.setQueryData(apiQuery(settingsRoutes.get).queryKey, next);
-      // The site's name is in every page's title, from the sign-in status.
-      await queryClient.invalidateQueries({ queryKey: apiKey(authRoutes.status) });
+      // The site's name is in every page's title, read from the sign-in status.
+      queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
+        status ? { ...status, siteName: next.siteName } : status,
+      );
       toast({ tone: "success", title: t("Saved") });
       onSaved();
     },

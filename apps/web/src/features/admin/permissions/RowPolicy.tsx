@@ -132,6 +132,7 @@ export function RowPolicy({
             {index > 0 ? <span> {t("and")} </span> : null}
             <Phrase
               kind={t("Row condition")}
+              label={t("Rows of {what}: {condition}", { what: label, condition: text })}
               done={false}
               onRemove={() => replace(index, null)}
               editor={({ close }) => (

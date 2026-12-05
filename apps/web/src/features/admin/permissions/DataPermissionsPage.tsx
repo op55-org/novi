@@ -563,7 +563,7 @@ function ExceptionRow({
         </p>
         <IconButton
           size="compact"
-          label={t("Remove the exception for {place}", { place })}
+          label={t("Remove the exception for {group} on {place}", { group: group.name, place })}
           icon={<X />}
           onClick={() =>
             onChange(

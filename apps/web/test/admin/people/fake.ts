@@ -1,0 +1,558 @@
+import {
+  ADMIN_GROUP_ID,
+  type AttributeValue,
+  type CollectionNode,
+  type ContentGrant,
+  type DataGrant,
+  type DatasourceSummary,
+  EVERYONE_GROUP_ID,
+  type InstanceSettings,
+  type Me,
+  ROOT_COLLECTION_ID,
+  resolveSourceAccess,
+  resolveTableAccess,
+  type TableMetadata,
+} from "@novi/core";
+import { vi } from "vitest";
+import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
+
+/**
+ * Novi's people, groups, permissions, and settings in memory, answering as
+ * the server does: the last active administrator cannot leave or be
+ * deactivated, built-in groups cannot be removed, grants carry a revision
+ * that a replace must name, and a person's access is worked out with the
+ * same rules the server uses. Every answer passes the real contracts (the
+ * client checks each one).
+ */
+
+export const ME_ID = "01a24000-0000-7000-8000-00000000a001";
+const NOW = "2026-12-05T10:00:00.000Z";
+const LAST_WEEK = "2026-11-28T10:00:00.000Z";
+
+let counter = 500;
+function newId(): string {
+  counter++;
+  return `01a24000-0000-7000-8000-${String(counter).padStart(12, "0")}`;
+}
+
+export interface Person {
+  id: string;
+  email: string;
+  name: string;
+  active: boolean;
+  hasPassword: boolean;
+  attributes: Record<string, AttributeValue>;
+  lastSignInAt: string | null;
+}
+
+interface Group {
+  id: string;
+  name: string;
+  kind: "everyone" | "administrators" | "custom";
+}
+
+interface MembershipRow {
+  groupId: string;
+  userId: string;
+  source: "person" | "provider";
+}
+
+export class FakePeopleNovi {
+  people = new Map<string, Person>();
+  groups = new Map<string, Group>([
+    [EVERYONE_GROUP_ID, { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone" }],
+    [ADMIN_GROUP_ID, { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators" }],
+  ]);
+  memberships: MembershipRow[] = [];
+  sources: DatasourceSummary[] = [];
+  tables = new Map<string, TableMetadata[]>();
+  dataGrants = new Map<string, { revision: number; grants: DataGrant[] }>();
+  content: { revision: number; grants: ContentGrant[] } = { revision: 0, grants: [] };
+  collections: CollectionNode[] = [
+    {
+      id: ROOT_COLLECTION_ID,
+      name: "Our analytics",
+      parentId: null,
+      personalOwnerId: null,
+      canEdit: true,
+    },
+  ];
+  settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
+  calls: Call[] = [];
+  /** Answers the next request to a route instead of the fake, once each. */
+  interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
+
+  constructor() {
+    this.addPerson({ id: ME_ID, name: "Ana Novak", email: "ana@example.com" }, ["Administrators"]);
+  }
+
+  /** Adds a person, in the groups named (made when missing). */
+  addPerson(
+    person: Partial<Person> & { name: string; email: string },
+    groups: string[] = [],
+    source: "person" | "provider" = "person",
+  ): Person {
+    const full: Person = {
+      id: person.id ?? newId(),
+      active: true,
+      hasPassword: true,
+      attributes: {},
+      lastSignInAt: LAST_WEEK,
+      ...person,
+    };
+    this.people.set(full.id, full);
+    for (const name of groups) {
+      this.memberships.push({ groupId: this.group(name).id, userId: full.id, source });
+    }
+    return full;
+  }
+
+  /** A group by name, made when missing. */
+  group(name: string): Group {
+    for (const group of this.groups.values()) if (group.name === name) return group;
+    const made: Group = { id: newId(), name, kind: "custom" };
+    this.groups.set(made.id, made);
+    return made;
+  }
+
+  /** Adds a data source with tables, and the grants on it. */
+  addSource(name: string, tables: string[][], grants: DataGrant[] = []): DatasourceSummary {
+    const id = newId();
+    const source: DatasourceSummary = {
+      id,
+      name,
+      description: null,
+      engine: "sqlite",
+      engineName: "SQLite",
+      engineAvailable: true,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null },
+      tableCount: tables.length,
+    };
+    this.sources.push(source);
+    this.tables.set(
+      id,
+      tables.map(([tableName = "t", ...columns]) =>
+        table(
+          id,
+          tableName,
+          columns.map((column) => {
+            const [columnName = "c", type = "string"] = column.split(":");
+            return field(columnName, {
+              displayName: columnName[0]?.toUpperCase() + columnName.slice(1),
+              baseType: type as "string",
+              databaseType: type === "integer" ? "INTEGER" : "TEXT",
+            });
+          }),
+          { displayName: tableName[0]?.toUpperCase() + tableName.slice(1) },
+        ),
+      ),
+    );
+    this.dataGrants.set(id, {
+      revision: 0,
+      grants: grants.map((grant) => ({ ...grant, datasourceId: id })),
+    });
+    return source;
+  }
+
+  tableId(sourceId: string, name: string): string {
+    const found = this.tables.get(sourceId)?.find((each) => each.name === name);
+    if (!found) throw new Error(`No table ${name}`);
+    return found.id;
+  }
+
+  /** The calls to one route, by method and path pattern. */
+  callsTo(method: string, path: RegExp): Call[] {
+    return this.calls.filter((call) => call.method === method && path.test(call.path));
+  }
+
+  fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input), "http://novi.test");
+    const method = init?.method ?? "GET";
+    const body =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+    this.calls.push({ method, path: url.pathname, body });
+    const interrupt = this.interrupts.findIndex(
+      (each) => each.method === method && each.path.test(url.pathname),
+    );
+    const answer =
+      interrupt >= 0
+        ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
+        : this.answer(method, url.pathname, body ?? {});
+    return new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+
+  // -- Reading ---------------------------------------------------------------
+
+  private groupIdsOf(userId: string): Set<string> {
+    return new Set([
+      EVERYONE_GROUP_ID,
+      ...this.memberships.filter((row) => row.userId === userId).map((row) => row.groupId),
+    ]);
+  }
+
+  private isAdmin(userId: string): boolean {
+    return this.memberships.some((row) => row.userId === userId && row.groupId === ADMIN_GROUP_ID);
+  }
+
+  private activeAdmins(): number {
+    return [...this.people.values()].filter((person) => person.active && this.isAdmin(person.id))
+      .length;
+  }
+
+  private detail(person: Person) {
+    const lastAdmin = person.active && this.isAdmin(person.id) && this.activeAdmins() === 1;
+    return {
+      id: person.id,
+      email: person.email,
+      name: person.name,
+      active: person.active,
+      hasPassword: person.hasPassword,
+      isAdmin: this.isAdmin(person.id),
+      attributes: person.attributes,
+      groups: this.memberships
+        .filter((row) => row.userId === person.id)
+        .map((row) => ({
+          id: row.groupId,
+          name: this.groups.get(row.groupId)?.name ?? "?",
+          source: row.source,
+        })),
+      personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+      createdAt: LAST_WEEK,
+      lastSignInAt: person.lastSignInAt,
+      canDeactivate: !lastAdmin,
+    };
+  }
+
+  private groupDetail(group: Group) {
+    const active = [...this.people.values()].filter((person) => person.active);
+    const memberCount =
+      group.kind === "everyone"
+        ? active.length
+        : new Set(
+            this.memberships
+              .filter(
+                (row) => row.groupId === group.id && this.people.get(row.userId)?.active === true,
+              )
+              .map((row) => row.userId),
+          ).size;
+    return {
+      id: group.id,
+      name: group.name,
+      description: null,
+      kind: group.kind,
+      memberCount,
+      canEdit: group.kind === "custom",
+      canDelete: group.kind === "custom",
+      canManageMembers: group.kind !== "everyone",
+    };
+  }
+
+  private groupList() {
+    const order = (group: Group) =>
+      group.kind === "everyone" ? 0 : group.kind === "custom" ? 2 : 1;
+    return [...this.groups.values()]
+      .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
+      .map((group) => this.groupDetail(group));
+  }
+
+  private summaries() {
+    return this.groupList().map((group) => ({ id: group.id, name: group.name }));
+  }
+
+  private me(): Me {
+    const person = this.people.get(ME_ID);
+    if (!person) throw new Error("No me");
+    return {
+      user: {
+        id: person.id,
+        email: person.email,
+        name: person.name,
+        attributes: {},
+        personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+        lastSignInAt: null,
+      },
+      groups: [...this.groupIdsOf(ME_ID)].map((id) => ({
+        id,
+        name: this.groups.get(id)?.name ?? "?",
+      })),
+      isAdmin: true,
+      can: {
+        manageDataSources: true,
+        managePeople: true,
+        managePermissions: true,
+        manageSettings: true,
+      },
+      sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+    };
+  }
+
+  private dataPermissions(sourceId: string) {
+    const held = this.dataGrants.get(sourceId) ?? { revision: 0, grants: [] };
+    return {
+      datasourceId: sourceId,
+      revision: held.revision,
+      groups: this.summaries(),
+      grants: held.grants,
+      liftedPolicies: [],
+    };
+  }
+
+  private explain(sourceId: string, userId: string): Answer {
+    const person = this.people.get(userId);
+    if (!person) return refuse(404, "not-found", "There is no such person.");
+    const grants = this.dataGrants.get(sourceId)?.grants ?? [];
+    const groupIds = this.groupIdsOf(userId);
+    const name = (id: string) => ({ id, name: this.groups.get(id)?.name ?? "?" });
+    const tables = (this.tables.get(sourceId) ?? []).map((each) => {
+      const place = { tableId: each.id, schema: each.schema };
+      const access = resolveTableAccess(grants, groupIds, sourceId, place);
+      const unrestrictedBy: string[] = [];
+      const limitedBy: string[] = [];
+      for (const groupId of groupIds) {
+        const one = resolveTableAccess(grants, new Set([groupId]), sourceId, place);
+        if (one.level === "none") continue;
+        if (one.rows === "all") unrestrictedBy.push(groupId);
+        else limitedBy.push(groupId);
+      }
+      return {
+        tableId: each.id,
+        schema: each.schema,
+        name: each.name,
+        displayName: each.displayName,
+        level: access.level,
+        rows: access.level === "none" ? "none" : access.rows === "all" ? "all" : "limited",
+        limitedBy: access.rows === "all" ? [] : limitedBy.map(name),
+        unrestrictedBy: unrestrictedBy.map(name),
+      };
+    });
+    return ok({
+      user: {
+        id: person.id,
+        name: person.name,
+        email: person.email,
+        isAdmin: this.isAdmin(person.id),
+      },
+      groups: [...groupIds].map(name),
+      source: resolveSourceAccess(grants, groupIds, sourceId),
+      tables,
+    });
+  }
+
+  // -- Answering -------------------------------------------------------------
+
+  private answer(method: string, path: string, body: Record<string, unknown>): Answer {
+    const route = `${method} ${path}`;
+    if (route === "GET /api/v1/auth/status") {
+      return ok({
+        setupRequired: false,
+        signedIn: true,
+        siteName: this.settings.siteName,
+        methods: [],
+      });
+    }
+    if (route === "GET /api/v1/me") return ok(this.me());
+    if (route === "GET /api/v1/users") {
+      return ok({ users: [...this.people.values()].map((person) => this.detail(person)) });
+    }
+    if (route === "POST /api/v1/users") return this.createPerson(body);
+    const user = /^\/api\/v1\/users\/([^/]+)(\/[a-z-]+)?$/.exec(path);
+    if (user?.[1]) {
+      const person = this.people.get(user[1]);
+      if (!person) return refuse(404, "not-found", "There is no such person.");
+      if (method === "GET" && !user[2]) return ok(this.detail(person));
+      if (method === "PATCH") return this.updatePerson(person, body);
+      if (method === "POST" && (user[2] === "/invitation" || user[2] === "/password-reset")) {
+        return ok({
+          url: `http://novi.test/auth/${user[2] === "/invitation" ? "invitation" : "reset-password"}#token=${"x".repeat(32)}`,
+          expiresAt: "2026-12-12T10:00:00.000Z",
+        });
+      }
+      if (method === "POST" && user[2] === "/sign-out-everywhere") return ok({ ok: true });
+    }
+    if (route === "GET /api/v1/groups") return ok({ groups: this.groupList() });
+    if (route === "POST /api/v1/groups") return this.makeGroup(body);
+    const member = /^\/api\/v1\/groups\/([^/]+)\/members\/([^/]+)$/.exec(path);
+    if (member?.[1] && member[2]) return this.changeMember(method, member[1], member[2]);
+    const group = /^\/api\/v1\/groups\/([^/]+)(\/members)?$/.exec(path);
+    if (group?.[1]) {
+      const found = this.groups.get(group[1]);
+      if (!found) return refuse(404, "not-found", "There is no such group.");
+      if (method === "GET" && group[2]) return this.members(found);
+      if (method === "PATCH") {
+        if (found.kind !== "custom")
+          return refuse(403, "forbidden", "Built-in groups keep their names.");
+        found.name = String(body.name ?? found.name);
+        return ok(this.groupDetail(found));
+      }
+      if (method === "DELETE") {
+        if (found.kind !== "custom") {
+          return refuse(
+            403,
+            "forbidden",
+            "Everyone and Administrators are built in and cannot be deleted.",
+          );
+        }
+        this.groups.delete(found.id);
+        this.memberships = this.memberships.filter((row) => row.groupId !== found.id);
+        this.content.grants = this.content.grants.filter((grant) => grant.groupId !== found.id);
+        for (const held of this.dataGrants.values()) {
+          held.grants = held.grants.filter((grant) => grant.groupId !== found.id);
+        }
+        return ok({ ok: true });
+      }
+    }
+    if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
+    const tables = /^\/api\/v1\/datasources\/([^/]+)\/tables$/.exec(path);
+    if (method === "GET" && tables?.[1]) {
+      return ok({ datasourceId: tables[1], tables: this.tables.get(tables[1]) ?? [] });
+    }
+    if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
+    if (route === "GET /api/v1/permissions/content") {
+      return ok({ ...this.content, groups: this.summaries() });
+    }
+    if (route === "PUT /api/v1/permissions/content") {
+      if (body.revision !== this.content.revision) return this.conflict();
+      this.content = {
+        revision: this.content.revision + 1,
+        grants: body.grants as ContentGrant[],
+      };
+      return ok({ ...this.content, groups: this.summaries() });
+    }
+    const explain = /^\/api\/v1\/permissions\/data\/([^/]+)\/people\/([^/]+)$/.exec(path);
+    if (method === "GET" && explain?.[1] && explain[2]) return this.explain(explain[1], explain[2]);
+    const data = /^\/api\/v1\/permissions\/data\/([^/]+)$/.exec(path);
+    if (data?.[1]) {
+      const held = this.dataGrants.get(data[1]);
+      if (!held) return refuse(404, "not-found", "There is no such data source.");
+      if (method === "GET") return ok(this.dataPermissions(data[1]));
+      if (method === "PUT") {
+        if (body.revision !== held.revision) return this.conflict();
+        this.dataGrants.set(data[1], {
+          revision: held.revision + 1,
+          grants: body.grants as DataGrant[],
+        });
+        return ok(this.dataPermissions(data[1]));
+      }
+    }
+    if (route === "GET /api/v1/settings") return ok(this.settings);
+    if (route === "PATCH /api/v1/settings") {
+      this.settings = { ...this.settings, ...(body as Partial<InstanceSettings>) };
+      return ok(this.settings);
+    }
+    return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  private conflict(): Answer {
+    return refuse(
+      409,
+      "conflict",
+      "Someone changed these permissions while you were editing. Reload them and make your changes again.",
+    );
+  }
+
+  private createPerson(body: Record<string, unknown>): Answer {
+    const email = String(body.email).toLowerCase();
+    if ([...this.people.values()].some((person) => person.email === email)) {
+      return refuse(409, "conflict", `Someone with the email ${email} already exists.`);
+    }
+    const person = this.addPerson({
+      name: String(body.name),
+      email,
+      hasPassword: false,
+      lastSignInAt: null,
+      attributes: (body.attributes as Person["attributes"] | undefined) ?? {},
+    });
+    for (const groupId of (body.groupIds as string[] | undefined) ?? []) {
+      this.memberships.push({ groupId, userId: person.id, source: "person" });
+    }
+    return ok({
+      user: this.detail(person),
+      invitation: {
+        url: `http://novi.test/auth/invitation#token=${"i".repeat(32)}`,
+        expiresAt: "2026-12-12T10:00:00.000Z",
+      },
+    });
+  }
+
+  private updatePerson(person: Person, body: Record<string, unknown>): Answer {
+    if (body.active === false && this.isAdmin(person.id) && this.activeAdmins() === 1) {
+      return refuse(409, "conflict", `${person.name} is the last active administrator.`);
+    }
+    if (typeof body.name === "string") person.name = body.name;
+    if (typeof body.email === "string") person.email = body.email.toLowerCase();
+    if (body.attributes !== undefined) person.attributes = body.attributes as Person["attributes"];
+    if (typeof body.active === "boolean") person.active = body.active;
+    return ok(this.detail(person));
+  }
+
+  private makeGroup(body: Record<string, unknown>): Answer {
+    const name = String(body.name);
+    if (
+      [...this.groups.values()].some((group) => group.name.toLowerCase() === name.toLowerCase())
+    ) {
+      return refuse(409, "conflict", `A group named "${name}" already exists.`);
+    }
+    return ok(this.groupDetail(this.group(name)));
+  }
+
+  private members(group: Group): Answer {
+    if (group.kind === "everyone") return ok({ members: [] });
+    const rows = this.memberships.filter((row) => row.groupId === group.id);
+    const admins = this.activeAdmins();
+    return ok({
+      members: rows.flatMap((row) => {
+        const person = this.people.get(row.userId);
+        if (!person) return [];
+        return [
+          {
+            user: { id: person.id, name: person.name, email: person.email, active: person.active },
+            source: row.source,
+            addedBy: row.source === "person" ? { id: ME_ID, name: "Ana Novak" } : null,
+            addedAt: LAST_WEEK,
+            canRemove: !(group.id === ADMIN_GROUP_ID && person.active && admins === 1),
+          },
+        ];
+      }),
+    });
+  }
+
+  private changeMember(method: string, groupId: string, userId: string): Answer {
+    if (!this.groups.has(groupId)) return refuse(404, "not-found", "There is no such group.");
+    if (method === "PUT") {
+      const exists = this.memberships.some(
+        (row) => row.groupId === groupId && row.userId === userId && row.source === "person",
+      );
+      if (!exists) this.memberships.push({ groupId, userId, source: "person" });
+      return ok({ ok: true });
+    }
+    if (method === "DELETE") {
+      if (groupId === ADMIN_GROUP_ID && this.activeAdmins() === 1 && this.isAdmin(userId)) {
+        return refuse(
+          400,
+          "invalid-request",
+          "The last active administrator cannot leave Administrators.",
+        );
+      }
+      this.memberships = this.memberships.filter(
+        (row) => !(row.groupId === groupId && row.userId === userId && row.source === "person"),
+      );
+      return ok({ ok: true });
+    }
+    return refuse(404, "not-found", "No such route.");
+  }
+}
+
+/** A collection under the top one. */
+export function collection(
+  id: string,
+  name: string,
+  parentId = ROOT_COLLECTION_ID,
+): CollectionNode {
+  return { id, name, parentId, personalOwnerId: null, canEdit: true };
+}

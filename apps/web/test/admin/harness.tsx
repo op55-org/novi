@@ -415,7 +415,7 @@ export function savedSource(
 }
 
 /** Opens the app at `path` over `api`. */
-export function openApp(path: string, api: FakeNovi) {
+export function openApp(path: string, api: Pick<FakeNovi, "fetch">) {
   vi.stubGlobal("fetch", api.fetch);
   const queryClient = createQueryClient();
   // A failure is shown at once, not after the retries a real network deserves.
