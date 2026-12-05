@@ -48,7 +48,9 @@ export function repeatedRows(stage: ResolvedStage, source: ResolvedRelation): Di
   if (repeating.length === 0) return [];
   const warnings: Diagnostic[] = [];
   for (const named of stage.aggregations) {
-    const read = sensitiveCalls(named.expr).flatMap(columnsRead);
+    const seen = new Set<ResolvedExpr>();
+    const read: ScopeColumn[] = [];
+    for (const call of sensitiveCalls(named.expr)) columnsRead(call, seen, read);
     const found = repeating
       .map((join) => ({
         join,
@@ -88,26 +90,54 @@ function rowsName(column: ScopeColumn, stage: ResolvedStage, source: ResolvedRel
   return "the source";
 }
 
-/** The aggregate calls in an expression that a repeated row changes. */
-function sensitiveCalls(expr: ResolvedExpr): ResolvedCall[] {
-  if (expr.kind === "custom") return sensitiveCalls(expr.definition);
-  if (expr.kind !== "call") return [];
-  if (expr.fn.kind === "aggregate") return REPEAT_SENSITIVE.has(expr.fn.name) ? [expr] : [];
-  return expr.args.flatMap(sensitiveCalls);
+/**
+ * The aggregate calls in an expression that a repeated row changes. Each
+ * custom column is walked once, however often it is used, so the walk is
+ * linear in the size of the question.
+ */
+function sensitiveCalls(
+  expr: ResolvedExpr,
+  seen: Set<ResolvedExpr> = new Set(),
+  found: ResolvedCall[] = [],
+): ResolvedCall[] {
+  if (expr.kind === "custom") {
+    if (!seen.has(expr.definition)) {
+      seen.add(expr.definition);
+      sensitiveCalls(expr.definition, seen, found);
+    }
+  } else if (expr.kind === "call") {
+    if (expr.fn.kind === "aggregate") {
+      if (REPEAT_SENSITIVE.has(expr.fn.name)) found.push(expr);
+    } else {
+      for (const arg of expr.args) sensitiveCalls(arg, seen, found);
+    }
+  }
+  return found;
 }
 
-/** The columns an expression reads, through the custom columns it uses. */
-function columnsRead(expr: ResolvedExpr): ScopeColumn[] {
+/** The columns an expression reads, through the custom columns it uses, each walked once. */
+function columnsRead(
+  expr: ResolvedExpr,
+  seen: Set<ResolvedExpr> = new Set(),
+  found: ScopeColumn[] = [],
+): ScopeColumn[] {
   switch (expr.kind) {
     case "column":
-      return [expr.column];
+      found.push(expr.column);
+      break;
     case "custom":
-      return columnsRead(expr.definition);
+      if (!seen.has(expr.definition)) {
+        seen.add(expr.definition);
+        columnsRead(expr.definition, seen, found);
+      }
+      break;
     case "call":
-      return expr.args.flatMap(columnsRead);
+      for (const arg of expr.args) columnsRead(arg, seen, found);
+      break;
     default:
-      return [];
+      break;
   }
+  return found;
 }
 
 /** Whether every row of the stage's input matches at most one row of the join. */
