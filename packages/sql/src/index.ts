@@ -1,8 +1,23 @@
 export * from "./compile/compile.ts";
-export { likePattern, STANDARD_FUNCTIONS, without } from "./compile/functions.ts";
-export type { NestedQuestion, StatementOptions, TableRef } from "./compile/query.ts";
+export { likePattern, negation, STANDARD_FUNCTIONS, without } from "./compile/functions.ts";
+export {
+  MAX_QUESTION_READS,
+  MAX_TABLE_READS,
+  type NestedQuestion,
+  type StatementOptions,
+  type TableRef,
+} from "./compile/query.ts";
 export * from "./dialect.ts";
+export {
+  FOLD_FROM,
+  FOLD_KEEP,
+  FOLD_TO,
+  ISO_LOCAL,
+  ISO_ZONED,
+  NUMBER_GRAMMAR,
+} from "./dialects/common.ts";
 export * from "./dialects/index.ts";
+export * from "./functions.ts";
 export * from "./native/lexer.ts";
 export * from "./native/render.ts";
 export * from "./sql.ts";

@@ -225,3 +225,91 @@ describe("native queries on the engines", () => {
     }
   });
 });
+
+describe("tag values on the engines", () => {
+  let engines: Engine[] = [];
+  beforeAll(async () => {
+    engines = await openEngines();
+  });
+  afterAll(async () => {
+    for (const engine of engines) await engine.close();
+  });
+
+  const table = (engine: EngineId, name: string) =>
+    SCHEMAS[engine] === null ? `"${name}"` : `"${SCHEMAS[engine]}"."${name}"`;
+  const ids = async (engine: Engine, query: NativeQuery, values: ParameterValues) => {
+    const rendered = renderNative(query, values, engine.dialect, options);
+    const rows = await engine.raw(rendered.text, rendered.params);
+    return rows.map((row) => Number(row[0]));
+  };
+
+  it("take the default when absent, filter nothing when cleared, and refuse a required one", async () => {
+    for (const engine of engines) {
+      const tags = (required: boolean): TemplateTag[] => [
+        { name: "status", kind: "value", type: "text", default: "pending", required },
+        {
+          name: "qty",
+          kind: "field-filter",
+          type: "number",
+          default: 1,
+          field: { schema: SCHEMAS[engine.id], table: "orders", column: "quantity", alias: "o" },
+        },
+      ];
+      const query = native(
+        `select id from ${table(engine.id, "orders")} o where 1 = 1 [[ and status = {{status}} ]] and {{qty}} order by id`,
+        tags(false),
+      );
+      const found = {
+        absent: await ids(engine, query, {}),
+        cleared: await ids(engine, query, { status: null }),
+        bothCleared: await ids(engine, query, { status: null, qty: null }),
+        emptyList: await ids(engine, query, { status: null, qty: [] }),
+        given: await ids(engine, query, { status: "paid" }),
+      };
+      expect({ engine: engine.id, found }).toEqual({
+        engine: engine.id,
+        found: {
+          absent: [3],
+          cleared: [1, 3, 5],
+          bothCleared: [1, 2, 3, 4, 5, 6, 7, 8],
+          emptyList: [1, 2, 3, 4, 5, 6, 7, 8],
+          given: [1],
+        },
+      });
+      const required = native(query.text, tags(true));
+      expect(await ids(engine, required, {})).toEqual([3]);
+      expect(errorOf(() => renderNative(required, { status: null }, engine.dialect, options))).toBe(
+        "invalid-query: status needs a value.",
+      );
+    }
+  });
+
+  it("keep numbers a double would change exact", async () => {
+    for (const engine of engines) {
+      const query = native("select 1 from (select 9007199254740993 as id) big where id = {{n}}", [
+        { name: "n", kind: "value", type: "number" },
+      ]);
+      const found = {
+        exact: (await ids(engine, query, { n: "9007199254740993" })).length,
+        neighbour: (await ids(engine, query, { n: "9007199254740992" })).length,
+      };
+      expect({ engine: engine.id, found }).toEqual({
+        engine: engine.id,
+        found: { exact: 1, neighbour: 0 },
+      });
+      const decimal = native("select 1 from (select 1 as one) t where {{a}} > {{b}}", [
+        { name: "a", kind: "value", type: "number" },
+        { name: "b", kind: "value", type: "number" },
+      ]);
+      const rows = await ids(engine, decimal, {
+        a: "0.1234567890123456789",
+        b: "0.1234567890123456788",
+      });
+      // SQLite has no exact decimals: both are the same double there.
+      expect({ engine: engine.id, rows }).toEqual({
+        engine: engine.id,
+        rows: engine.id === "sqlite" ? [] : [1],
+      });
+    }
+  });
+});

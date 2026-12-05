@@ -169,11 +169,22 @@ before it.
 **One expression language.** Filters, custom columns, groupings,
 aggregations, join conditions, and row policies are all expressions:
 columns, custom columns, literals, and calls of functions from a registry.
-Each function declares its kind (scalar, aggregate, window), its argument
-and result types, and either each dialect's SQL or an expansion into other
+Each function declares its kind (scalar or aggregate; window functions are
+not supported), its arguments, the type of its result, when its result is
+missing, and either each dialect's SQL or an expansion into other
 functions, so a new dialect implements a small core. Time bucketing,
 binning, and relative dates are ordinary functions, and a custom metric
 such as `sum(total) / count-distinct(user_id)` needs no special case.
+
+**Typing.** The registry checks how many arguments a call has. The values
+of a parameter typed "same" (`coalesce`, `in`, the two sides of `=`, the
+values of `case`) and the first argument must share one type, where a
+missing value fits any: `coalesce(null, 1, 'x')` is refused, not left to
+the database. A cast checks its argument's type (`to-number` reads numbers
+and text). A literal is a string, number, boolean, or null, or text marked
+`as` a `date`, `datetime`, or `number`; the last is an exact number of up to
+38 digits (`9007199254740993`, `0.12345678901234567891`), bound as text and
+cast by the dialect to an exact type, so no digit is lost to a double.
 
 **References and scopes.**
 
@@ -205,8 +216,64 @@ number; the builder edits two (summarize, then filter and sort the
 summary).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
-sorted by its groupings. Missing values sort last in both directions on
+sorted by its groupings. A stage that neither groups nor sorts keeps the
+order of the stage before it, written on the outermost statement; one that
+groups or sorts replaces it. Missing values sort last in both directions on
 every engine. `/` is true division and gives null on division by zero.
+
+**Rules every engine keeps.** A question gives the same answer on every
+engine Novi supports, or it is refused. R1 to R4 are about times and are in
+[Time](#time).
+
+| Rule | Says |
+| --- | --- |
+| R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one. |
+| R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
+
+R5, for a condition `c` on a value that may be missing:
+
+| The value | `x = 1` | `not (x = 1)`, `x != 1` | `x in (1, 2)` | `x in (1, null)` | `x not-in (1, 2)` | `x not-in (1, null)` | `x is-null`, `x = null` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | true | false | true | true | false | false | false |
+| 3 | false | true | false | false | true | true | false |
+| missing | false | true | false | true | true | false | true |
+
+`and`, `or`, and `not` read a missing condition as false. In a custom
+column a condition is true or false, never missing. Each function's
+`missing` rule says when its result is missing:
+
+| Rule | Missing when | Functions |
+| --- | --- | --- |
+| `any` | Any argument is missing (and where its description says, such as dividing by zero or `sqrt` of a negative) | Arithmetic, text functions, casts, `time-bucket`, `time-part`, `time-diff`, `time-add`, `bin` |
+| `all` | Every argument is missing | `coalesce` |
+| `never` | Never | Comparisons and conditions, `concat` (missing parts are left out), `count`, `count-distinct`, `count-if`, `approx-distinct` |
+| `no-values` | Its group has no value present | `sum`, `avg`, `min`, `max`, `median`, `percentile`, `variance`, `stddev`, `sum-if` |
+| `described` | As its description says | `case` (no condition holds and there is no value for that), `share` (0 when no row matches) |
+
+**Functions with one grammar.** `to-number` reads an optional sign, digits
+with an optional decimal point (`5.`, `.5`), and an optional exponent of up
+to three digits, with spaces around; anything else (`1_000`, `0x10`, `1,5`,
+`Infinity`, text) is missing, as is a number past a double's range.
+`round(x, digits)` rounds the number as it is written (1.005 to two places
+is 1.01). `approx-distinct` is offered only where the engine has an
+approximate distinct count (DuckDB); it is not additive.
+
+**Limits (R7).**
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Nesting of one expression | 64 levels | `MAX_EXPR_DEPTH`, `core/src/expr.ts`: refused when the query is parsed |
+| One statement's text and bound values | 4,000,000 characters | `MAX_STATEMENT_SIZE`, `sql/src/sql.ts`: refused the moment a fragment would pass it |
+| Saved question bodies one statement holds, repeats counted | 64 | `MAX_QUESTION_READS`, `sql/src/compile/query.ts` |
+| Reads of tables in one statement, repeats counted | 256 | `MAX_TABLE_READS`, `sql/src/compile/query.ts` |
+
+Custom columns built on each other are computed once each, one subquery
+per level of dependency, so a chain in which each uses the one before twice
+grows the statement linearly. A dialect whose planner would merge those
+subqueries back, copying each definition into its uses, names a `fence`
+that stops it (`OFFSET 0` on PostgreSQL). The query library's walks over
+custom columns visit each once.
 
 ### Native queries
 
@@ -223,7 +290,19 @@ Text in the data source's own language with template tags:
 - `[[ ... ]]` is a clause kept only when every tag inside it has a value.
 
 Templates are read by a lexer that knows the dialect's strings and
-comments. Values are never written into the text.
+comments. Values are never written into the text. A number tag given
+digits a double would change binds them exactly.
+
+A tag whose name is absent from the values takes its default; one given as
+missing (null, empty text, an empty list) has no value, so its clause or
+field filter is dropped even when it has a default. A `required` tag
+without a value is refused, naming it.
+
+A native question renders the same wherever it is used: built on by
+another question it becomes a common table expression, rendered with the
+same field metadata and functions as when it runs alone. One statement
+separator at its end is dropped there, found by the dialect's own lexer;
+text that holds two statements is refused.
 
 ### Parameters
 
@@ -238,6 +317,21 @@ each card by a *target*: a column in the input scope of one stage of a
 structured query (it becomes a filter in that stage, so a date filter on a
 question grouped by month goes where the date still exists), or a template
 tag of a native one.
+
+Values are sent by parameter id:
+
+| In the values | Means |
+| --- | --- |
+| absent | The parameter's default; with none, no filter (a native tag falls back on its own default). |
+| `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+| a value | That value. A number whose digits a double would change stays exact. |
+
+A run is refused, never answered unfiltered, when a `required` parameter
+wired to the card has no value (the diagnostic `parameter-required` names
+it, so the app can ask for one), or when a wiring's target does not exist
+or does not fit the query: a step the question does not have, a column
+target on a native question, a tag target on a structured one, or a tag
+the native question does not declare.
 
 ### The query library
 
@@ -261,8 +355,8 @@ every edit on generated queries broken in each of these ways.
 | Edits (`addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown. Edits never change the query given, and their result always parses. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
-| `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`; a value that does not fit is refused with a diagnostic, never dropped silently. |
-| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative dates turned into half-open ranges of instants. |
+| `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
+| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants. It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -296,40 +390,100 @@ API, which returns only what the user may see.
   aggregation.
 
 A dialect covers: identifier quoting and escaping; placeholder style and
-parameter casts; each registry function it supports (and a `supports` list
-the builder reads); time truncation and arithmetic per storage kind and
-time zone; null ordering; true division; boolean results; limit and offset
-syntax; `LIKE` escaping and case-insensitive matching; limits on list
-lengths; and how its errors map to Novi's error codes.
+parameter casts (an `exact` number is bound as text and cast to an exact
+type); each registry function it supports (and a `supports` list the
+builder reads); how it reads each way of storing time (R1), which of them
+sort as their times do (`time.ordered`), and time truncation and
+arithmetic in a zone (R2, R3); null ordering; true division; boolean
+results; limit and offset syntax; `LIKE` escaping and case-insensitive
+matching by simple case folding; a `fence` that keeps a subquery from
+being merged; the functions it needs registered on each connection
+(`connectionFunctions`); limits on list lengths; and how its errors map to
+Novi's error codes.
 
 Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | In a report or source zone other than UTC, two functions registered on each connection: `novi_to_zone(epochMs, zone)`, the zone's wall-clock time as `YYYY-MM-DD HH:MM:SS.sss` (core's `formatLocal`), and `novi_from_zone(text, zone)`, the instant in epoch milliseconds (core's `parseTime`). `SQLITE_ZONE_FUNCTIONS` in `@novi/core` implements them from the same code as `time.ts`, and the SQLite driver registers them on every connection. |
-| MySQL | The server's time zone tables, for named report and source zones. |
+| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`connectionFunctions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
+| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
+| MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
+
+Engines map the case of letters by the Unicode tables they were built
+with. They agree on every letter that has another case except letters
+added in Unicode 13 and later and symbols with a case such as circled
+letters, which PostgreSQL leaves alone and DuckDB maps.
 
 ## Time
 
 - Every run has one **report time zone**: the query's, else the data
   source's, else the instance's (UTC by default), and one **week start**.
-- Truncation ("by month") and relative dates ("last 30 days") are computed
-  on that zone's calendar. The server turns relative dates into half-open
-  ranges of instants before compiling, truncating "now" to the unit, so
-  filters compare the raw column (and can use an index) and cached results
-  stay valid until the unit turns.
+- Truncation ("by month") and relative periods ("previous 30 days") are
+  computed on that zone's calendar. The server turns relative periods into
+  half-open ranges of instants before compiling, truncating "now" to the
+  unit, so filters compare the stored column and cached results stay valid
+  until the unit turns.
 - In results every time is an instant in epoch milliseconds. A calendar day
-  and the start of a bucket are midnight of that day in the report zone.
-  The result carries the zone, and charts and tables write times in it, so
-  two people in different places see the same bars.
+  and the start of a bucket are the first moment of that day or bucket in
+  the report zone. The result carries the zone, and charts and tables write
+  times in it, so two people in different places see the same bars.
 - Sync records how each temporal column is stored (instant, local date and
-  time, date, ISO text, epoch number). A local date and time is read as
-  wall-clock time in the data source's zone; one the zone shows twice (when
-  clocks go back) is the first of the two instants, on every engine.
+  time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
   types themselves, so results do not depend on the server's own zone.
 
-`core`'s `time.ts` has the calendar arithmetic everyone uses.
+`core`'s `time.ts` has the calendar arithmetic everyone uses, and the SQL
+engines are held to it by tests over instants around clock changes.
+
+**Rules.**
+
+| Rule | Says |
+| --- | --- |
+| R1. An instant stays that instant | ISO text with `Z` or an offset names that instant, value by value, on every engine, in a column that mixes offsets and forms too. Text without one is a reading of the data source's clock. Text outside the grammar below, or naming a day the calendar does not have, is missing. |
+| R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. |
+| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it. It is named by its first moment and covers everything up to the next bucket's first moment, so the two 01:00 hours of the night clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. Minutes are exact spans of sixty seconds. Truncation in SQL, `startOf`, `shiftBucket`, `bucketEnd`, relative periods, bucket filters, and drills all use this one definition. |
+| R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A column of dates compared with an instant reads the instant's day the same way. |
+
+`addUnits` and `time-add` move the reading on the report zone's clock and
+keep the rest of it: a day after 01:30 is 01:30, which on the night clocks
+change is 23 or 25 hours later; a month after January 31 is the last day of
+February. Minutes move exact spans. `time-diff` in minutes and hours counts
+exact spans. Relative periods read "today", "this month", "the previous 7
+days", "the previous 7 days and today", "the next 3 months": the whole units
+before (or after) the current one, and the current one when it says so.
+
+**The grammar of times in text.** A day `YYYY-MM-DD` with a four-digit year
+from 0001, optionally `T` or a space and `HH:MM`, `:SS`, and a fraction of up
+to nine digits, optionally `Z` or an offset `±HH`, `±HHMM`, or `±HH:MM` of
+at most 14:59. Nothing before or after it. The day and time must exist on
+the calendar (no 30 February, no hour 24). Constants in queries are read by
+the same grammar (`parseTime`), and rewriting a query never turns an invalid
+constant into a valid one.
+
+**Filters reach the stored column.** On tables of billions of rows a
+filter is fast only when the engine can use it to skip data. A comparison
+of a stored time with constants (any operator, `between`, "is on a day", a
+relative period, a bucket compared with a constant, `time-range`) compiles
+to comparisons of the column as it is stored with bound constants, with no
+function or cast around the column, for every way of storing time whose
+stored order is time order:
+
+| Storage | PostgreSQL | DuckDB | MySQL | SQLite |
+| --- | --- | --- | --- | --- |
+| instant | range on the column | range on the column | range on the column | converted (text) |
+| local date and time | range on the column | range on the column | range on the column | converted (text) |
+| date | range on the column | range on the column | range on the column | range on the column |
+| epoch seconds, epoch milliseconds | range on the column | range on the column | range on the column | range on the column |
+| ISO text | converted | converted | converted | converted |
+
+"Converted" storage kinds are text that may not sort as its time does
+(offsets and forms may be mixed), so no range on the raw text is correct:
+the statement reads each value as R1 says and compares that. Near a clock
+change a local column keeps the range on the stored column as a coarse
+filter and adds the exact condition beside it. A comparison of a number
+after binning (the drill from a histogram bar) is a range of the column
+too. Tests assert the range form in the SQL of every dialect, and check it
+in DuckDB's query plan.
 
 ## Data sources
 
@@ -794,7 +948,7 @@ proxy in front, new versions, backups, and AWS.
 | To add | Implement | Register with |
 | --- | --- | --- |
 | A database engine | A dialect and a driver | The dialect and driver registries |
-| A function in the expression language | Its signature, and each dialect's SQL or an expansion | The function registry |
+| A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization definition | The visualization registry |
 | A sign-in method | A provider of one of the three shapes | The provider registry |
 | Work around a query run | A hook | The pipeline's named hooks |
@@ -810,9 +964,14 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `core`: unit tests of the access rules and time arithmetic.
 - `query`: unit tests of every function; a differential test that
   `describe()` equals what runs return.
-- `sql`: each registry function has test vectors every dialect runs;
+- `sql`: each registry function has test vectors every dialect runs, and
+  is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL).
+  (SQLite, DuckDB, PGlite for PostgreSQL). Instants around clock changes
+  (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
+  compared, moved, and put in relative periods on every engine and in
+  `time.ts`, against the same values. The limits of R7 are tested to refuse
+  in milliseconds.
 - `connectors`: a conformance suite every driver runs (types, nulls, time
   zones, limits, cancellation, introspection, refusing writes).
 - `server`: route tests through Hono's `app.request` against an in-memory

@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ColumnInfo,
   Expr,
   Join,
   NativeQuery,
@@ -7,10 +8,13 @@ import type {
   QueryColumn,
   RelationInfo,
   TableSource,
+  TemplateTag,
 } from "@novi/core";
 import { isTemporal } from "@novi/core";
 import {
   hasErrors,
+  type ResolvedExpr,
+  type ResolvedNamed,
   type ResolvedQuery,
   type ResolvedRelation,
   type ResolvedStage,
@@ -20,7 +24,7 @@ import {
 import type { Compiled, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { ExprCompiler, type Statement } from "./expr.ts";
+import { type ColumnReader, ExprCompiler, type Statement } from "./expr.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -50,7 +54,17 @@ export interface StatementOptions {
   questions?: Readonly<Record<string, NestedQuestion>> | undefined;
   /** The current time, for native queries' relative dates. Epoch milliseconds. */
   now?: number | undefined;
+  /**
+   * What the metadata says of a native question's field-filter column, so a
+   * native question nested here reads its fields as it does when run alone.
+   */
+  field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
 }
+
+/** How many saved question bodies one statement may hold, repeats counted. */
+export const MAX_QUESTION_READS = 64;
+/** How many times one statement may read a table, repeats counted. */
+export const MAX_TABLE_READS = 256;
 
 /** What is known of each column a subquery returns, by position. */
 interface SubqueryColumn {
@@ -69,10 +83,18 @@ interface FromItem {
   columns?: SubqueryColumn[] | undefined;
 }
 
+/** A sort key a stage's rows keep for the stage after it: a column of its select and a direction. */
+interface OrderKey {
+  alias: string;
+  direction: "asc" | "desc";
+}
+
 /** A compiled query or stage: its `SELECT`, and what each output column holds. */
 export interface CompiledSelect {
   sql: Sql;
   columns: SubqueryColumn[];
+  /** The order its rows keep for the stage after it, as columns of its select; empty when none. */
+  order: OrderKey[];
 }
 
 const MAX_DEPTH = 8;
@@ -84,12 +106,65 @@ const STRATEGY: Record<Join["strategy"], string> = {
   full: "FULL JOIN",
 };
 
+/** The custom columns an expression refers to, by index; it does not look inside their definitions. */
+function customsUsed(expr: ResolvedExpr, into: Set<number>): Set<number> {
+  const stack: ResolvedExpr[] = [expr];
+  while (stack.length > 0) {
+    const next = stack.pop() as ResolvedExpr;
+    if (next.kind === "custom") into.add(next.index);
+    else if (next.kind === "call") stack.push(...next.args);
+  }
+  return into;
+}
+
+/** The columns of the stage's scope an expression reads, custom columns' definitions included. */
+function columnsUsed(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
+  const stack: ResolvedExpr[] = [expr];
+  const seen = new Set<ResolvedExpr>();
+  while (stack.length > 0) {
+    const next = stack.pop() as ResolvedExpr;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    if (next.kind === "column") into.set(columnKey(next.column), next.column);
+    else if (next.kind === "custom") stack.push(next.definition);
+    else if (next.kind === "call") stack.push(...next.args);
+  }
+}
+
+const fromKey = (column: ScopeColumn): string =>
+  column.from.kind === "source"
+    ? "source"
+    : column.from.kind === "join"
+      ? `join:${column.from.alias}`
+      : `via:${column.from.path.join("\u0000")}`;
+
+const columnKey = (column: ScopeColumn): string =>
+  `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
+
+/**
+ * The dependency level of each custom column: 0 when it reads no other
+ * custom column, else one more than the deepest it reads.
+ */
+function customLevels(custom: readonly ResolvedNamed[]): number[] {
+  const levels: number[] = [];
+  custom.forEach((named) => {
+    let level = 0;
+    for (const index of customsUsed(named.expr, new Set())) {
+      level = Math.max(level, (levels[index] ?? 0) + 1);
+    }
+    levels.push(level);
+  });
+  return levels;
+}
+
 /** Compiles every stage of a query; `final` adds the row cap and the output forms the driver reads. */
 export class QueryCompiler {
   private readonly statement: Statement;
   private readonly options: StatementOptions;
   /** Common table expressions for native questions, written before the statement. */
   readonly ctes: Sql[] = [];
+  private questionReads = 0;
+  private tableReads = 0;
 
   constructor(statement: Statement, options: StatementOptions) {
     this.statement = statement;
@@ -103,13 +178,21 @@ export class QueryCompiler {
     depth = 0,
   ): CompiledSelect {
     let input = this.relation(resolved.source, "source", depth);
-    let result: CompiledSelect = { sql: empty, columns: [] };
+    let inherited: OrderKey[] = [];
+    let result: CompiledSelect = { sql: empty, columns: [], order: [] };
     resolved.stages.forEach((stage, index) => {
       const last = index === resolved.stages.length - 1;
-      result = this.stage(stage, input, final && last, last ? maxRows : undefined, depth);
+      result = this.stage(stage, input, {
+        final: final && last,
+        maxRows: last ? maxRows : undefined,
+        depth,
+        inherited,
+        keepOrder: !last,
+      });
       if (!last) {
         const alias = this.statement.alias();
         input = { sql: sql`(${result.sql}) AS ${raw(alias)}`, alias, columns: result.columns };
+        inherited = result.order;
       }
     });
     return result;
@@ -134,6 +217,14 @@ export class QueryCompiler {
 
   /** A table, or its rows the row policy allows: `(SELECT * FROM table WHERE policy)`. */
   private table(table: TableSource, relation: RelationInfo, path: string): FromItem {
+    this.tableReads += 1;
+    if (this.tableReads === MAX_TABLE_READS + 1) {
+      this.statement.report(
+        path,
+        "too-large",
+        "This question reads its tables too many times over. Build it on fewer saved questions, or join each once.",
+      );
+    }
     const alias = this.statement.alias();
     const name =
       table.schema === null
@@ -157,7 +248,7 @@ export class QueryCompiler {
       column: (column) => this.tableColumn(inner, column),
       output: () => ({ sql: raw("NULL"), type: "unknown" }),
     });
-    const condition = compiler.compile(resolved.expr);
+    const condition = compiler.compile(resolved.expr, "condition");
     return {
       sql: sql`(SELECT * FROM ${name} AS ${raw(inner)} WHERE ${condition.sql}) AS ${raw(alias)}`,
       alias,
@@ -181,6 +272,19 @@ export class QueryCompiler {
         "invalid-clause",
         "Questions are built on each other too deeply.",
       );
+      return { sql: raw("(SELECT 1) AS missing"), alias: "missing" };
+    }
+    // Each read of a question repeats its body: count them, so questions
+    // joined several times at each level stop well before the work is costly.
+    this.questionReads += 1;
+    if (this.questionReads > MAX_QUESTION_READS) {
+      if (this.questionReads === MAX_QUESTION_READS + 1) {
+        this.statement.report(
+          path,
+          "too-large",
+          "This question reads its saved questions too many times over. Build it on fewer questions, or join each once.",
+        );
+      }
       return { sql: raw("(SELECT 1) AS missing"), alias: "missing" };
     }
     const alias = this.statement.alias();
@@ -215,6 +319,9 @@ export class QueryCompiler {
       sourceTimeZone: this.statement.settings.sourceTimeZone,
       weekStart: this.statement.settings.weekStart,
       now: this.options.now ?? Date.now(),
+      field: this.options.field,
+      functions: this.statement.functions,
+      nested: true,
     });
     this.ctes.push(sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`);
     return {
@@ -228,16 +335,18 @@ export class QueryCompiler {
     };
   }
 
-  /** A table's column, read as it stores times. */
-  private tableColumn(alias: string, column: ScopeColumn): Compiled {
+  /** A column of a table (or of a select passing a table's column through), read as it stores times. */
+  private storedColumn(reference: Sql, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
     const info = column.read.info;
-    const reference = sql`${raw(alias)}.${ident(info.name)}`;
     if (!isTemporal(column.baseType)) return { sql: reference, type: column.baseType };
     const storage =
       info.temporalStorage ??
       (column.baseType === "date" ? "date" : this.statement.dialect.defaultTemporalStorage);
-    const read = this.statement.dialect.time.read(reference, storage);
+    const read = this.statement.dialect.time.read(reference, storage, {
+      sourceZone: this.statement.settings.sourceTimeZone,
+      type: column.baseType === "date" ? "date" : "datetime",
+    });
     return {
       sql: read.sql,
       type: column.baseType,
@@ -246,25 +355,33 @@ export class QueryCompiler {
     };
   }
 
+  /** A table's column, read as it stores times. */
+  private tableColumn(alias: string, column: ScopeColumn): Compiled {
+    if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
+    return this.storedColumn(sql`${raw(alias)}.${ident(column.read.info.name)}`, column);
+  }
+
   private stage(
     stage: ResolvedStage,
     input: FromItem,
-    final: boolean,
-    maxRows: number | undefined,
-    depth: number,
+    how: {
+      final: boolean;
+      maxRows: number | undefined;
+      depth: number;
+      /** The order the rows of `input` keep. */
+      inherited: OrderKey[];
+      /** Whether a stage follows that keeps this stage's order. */
+      keepOrder: boolean;
+    },
   ): CompiledSelect {
+    const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
     const items = new Map<string, FromItem>([["source", input]]);
     const joins: Sql[] = [];
 
+    /** A column of the stage's scope, read where its table, join, or subquery is. */
     const read = (column: ScopeColumn): Compiled => {
-      const key =
-        column.from.kind === "source"
-          ? "source"
-          : column.from.kind === "join"
-            ? `join:${column.from.alias}`
-            : `via:${column.from.path.join("\u0000")}`;
-      const item = items.get(key);
+      const item = items.get(fromKey(column));
       if (!item) return { sql: raw("NULL"), type: column.baseType };
       if (column.read.type === "table") return this.tableColumn(item.alias, column);
       const found = item.columns?.[column.read.index];
@@ -276,16 +393,11 @@ export class QueryCompiler {
       };
     };
 
-    const outputAliases = stage.outputs.map((_, index) => `c${index}`);
-    const compiled: Compiled[] = [];
-    const compiler = new ExprCompiler(this.statement, {
+    const inputReader: ColumnReader = {
       column: read,
-      output: (index) => ({
-        sql: raw(outputAliases[index] ?? "NULL"),
-        type: compiled[index]?.type ?? "unknown",
-        time: compiled[index]?.time,
-      }),
-    });
+      output: () => ({ sql: raw("NULL"), type: "unknown" }),
+    };
+    const inputCompiler = new ExprCompiler(this.statement, inputReader);
 
     // Tables reached through foreign keys: one left join per distinct path.
     for (const via of stage.via) {
@@ -308,9 +420,54 @@ export class QueryCompiler {
       }
       const item = this.relation(join.source, `${join.path}.source`, depth);
       items.set(`join:${join.alias}`, item);
-      const on = compiler.compile(join.on);
+      const on = inputCompiler.compile(join.on, "condition");
       joins.push(sql`${word(STRATEGY, join.strategy)} ${item.sql} ON ${on.sql}`);
     }
+
+    // Custom columns that read other custom columns are computed once each,
+    // a select per level of dependency, so the statement grows with the
+    // question rather than doubling at each level.
+    const levels = customLevels(stage.custom);
+    const deepest = Math.max(-1, ...levels);
+    let from: Sql = sql`${input.sql}${join(
+      joins.map((clause) => sql`\n${clause}`),
+      "",
+    )}`;
+    let reader: ColumnReader = inputReader;
+    const layered = deepest > 0;
+    // Each filter with the deepest level of custom column it reads (-1 for none).
+    const remaining: { expr: ResolvedExpr; level: number }[] = stage.filters.map((filter) => {
+      let level = -1;
+      for (const index of customsUsed(filter, new Set())) {
+        level = Math.max(level, levels[index] ?? 0);
+      }
+      return { expr: filter, level };
+    });
+    // Where the order the input keeps is read: the input, or the last of the layers.
+    let carrier = input.alias;
+    if (layered) {
+      const layers = this.layers(stage, levels, deepest, {
+        reader: inputReader,
+        from,
+        filters: remaining,
+        carry: how.inherited.map((key) => key.alias),
+        input: input.alias,
+      });
+      from = layers.from;
+      reader = layers.reader;
+      carrier = layers.alias;
+    }
+
+    const outputAliases = stage.outputs.map((_, index) => `c${index}`);
+    const compiled: Compiled[] = [];
+    const compiler = new ExprCompiler(this.statement, {
+      ...reader,
+      output: (index) => ({
+        sql: raw(outputAliases[index] ?? "NULL"),
+        type: compiled[index]?.type ?? "unknown",
+        time: compiled[index]?.time,
+      }),
+    });
 
     for (const output of stage.outputs) compiled.push(compiler.compile(output.expr));
     if (compiled.length === 0) {
@@ -325,8 +482,36 @@ export class QueryCompiler {
       return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
     });
 
-    const clauses: Sql[] = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${input.sql}`, ...joins];
-    const filters = stage.filters.map((filter) => compiler.compile(filter).sql);
+    // The order: the stage's own when it groups or sorts, else the one its input keeps.
+    const keys: { value: Sql; direction: "asc" | "desc"; output?: number }[] =
+      stage.grouped || stage.orderBy.length > 0
+        ? stage.orderBy.map((order) => ({
+            value: compiler.compile(order.expr).sql,
+            direction: order.direction,
+            output: order.expr.kind === "output" ? order.expr.index : undefined,
+          }))
+        : how.inherited.map((key) => ({
+            value: sql`${raw(carrier)}.${raw(key.alias)}`,
+            direction: key.direction,
+          }));
+    // Kept for the stage after this one: outputs by their aliases, other keys as extra columns.
+    const order: OrderKey[] = [];
+    if (how.keepOrder) {
+      keys.forEach((key, index) => {
+        if (key.output !== undefined) {
+          order.push({ alias: outputAliases[key.output] as string, direction: key.direction });
+        } else if (!stage.grouped) {
+          const alias = `s${index}`;
+          select.push(sql`${key.value} AS ${raw(alias)}`);
+          order.push({ alias, direction: key.direction });
+        }
+      });
+    }
+
+    const clauses: Sql[] = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
+    const filters = remaining
+      .filter((filter) => !layered || filter.level === deepest)
+      .map((filter) => compiler.compile(filter.expr, "condition").sql);
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
     if (stage.breakouts.length > 0) {
       clauses.push(
@@ -338,10 +523,8 @@ export class QueryCompiler {
       final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
     // Order matters only where rows leave the statement or a limit picks them.
     if (final || limit !== undefined) {
-      const keys = stage.orderBy.map((order) =>
-        dialect.orderKey(compiler.compile(order.expr).sql, order.direction),
-      );
-      if (keys.length > 0) clauses.push(sql`ORDER BY ${join(keys, ", ")}`);
+      const sorted = keys.map((key) => dialect.orderKey(key.value, key.direction));
+      if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
     }
     if (limit !== undefined) {
       if (!Number.isSafeInteger(limit) || limit < 0)
@@ -358,6 +541,114 @@ export class QueryCompiler {
         type: stage.outputs[index]?.column.baseType ?? value.type,
         time: value.time,
       })),
+      order,
+    };
+  }
+
+  /**
+   * The selects that compute a stage's custom columns level by level: the
+   * first reads the stage's input and joins and computes the custom columns
+   * that read no others; each next one reads the one before and computes the
+   * next level. Every column the stage reads is passed through, a table's
+   * column as it is stored, so filters on it in later selects still compare
+   * the column, and so are the input's sort columns (`carry`). A filter goes
+   * into the first select where everything it reads exists; those reading
+   * the deepest level stay for the stage's own select.
+   */
+  private layers(
+    stage: ResolvedStage,
+    levels: readonly number[],
+    deepest: number,
+    start: {
+      reader: ColumnReader;
+      from: Sql;
+      filters: { expr: ResolvedExpr; level: number }[];
+      carry: readonly string[];
+      input: string;
+    },
+  ): { from: Sql; reader: ColumnReader; alias: string } {
+    const { reader: inputReader, filters, carry } = start;
+    const used = new Map<string, ScopeColumn>();
+    const exprs: ResolvedExpr[] = [
+      ...stage.custom.map((named) => named.expr),
+      ...stage.filters,
+      ...stage.breakouts.map((named) => named.expr),
+      ...stage.aggregations.map((named) => named.expr),
+      ...stage.outputs.map((output) => output.expr),
+      ...stage.orderBy.map((order) => order.expr),
+    ];
+    for (const expr of exprs) columnsUsed(expr, used);
+    const columns = [...used.values()];
+    const columnAlias = new Map(columns.map((column, index) => [columnKey(column), `a${index}`]));
+    const customAlias = (index: number) => `k${index}`;
+
+    let reader = inputReader;
+    let from = start.from;
+    let carrier = start.input;
+    /** How each custom column computed so far reads where it was computed. */
+    const known = new Map<number, Compiled>();
+    for (let level = 0; level <= deepest; level++) {
+      const compiler = new ExprCompiler(this.statement, {
+        ...reader,
+        custom: (index) => known.get(index),
+      });
+      const select: Sql[] = [];
+      // Columns pass through as stored, so a later select reads them as a table's.
+      for (const column of columns) {
+        const alias = columnAlias.get(columnKey(column)) as string;
+        const value = reader.column(column);
+        select.push(sql`${value.stored?.column ?? value.sql} AS ${raw(alias)}`);
+      }
+      for (const index of known.keys()) {
+        const value = known.get(index) as Compiled;
+        select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
+      }
+      for (const name of carry) select.push(sql`${raw(carrier)}.${raw(name)} AS ${raw(name)}`);
+      const computed = new Map<number, Compiled>();
+      stage.custom.forEach((named, index) => {
+        if (levels[index] !== level) return;
+        const value = compiler.compile(named.expr);
+        computed.set(index, value);
+        select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
+      });
+      const where = filters
+        .filter((filter) => filter.level === level - 1)
+        .map((filter) => compiler.compile(filter.expr, "condition").sql);
+      const alias = this.statement.alias("l");
+      const body = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
+      if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
+      const fence = this.statement.dialect.fence;
+      if (fence !== undefined) body.push(raw(fence));
+      from = sql`(${join(body, "\n")}) AS ${raw(alias)}`;
+      carrier = alias;
+      for (const [index, value] of computed) known.set(index, value);
+      // What the next select (or the stage's own) reads: this one's columns.
+      const kinds = new Map<number, Compiled>(known);
+      known.clear();
+      for (const [index, value] of kinds) {
+        known.set(index, {
+          sql: sql`${raw(alias)}.${raw(customAlias(index))}`,
+          type: value.type,
+          time: value.time,
+        });
+      }
+      reader = {
+        column: (column) => {
+          const passed = columnAlias.get(columnKey(column));
+          if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
+          const reference = sql`${raw(alias)}.${raw(passed)}`;
+          if (column.read.type === "table") return this.storedColumn(reference, column);
+          const value = inputReader.column(column);
+          return { sql: reference, type: value.type, time: value.time };
+        },
+        output: () => ({ sql: raw("NULL"), type: "unknown" }),
+      };
+    }
+    const done = new Map(known);
+    return {
+      from,
+      reader: { ...reader, custom: (index) => done.get(index) },
+      alias: carrier,
     };
   }
 }

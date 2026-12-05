@@ -1,22 +1,38 @@
 import { formatLocal } from "@novi/core";
-import { STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
+import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
+  FOLD_FROM,
+  FOLD_KEEP,
+  FOLD_TO,
+  ISO_LOCAL,
+  ISO_ZONED,
   likeMatch,
   limitClause,
+  NUMBER_GRAMMAR,
   plainOutput,
+  quoted,
   quoteWith,
+  scaleOf,
   spaced,
 } from "./common.ts";
 
 /**
- * MySQL and MariaDB. Sessions run in UTC, so instants are `DATETIME`s in
- * UTC; named zones need the server's time zone tables (`CONVERT_TZ` returns
- * missing values without them). Instants reach the driver as ISO text with
- * `Z`, so they cannot be mistaken for wall-clock times.
+ * MySQL 8.0.17 and later, and MariaDB. Sessions run in UTC, so instants are
+ * `DATETIME`s in UTC; named zones need the server's time zone tables
+ * (`CONVERT_TZ` returns missing values without them, which the driver's
+ * connection test checks). Instants reach the driver as ISO text with `Z`,
+ * so they cannot be mistaken for wall-clock times.
+ *
+ * Written from MySQL's documentation; no MySQL server has run it yet.
+ *
+ * Equality, grouping, and distinct counts of text follow the database's
+ * collation, which Novi does not override. Matching text ignoring case is
+ * done on folded text compared byte for byte (`utf8mb4_bin`), so it does not
+ * depend on the collation.
  */
 
 const zone = (name: string): Sql => param(name, "zone");
@@ -40,9 +56,38 @@ const TRUNC_FORMATS: Record<"minute" | "hour" | "month", string> = {
   month: "'%Y-%m-01'",
 };
 
-/** Text a number can be read from: optional sign, digits with an optional point, an optional exponent. */
-const NUMBER_PATTERN =
-  "'^[[:space:]]*[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?[[:space:]]*$'";
+/** Whether text matches a pattern, with case (MySQL's `REGEXP` follows the collation otherwise). */
+const matches = (text: Sql, pattern: string): Sql =>
+  sql`REGEXP_LIKE(${text}, ${quoted(pattern)}, 'c')`;
+
+/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+function fromLocal(local: Sql, name: string): Sql {
+  if (name === "UTC") return local;
+  // A reading the zone shows twice is the first of the two instants (see the
+  // PostgreSQL dialect).
+  return sql`LEAST(CONVERT_TZ(${local}, ${zone(name)}, '+00:00'), CONVERT_TZ(${local} - INTERVAL 1 HOUR, ${zone(name)}, '+00:00') + INTERVAL 1 HOUR)`;
+}
+
+/**
+ * Unicode simple case folding (see `FOLD_FROM`): `LOWER` with the letters it
+ * does not fold replaced around it. MySQL has no `TRANSLATE`.
+ */
+function fold(text: Sql): Sql {
+  let folded = sql`REPLACE(${text}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)})`;
+  folded = sql`LOWER(${folded})`;
+  const from = [...FOLD_FROM];
+  const to = [...FOLD_TO];
+  from.forEach((char, index) => {
+    folded = sql`REPLACE(${folded}, ${quoted(char)}, ${quoted(to[index] as string)})`;
+  });
+  return sql`(${folded} COLLATE utf8mb4_bin)`;
+}
+
+/** An ISO offset (`Z`, `+05`, `+0530`, `+05:30`) at the end of text, as `CONVERT_TZ` takes it (`+05:30`). */
+function isoOffset(text: Sql): Sql {
+  const offset = sql`REPLACE(REGEXP_SUBSTR(${text}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', 1, 1, 'c'), ':', '')`;
+  return sql`(CASE WHEN UPPER(RIGHT(${text}, 1)) = 'Z' THEN '+00:00' ELSE CONCAT(SUBSTR(${offset}, 1, 3), ':', IF(LENGTH(${offset}) = 5, SUBSTR(${offset}, 4, 2), '00')) END)`;
+}
 
 const functions: Record<string, FunctionWriter> = {
   ...without(STANDARD_FUNCTIONS),
@@ -61,9 +106,19 @@ const functions: Record<string, FunctionWriter> = {
     const value = context.args[0] as Compiled;
     if (value.type !== "string") return { sql: sql`CAST(${value.sql} AS DOUBLE)`, type: "float" };
     return {
-      sql: sql`(CASE WHEN ${value.sql} REGEXP ${raw(NUMBER_PATTERN)} THEN CAST(${value.sql} AS DOUBLE) END)`,
+      sql: sql`(CASE WHEN ${matches(value.sql, NUMBER_GRAMMAR)} THEN CAST(${value.sql} AS DOUBLE) END)`,
       type: "float",
     };
+  },
+  round: (context) => {
+    // Exact values round halves away from zero; approximate ones round as
+    // the C library does (to even, on most systems), so a double is first
+    // written as text and read as an exact value.
+    const [value] = context.args as [Compiled];
+    const digits = raw(String(roundDigits(context)));
+    const number =
+      value.type === "float" ? sql`CAST(CAST(${value.sql} AS CHAR) AS DECIMAL(65, 30))` : value.sql;
+    return { sql: sql`ROUND(${number}, ${digits})`, type: context.call.type };
   },
   "to-text": (context) => ({
     sql: sql`CAST(${(context.args[0] as Compiled).sql} AS CHAR)`,
@@ -75,6 +130,8 @@ export const mysql: Dialect = {
   id: "mysql",
   displayName: "MySQL",
   maxParams: 65_535,
+  // A derived table with a LIMIT is never merged into the query around it.
+  fence: "LIMIT 18446744073709551615",
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right"]),
   functions,
@@ -85,6 +142,8 @@ export const mysql: Dialect = {
         return { text: "?", value: value === true ? 1 : value === false ? 0 : value };
       case "date":
         return { text: "CAST(? AS DATE)", value };
+      case "exact":
+        return { text: `CAST(? AS DECIMAL(65, ${Math.min(30, scaleOf(value))}))`, value };
       case "local":
         return { text: "CAST(? AS DATETIME(6))", value: spaced(String(value)) };
       case "instant":
@@ -97,7 +156,7 @@ export const mysql: Dialect = {
     }
   },
   time: {
-    read(column, storage) {
+    read(column, storage, context) {
       switch (storage) {
         case "instant":
           return { sql: column, time: "instant" };
@@ -105,8 +164,23 @@ export const mysql: Dialect = {
           return { sql: column, time: "source-local" };
         case "date":
           return { sql: column, time: "date" };
-        case "iso-text":
-          return { sql: datetime(column), time: "source-local" };
+        case "iso-text": {
+          const local = matches(column, ISO_LOCAL);
+          const zoned = matches(column, ISO_ZONED);
+          if (context.type === "date") {
+            return {
+              sql: sql`(CASE WHEN ${local} OR ${zoned} THEN CAST(LEFT(${column}, 10) AS DATE) END)`,
+              time: "date",
+            };
+          }
+          const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '', 1, 1, 'c')`;
+          const instant = sql`CONVERT_TZ(${datetime(written)}, ${isoOffset(column)}, '+00:00')`;
+          const reading = fromLocal(datetime(column), context.sourceZone);
+          return {
+            sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
+            time: "instant",
+          };
+        }
         case "epoch-seconds":
           return {
             sql: sql`TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000000), ${EPOCH})`,
@@ -119,14 +193,10 @@ export const mysql: Dialect = {
           };
       }
     },
+    ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) =>
       name === "UTC" ? instant : sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)})`,
-    // A wall-clock time the zone shows twice is the first of the two instants
-    // (see the PostgreSQL dialect).
-    fromLocal: (local, name) =>
-      name === "UTC"
-        ? local
-        : sql`LEAST(CONVERT_TZ(${local}, ${zone(name)}, '+00:00'), CONVERT_TZ(${local} - INTERVAL 1 HOUR, ${zone(name)}, '+00:00') + INTERVAL 1 HOUR)`,
+    fromLocal,
     dateToLocal: (date) => datetime(date),
     localToDate: (local) => sql`DATE(${local})`,
     truncate(local, unit, weekStart) {
@@ -152,7 +222,7 @@ export const mysql: Dialect = {
     part: (local, part) =>
       part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
     addLocal: (local, amount, unit) =>
-      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
+      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "hour" ? "HOUR" : unit === "day" ? "DAY" : "MONTH")})`,
     addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
     epochSeconds: (value) => sql`(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) / 1000000)`,
     now: () => raw("UTC_TIMESTAMP(6)"),
@@ -161,14 +231,15 @@ export const mysql: Dialect = {
   },
   orderKey: (value, direction) =>
     sql`(${value} IS NULL), ${value} ${raw(direction === "asc" ? "ASC" : "DESC")}`,
-  divide: (a, b) => sql`(${a} / NULLIF(${b}, 0))`,
+  // Exact operands would divide with a limited scale (`div_precision_increment`).
+  divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
   intDivide: (a, b) => sql`(${a} DIV ${b})`,
   truncate: (value) => sql`TRUNCATE(${value}, 0)`,
   toInteger: (value) => sql`CAST(${value} AS SIGNED)`,
   textMatch: (text, needle, where, caseSensitive) =>
     caseSensitive
-      ? likeMatch(mysql, false, sql`CAST(${text} AS BINARY)`, needle, where, true)
-      : likeMatch(mysql, false, text, needle, where, false),
+      ? likeMatch(mysql, fold, sql`CAST(${text} AS BINARY)`, needle, where, true)
+      : likeMatch(mysql, fold, text, needle, where, false),
   joinText: (parts) => sql`CONCAT(${join(parts, ", ")})`,
   output: (value) => plainOutput(mysql, value),
   limit: limitClause,

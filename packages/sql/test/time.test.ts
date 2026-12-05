@@ -243,7 +243,7 @@ describe("ways of storing times", () => {
     expect(await ids(call("=", [col("day"), lit("2026-03-08T06:00:00Z", "datetime")]))).toEqual([]);
     expect(
       await ids(call("not", [call("=", [col("day"), lit("2026-03-08T06:00:00Z", "datetime")])])),
-    ).toEqual([[1], [2], [3], [4]]);
+    ).toEqual([[1], [2], [3], [4], [5]]);
     expect(await ids(call("=", [col("day"), lit("2026-03-09", "date")]))).toEqual([[2]]);
   });
 });

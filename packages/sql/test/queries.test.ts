@@ -1,8 +1,8 @@
-import type { NativeQuery, StructuredQuery } from "@novi/core";
+import type { NativeQuery, ParameterValues, StructuredQuery } from "@novi/core";
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, type NestedQuestion } from "../src/index.ts";
+import { type CompileOptions, compile, type NestedQuestion, renderNative } from "../src/index.ts";
 import { type Engine, openEngines, run, tidy } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
 import { everywhere } from "./harness.ts";
@@ -295,6 +295,208 @@ describe("saved questions as sources", () => {
         sourceTimeZone: "UTC",
       });
       expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [["Bo"], ["Ana"]] });
+    }
+  });
+});
+
+describe("sorting through stages", () => {
+  it("keeps the order of a stage that sorts through later stages that neither group nor sort", async () => {
+    const rows = await everywhere(engines, (engine) =>
+      tableQuery(
+        engine,
+        "orders",
+        {
+          fields: [col("id"), col("total")],
+          orderBy: [
+            { by: col("total"), direction: "desc" },
+            { by: col("id"), direction: "asc" },
+          ],
+        },
+        { filters: [call("not-null", [col("total")])] },
+        { custom: [{ name: "twice", expr: call("*", [col("total"), lit(2)]) }] },
+      ),
+    );
+    expect(rows.map((row) => row[0])).toEqual([5, 7, 2, 1, 6, 3, 8]);
+  });
+
+  it("lets a stage that groups or sorts replace the order", async () => {
+    const regrouped = await everywhere(engines, (engine) =>
+      tableQuery(
+        engine,
+        "orders",
+        { fields: [col("id"), col("status")], orderBy: [{ by: col("id"), direction: "desc" }] },
+        {
+          breakouts: [{ name: "status", expr: col("status") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ),
+    );
+    // Grouped stages sort by their groupings, missing last.
+    expect(regrouped.map((row) => row[0])).toEqual(["Paid", "paid", "pending", "refunded", null]);
+    const resorted = await everywhere(engines, (engine) =>
+      tableQuery(
+        engine,
+        "orders",
+        { fields: [col("id")], orderBy: [{ by: col("id"), direction: "desc" }] },
+        { orderBy: [{ by: col("id"), direction: "asc" }] },
+      ),
+    );
+    expect(resorted.map((row) => row[0])).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+});
+
+describe("native questions built on", () => {
+  const nativeQuery = (text: string, tags: NativeQuery["tags"] = []): NativeQuery => ({
+    type: "native",
+    version: 1,
+    datasourceId: DATASOURCE,
+    text,
+    tags,
+  });
+  const onNative = (
+    engine: Engine,
+    native: NativeQuery,
+    columns: { name: string; baseType: "integer" | "string" }[],
+    stage: Record<string, unknown>,
+    values: Record<string, unknown> = {},
+    field?: CompileOptions["field"],
+  ) => {
+    const metadata = metadataFrom(relations(engine.id), {
+      n1: {
+        name: "Nested",
+        columns: columns.map((column) => ({
+          ...column,
+          displayName: column.name,
+          kind: "raw" as const,
+          role: "dimension" as const,
+        })),
+      },
+    });
+    const outer = resolve(
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "question", questionId: "n1" },
+        stages: [stage],
+      } as unknown as StructuredQuery,
+      metadata,
+    );
+    expect(outer.diagnostics).toEqual([]);
+    return compile(outer, engine.dialect, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      field,
+      questions: { n1: { type: "native", query: native, values: values as ParameterValues } },
+    });
+  };
+  const rowsOf = async (engine: Engine, compiled: ReturnType<typeof compile>) =>
+    tidy(
+      await run(engine, compiled.request, compiled.decoding, {
+        reportTimeZone: "UTC",
+        sourceTimeZone: "UTC",
+      }),
+    );
+
+  it("drops one final statement separator and refuses two statements", async () => {
+    for (const engine of engines) {
+      for (const text of [
+        "select 1 as n;",
+        "select 1 as n ;  -- done\n",
+        "select 1 as n; /* end */",
+      ]) {
+        const compiled = onNative(engine, nativeQuery(text), [{ name: "n", baseType: "integer" }], {
+          fields: [col("n")],
+        });
+        expect({ engine: engine.id, text, rows: await rowsOf(engine, compiled) }).toEqual({
+          engine: engine.id,
+          text,
+          rows: [[1]],
+        });
+      }
+      // A separator inside a string or comment is text, not a separator.
+      const quoted = onNative(
+        engine,
+        nativeQuery("select ';' as n -- ; not a statement"),
+        [{ name: "n", baseType: "string" }],
+        { fields: [col("n")] },
+      );
+      expect(await rowsOf(engine, quoted)).toEqual([[";"]]);
+      expect(() =>
+        onNative(
+          engine,
+          nativeQuery("select 1 as n; select 2 as n"),
+          [{ name: "n", baseType: "integer" }],
+          {
+            fields: [col("n")],
+          },
+        ),
+      ).toThrow("must hold one statement");
+    }
+  });
+
+  it("filters numbers a double would change exactly", async () => {
+    for (const engine of engines) {
+      const compiled = onNative(
+        engine,
+        nativeQuery(
+          "select 9007199254740993 as id, 'a' as name union all select 9007199254740992 as id, 'b' as name",
+        ),
+        [
+          { name: "id", baseType: "integer" },
+          { name: "name", baseType: "string" },
+        ],
+        {
+          fields: [col("name")],
+          filters: [call("=", [col("id"), lit("9007199254740993", "number")])],
+        },
+      );
+      expect({ engine: engine.id, rows: await rowsOf(engine, compiled) }).toEqual({
+        engine: engine.id,
+        rows: [["a"]],
+      });
+    }
+  });
+
+  it("render a field filter as it does when run alone", async () => {
+    for (const engine of engines) {
+      const info = relations(engine.id)
+        .find((relation) => relation.name === "events")
+        ?.columns.find((column) => column.name === "at_ms");
+      expect(info?.temporalStorage).toBe("epoch-ms");
+      const table = SCHEMAS[engine.id] === null ? '"events"' : `"${SCHEMAS[engine.id]}"."events"`;
+      const native = nativeQuery(`select id from ${table} e where {{at}};`, [
+        {
+          name: "at",
+          kind: "field-filter",
+          type: "date-range",
+          field: { schema: SCHEMAS[engine.id], table: "events", column: "at_ms", alias: "e" },
+        },
+      ]);
+      const values = { at: { type: "absolute", from: "2026-03-08", to: "2026-03-08" } };
+      const alone = renderNative(native, values as ParameterValues, engine.dialect, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        now: Date.now(),
+        field: () => info,
+      });
+      const direct = (await engine.raw(alone.text, alone.params)).map((row) => Number(row[0]));
+      const nested = await rowsOf(
+        engine,
+        onNative(
+          engine,
+          native,
+          [{ name: "id", baseType: "integer" }],
+          { fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" }] },
+          values,
+          () => info,
+        ),
+      );
+      expect({ engine: engine.id, direct, nested }).toEqual({
+        engine: engine.id,
+        direct: [1, 2],
+        nested: [[1], [2]],
+      });
     }
   });
 });
