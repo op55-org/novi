@@ -33,9 +33,9 @@ import {
 /** Each output row costs SQLite millions of steps, so it runs for minutes unless stopped. */
 const ENDLESS =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0";
-/** About a second of work for SQLite, returning one row. */
-const SECOND = (n: number) =>
-  `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 8000000) SELECT count(*) + ${n} AS n FROM c`;
+/** A few seconds of work for SQLite, returning one row: longer than twenty requests take to arrive. */
+const SECONDS = (n: number) =>
+  `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 30000000) SELECT count(*) + ${n} AS n FROM c`;
 
 /** Every order with a hundred characters of text of its own: about 1.3 MB as sent. */
 const WIDE = "SELECT id, id || replace(hex(zeroblob(100)), '00', 'x') AS text FROM orders";
@@ -80,14 +80,16 @@ describe("identical statements, with one place per person", () => {
   }, 120_000);
   afterAll(() => world?.stop());
 
-  it("run once for twenty runs sent at once, none waiting for a place", async () => {
+  it("run once for twenty runs sent at once, none waiting for a place", {
+    timeout: 60_000,
+  }, async () => {
     let executions = 0;
     let counting = true;
     world.server.services.pipeline.hooks.add("afterExecute", (context) => {
       if (counting && !context.cacheHit) executions++;
     });
     try {
-      const query = world.native(SECOND(1));
+      const query = world.native(SECONDS(1));
       const results = await Promise.all(
         Array.from({ length: 20 }, () =>
           runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query } }),
