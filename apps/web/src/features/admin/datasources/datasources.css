@@ -10,6 +10,15 @@
   padding-top: 0;
 }
 
+/* A source's description wraps to two lines in the list, so the list fits narrow windows. */
+.ds-description {
+  display: -webkit-box;
+  max-width: 60ch;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .ds-sync-summary {
   display: inline-flex;
   align-items: center;

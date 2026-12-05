@@ -46,15 +46,21 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const edited = (key: FieldEdit) => field.edited?.includes(key) === true;
-  const of = (what: string) => t("{what} of {field}", { what, field: field.displayName });
+  const name = field.displayName;
+  const labels = {
+    displayName: t("Display name of {field}", { field: name }),
+    meaning: t("Meaning of {field}", { field: name }),
+    visibility: t("Where {field} is shown", { field: name }),
+    description: t("Description of {field}", { field: name }),
+  };
   const putBack = (key: FieldEdit, what: string) => () =>
-    save(field, { reset: [key] }, t("{what} put back to what sync found", { what: of(what) }));
+    save(field, { reset: [key] }, t("{what} put back to what sync found", { what }));
 
   const meaning = useSaving<string | null>(field.semanticType, (next) =>
-    save(field, { semanticType: next }, of(t("Meaning"))),
+    save(field, { semanticType: next }, labels.meaning),
   );
   const visibility = useSaving<FieldVisibility>(field.visibility, (next) =>
-    save(field, { visibility: next }, of(t("Where it is shown"))),
+    save(field, { visibility: next }, labels.visibility),
   );
 
   return (
@@ -68,7 +74,7 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
             requiredMessage={t("A field needs a name people read.")}
             maxLength={255}
             describedBy={`${id}-db`}
-            onSave={(text) => save(field, { displayName: text }, of(t("Display name")))}
+            onSave={(text) => save(field, { displayName: text }, labels.displayName)}
           />
           <p className="dm-field__db" id={`${id}-db`}>
             <code>{field.name}</code>
@@ -79,25 +85,24 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
           </p>
           <EditedMark
             edited={edited("displayName")}
-            what={of(t("Display name"))}
-            onPutBack={putBack("displayName", t("Display name"))}
+            what={labels.displayName}
+            onPutBack={putBack("displayName", labels.displayName)}
           />
         </div>
         <div className="dm-field__cell">
           <Combobox
             size="compact"
-            aria-label={of(t("Meaning"))}
+            aria-label={labels.meaning}
             value={meaning.shown ?? NO_MEANING}
             onValueChange={(value) => void meaning.commit(value === NO_MEANING ? null : value)}
             options={meaningChoices(meaning.shown)}
             searchLabel={t("Search meanings")}
             emptyText={t("No meaning matches.")}
-            disabled={meaning.busy}
           />
           <EditedMark
             edited={edited("semanticType")}
-            what={of(t("Meaning"))}
-            onPutBack={putBack("semanticType", t("Meaning"))}
+            what={labels.meaning}
+            onPutBack={putBack("semanticType", labels.meaning)}
           />
           <SaveError
             error={meaning.error}
@@ -108,16 +113,15 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
         <div className="dm-field__cell">
           <Select
             size="compact"
-            aria-label={of(t("Where it is shown"))}
+            aria-label={labels.visibility}
             value={visibility.shown}
             onValueChange={(value) => void visibility.commit(value as FieldVisibility)}
             options={visibilityChoices()}
-            disabled={visibility.busy}
           />
           <EditedMark
             edited={edited("visibility")}
-            what={of(t("Where it is shown"))}
-            onPutBack={putBack("visibility", t("Where it is shown"))}
+            what={labels.visibility}
+            onPutBack={putBack("visibility", labels.visibility)}
           />
           <SaveError
             error={visibility.error}
@@ -146,16 +150,16 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
           <Property
             label={t("Description")}
             edited={edited("description")}
-            what={of(t("Description"))}
-            onPutBack={putBack("description", t("Description"))}
+            what={labels.description}
+            onPutBack={putBack("description", labels.description)}
           >
             <InlineText
               value={field.description ?? ""}
-              label={of(t("Description"))}
+              label={labels.description}
               multiline
               placeholder={t("What this field holds, in a sentence")}
               onSave={(text) =>
-                save(field, { description: text === "" ? null : text }, of(t("Description")))
+                save(field, { description: text === "" ? null : text }, labels.description)
               }
             />
           </Property>
@@ -164,21 +168,19 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
             table={table}
             tables={tables}
             save={save}
-            putBack={putBack("foreignKey", t("Points to"))}
+            putBack={putBack("foreignKey", t("What {field} points to", { field: name }))}
           />
           {hasDisplayChoices(field) ? (
             <DisplayProperty
               field={field}
               save={save}
-              putBack={putBack("display", t("How values are written"))}
-              of={of}
+              putBack={putBack("display", t("How {field} is written", { field: name }))}
             />
           ) : null}
           <StorageProperty
             field={field}
             save={save}
-            putBack={putBack("temporalStorage", t("How times are stored"))}
-            of={of}
+            putBack={putBack("temporalStorage", t("How {field} stores times", { field: name }))}
           />
           <Sample field={field} />
         </div>
@@ -241,7 +243,7 @@ function ForeignKey({
   putBack: () => Promise<unknown>;
 }) {
   const label = t("Points to");
-  const what = t("{what} of {field}", { what: label, field: field.displayName });
+  const what = t("What {field} points to", { field: field.displayName });
   const key = useSaving<FieldRef | null>(
     field.foreignKey === null
       ? null
@@ -341,7 +343,6 @@ function ForeignKey({
         options={options}
         searchLabel={t("Search tables and keys")}
         emptyText={t("No key matches.")}
-        disabled={key.busy}
         onValueChange={(value) => {
           if (value === "") return void key.commit(null);
           const parsed: unknown = JSON.parse(value);
@@ -365,14 +366,12 @@ function DisplayProperty({
   field,
   save,
   putBack,
-  of,
 }: {
   field: Field;
   save: FieldItemProps["save"];
   putBack: () => Promise<unknown>;
-  of: (what: string) => string;
 }) {
-  const what = of(t("How values are written"));
+  const what = t("How {field} is written", { field: field.displayName });
   const display = useSaving<FieldDisplay | null>(field.display, (next) =>
     save(field, { display: next }, what),
   );
@@ -387,7 +386,6 @@ function DisplayProperty({
       <FieldDisplayEditor
         field={field}
         display={display.shown}
-        disabled={display.busy}
         onChange={(next) => void display.commit(next)}
       />
       <SaveError
@@ -403,14 +401,12 @@ function StorageProperty({
   field,
   save,
   putBack,
-  of,
 }: {
   field: Field;
   save: FieldItemProps["save"];
   putBack: () => Promise<unknown>;
-  of: (what: string) => string;
 }) {
-  const what = of(t("How times are stored"));
+  const what = t("How {field} stores times", { field: field.displayName });
   const storage = useSaving<TemporalStorage | null>(field.temporalStorage, (next) =>
     save(field, { temporalStorage: next }, what),
   );
@@ -456,7 +452,6 @@ function StorageProperty({
         size="compact"
         aria-label={what}
         value={storage.shown ?? NOT_TIME}
-        disabled={storage.busy}
         onValueChange={(value) =>
           void storage.commit(value === NOT_TIME ? null : (value as TemporalStorage))
         }

@@ -175,6 +175,7 @@ export function FieldDisplayEditor({
             {t("Currency code")}
           </label>
           <TextField
+            key={typeof options.currency === "string" ? options.currency : "USD"}
             id={`${id}-currency`}
             size="compact"
             maxLength={3}

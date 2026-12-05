@@ -170,7 +170,7 @@ describe("the data model", () => {
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
 
     await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
-    await user.click(screen.getByRole("button", { name: "Points to of Customer ID" }));
+    await user.click(screen.getByRole("button", { name: "What Customer ID points to" }));
     await user.click(await screen.findByRole("option", { name: "Customers → ID" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
     expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
@@ -200,7 +200,7 @@ describe("the data model", () => {
     // How a time column stores its times, each kind with an example.
     await user.click(screen.getByRole("button", { name: "More about Created at" }));
     expect(
-      screen.getByRole("combobox", { name: "How times are stored of Created at" }).textContent,
+      screen.getByRole("combobox", { name: "How Created at stores times" }).textContent,
     ).toContain("A moment, with its time zone");
   });
 
@@ -221,7 +221,8 @@ describe("the data model", () => {
     const drawn = within(list).getAllByRole("link");
     expect(drawn.length).toBeGreaterThan(5);
     expect(drawn.length).toBeLessThan(60);
-    expect(drawn[0]?.getAttribute("aria-setsize")).toBeNull();
+    // Each drawn row says where it is among them all.
+    expect(drawn[0]?.closest("li")?.getAttribute("aria-setsize")).toBe("5000");
     expect(screen.getByText("5,000 tables")).toBeTruthy();
 
     await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 4321");

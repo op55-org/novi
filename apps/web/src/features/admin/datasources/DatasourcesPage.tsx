@@ -131,7 +131,7 @@ function DatasourceTable({ sources }: { sources: DatasourceSummary[] }) {
             <span>{source.name}</span>
           </Link>
           {source.description ? (
-            <span className="app-item-description">{source.description}</span>
+            <span className="app-item-description ds-description">{source.description}</span>
           ) : null}
         </>
       ),

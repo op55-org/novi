@@ -1,4 +1,6 @@
 .ui-table-wrap {
+  /* Holds what is positioned inside (hidden header labels), so a table wider than its place scrolls here, not the page. */
+  position: relative;
   min-width: 0;
   overflow-x: auto;
   background: var(--stone-1);

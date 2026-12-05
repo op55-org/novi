@@ -39,9 +39,13 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
   const edited = (key: TableEdit) => table.edited?.includes(key) === true;
   const of = (what: string) => t("{what} of {table}", { what, table: table.displayName });
   const putBack = (key: TableEdit, what: string) => () =>
-    saveTable(table, { reset: [key] }, t("{what} put back to what sync found", { what: of(what) }));
+    saveTable(table, { reset: [key] }, t("{what} put back to what sync found", { what }));
   const visible = useSaving(table.visible, (next) =>
-    saveTable(table, { visible: next }, of(t("Whether people see it"))),
+    saveTable(
+      table,
+      { visible: next },
+      t("Whether people see {table}", { table: table.displayName }),
+    ),
   );
   const estimate = rowEstimateText(table.rowEstimate);
   const fields = [...table.fields].sort((a, b) => a.position - b.position);
@@ -78,7 +82,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         <EditedMark
           edited={edited("displayName")}
           what={of(t("Display name"))}
-          onPutBack={putBack("displayName", t("Display name"))}
+          onPutBack={putBack("displayName", of(t("Display name")))}
         />
       </header>
 
@@ -90,7 +94,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
           <EditedMark
             edited={edited("description")}
             what={of(t("Description"))}
-            onPutBack={putBack("description", t("Description"))}
+            onPutBack={putBack("description", of(t("Description")))}
           />
         </div>
         <InlineText
@@ -107,7 +111,6 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
       <div className="dm-property">
         <Switch
           checked={visible.shown}
-          disabled={visible.busy}
           onCheckedChange={(next) => void visible.commit(next)}
           description={tRich(
             "Hidden tables are left out of Browse data and the question builder. Hiding tidies what people see; it does not protect data. To keep a table from a group, use {permissions}.",
@@ -118,8 +121,11 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         </Switch>
         <EditedMark
           edited={edited("visible")}
-          what={of(t("Whether people see it"))}
-          onPutBack={putBack("visible", t("Whether people see it"))}
+          what={t("Whether people see {table}", { table: table.displayName })}
+          onPutBack={putBack(
+            "visible",
+            t("Whether people see {table}", { table: table.displayName }),
+          )}
         />
         <SaveError
           error={visible.error}
