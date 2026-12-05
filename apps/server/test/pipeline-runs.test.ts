@@ -1,9 +1,11 @@
 import {
   call,
   col,
+  dashboardRoutes,
   formatDay,
   lit,
   metadataRoutes,
+  newId,
   permissionRoutes,
   questionRoutes,
   type RunEvent,
@@ -317,6 +319,150 @@ describe("with the server's own limits", () => {
         ),
       );
       expect(got).toHaveLength(7);
+    });
+
+    it("compare times with a day as that whole day in the report zone", async () => {
+      const count = async (filter: ReturnType<typeof call>) => {
+        const query: StructuredQuery = {
+          ...world.table("orders"),
+          options: { timeZone: "Asia/Tokyo" },
+          stages: [
+            { filters: [filter], aggregations: [{ name: "count", expr: call("count", []) }] },
+          ],
+        };
+        const result = await runResult(world.clients.builder, runRoutes.adHoc, { body: { query } });
+        return Number(resultRows(result)[0]?.count);
+      };
+      // February 3rd in Tokyo is 15:00 UTC on the 2nd to 15:00 UTC on the 3rd.
+      const among = (where: string) =>
+        Number(sql(`SELECT count(*) AS count FROM orders WHERE ${where}`)[0]?.count);
+      const day = lit("2026-02-03", "date");
+      const onDay = among(
+        "created_at >= '2026-02-02 15:00:00' AND created_at < '2026-02-03 15:00:00'",
+      );
+      expect(onDay).toBeGreaterThan(0);
+      expect(await count(call("=", [col("created_at"), day]))).toBe(onDay);
+      expect(await count(call("between", [col("created_at"), day, day]))).toBe(onDay);
+      expect(await count(call("<", [col("created_at"), day]))).toBe(
+        among("created_at < '2026-02-02 15:00:00'"),
+      );
+      expect(await count(call(">", [col("created_at"), day]))).toBe(
+        among("created_at >= '2026-02-03 15:00:00'"),
+      );
+      // Rows without a time are not on another day: "is not" keeps them.
+      expect(await count(call("!=", [col("created_at"), day]))).toBe(
+        among(
+          "NOT (created_at >= '2026-02-02 15:00:00' AND created_at < '2026-02-03 15:00:00') OR created_at IS NULL",
+        ),
+      );
+    });
+  });
+
+  describe("dashboard filters", () => {
+    let dashboardId = "";
+    const cards = { byDay: newId(), byStatus: newId(), wiredToNothing: newId() };
+    beforeAll(async () => {
+      const admin = world.clients.admin;
+      const dashboard = await admin.ok(dashboardRoutes.create, {
+        body: { name: "Days", collectionId: world.ids.shared },
+      });
+      dashboardId = dashboard.id;
+      const card = (id: string, questionId: string, x: number, wiring: unknown[]) => ({
+        id,
+        tabId: null,
+        kind: "question" as const,
+        questionId,
+        x,
+        y: 0,
+        w: 4,
+        h: 4,
+        wiring: wiring as never,
+      });
+      await admin.ok(dashboardRoutes.save, {
+        params: { id: dashboard.id },
+        body: {
+          revision: dashboard.revision,
+          name: "Days",
+          description: null,
+          parameters: [
+            { id: "day", name: "Day", slug: "day", type: "date", default: "2026-02-03" },
+            { id: "status", name: "Status", slug: "status", type: "text", required: true },
+          ],
+          tabs: [],
+          cards: [
+            card(cards.byDay, world.ids.questions.byStatus, 0, [
+              {
+                parameterId: "day",
+                target: { type: "column", stage: 0, column: col("created_at") },
+              },
+            ]),
+            card(cards.byStatus, world.ids.questions.byStatus, 8, [
+              {
+                parameterId: "status",
+                target: { type: "column", stage: 0, column: col("status") },
+              },
+            ]),
+            // The SQL question declares no variable named `typo`.
+            card(cards.wiredToNothing, world.ids.questions.native, 4, [
+              { parameterId: "day", target: { type: "tag", name: "typo" } },
+            ]),
+          ],
+        },
+      });
+    });
+    const run = async (cardId: string, values: Record<string, string | null>) => {
+      const events = await runEvents(world.clients.admin, runRoutes.dashboard, {
+        params: { id: dashboardId },
+        body: { cardIds: [cardId], parameters: values },
+      });
+      return byKey(events, cardId).at(-1);
+    };
+    const total = (event: RunEvent | undefined) =>
+      event?.type === "result"
+        ? resultRows(event.result).reduce((sum, row) => sum + Number(row.count), 0)
+        : event;
+
+    it("read a date as that whole day, its default when absent, and nothing when cleared", async () => {
+      const day = (from: string, to: string) =>
+        Number(
+          sql(
+            `SELECT count(*) AS count FROM orders WHERE created_at >= '${from}' AND created_at < '${to}'`,
+          )[0]?.count,
+        );
+      const all = Number(sql("SELECT count(*) AS count FROM orders")[0]?.count);
+      expect(await run(cards.byDay, { day: "2026-02-04" }).then(total)).toBe(
+        day("2026-02-04 00:00:00", "2026-02-05 00:00:00"),
+      );
+      expect(await run(cards.byDay, {}).then(total)).toBe(
+        day("2026-02-03 00:00:00", "2026-02-04 00:00:00"),
+      );
+      expect(await run(cards.byDay, { day: null }).then(total)).toBe(all);
+    });
+
+    it("refuse a required filter without a value, naming it", async () => {
+      const cleared: Record<string, string | null>[] = [{}, { status: null }, { status: "" }];
+      for (const values of cleared) {
+        const event = await run(cards.byStatus, values);
+        expect(event).toMatchObject({
+          type: "error",
+          error: { code: "invalid-query", message: "Status needs a value." },
+        });
+      }
+      const shipped = Number(
+        sql("SELECT count(*) AS count FROM orders WHERE status = 'Shipped'")[0]?.count,
+      );
+      expect(await run(cards.byStatus, { status: "Shipped" }).then(total)).toBe(shipped);
+    });
+
+    it("refuse a filter wired to a variable the question does not have", async () => {
+      const event = await run(cards.wiredToNothing, { day: "2026-02-04" });
+      expect(event).toMatchObject({
+        type: "error",
+        error: {
+          code: "invalid-query",
+          message: "Day is wired to the variable {{typo}}, which the question does not have.",
+        },
+      });
     });
   });
 
