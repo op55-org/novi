@@ -104,6 +104,17 @@ describe("running a dashboard's cards", () => {
     expect(runs.snapshot("f").run).toBeNull();
   });
 
+  it("waits for every report of one moment, even ones in separate callbacks, before choosing a batch", async () => {
+    const { runs, streams } = runner(2);
+    runs.plan([card("a"), card("b"), card("c")], {});
+    // The observer of what is near reports first; the one of what is in view, in its own callback.
+    runs.setVisibility("b", "near");
+    runs.setVisibility("c", "near");
+    queueMicrotask(() => runs.setVisibility("a", "visible"));
+    await settle();
+    expect(streams[0]?.body.cardIds).toEqual(["a"]);
+  });
+
   it("does not ask again for a card scrolled out of view and back", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a")], {});

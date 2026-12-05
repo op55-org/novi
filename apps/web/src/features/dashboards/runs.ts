@@ -261,18 +261,19 @@ export class DashboardRunner {
   }
 
   /**
-   * Starts the next batch once the current task is done, so the reports of
-   * one moment (every card that came into view at once, a plan and the
-   * visibility after it) make one batch, not a stream for the first and
+   * Starts the next batch in a task of its own, after the reports of one
+   * moment: the observers of what is in view and what is near report in
+   * separate callbacks of one task, and a plan comes with the visibility
+   * after it. They make one batch, not a stream for the first report and
    * another for the rest.
    */
   #schedule(): void {
     if (this.#scheduled) return;
     this.#scheduled = true;
-    queueMicrotask(() => {
+    setTimeout(() => {
       this.#scheduled = false;
       this.#pump();
-    });
+    }, 0);
   }
 
   /** Starts the next batch, if nothing is under way and a card needs an answer. */
