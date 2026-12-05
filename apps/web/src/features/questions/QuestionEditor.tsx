@@ -9,7 +9,7 @@ import {
 import { type EditResult, hasErrors, resolve, sameExpr, sentence } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { CircleAlert, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import { Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -33,6 +33,7 @@ import {
   Loading,
   Menu,
   type MenuEntry,
+  Notice,
   Skeleton,
   useToast,
 } from "../../ui/index.ts";
@@ -349,9 +350,8 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
     stageNotice = (
       <EmptyState
         size="compact"
-        icon={<CircleAlert />}
         title={t("This question cannot run yet")}
-        description={t("Fix or remove the parts marked in the sentence: {problem}", {
+        description={t("Fix or remove the marked part: {problem}", {
           problem: problems.find((problem) => problem.severity === "error")?.message ?? "",
         })}
       />
@@ -383,14 +383,12 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
               <div className="question-page__actions">{actions}</div>
             </header>
             {question.archived ? (
-              <p className="question-page__banner" role="note">
-                {t("This question is in the trash. It can be restored from the trash.")}
-              </p>
+              <Notice role="note">{t("This question is in the trash.")}</Notice>
             ) : null}
             {sentenceView}
           </>
         )}
-        <Notice
+        <EditNoticeLine
           notice={state.notice}
           onUndo={undo}
           onDismiss={() => dispatch({ type: "dismiss" })}
@@ -461,7 +459,7 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
           onOpenChange={(open) => setDialog(open ? "trash" : null)}
           title={t("Move “{name}” to the trash?", { name: question.name })}
           description={t(
-            "It leaves its collection and any dashboard showing it. It can be restored from the trash.",
+            "It leaves its collection and any dashboard showing it. You can restore it from the trash.",
           )}
           confirmLabel={t("Move to trash")}
           tone="danger"
@@ -484,7 +482,7 @@ export function QuestionEditor({ initial, question }: QuestionEditorProps) {
           if (!open && blocker.status === "blocked") blocker.reset();
         }}
         title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” are not saved. If you leave, they are lost.", {
+        description={t("Your changes to “{name}” will be lost.", {
           name: question?.name ?? name,
         })}
         confirmLabel={t("Leave")}
@@ -531,7 +529,7 @@ function useCrumbs(
 }
 
 /** What the last change said: the parts it dropped, with Undo, or why it was not made. */
-function Notice({
+function EditNoticeLine({
   notice,
   onUndo,
   onDismiss,
@@ -543,7 +541,6 @@ function Notice({
   if (notice === null) return <div className="question-notice" role="status" />;
   return (
     <div className="question-notice" role="status" data-kind={notice.kind}>
-      <CircleAlert aria-hidden />
       <span>
         {notice.kind === "refused"
           ? t("That change was not made. {reason}", { reason: notice.reason })

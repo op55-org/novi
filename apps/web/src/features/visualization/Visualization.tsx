@@ -1,7 +1,6 @@
 import "./visualization.css";
 import type { Json, ResultSet } from "@novi/core";
 import type { DrawingIssue, StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
-import { SearchX } from "lucide-react";
 import {
   memo,
   type ReactNode,
@@ -186,15 +185,7 @@ export const Visualization = memo(function Visualization({
     case "empty":
       content = (
         <div className="viz-state">
-          <EmptyState
-            size="compact"
-            icon={<SearchX />}
-            title={t("No rows match")}
-            description={
-              emptyDescription ??
-              t("The question ran and found nothing. Its filters may leave every row out.")
-            }
-          />
+          <EmptyState size="compact" title={t("No rows match")} description={emptyDescription} />
         </div>
       );
       break;
@@ -343,13 +334,11 @@ function Misfit({
     <div className="viz-state">
       <EmptyState
         size="compact"
-        icon={<VisualizationIcon icon={alternative?.icon ?? []} />}
         title={t("{name} does not fit these results", { name: t(name) })}
         description={t(reason)}
         action={
           alternative ? (
             <Button
-              variant="primary"
               icon={<VisualizationIcon icon={alternative.icon} />}
               onClick={() => onChoose(alternative.id)}
             >

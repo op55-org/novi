@@ -9,7 +9,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "@novi/viz";
-import { ChevronRight, CircleAlert } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { type ReactNode, useMemo, useState } from "react";
 import { locale, t } from "../../../i18n/index.ts";
@@ -135,7 +135,6 @@ export function VisualizationSettings({
 function Issues({ issues }: { issues: readonly { key: string; message: string }[] }) {
   return (
     <div className="viz-panel__issues" role="note">
-      <CircleAlert aria-hidden />
       <div>
         <p className="viz-panel__issues-title">{t("Some settings no longer apply")}</p>
         <ul>

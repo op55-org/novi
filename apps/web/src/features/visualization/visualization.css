@@ -102,7 +102,6 @@
 }
 
 @container (max-height: 220px) {
-  .viz-state .ui-state__icon,
   .viz-state .ui-state__details {
     display: none;
   }

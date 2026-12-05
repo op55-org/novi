@@ -58,9 +58,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   if (reading?.kind === "custom") {
     return (
       <p className="question-editor__note">
-        {t(
-          "This filter was written as an expression, which cannot be changed here yet. It can be removed.",
-        )}
+        {t("This filter cannot be changed here yet. It can be removed.")}
       </p>
     );
   }
@@ -505,7 +503,7 @@ function TimeFilter(props: ColumnFilterProps) {
             apply(buildFilter(typed, relative.fn, { editor: "relative", period }));
           }}
         >
-          <h3 className="question-filter__heading">{t("A period before or after today")}</h3>
+          <h3 className="question-filter__heading">{t("Relative to today")}</h3>
           <RelativePeriod period={period} onChange={setPeriod} />
           <Button type="submit" size="compact" variant="secondary">
             {applyLabel}

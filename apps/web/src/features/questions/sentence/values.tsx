@@ -229,9 +229,7 @@ function TypedValues({ field, values, onChange, numeric, label }: ValuesProps) {
         ))}
       </div>
       {field !== undefined && !numeric && suggestions.data?.truncated ? (
-        <p className="question-values__hint">
-          {t("More values match. Keep typing to narrow them.")}
-        </p>
+        <p className="question-values__hint">{t("More match. Keep typing.")}</p>
       ) : null}
       {values.length > 0 ? (
         <Button size="compact" variant="quiet" onClick={() => onChange([])}>

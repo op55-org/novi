@@ -104,7 +104,6 @@ export function SaveDialog({
         onOpenChange(next);
       }}
       title={title}
-      description={t("Saved questions can be found, shared, and added to dashboards.")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -189,15 +188,7 @@ export function SqlDialog({
     retry: false,
   });
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      size="large"
-      title={t("The SQL")}
-      description={t(
-        "What this question sends to the data source. Values are sent apart from the text, as parameters.",
-      )}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange} size="large" title={t("SQL")}>
       {statement.isPending ? (
         <SkeletonText lines={6} />
       ) : statement.isError ? (
@@ -225,9 +216,7 @@ export function SqlDialog({
         </div>
       )}
       <DialogFooter>
-        <Button variant="primary" onClick={() => onOpenChange(false)}>
-          {t("Close")}
-        </Button>
+        <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
       </DialogFooter>
     </Dialog>
   );
