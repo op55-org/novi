@@ -1,0 +1,94 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { useBoxes } from "../visualization/harness.tsx";
+import { dashboard, questionCard, textCard } from "./fixtures.ts";
+import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+
+/**
+ * Saving on a slow connection: what was sent is saved, and what the person
+ * changed while it was on its way stays, unsaved, until they save again.
+ */
+
+const NOTE = "0193b000-0000-7000-8000-0000000f1001";
+
+function shop() {
+  const api = new FakeDashboardApi();
+  api.board = dashboard({
+    cards: [
+      questionCard(
+        shownOf(QUESTIONS.orders.question),
+        { x: 0, y: 0, w: 6, h: 4 },
+        { questionId: QUESTIONS.orders.question.id },
+      ),
+      // Laid out with a gap, so a card moved down stays where it is put.
+      textCard("Notes", { x: 6, y: 5, w: 6, h: 3 }, NOTE),
+    ],
+  });
+  return api;
+}
+
+async function editing(api: FakeDashboardApi) {
+  openDashboard(api);
+  await screen.findByRole("region", { name: "Orders" });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await screen.findByRole("button", { name: "Save" });
+  return user;
+}
+
+const nameField = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+
+describe("a save that answers late", () => {
+  useBoxes(1200, 800);
+
+  it("keeps the changes made while it was on its way, unsaved, and says Saved only when nothing is left", async () => {
+    const api = shop();
+    const user = await editing(api);
+    await user.clear(nameField());
+    await user.type(nameField(), "Shop");
+    api.savesGate.close();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saves).toHaveLength(0));
+    // While it is on its way, the person goes on.
+    await user.type(nameField(), ", weekly");
+    api.savesGate.release();
+    await waitFor(() => expect(api.saves).toHaveLength(1));
+    expect(api.saves[0]?.name).toBe("Shop");
+
+    // The save answered: the later change is still there, still unsaved, and editing goes on.
+    await waitFor(() => expect(api.board.revision).toBe(2));
+    expect(nameField().value).toBe("Shop, weekly");
+    const save = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText("Saved")).toBeNull();
+
+    await user.click(save);
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves[1]).toMatchObject({ revision: 2, name: "Shop, weekly" });
+    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(screen.getByRole("heading", { level: 1, name: "Shop, weekly" })).toBeDefined();
+  });
+
+  it("keeps a card moved while the save of another change was on its way", async () => {
+    const api = shop();
+    const user = await editing(api);
+    await user.clear(nameField());
+    await user.type(nameField(), "Shop");
+    api.savesGate.close();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const note = screen.getByRole("region", { name: "Text" });
+    note.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByText("Text: column 7, row 7")).toBeDefined();
+    api.savesGate.release();
+    await waitFor(() => expect(api.board.revision).toBe(2));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves[1]?.cards.find((card) => card.id === NOTE)).toMatchObject({ x: 6, y: 6 });
+    expect(within(screen.getByRole("region", { name: "Text" })).getByText("Notes")).toBeDefined();
+  });
+});

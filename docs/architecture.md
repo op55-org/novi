@@ -1179,10 +1179,18 @@ scheduled reports use.
   dragging or from the keyboard; the others move down to make room. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
-  changes on top of theirs (a merge by card, tab, and filter, theirs kept
-  where only they changed something) or to discard them. Building a new
-  question from the editor keeps the draft in the browser's session; the
-  saved question belongs to the dashboard and is placed on return.
+  changes on top of theirs or to discard them. Keeping merges property by
+  property: a card's place, its size, its content, each thing it
+  overrides, and each wire; each setting of a filter; a tab's name; and
+  the order of the tabs and of the filters, as whoever reordered them
+  left it. A property only one of them changed is that one's; one both
+  changed is the person's own, and the page says once which of theirs it
+  replaced. Every step of undo and redo is carried over the same way, so
+  undo takes back only the person's own steps. Changes made while a save
+  is on its way are carried onto what was saved and stay unsaved; "Saved"
+  is said when nothing is left to save. Building a new question from the
+  editor keeps the draft in the browser's session; the saved question
+  belongs to the dashboard and is placed on return.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
   its question alone, and a filter added or rewired since then filters

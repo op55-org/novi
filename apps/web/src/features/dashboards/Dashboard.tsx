@@ -46,7 +46,7 @@ import {
 import { apiKey, apiQuery, call } from "../../api/index.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { Page } from "../../app/shell/Page.tsx";
-import { t } from "../../i18n/index.ts";
+import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
@@ -83,13 +83,15 @@ import {
   cardsOn,
   cardTitle,
   currentTab,
+  type DashboardDraft,
   type DraftCard,
   documentOf,
   draftOf,
   type QuestionCard as QuestionCardData,
+  sameDraft,
 } from "./document.ts";
 import { downloadCard } from "./download.ts";
-import { type EditorState, editorReducer, initialEditor, isDirty, rebase } from "./editor.ts";
+import { type EditorState, editorReducer, initialEditor, isDirty } from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
@@ -107,6 +109,7 @@ import {
 import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
+import { mergeDrafts, type ReplacedThing } from "./merge.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
 import { canExplore, useCardQuestions } from "./questions.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
@@ -157,7 +160,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const present =
       stash.revision === read.revision
         ? stash.draft
-        : rebase(stash.base, stash.draft, draftOf(read));
+        : mergeDrafts(stash.base, stash.draft, draftOf(read)).draft;
     return { ...initial, present, past: [initial.present] };
   });
   const [editing, setEditing] = useState(stash !== null);
@@ -166,6 +169,18 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
+  const latestState = useRef(state);
+  latestState.current = state;
+
+  // A merge that kept the person's changes over someone else's says which, once.
+  useEffect(() => {
+    if (state.replaced.length === 0) return;
+    toast({
+      title: t("Yours replaced their changes to {things}", {
+        things: replacedWords(state.replaced),
+      }),
+    });
+  }, [state.replaced]);
 
   // Viewing follows the dashboard as the server has it (after a save, a refetch).
   useEffect(() => {
@@ -543,18 +558,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
   }, [added]);
 
+  // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: { draft: DashboardDraft; revision: number }) =>
       call(dashboardRoutes.save, {
         params: { id: dashboard.id },
-        body: documentOf(state.present, state.revision),
+        body: documentOf(sent.draft, sent.revision),
       }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, sent) => {
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
-      dispatch({ type: "saved", dashboard: saved });
+      const left = !sameDraft(latestState.current.present, sent.draft);
+      dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
+      setSaveErrors(new Map());
+      if (left) return;
       setEditing(false);
       setPanel(null);
-      setSaveErrors(new Map());
       toast({ title: t("Saved"), tone: "success" });
     },
     onError: (error) => {
@@ -834,14 +852,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
         entries={addEntries}
       />
-      <Button variant="quiet" onClick={discard}>
+      <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
       </Button>
       <Button
         variant="primary"
         loading={save.isPending}
         disabled={!dirty}
-        onClick={() => save.mutate()}
+        onClick={() => save.mutate({ draft: state.present, revision: state.revision })}
       >
         {t("Save")}
       </Button>
@@ -1273,6 +1291,27 @@ function useFullScreen(root: RefObject<HTMLDivElement | null>) {
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+/** The things a merge replaced, in a few words: “Orders”, the filter “Status”, and the name. */
+function replacedWords(things: readonly ReplacedThing[]): string {
+  const words = things.map((thing): string => {
+    switch (thing.kind) {
+      case "card":
+        return thing.label === null ? t("a card") : t("“{name}”", { name: thing.label });
+      case "filter":
+        return t("the filter “{name}”", { name: thing.label ?? "" });
+      case "tab":
+        return t("the tab “{name}”", { name: thing.label ?? "" });
+      case "name":
+        return t("the name");
+      case "description":
+        return t("the description");
+      default:
+        return thing.of === "tabs" ? t("the order of the tabs") : t("the order of the filters");
+    }
+  });
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(words);
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("Something went wrong. Try again.");

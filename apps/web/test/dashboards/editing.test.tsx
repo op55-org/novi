@@ -299,6 +299,8 @@ describe("editing a dashboard", () => {
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("Their note")).toBeDefined();
+    // Both of us renamed it: mine is kept, and the person is told once.
+    expect(await screen.findByText("Yours replaced their changes to the name")).toBeDefined();
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
       "Shop, weekly",
     );
