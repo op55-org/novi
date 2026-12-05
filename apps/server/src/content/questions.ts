@@ -178,7 +178,8 @@ export async function createQuestion(
   },
 ): Promise<Question> {
   await requirePlacement(services, checker, input);
-  // A structured question stores the columns `describe()` gives; a native one, its last run's.
+  // A structured question stores the columns `describe()` gives; a native one
+  // none until a run of it stores them (never the client's).
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
@@ -195,7 +196,7 @@ export async function createQuestion(
         queryType: input.query.type,
         query: input.query,
         visualization: input.visualization ?? AUTO_VISUALIZATION,
-        resultColumns: resultColumns ?? input.resultColumns ?? [],
+        resultColumns: resultColumns ?? [],
         revision: 1,
         createdBy: actor.subject.userId,
         updatedBy: actor.subject.userId,
@@ -263,10 +264,10 @@ export async function updateQuestion(
       ? (await authorizeQueryChange(services, checker, changes.query, id)).resultColumns
       : null;
   const { revision: expected, ...fields } = changes;
-  // A structured question's columns are the server's to describe, never the client's.
-  const resultColumns =
-    described ??
-    ((changes.query ?? current.query).type === "native" ? fields.resultColumns : undefined);
+  // Columns are never the client's. A structured question's are described
+  // from its query; a native question's belong to one revision of its query,
+  // so changing the query clears them until a run of it stores them again.
+  const resultColumns = queryChanged ? (described ?? []) : undefined;
   const row = await services.db.transaction(async (tx) => {
     const [updated] = await tx
       .update(questions)

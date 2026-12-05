@@ -478,6 +478,16 @@ async function authorize(context: RunContext): Promise<void> {
 
 /** The refusal for a graph with errors: the root's diagnostics with their paths, or the first invalid question. */
 function invalidQuery(graph: SourceGraph): NoviError | null {
+  // Built on SQL whose columns are not known for its current query: positions would mislabel them.
+  for (const [id, node] of graph.questions) {
+    if (node.row.query.type === "native" && node.columns.length === 0) {
+      return new NoviError(
+        "invalid-query",
+        `This is built on “${node.row.name}”, which is written in SQL and has not been run since its SQL changed. Run it, then try again.`,
+        { details: { questionId: id } },
+      );
+    }
+  }
   const errors = graphErrors(graph);
   if (!errors) return null;
   if (errors.questionId !== null) {
@@ -822,11 +832,21 @@ async function record(context: RunContext): Promise<void> {
   }
 }
 
-/** A saved native question keeps the columns of its last good run, for questions built on it. */
+/**
+ * A saved question keeps the columns of a good run of its saved query, when
+ * they differ from those stored: a native question's columns as the driver
+ * reported them (questions built on it read them by position), a structured
+ * one's as `describe()` gives them now (a sync may have changed them). Only a
+ * run of the question itself counts, with no values for a native question's
+ * tags, and only for the revision it ran: a query changed meanwhile keeps
+ * its own (cleared) columns.
+ */
 async function rememberColumns(context: RunContext): Promise<void> {
   const question = context.question;
   const result = context.result;
-  if (!question || !result || context.error || question.query.type !== "native") return;
+  if (!question || !result || context.error) return;
+  if (context.spec.source.type !== "question") return;
+  if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
   const columns = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );

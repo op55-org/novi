@@ -225,6 +225,15 @@ Text in the data source's own language with template tags:
 Templates are read by a lexer that knows the dialect's strings and
 comments. Values are never written into the text.
 
+A native question's columns are known only from running it: a run of the
+saved question with no values for its tags stores them, for the revision of
+the query it ran, when they differ from those stored. Changing its query
+clears them, and a question built on one whose columns are not known for
+its current query is refused with "run it first", since a question built
+on SQL reads its columns by position. Clients never write columns. A
+structured question's stored columns are `describe()`'s, refreshed the
+same way when a sync changed its tables; runs never read them.
+
 ### Parameters
 
 Parameters belong to dashboards (and native questions through their tags):
