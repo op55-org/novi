@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Kbd } from "./Kbd.tsx";
 import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+import { useReturnFocus } from "./returnFocus.ts";
 import { Spinner } from "./Spinner.tsx";
 import { errorMessage } from "./States.tsx";
 
@@ -83,6 +84,7 @@ export function CommandPalette({
   const listId = useId();
   const [text, setText] = useState("");
   const [found, setFound] = useState<SearchState>({ status: "idle" });
+  const returnFocus = useReturnFocus(open);
 
   useEffect(() => {
     if (!open) {
@@ -153,7 +155,11 @@ export function CommandPalette({
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <Primitive.Portal>
         <Primitive.Overlay className="ui-dialog__overlay" />
-        <Primitive.Content className="ui-palette" aria-describedby={undefined}>
+        <Primitive.Content
+          className="ui-palette"
+          aria-describedby={undefined}
+          onCloseAutoFocus={returnFocus}
+        >
           <Primitive.Title className="visually-hidden">{t("Search and commands")}</Primitive.Title>
           <div className="ui-palette__search">
             {found.status === "searching" ? <Spinner size={18} /> : <Search aria-hidden />}

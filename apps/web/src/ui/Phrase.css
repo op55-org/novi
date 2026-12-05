@@ -40,10 +40,6 @@
     text-decoration-color var(--duration-fast) var(--ease);
 }
 
-.ui-sentence[data-size="title"] .ui-phrase {
-  text-decoration-thickness: 2px;
-}
-
 .ui-phrase:is(:hover, [data-force="hover"]) {
   background: var(--mimosa-wash);
 }
@@ -95,12 +91,6 @@
     color var(--duration-fast) var(--ease);
 }
 
-.ui-sentence[data-size="title"] .ui-phrase-add {
-  top: -0.06em;
-  height: 24px;
-  min-width: 24px;
-}
-
 .ui-phrase-add svg {
   flex: none;
   width: 16px;
@@ -141,4 +131,14 @@
     font-size: 22px;
     line-height: 30px;
   }
+}
+
+.ui-sentence[data-size="title"] .ui-phrase {
+  text-decoration-thickness: 2px;
+}
+
+.ui-sentence[data-size="title"] .ui-phrase-add {
+  top: -0.06em;
+  height: 24px;
+  min-width: 24px;
 }

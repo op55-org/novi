@@ -55,11 +55,6 @@
   border-radius: var(--radius-control);
 }
 
-.ui-state[data-size="compact"] .ui-state__icon svg {
-  width: 18px;
-  height: 18px;
-}
-
 .ui-state__title {
   font: var(--text-title);
 }
@@ -125,4 +120,9 @@
   font: var(--text-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.ui-state[data-size="compact"] .ui-state__icon svg {
+  width: 18px;
+  height: 18px;
 }

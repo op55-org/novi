@@ -16,6 +16,7 @@ import {
   Skeleton,
   SkeletonText,
   useCommandPaletteShortcut,
+  useReturnFocus,
   useToast,
 } from "../../ui/index.ts";
 import { NARROW, PHONE, useMediaQuery } from "../media.ts";
@@ -40,6 +41,7 @@ export function Shell() {
   const [crumbsTarget, setCrumbsTarget] = useState<HTMLElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const returnFromDrawer = useReturnFocus(drawerOpen && phone);
   const [creating, setCreating] = useState<{
     kind: "collection" | "dashboard";
     in: string | null;
@@ -115,6 +117,7 @@ export function Shell() {
           <DialogPrimitive.Content
             className="app-drawer"
             aria-describedby={undefined}
+            onCloseAutoFocus={returnFromDrawer}
             // Start on the drawer itself, not its close button, whose tooltip would open.
             onOpenAutoFocus={(event) => {
               event.preventDefault();

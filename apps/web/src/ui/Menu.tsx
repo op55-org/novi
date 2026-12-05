@@ -1,7 +1,7 @@
 import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
-import { Fragment, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 /**
  * Menus of actions: a dropdown opened from a button, or a context menu
@@ -126,7 +126,7 @@ export function Menu({
           collisionPadding={8}
           loop
         >
-          {header ? <Fragment>{header}</Fragment> : null}
+          {header ?? null}
           {renderEntries(entries, Primitive)}
         </Primitive.Content>
       </Primitive.Portal>

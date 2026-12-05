@@ -46,7 +46,13 @@
   font: var(--text-small);
 }
 
-/* Checkbox */
+/*
+ * The drawn box follows its input's state. Each state below is one step
+ * more specific than the one before, so the last that applies wins:
+ * checked, invalid, focused, hovered (only while unchecked and enabled),
+ * then disabled.
+ */
+
 .ui-checkbox__box {
   display: grid;
   place-items: center;
@@ -68,30 +74,6 @@
   opacity: 0;
 }
 
-.ui-choice:hover .ui-checkbox__box {
-  border-color: var(--ink-2);
-}
-
-input:checked + .ui-checkbox__box,
-input:indeterminate + .ui-checkbox__box {
-  background: var(--bay);
-  border-color: var(--bay);
-}
-
-input:checked + .ui-checkbox__box .ui-checkbox__check,
-input:indeterminate + .ui-checkbox__box .ui-checkbox__dash {
-  opacity: 1;
-}
-
-input:indeterminate + .ui-checkbox__box .ui-checkbox__check {
-  display: none;
-}
-
-input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
-  display: none;
-}
-
-/* Radio */
 .ui-radio__dot {
   width: 16px;
   height: 16px;
@@ -103,15 +85,6 @@ input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
     border-width var(--duration-fast) var(--ease);
 }
 
-.ui-choice:hover .ui-radio__dot {
-  border-color: var(--ink-2);
-}
-
-input:checked + .ui-radio__dot {
-  border: 5px solid var(--bay);
-}
-
-/* Switch */
 .ui-switch__track {
   display: flex;
   align-items: center;
@@ -132,46 +105,77 @@ input:checked + .ui-radio__dot {
   transition: transform var(--duration-fast) var(--ease);
 }
 
-input:checked + .ui-switch__track {
+/* Checked */
+.ui-choice input:checked + .ui-checkbox__box,
+.ui-choice input:indeterminate + .ui-checkbox__box {
+  background: var(--bay);
+  border-color: var(--bay);
+}
+
+.ui-choice input:checked + .ui-radio__dot {
+  border: 5px solid var(--bay);
+}
+
+.ui-choice input:checked + .ui-switch__track {
   background: var(--bay);
 }
 
-input:checked + .ui-switch__track .ui-switch__thumb {
+.ui-choice input:checked + .ui-switch__track .ui-switch__thumb {
   transform: translateX(12px);
 }
 
-/* Shared: focus, invalid, disabled */
-input:focus-visible + .ui-checkbox__box,
-input:focus-visible + .ui-radio__dot,
-input:focus-visible + .ui-switch__track {
-  box-shadow: var(--focus-ring);
+.ui-choice input:checked + .ui-checkbox__box .ui-checkbox__check,
+.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__dash {
+  opacity: 1;
 }
 
-input[aria-invalid="true"] + .ui-checkbox__box,
-input[aria-invalid="true"] + .ui-radio__dot {
+.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__check,
+.ui-choice input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
+  display: none;
+}
+
+/* Invalid */
+.ui-choice input[aria-invalid="true"] + .ui-checkbox__box,
+.ui-choice input[aria-invalid="true"] + .ui-radio__dot {
   border-color: var(--danger);
 }
 
-input:disabled + .ui-checkbox__box,
-input:disabled + .ui-radio__dot {
+/* Focused */
+.ui-choice input:focus-visible + .ui-checkbox__box,
+.ui-choice input:focus-visible + .ui-radio__dot,
+.ui-choice input:focus-visible + .ui-switch__track {
+  box-shadow: var(--focus-ring);
+}
+
+/* Hovered: only boxes that are empty and can be pressed. */
+.ui-choice:hover
+  input:not(:checked, :indeterminate, :disabled, [aria-invalid="true"])
+  + .ui-checkbox__box,
+.ui-choice:hover input:not(:checked, :disabled, [aria-invalid="true"]) + .ui-radio__dot {
+  border-color: var(--ink-2);
+}
+
+/* Disabled (the label carries data-disabled too) */
+.ui-choice[data-disabled] input:disabled + .ui-checkbox__box,
+.ui-choice[data-disabled] input:disabled + .ui-radio__dot {
   background: var(--stone-2);
   border-color: var(--line);
 }
 
-input:disabled:checked + .ui-checkbox__box {
+.ui-choice[data-disabled] input:disabled:checked + .ui-checkbox__box {
   background: var(--ink-3);
   border-color: var(--ink-3);
 }
 
-input:disabled:checked + .ui-radio__dot {
+.ui-choice[data-disabled] input:disabled:checked + .ui-radio__dot {
   border-color: var(--ink-3);
 }
 
-input:disabled + .ui-switch__track {
+.ui-choice[data-disabled] input:disabled + .ui-switch__track {
   background: var(--line);
 }
 
-input:disabled:checked + .ui-switch__track {
+.ui-choice[data-disabled] input:disabled:checked + .ui-switch__track {
   background: var(--ink-3);
 }
 

@@ -1,0 +1,359 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type ReactNode, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  Button,
+  type Command,
+  CommandPalette,
+  ConfirmDialog,
+  Dialog,
+  DialogFooter,
+  Field,
+  Menu,
+  Phrase,
+  PhraseAdd,
+  Sentence,
+  TextField,
+  TooltipProvider,
+  useCommandPaletteShortcut,
+} from "../src/ui/index.ts";
+
+const wrap = (node: ReactNode) => render(<TooltipProvider>{node}</TooltipProvider>);
+
+describe("Phrase", () => {
+  function Question({ onRemove }: { onRemove?: () => void }) {
+    return (
+      <Sentence>
+        <Phrase kind="Measure" editor={<button type="button">Sum</button>}>
+          Sum of Total
+        </Phrase>{" "}
+        from{" "}
+        <Phrase kind="Filter" editor={<p>Status is Paid</p>} onRemove={onRemove}>
+          Status is Paid
+        </Phrase>{" "}
+        <PhraseAdd label="Add a filter" editor={<p>Choose a field</p>} />
+      </Sentence>
+    );
+  }
+
+  it("is reached with Tab and says what part it is", async () => {
+    const user = userEvent.setup();
+    wrap(<Question />);
+    await user.tab();
+    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    expect(document.activeElement).toBe(phrase);
+    const hint = document.getElementById(phrase.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toContain("Measure");
+  });
+
+  it("opens its editor on Enter and on Space, and Escape returns focus to it", async () => {
+    const user = userEvent.setup();
+    wrap(<Question />);
+    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    phrase.focus();
+    await user.keyboard("{Enter}");
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    expect(editor).toBeTruthy();
+    expect(phrase.getAttribute("aria-expanded")).toBe("true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(phrase);
+
+    await user.keyboard(" ");
+    expect(await screen.findByRole("dialog", { name: "Measure" })).toBeTruthy();
+  });
+
+  it("opens its editor when clicked", async () => {
+    const user = userEvent.setup();
+    wrap(<Question />);
+    await user.click(screen.getByRole("button", { name: "Status is Paid" }));
+    expect(await screen.findByRole("dialog", { name: "Filter" })).toBeTruthy();
+  });
+
+  it("removes its part on Delete, or from the editor's Remove", async () => {
+    const user = userEvent.setup();
+    const onRemove = vi.fn();
+    wrap(<Question onRemove={onRemove} />);
+    const phrase = screen.getByRole("button", { name: "Status is Paid" });
+    expect(phrase.getAttribute("aria-keyshortcuts")).toBe("Delete");
+    phrase.focus();
+    await user.keyboard("{Delete}");
+    expect(onRemove).toHaveBeenCalledTimes(1);
+
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(onRemove).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing on Delete when its part cannot be removed", async () => {
+    const user = userEvent.setup();
+    wrap(<Question />);
+    const phrase = screen.getByRole("button", { name: "Sum of Total" });
+    phrase.focus();
+    await user.keyboard("{Delete}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(phrase.getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("offers to add a part with a named button", async () => {
+    const user = userEvent.setup();
+    wrap(<Question />);
+    await user.click(screen.getByRole("button", { name: "Add a filter" }));
+    expect(await screen.findByRole("dialog", { name: "Add a filter" })).toBeTruthy();
+  });
+});
+
+describe("Menu", () => {
+  function Actions({ onRename, onTrash }: { onRename: () => void; onTrash: () => void }) {
+    return (
+      <Menu
+        trigger={<Button>Actions</Button>}
+        entries={[
+          { label: "Rename", onSelect: onRename },
+          { label: "Duplicate", onSelect: () => {}, disabled: true },
+          { kind: "separator" },
+          { label: "Move to trash", onSelect: onTrash, danger: true },
+        ]}
+      />
+    );
+  }
+
+  it("opens from the keyboard, moves with the arrows, skips what is disabled, and chooses with Enter", async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    const onTrash = vi.fn();
+    wrap(<Actions onRename={onRename} onTrash={onTrash} />);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu");
+    expect(menu).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Rename"));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent).toBe("Move to trash");
+    await user.keyboard("{Enter}");
+    expect(onTrash).toHaveBeenCalledTimes(1);
+    expect(onRename).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("closes on Escape and returns focus to its button", async () => {
+    const user = userEvent.setup();
+    wrap(<Actions onRename={() => {}} onTrash={() => {}} />);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menu")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe("Dialog", () => {
+  function Rename() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Rename</Button>
+        <Dialog
+          open={open}
+          onOpenChange={setOpen}
+          title="Rename collection"
+          description="People see the new name."
+        >
+          <Field label="Name">
+            <TextField defaultValue="Sales" />
+          </Field>
+          <DialogFooter>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="primary">Save</Button>
+          </DialogFooter>
+        </Dialog>
+      </>
+    );
+  }
+
+  it("starts on its first field, keeps focus inside, and Escape returns to what opened it", async () => {
+    const user = userEvent.setup();
+    wrap(<Rename />);
+    const opener = screen.getByRole("button", { name: "Rename" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+    expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" })),
+    );
+    // Tab cycles through the dialog's controls and never leaves it.
+    for (let i = 0; i < 6; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  describe("confirmation", () => {
+    function Trash({ onConfirm }: { onConfirm: () => Promise<unknown> }) {
+      const [open, setOpen] = useState(true);
+      return (
+        <ConfirmDialog
+          open={open}
+          onOpenChange={setOpen}
+          tone="danger"
+          title="Move “Sales” to the trash?"
+          description="It and everything in it move to the trash."
+          confirmLabel="Move to trash"
+          onConfirm={onConfirm}
+        />
+      );
+    }
+
+    it("names what will happen, and has Cancel focused so Enter alone destroys nothing", async () => {
+      const user = userEvent.setup();
+      const onConfirm = vi.fn(async () => {});
+      wrap(<Trash onConfirm={onConfirm} />);
+      const dialog = await screen.findByRole("alertdialog", { name: "Move “Sales” to the trash?" });
+      expect(dialog.textContent).toContain("It and everything in it move to the trash.");
+      await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it("runs the action from its named button and closes when it is done", async () => {
+      const user = userEvent.setup();
+      const onConfirm = vi.fn(async () => {});
+      wrap(<Trash onConfirm={onConfirm} />);
+      await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    });
+
+    it("stays open and says why when the action fails", async () => {
+      const user = userEvent.setup();
+      wrap(
+        <Trash
+          onConfirm={async () =>
+            Promise.reject(new Error("You can no longer edit this collection."))
+          }
+        />,
+      );
+      await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "You can no longer edit this collection.",
+      );
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+    });
+  });
+});
+
+describe("CommandPalette", () => {
+  function Palette({
+    commands,
+    search,
+  }: {
+    commands: Command[];
+    search?: (text: string, signal: AbortSignal) => Promise<Command[]>;
+  }) {
+    const [open, setOpen] = useState(false);
+    useCommandPaletteShortcut(setOpen);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Search</Button>
+        <CommandPalette open={open} onOpenChange={setOpen} commands={commands} search={search} />
+      </>
+    );
+  }
+
+  const commands = (run: (id: string) => void): Command[] =>
+    ["Home", "Browse data", "New question", "New dashboard"].map((label) => ({
+      id: label,
+      label,
+      group: label.startsWith("New") ? "Create" : "Go to",
+      run: () => run(label),
+    }));
+
+  it("opens with Ctrl K, moves with the arrows, and runs a command with Enter", async () => {
+    const user = userEvent.setup();
+    const run = vi.fn();
+    wrap(<Palette commands={commands(run)} />);
+    await user.keyboard("{Control>}k{/Control}");
+    const input = await screen.findByRole("combobox", { name: "Search and commands" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    const active = () =>
+      document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    expect(active()).toBe("Home");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(active()).toBe("New question");
+    await user.keyboard("{ArrowUp}");
+    expect(active()).toBe("Browse data");
+    await user.keyboard("{Enter}");
+    expect(run).toHaveBeenCalledWith("Browse data");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("wraps from the last command to the first", async () => {
+    const user = userEvent.setup();
+    wrap(<Palette commands={commands(() => {})} />);
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const input = await screen.findByRole("combobox");
+    await user.keyboard("{ArrowUp}");
+    expect(
+      document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.textContent,
+    ).toBe("New dashboard");
+    await user.keyboard("{ArrowDown}");
+    expect(
+      document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.textContent,
+    ).toBe("Home");
+  });
+
+  it("narrows the commands as you type and says when nothing matches", async () => {
+    const user = userEvent.setup();
+    wrap(<Palette commands={commands(() => {})} />);
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(await screen.findByRole("combobox"), "new dash");
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "New dashboard",
+    ]);
+    await user.clear(screen.getByRole("combobox"));
+    await user.type(screen.getByRole("combobox"), "zzz");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByRole("status").textContent).toContain("Nothing matches");
+  });
+
+  it("lists search results, and aborts a search the next keystroke replaces", async () => {
+    const user = userEvent.setup();
+    const signals: AbortSignal[] = [];
+    const search = vi.fn(async (text: string, signal: AbortSignal) => {
+      signals.push(signal);
+      return [{ id: `q:${text}`, label: `Revenue by ${text}`, group: "Found", run: () => {} }];
+    });
+    wrap(<Palette commands={commands(() => {})} search={search} />);
+    await user.keyboard("{Control>}k{/Control}");
+    const input = await screen.findByRole("combobox");
+    await user.type(input, "month");
+    expect(await screen.findByRole("option", { name: "Revenue by month" })).toBeTruthy();
+    // Typing pauses before searching, so one search ran for the whole word.
+    expect(search).toHaveBeenLastCalledWith("month", expect.anything());
+    await user.type(input, "s");
+    await screen.findByRole("option", { name: "Revenue by months" });
+    expect(signals.slice(0, -1).every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it("closes on Escape and returns focus to what opened it", async () => {
+    const user = userEvent.setup();
+    wrap(<Palette commands={commands(() => {})} />);
+    const opener = screen.getByRole("button", { name: "Search" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("combobox");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+});

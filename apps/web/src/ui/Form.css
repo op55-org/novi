@@ -56,10 +56,6 @@
   transition: transform var(--duration-fast) var(--ease);
 }
 
-.ui-form__advanced-toggle[data-state="open"] svg {
-  transform: rotate(90deg);
-}
-
 .ui-form__advanced-body {
   display: grid;
   gap: var(--space-4);
@@ -108,4 +104,8 @@
 .ui-secret__replace > .ui-link {
   justify-self: start;
   font: var(--text-small);
+}
+
+.ui-form__advanced-toggle[data-state="open"] svg {
+  transform: rotate(90deg);
 }

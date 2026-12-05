@@ -116,10 +116,10 @@
 }
 
 /* A floating component drawn in place, to show its look without opening it. */
-.gallery__static {
-  position: static !important;
-  transform: none !important;
-  animation: none !important;
+.gallery .gallery__static {
+  position: static;
+  transform: none;
+  animation: none;
   width: auto;
 }
 

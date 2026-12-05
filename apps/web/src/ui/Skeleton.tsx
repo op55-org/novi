@@ -34,7 +34,6 @@ export function SkeletonText({ lines = 3, className }: { lines?: number; classNa
   return (
     <span className={cx("ui-skeleton-text", className)} aria-hidden>
       {Array.from({ length: lines }, (_, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the lines are identical placeholders.
         <Skeleton key={index} width={index === lines - 1 && lines > 1 ? "60%" : "100%"} />
       ))}
     </span>

@@ -26,11 +26,6 @@
     color var(--duration-fast) var(--ease);
 }
 
-.ui-segmented[data-size="compact"] .ui-segmented__option {
-  height: calc(var(--control-height-compact) - 4px);
-  padding: 0 var(--space-2);
-}
-
 .ui-segmented__option svg {
   flex: none;
   width: 16px;
@@ -67,4 +62,9 @@
 .ui-segmented__option:has(input:disabled) {
   color: var(--ink-3);
   cursor: not-allowed;
+}
+
+.ui-segmented[data-size="compact"] .ui-segmented__option {
+  height: calc(var(--control-height-compact) - 4px);
+  padding: 0 var(--space-2);
 }

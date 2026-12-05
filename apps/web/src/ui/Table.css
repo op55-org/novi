@@ -22,13 +22,6 @@
   vertical-align: middle;
 }
 
-.ui-table[data-density="comfortable"] td,
-.ui-table[data-density="comfortable"] tbody th {
-  height: 44px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
 .ui-table tbody tr:last-child > * {
   border-bottom: 0;
 }
@@ -135,10 +128,17 @@
   text-align: left;
 }
 
-.ui-table tbody th {
+.ui-table tbody th[scope="row"] {
   color: var(--ink);
   font: var(--text-body);
   white-space: normal;
+}
+
+.ui-table[data-density="comfortable"] td,
+.ui-table[data-density="comfortable"] tbody th[scope="row"] {
+  height: 44px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 @media (max-width: 639px) {

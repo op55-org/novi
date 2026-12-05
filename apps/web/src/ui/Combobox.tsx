@@ -204,7 +204,6 @@ export function Combobox({
               {emptyText ?? t("Nothing matches “{search}”.", { search })}
             </p>
           ) : null}
-          {/* biome-ignore lint/a11y/useSemanticElements: a list the search field drives; a native select cannot be searched. */}
           <div
             className="ui-listbox"
             role="listbox"

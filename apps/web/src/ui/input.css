@@ -27,7 +27,9 @@
   color: var(--ink-3);
 }
 
-.ui-input:is(:hover, [data-force="hover"]):not(:disabled, [data-disabled], :focus-within) {
+/* Each state below outranks the one before by coming later, at the same weight. */
+.ui-input:hover,
+.ui-input[data-force="hover"] {
   border-color: color-mix(in srgb, var(--line) 50%, var(--ink-3));
 }
 

@@ -36,12 +36,12 @@
   flex-shrink: 1;
 }
 
-.ui-breadcrumbs a {
+.ui-breadcrumbs li > a {
   color: var(--ink-2);
   text-decoration: none;
 }
 
-.ui-breadcrumbs a:hover {
+.ui-breadcrumbs li > a:hover {
   background: var(--stone-2);
   color: var(--ink);
 }

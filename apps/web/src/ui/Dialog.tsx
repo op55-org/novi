@@ -6,6 +6,7 @@ import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { useReturnFocus } from "./returnFocus.ts";
 
 export interface DialogProps {
   open: boolean;
@@ -35,6 +36,7 @@ export function Dialog({
   children,
 }: DialogProps) {
   const body = useRef<HTMLDivElement>(null);
+  const returnFocus = useReturnFocus(open);
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
@@ -43,6 +45,7 @@ export function Dialog({
         <Primitive.Content
           className="ui-dialog"
           data-size={size}
+          onCloseAutoFocus={returnFocus}
           // Start in the dialog's content, not on its close button, whose tooltip would open.
           onOpenAutoFocus={(event) => {
             const first = body.current?.querySelector<HTMLElement>(FOCUSABLE);
@@ -129,6 +132,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const returnFocus = useReturnFocus(open);
 
   const change = (next: boolean) => {
     if (busy) return;
@@ -153,7 +157,7 @@ export function ConfirmDialog({
     <AlertDialog.Root open={open} onOpenChange={change}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="ui-dialog__overlay" />
-        <AlertDialog.Content className="ui-dialog">
+        <AlertDialog.Content className="ui-dialog" onCloseAutoFocus={returnFocus}>
           <div className="ui-dialog__header">
             <div className="ui-dialog__titles">
               <AlertDialog.Title className="ui-dialog__title">{title}</AlertDialog.Title>

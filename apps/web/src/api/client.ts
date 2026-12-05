@@ -185,15 +185,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       if (!response.ok) return fail(response, true);
       if (!response.body) throw unexpected("The answer has no body.");
 
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      // Closing the reader closes the connection, which cancels the run on the server.
-      const cancel = () => {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      // Closing the body closes the connection, which cancels the run on the server.
+      const close = () => {
         reader.cancel(signal?.reason).catch(() => {});
       };
-      signal?.addEventListener("abort", cancel, { once: true });
+      signal?.addEventListener("abort", close, { once: true });
 
       let buffer = "";
       let finished = false;
+      let ended = false;
       const handle = (line: string) => {
         // Blank lines are tolerated as keep-alives, like heartbeats.
         if (line.trim() === "") return;
@@ -216,7 +218,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
       try {
         for (;;) {
-          let chunk: ReadableStreamReadResult<string>;
+          let chunk: ReadableStreamReadResult<Uint8Array>;
           try {
             chunk = await reader.read();
           } catch (error) {
@@ -225,8 +227,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           }
           if (aborted(signal)) throw signal?.reason;
           if (chunk.done) break;
-          buffer += chunk.value;
-          // A chunk may end inside a line: keep the unfinished end for the next one.
+          // A chunk may end inside a line, or inside a character: keep the unfinished end.
+          buffer += decoder.decode(chunk.value, { stream: true });
           let newline = buffer.indexOf("\n");
           while (newline !== -1) {
             handle(buffer.slice(0, newline));
@@ -234,9 +236,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
             newline = buffer.indexOf("\n");
           }
         }
-        handle(buffer);
+        ended = true;
+        handle(buffer + decoder.decode());
       } finally {
-        signal?.removeEventListener("abort", cancel);
+        signal?.removeEventListener("abort", close);
+        // Leaving early (aborted, or a line that is not an event): close the connection now.
+        if (!ended) await reader.cancel(signal?.reason).catch(() => {});
       }
       if (!finished) {
         throw new NoviError(

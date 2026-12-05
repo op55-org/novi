@@ -155,11 +155,6 @@
   font-weight: 650;
 }
 
-.app-nav__item[data-status="active"] > svg,
-.app-nav__item[aria-current="page"] > svg {
-  color: var(--bay);
-}
-
 .app-nav__text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -298,10 +293,6 @@
   width: 14px;
   height: 14px;
   transition: transform var(--duration-fast) var(--ease);
-}
-
-.app-tree__toggle[aria-expanded="true"] svg {
-  transform: rotate(90deg);
 }
 
 .app-tree__icon {
@@ -455,6 +446,15 @@
   gap: var(--space-3);
 }
 
+.app-nav__item[data-status="active"] > svg,
+.app-nav__item[aria-current="page"] > svg {
+  color: var(--bay);
+}
+
+.app-tree__toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
 /* -- Narrow windows: icons only ---------------------------------------------- */
 
 @media (max-width: 1023px) {
@@ -491,10 +491,6 @@
     padding: 0;
   }
 
-  .app-shell > .app-sidebar .ui-logo > span:not(.visually-hidden) {
-    display: none;
-  }
-
   .app-shell > .app-sidebar .app-sidebar__new {
     width: 40px;
     height: 40px;
@@ -518,6 +514,10 @@
   }
 
   .app-shell > .app-sidebar .app-admin-mark span {
+    display: none;
+  }
+
+  .app-shell > .app-sidebar .ui-logo > span:not(.visually-hidden) {
     display: none;
   }
 
