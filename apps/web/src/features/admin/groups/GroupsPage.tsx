@@ -62,7 +62,7 @@ export function GroupsPage() {
               count={
                 search.trim() === ""
                   ? t("{count} groups", { count: groups.data.groups.length })
-                  : t("{count} match", { count: found.length })
+                  : t("{count} matches", { count: found.length })
               }
             />
           ) : null}

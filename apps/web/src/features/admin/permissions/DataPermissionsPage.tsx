@@ -204,7 +204,18 @@ function DataGrantsEditor({
   };
 
   const changes = changesBetween(state.read, state.held);
-  const changeWords = changes.map((change) => describeChange(change, groupName, placeName));
+  // Listed by group, and within a group from the source down to its tables.
+  const changeWords = [...changes]
+    .sort((a, b) => {
+      const one = a.after ?? a.before;
+      const two = b.after ?? b.before;
+      if (!one || !two) return 0;
+      return (
+        groupName(one.groupId).localeCompare(groupName(two.groupId)) ||
+        scopeOrder(one.scope, schemaOf).localeCompare(scopeOrder(two.scope, schemaOf))
+      );
+    })
+    .map((change) => describeChange(change, groupName, placeName));
 
   const update = (next: Map<string, DataGrant>, said: string) => {
     setState((current) => ({ ...current, held: next }));

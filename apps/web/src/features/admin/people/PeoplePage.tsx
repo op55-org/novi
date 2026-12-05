@@ -80,7 +80,7 @@ export function PeoplePage() {
                 ? undefined
                 : settled.trim() === ""
                   ? t("{count} people", { count: list.total })
-                  : t("{count} match", { count: list.total })
+                  : t("{count} matches", { count: list.total })
             }
           />
           {list.isPending ? (

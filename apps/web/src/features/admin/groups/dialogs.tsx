@@ -24,7 +24,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { invalidatePeople, usePeople, useSettled } from "../people/data.ts";
-import { useMembershipChange } from "../people/memberships.ts";
+import { groupMembersQuery, membersOf, useMembershipChange } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 
 /** Making a group, or renaming one: its name, which no other group has. */
@@ -184,12 +184,17 @@ export function RemoveGroupDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const access = useGroupAccess(group.id, open);
+  // Counted from the members themselves, which say who is in it now.
+  const members = useQuery({ ...groupMembersQuery(group.id), enabled: open });
+  const people = members.data
+    ? membersOf(members.data.members).filter((member) => member.user.active).length
+    : group.memberCount;
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
       title={t("Remove “{name}”?", { name: group.name })}
-      description={removalWords(group.memberCount, access)}
+      description={removalWords(people, access)}
       confirmLabel={t("Remove group")}
       tone="danger"
       onConfirm={async () => {

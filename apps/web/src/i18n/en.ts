@@ -41,7 +41,7 @@ export const en: Catalog = {
   },
   "{count} people": { one: "{count} person", other: "{count} people" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
-  "{count} match": { one: "{count} matches", other: "{count} match" },
+  "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },
   "{count} data sources": { one: "{count} data source", other: "{count} data sources" },
   "Its {count} people leave it.": {

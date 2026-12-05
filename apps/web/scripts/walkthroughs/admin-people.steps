@@ -1,0 +1,110 @@
+# People, groups, permissions, and settings, walked through against a running
+# server on a new installation. Prepare it first with admin-people-prepare.mjs
+# (which creates the first administrator from the setup token), then:
+#
+#   node scripts/screenshot.mjs --base <url> --sizes desktop,phone --strict \
+#     --out <dir> --script scripts/walkthroughs/admin-people.steps
+#
+# Every change it makes it puts back, so it runs once per size and theme.
+# Each invitation goes to a new address, made in the page.
+
+# People: the list, searching it, and inviting someone, whose link is shown once.
+/admin/people|expect=role=link[name="Lena Kovač"]|shot=list
+  |fill=role=searchbox[name="Search people"]::kov|expect-none=role=link[name="Mia Horvat"]|shot=search
+  |fill=role=searchbox[name="Search people"]::zzz|expect=text=No one matches|shot=no-match
+  |click=role=button[name="Invite someone"]|expect=role=dialog|shot=invite
+  |fill=role=dialog >> role=textbox[name="Name"]::Guest Visitor
+  |eval=(() => { const field = document.querySelector('[role="dialog"] input[type="email"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(field, "guest" + Date.now() + "@example.com"); field.dispatchEvent(new Event("input", { bubbles: true })); })()
+  |click=role=dialog >> role=button[name="Add to a group"]|click=role=option[name="Support"]
+  |shot=invite-filled
+  |click=role=dialog >> role=button[name="Invite" s]|expect=role=textbox[name="Invitation link"]|shot=invitation
+  |click=role=button[name="Done"]|expect-none=role=dialog
+# Deactivating someone from their row, then reactivating them.
+  |fill=role=searchbox[name="Search people"]::Mia|expect-none=role=link[name="Lena Kovač"]
+  |click=role=button[name="Actions for Mia Horvat"]|expect=role=menuitem[name="Deactivate"]|shot=row-actions
+  |click=role=menuitem[name="Deactivate"]|expect=role=alertdialog|shot=deactivate
+  |click=role=alertdialog >> role=button[name="Deactivate"]|expect=text=Deactivated Mia Horvat|wait=300|shot=deactivated
+  |click=role=button[name="Actions for Mia Horvat"]|click=role=menuitem[name="Reactivate"]|expect=text=Reactivated Mia Horvat
+
+# One person: their details, groups, and attributes, saved together; a reset link.
+/admin/people|click=role=link[name="Lena Kovač"]|expect=role=heading[name="Lena Kovač"]|shot=person
+  |click=role=button[name="Add an attribute"]
+  |fill=role=textbox[name="Name of attribute 2"]::team|fill=role=textbox[name="Value of team"]::north, south
+  |shot=person-changed
+  |click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=person-saved
+  |click=role=button[name="Remove team"]|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
+  |click=role=button[name="Reset password"]|expect=role=textbox[name="Password reset link"]|shot=reset-link
+  |click=role=button[name="Done"]|expect-none=role=dialog
+  |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=person-menu
+  |click=role=menuitem[name="What can they do?"]|expect=role=table|shot=person-access
+# Oneself: no switch to stop being an administrator, and no Deactivate.
+/admin/people|click=role=link[name="Ana Novak"]|expect=role=heading[name="Ana Novak"]
+  |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
+
+# Groups: the list, one group's members, adding people, and what removing it takes.
+/admin/groups|expect=role=link[name="Support"]|shot=list
+  |click=role=link[name="Support"]|expect=role=table|shot=group
+  |click=role=button[name="Add people"]|expect=role=dialog >> role=checkbox|shot=add-people
+  |click=role=dialog >> text=Marko Petrović|shot=add-people-chosen
+  |click=role=dialog >> role=button[name="Cancel"]|expect-none=role=dialog
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove group"]
+  |expect=text=lose the access it gives|shot=remove
+  |click=role=alertdialog >> role=button[name="Cancel"]
+  |goto=/admin/groups/00000000-0000-7000-8000-000000000001|expect=text=Every active person|shot=everyone
+  |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox::support
+  |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
+
+# Permissions on data: each group's sentence, changing one, an exception, a row policy, saving.
+/admin/permissions|expect=role=list[name="Groups on Sample data"]|shot=data
+  |click=role=combobox[name="What Finance may do on Sample data"]|expect=role=option|shot=level
+  |click=role=option[name="can see saved questions"]|expect=text=1 change not saved|shot=changed
+  |click=role=button[name="Add an exception for Finance"]|expect=role=dialog[name="An exception for Finance"]
+  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
+  |shot=exception
+  |click=role=dialog[name="An exception for Finance"] >> role=button[name="Add"]
+  |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
+  |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Channel"]
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
+  |fill=role=dialog >> role=combobox[name="Attribute"]::country|shot=policy
+  |click=role=dialog >> role=button[name="Limit rows"]|expect=text=only rows where|shot=policy-added
+  |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]|expect=role=dialog|shot=review
+  |click=role=dialog >> role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
+# Putting it back, the way it was.
+  |click=role=button[name="Remove the exception for Finance on Products"]
+  |click=role=combobox[name="What Finance may do on Sample data"]|click=role=option[name="cannot see anything"]
+  |click=role=button[name="Rows of Finance on Orders: Channel is the person's country"]
+  |click=role=dialog >> role=button[name="Remove"]
+  |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
+  |click=role=dialog >> role=button[name="Save changes"]|expect-none=role=region[name="Changes not saved"]
+# A save someone else got ahead of: another save lands between reading and saving.
+/admin/permissions|expect=role=list[name="Groups on Sample data"]
+  |click=role=combobox[name="What Support may do on Sample data"]|click=role=option[name="can see saved questions"]
+  |eval=fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}").then((r) => r.json()).then((p) => fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}", { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: p.revision, grants: p.grants }) }))
+  |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
+  |click=role=dialog >> role=button[name="Save changes"]|expect=text=Someone else saved|shot=conflict
+  |click=role=button[name="Discard my changes"]|expect-none=role=region[name="Changes not saved"]
+# Leaving with changes asks first.
+  |click=role=combobox[name="What Support may do on Sample data"]|click=role=option[name="can see saved questions"]
+  |click=role=link[name="Collections"]|expect=role=alertdialog|shot=leave
+  |click=role=alertdialog >> role=button[name="Leave"]|expect=role=list[name="Groups on collections"]|shot=collections
+
+# What one person may do, and why; choosing them.
+/admin/permissions/access?person=${NOVI_WALKTHROUGH_LENA}|expect=role=table|shot=person
+/admin/permissions/access|expect=role=searchbox|shot=choose
+  |fill=role=searchbox[name="Search people"]::mar|expect=role=button[name=/Marko/]|click=role=button[name=/Marko/]
+  |expect=role=table|shot=chosen
+
+# Settings: a form on the page.
+/admin/settings|expect=role=textbox[name="Site name"]|shot=form
+  |fill=role=textbox[name="Site name"]::Adriatic BI|click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
+  |fill=role=textbox[name="Site name"]::Novi|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
+
+# Loading and failing.
+/admin/people|api-hold=**/api/v1/users|goto=/admin/people|wait=600|shot=loading
+/admin/people|api-fail=**/api/v1/users|goto=/admin/people|expect=text=Retry|shot=error
+/admin/permissions|api-fail=**/api/v1/permissions/**|goto=/admin/permissions|expect=text=Retry|shot=error
+
+# Someone who is not an administrator opening these addresses. Last: it signs them in.
+/admin/people|sign-in=${NOVI_WALKTHROUGH_MEMBER_EMAIL}::${NOVI_WALKTHROUGH_MEMBER_PASSWORD}
+  |goto=/admin/people|expect=text=You don't have access|shot=no-access
+  |goto=/admin/permissions|expect=text=You don't have access|shot=no-access-permissions

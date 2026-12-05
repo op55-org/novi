@@ -65,11 +65,11 @@ describe("data permissions", () => {
     expect(level.textContent).toBe("can see saved questions");
     expect(
       within(list).getByRole("combobox", { name: "What Analysts may do on Warehouse" }).textContent,
-    ).toBe("cannot see");
+    ).toBe("cannot see anything");
     // Customers differs for Everyone, and is Support's only grant.
     expect(
       within(list).getByRole("combobox", { name: "What Everyone may do on Customers" }).textContent,
-    ).toBe("cannot see");
+    ).toBe("cannot see anything");
     expect(
       within(list).getByRole("combobox", { name: "What Support may do on Customers" }).textContent,
     ).toBe("can see saved questions");
@@ -321,7 +321,7 @@ describe("data permissions", () => {
     const { api } = warehouse();
     openApp("/admin/permissions", api);
     await screen.findByRole("list", { name: "Groups on Warehouse" });
-    await choose(user, "What Everyone may do on Warehouse", "cannot see");
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
     await user.click(screen.getByRole("link", { name: "Collections" }));
     expect(await screen.findByRole("alertdialog", { name: "Leave without saving?" })).toBeTruthy();
   });
@@ -416,7 +416,7 @@ describe("what one person may do", () => {
       within(table).getByRole("rowheader", { name }).closest("tr")?.textContent;
     expect(row("Orders")).toBe("Orderscan see saved questionsAllEveryone");
     expect(row("Customers")).toBe("Customerscan see saved questionsLimited by SupportSupport");
-    expect(screen.getByText("On all of Warehouse: cannot see.")).toBeTruthy();
+    expect(screen.getByText("On all of Warehouse: cannot see anything.")).toBeTruthy();
     expect(screen.getByText("In Everyone and Support")).toBeTruthy();
   });
 

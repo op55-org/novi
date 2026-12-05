@@ -16,7 +16,7 @@ export function dataLevelWords(level: DataLevel): string {
     case "view":
       return t("can see saved questions");
     default:
-      return t("cannot see");
+      return t("cannot see anything");
   }
 }
 

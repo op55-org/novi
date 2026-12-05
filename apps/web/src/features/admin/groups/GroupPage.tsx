@@ -92,6 +92,10 @@ function GroupView({ group }: { group: GroupDetail }) {
     enabled: group.canManageMembers,
   });
   const list = useMemo(() => membersOf(members.data?.members ?? []), [members.data]);
+  // Counted from the members once they are in, which say who is in it now.
+  const count = members.data
+    ? list.filter((member) => member.user.active).length
+    : group.memberCount;
   const [dialog, setDialog] = useState<"add" | "rename" | "remove" | null>(null);
   const setOpen = (which: "add" | "rename" | "remove") => (open: boolean) =>
     setDialog(open ? which : null);
@@ -114,9 +118,9 @@ function GroupView({ group }: { group: GroupDetail }) {
         title={group.name}
         description={
           group.kind === "custom"
-            ? t("{count} people", { count: group.memberCount })
+            ? t("{count} people", { count })
             : t("Built in · {people}", {
-                people: t("{count} people", { count: group.memberCount }),
+                people: t("{count} people", { count }),
               })
         }
         actions={
@@ -272,7 +276,7 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
           value={search}
           onChange={setSearch}
           label={t("Search members")}
-          count={search.trim() === "" ? undefined : t("{count} match", { count: found.length })}
+          count={search.trim() === "" ? undefined : t("{count} matches", { count: found.length })}
         />
       ) : null}
       {found.length === 0 ? (
