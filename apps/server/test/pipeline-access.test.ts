@@ -1,0 +1,522 @@
+import {
+  call,
+  col,
+  lit,
+  type Query,
+  questionRoutes,
+  type RunEvent,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { questions } from "../src/db/schema.ts";
+import {
+  buildSampleWorld,
+  type Person,
+  runError,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
+import type { TestClient } from "./support/server.ts";
+
+/**
+ * Who may run what: the three operations against every kind of person,
+ * including every refusal, over the real pipeline and the sample database.
+ */
+
+let world: SampleWorld;
+beforeAll(async () => {
+  world = await buildSampleWorld();
+}, 120_000);
+afterAll(() => world?.stop());
+
+/** `ok`, or the code of the run's error; for a dashboard, of one card's (or the whole dashboard's). */
+function outcomeOf(events: RunEvent[], key?: string): string {
+  const error = events.find(
+    (event) => event.type === "error" && (event.key === undefined || event.key === key),
+  );
+  if (error?.type === "error") return error.error.code;
+  return events.some((event) => event.type === "result" && event.key === key) ? "ok" : "none";
+}
+
+type Operation =
+  | "saved"
+  | "adHocCopy"
+  | "modifiedCopy"
+  | "nativeAdHoc"
+  | "savedNative"
+  | "builtOn"
+  | "card";
+
+async function attempt(client: TestClient, operation: Operation): Promise<string> {
+  const saved = world.ids.questions;
+  const byStatus = (
+    await world.clients.admin.ok(questionRoutes.get, { params: { id: saved.byStatus } })
+  ).query as StructuredQuery;
+  switch (operation) {
+    case "saved":
+      return outcomeOf(
+        await runEvents(client, runRoutes.question, { params: { id: saved.byStatus }, body: {} }),
+      );
+    case "adHocCopy":
+      return outcomeOf(await runEvents(client, runRoutes.adHoc, { body: { query: byStatus } }));
+    case "modifiedCopy": {
+      const stage = byStatus.stages[0] ?? {};
+      const query: Query = {
+        ...byStatus,
+        stages: [{ ...stage, filters: [call(">", [col("total"), lit(100)])] }],
+      };
+      return outcomeOf(await runEvents(client, runRoutes.adHoc, { body: { query } }));
+    }
+    case "nativeAdHoc":
+      return outcomeOf(
+        await runEvents(client, runRoutes.adHoc, {
+          body: { query: world.native("SELECT count(*) AS n FROM orders") },
+        }),
+      );
+    case "savedNative":
+      return outcomeOf(
+        await runEvents(client, runRoutes.question, { params: { id: saved.native }, body: {} }),
+      );
+    case "builtOn":
+      return outcomeOf(
+        await runEvents(client, runRoutes.question, { params: { id: saved.onByStatus }, body: {} }),
+      );
+    case "card": {
+      const key = world.ids.cards.byStatus;
+      return outcomeOf(
+        await runEvents(client, runRoutes.dashboard, {
+          params: { id: world.ids.dashboard },
+          body: { cardIds: [key] },
+        }),
+        key,
+      );
+    }
+  }
+}
+
+describe("the access table", () => {
+  const ALL: Operation[] = [
+    "saved",
+    "adHocCopy",
+    "modifiedCopy",
+    "nativeAdHoc",
+    "savedNative",
+    "builtOn",
+    "card",
+  ];
+  // Expected outcome of each operation, in the order of ALL.
+  const table: [Person, string[]][] = [
+    ["admin", ["ok", "ok", "ok", "ok", "ok", "ok", "ok"]],
+    ["analyst", ["ok", "ok", "ok", "ok", "ok", "ok", "ok"]],
+    // `query` without SQL: everything but writing SQL.
+    ["builder", ["ok", "ok", "ok", "forbidden", "ok", "ok", "ok"]],
+    // `view` only: what is saved, never what the client composed.
+    ["viewer", ["ok", "forbidden", "forbidden", "forbidden", "ok", "ok", "ok"]],
+    // Content but no data: every run refused, though the question and dashboard open.
+    [
+      "contentOnly",
+      [
+        "forbidden",
+        "invalid-query",
+        "invalid-query",
+        "forbidden",
+        "forbidden",
+        "forbidden",
+        "forbidden",
+      ],
+    ],
+    // Data but no content: their own queries, nothing saved.
+    ["dataOnly", ["forbidden", "ok", "ok", "forbidden", "forbidden", "forbidden", "forbidden"]],
+    // Neither.
+    [
+      "nobody",
+      [
+        "forbidden",
+        "invalid-query",
+        "invalid-query",
+        "forbidden",
+        "forbidden",
+        "forbidden",
+        "forbidden",
+      ],
+    ],
+  ];
+  for (const [who, expected] of table) {
+    it(`${who}: ${expected.join(", ")}`, async () => {
+      const got: string[] = [];
+      for (const operation of ALL) got.push(await attempt(world.clients[who], operation));
+      expect(Object.fromEntries(ALL.map((op, i) => [op, got[i]]))).toEqual(
+        Object.fromEntries(ALL.map((op, i) => [op, expected[i]])),
+      );
+    });
+  }
+
+  it("refuses a table the person may not see as one that does not exist, naming nothing else", async () => {
+    const error = await runError(world.clients.nobody, runRoutes.adHoc, {
+      body: { query: world.table("orders") },
+    });
+    expect(error).toMatchObject({
+      code: "invalid-query",
+      message: "The table orders does not exist or you cannot see it.",
+    });
+    const missing = await runError(world.clients.builder, runRoutes.adHoc, {
+      body: { query: world.table("no_such_table") },
+    });
+    expect(missing.message).toBe("The table no_such_table does not exist or you cannot see it.");
+  });
+});
+
+describe("what cannot be bound to a table refuses the run", () => {
+  const orders = () => world.table("orders");
+  const shapes: [string, Person, () => Query, string, string?][] = [
+    [
+      "a join to a table that does not exist",
+      "builder",
+      () => ({
+        ...orders(),
+        stages: [
+          {
+            joins: [
+              {
+                alias: "x",
+                source: { type: "table", schema: null, table: "missing" },
+                strategy: "left",
+                on: call("=", [col("customer_id"), col("id", { join: "x" })]),
+              },
+            ],
+          },
+        ],
+      }),
+      "invalid-query",
+      "stages[0].joins[0].source",
+    ],
+    [
+      "a join in a later step to a table that does not exist",
+      "builder",
+      () => ({
+        ...orders(),
+        stages: [
+          { fields: [col("id"), col("customer_id")] },
+          {
+            joins: [
+              {
+                alias: "x",
+                source: { type: "table", schema: null, table: "missing" },
+                strategy: "left",
+                on: call("=", [col("customer_id"), col("id", { join: "x" })]),
+              },
+            ],
+          },
+        ],
+      }),
+      "invalid-query",
+      "stages[1].joins[0].source",
+    ],
+    [
+      "a join to a table the person may not see",
+      "ordersOnly",
+      () => ({
+        ...orders(),
+        stages: [
+          {
+            joins: [
+              {
+                alias: "c",
+                source: { type: "table", schema: null, table: "customers" },
+                strategy: "inner",
+                on: call("=", [col("customer_id"), col("id", { join: "c" })]),
+              },
+            ],
+          },
+        ],
+      }),
+      "invalid-query",
+      "stages[0].joins[0].source",
+    ],
+    [
+      "a foreign key path through a column that is not a key",
+      "builder",
+      () => ({ ...orders(), stages: [{ fields: [col("name", { via: ["total"] })] }] }),
+      "invalid-query",
+      "stages[0].fields[0]",
+    ],
+    [
+      "a foreign key to a table the person may not see",
+      "ordersOnly",
+      () => ({ ...orders(), stages: [{ fields: [col("country", { via: ["customer_id"] })] }] }),
+      "invalid-query",
+      "stages[0].fields[0]",
+    ],
+    [
+      "a foreign key read in a later step",
+      "builder",
+      () => ({
+        ...orders(),
+        stages: [{}, { fields: [col("country", { via: ["customer_id"] })] }],
+      }),
+      "invalid-query",
+      "stages[1].fields[0]",
+    ],
+    [
+      "a foreign key from a saved question's column to a table the person may not see",
+      "ordersOnly",
+      () => ({
+        ...orders(),
+        source: { type: "question", questionId: world.ids.questions.plainOrders },
+        stages: [{ fields: [col("country", { via: ["customer_id"] })] }],
+      }),
+      "invalid-query",
+      "stages[0].fields[0]",
+    ],
+    [
+      "a column of a join that does not exist",
+      "builder",
+      () => ({ ...orders(), stages: [{ fields: [col("id", { join: "nowhere" })] }] }),
+      "invalid-query",
+      "stages[0].fields[0]",
+    ],
+    [
+      "a saved question that does not exist",
+      "builder",
+      () => ({
+        ...orders(),
+        source: { type: "question", questionId: "01938f00-0000-7000-8000-000000000000" },
+      }),
+      "forbidden",
+    ],
+    [
+      "a join in a later step to a question the person may not see",
+      "builder",
+      () => ({
+        ...orders(),
+        stages: [
+          { fields: [col("id"), col("status")] },
+          {
+            joins: [
+              {
+                alias: "f",
+                source: { type: "question", questionId: world.ids.questions.finance },
+                strategy: "left",
+                on: call("=", [col("status"), col("status", { join: "f" })]),
+              },
+            ],
+          },
+        ],
+      }),
+      "forbidden",
+    ],
+  ];
+  for (const [name, who, query, code, path] of shapes) {
+    it(name, async () => {
+      const error = await runError(world.clients[who], runRoutes.adHoc, {
+        body: { query: query() },
+      });
+      expect(error.code).toBe(code);
+      if (path !== undefined) {
+        const paths = (error.details?.diagnostics as { path: string }[] | undefined)?.map(
+          (d) => d.path,
+        );
+        expect(paths).toContain(path);
+      }
+    });
+  }
+
+  it("follows a foreign key from a saved question's column when the person may read its table", async () => {
+    const result = await runResult(world.clients.builder, runRoutes.adHoc, {
+      body: {
+        query: {
+          ...orders(),
+          source: { type: "question", questionId: world.ids.questions.plainOrders },
+          stages: [
+            {
+              breakouts: [{ name: "country", expr: col("country", { via: ["customer_id"] }) }],
+              aggregations: [{ name: "count", expr: call("count", []) }],
+            },
+          ],
+        },
+      },
+    });
+    // The saved question returns 2,000 orders; each is counted under its customer's country.
+    expect(result.rowCount).toBeGreaterThan(5);
+  });
+});
+
+describe("questions built on questions", () => {
+  const onQuestion = (
+    questionId: string,
+    extra: Partial<StructuredQuery> = {},
+  ): StructuredQuery => ({
+    ...world.table("orders"),
+    source: { type: "question", questionId },
+    stages: [{ fields: [col("id"), col("total")] }],
+    ...extra,
+  });
+  const save = async (name: string, query: Query) =>
+    (
+      await world.clients.analyst.ok(questionRoutes.create, {
+        body: { name, collectionId: world.ids.shared, query },
+      })
+    ).id;
+
+  it("refuses a question that reads itself, when saved and when run", async () => {
+    const first = await save("First", {
+      ...world.table("orders"),
+      stages: [{ fields: [col("id"), col("total")] }],
+    });
+    const second = await save("Second", onQuestion(first));
+    const firstQuestion = await world.clients.analyst.ok(questionRoutes.get, {
+      params: { id: first },
+    });
+    await world.clients.analyst.fails(
+      questionRoutes.update,
+      {
+        params: { id: first },
+        body: { revision: firstQuestion.revision, query: onQuestion(second) },
+      },
+      "invalid-query",
+    );
+    // A cycle that reached the database some other way is refused when run.
+    await world.server.services.db
+      .update(questions)
+      .set({ query: onQuestion(second) })
+      .where(eq(questions.id, first));
+    const error = await runError(world.clients.analyst, runRoutes.question, {
+      params: { id: first },
+      body: {},
+    });
+    expect(error).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/built on itself/),
+    });
+  });
+
+  it("refuses chains deeper than eight", async () => {
+    let previous = await save("Level 0", {
+      ...world.table("orders"),
+      stages: [{ fields: [col("id"), col("total")] }],
+    });
+    for (let level = 1; level <= 8; level++)
+      previous = await save(`Level ${level}`, onQuestion(previous));
+    const error = await runError(world.clients.analyst, runRoutes.adHoc, {
+      body: { query: onQuestion(previous) },
+    });
+    expect(error).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/more than 8 deep/),
+    });
+  });
+
+  it("decides each question once, and refuses a statement that would repeat them too often", async () => {
+    // Each level reads the one before twice: as its source and in a join.
+    const doubled = (questionId: string): StructuredQuery => ({
+      ...world.table("orders"),
+      source: { type: "question", questionId },
+      stages: [
+        {
+          joins: [
+            {
+              alias: "again",
+              source: { type: "question", questionId },
+              strategy: "inner",
+              on: call("=", [col("id"), col("id", { join: "again" })]),
+            },
+          ],
+          fields: [col("id"), col("total")],
+        },
+      ],
+    });
+    let previous = await save("Doubled 0", {
+      ...world.table("orders"),
+      stages: [{ fields: [col("id"), col("total")] }],
+    });
+    const started = performance.now();
+    for (let level = 1; level <= 5; level++)
+      previous = await save(`Doubled ${level}`, doubled(previous));
+    // Five levels hold 63 bodies of questions; deciding them stayed quick.
+    expect(performance.now() - started).toBeLessThan(10_000);
+    const error = await runError(world.clients.analyst, runRoutes.adHoc, {
+      body: { query: doubled(previous) },
+    });
+    expect(error).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/too many times/),
+    });
+  });
+
+  it("refuses a question of another data source", async () => {
+    const error = await runError(world.clients.analyst, runRoutes.adHoc, {
+      body: {
+        query: {
+          ...onQuestion(world.ids.questions.byStatus),
+          datasourceId: "01938f00-0000-7000-8000-0000000000aa",
+        },
+      },
+    });
+    expect(error.code).toBe("not-found");
+  });
+});
+
+describe("a client cannot widen a saved run", () => {
+  it("refuses values for parameters the question does not have", async () => {
+    const structured = await runError(world.clients.viewer, runRoutes.question, {
+      params: { id: world.ids.questions.byStatus },
+      body: { parameters: { status: "Cancelled" } },
+    });
+    expect(structured.code).toBe("invalid-request");
+    const native = await runError(world.clients.viewer, runRoutes.question, {
+      params: { id: world.ids.questions.native },
+      body: { parameters: { anything: 1 } },
+    });
+    expect(native.code).toBe("invalid-request");
+    const dashboard = await runEvents(world.clients.viewer, runRoutes.dashboard, {
+      params: { id: world.ids.dashboard },
+      body: { cardIds: [world.ids.cards.byStatus], parameters: { nope: "x" } },
+    });
+    expect(dashboard).toEqual([
+      expect.objectContaining({
+        type: "error",
+        error: expect.objectContaining({ code: "invalid-request" }),
+      }),
+      { type: "done" },
+    ]);
+  });
+
+  it("refuses a query in place of the saved one", async () => {
+    const result = await world.clients.viewer.call(runRoutes.question, {
+      params: { id: world.ids.questions.byStatus },
+      body: { query: world.table("customers") } as never,
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ error: { code: "invalid-request" } });
+  });
+});
+
+describe("the database's own error text", () => {
+  it("reaches only people who may write SQL on the source", async () => {
+    const id = (
+      await world.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "Broken SQL",
+          collectionId: world.ids.shared,
+          query: world.native("SELECT no_such_column FROM orders"),
+        },
+      })
+    ).id;
+    const asViewer = await runError(world.clients.viewer, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(asViewer.code).toBe("query-failed");
+    expect(asViewer.details).toBeUndefined();
+    expect(JSON.stringify(asViewer)).not.toContain("no_such_column");
+    const asAnalyst = await runError(world.clients.analyst, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(asAnalyst.code).toBe("query-failed");
+    expect(String(asAnalyst.details?.databaseMessage)).toContain("no_such_column");
+  });
+});

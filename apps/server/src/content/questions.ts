@@ -11,7 +11,7 @@ import {
 } from "@novi/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
-import { canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
+import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboards, dataSources, questions, revisions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -80,7 +80,7 @@ export async function describeQuestion(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     canEdit,
-    canEditQuery: canEdit && canChangeQuery(row.query, access),
+    canEditQuery: canEdit && canChangeQuery(access),
   };
 }
 
@@ -98,28 +98,22 @@ export async function canSeeQuestion(
 }
 
 /**
- * Refuses a query the subject may not build or change: `query` on every
- * table it reads, and `native` to write SQL. The query pipeline will check
- * the resolved query here; see `queryAccess`.
+ * Refuses a query the subject may not build or change, as running it from
+ * the builder would be refused (`authorizeQuery`). Returns a structured
+ * query's result columns, as `describe()` gives them, to store.
  */
 export async function authorizeQueryChange(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   query: Query,
-): Promise<void> {
+  questionId?: string,
+): Promise<{ resultColumns: QueryColumn[] | null }> {
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
   if (!source) throw new NoviError("invalid-request", "The question's data source does not exist.");
-  const access = await queryAccess(services, checker, query);
-  if (canChangeQuery(query, access)) return;
-  throw new NoviError(
-    "forbidden",
-    query.type === "native" && access.level === "query" && !access.native
-      ? "You may build questions on this data source but not write SQL on it."
-      : "You do not have access to build questions on the data this question reads.",
-  );
+  return authorizeQuery(services, checker, query, questionId);
 }
 
 async function writeRevision(
@@ -184,7 +178,8 @@ export async function createQuestion(
   },
 ): Promise<Question> {
   await requirePlacement(services, checker, input);
-  await authorizeQueryChange(services, checker, input.query);
+  // A structured question stores the columns `describe()` gives; a native one, its last run's.
+  const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
   const row = await services.db.transaction(async (tx) => {
@@ -200,7 +195,7 @@ export async function createQuestion(
         queryType: input.query.type,
         query: input.query,
         visualization: input.visualization ?? AUTO_VISUALIZATION,
-        resultColumns: input.resultColumns ?? [],
+        resultColumns: resultColumns ?? input.resultColumns ?? [],
         revision: 1,
         createdBy: actor.subject.userId,
         updatedBy: actor.subject.userId,
@@ -263,8 +258,15 @@ export async function updateQuestion(
   if (level !== "edit") throw refusal(level, "edit", "question");
   if (current.revision !== changes.revision) throw new NoviError("conflict", STALE);
   const queryChanged = changes.query !== undefined && !sameJson(changes.query, current.query);
-  if (queryChanged && changes.query) await authorizeQueryChange(services, checker, changes.query);
+  const described =
+    queryChanged && changes.query
+      ? (await authorizeQueryChange(services, checker, changes.query, id)).resultColumns
+      : null;
   const { revision: expected, ...fields } = changes;
+  // A structured question's columns are the server's to describe, never the client's.
+  const resultColumns =
+    described ??
+    ((changes.query ?? current.query).type === "native" ? fields.resultColumns : undefined);
   const row = await services.db.transaction(async (tx) => {
     const [updated] = await tx
       .update(questions)
@@ -279,7 +281,7 @@ export async function updateQuestion(
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
-        ...(fields.resultColumns !== undefined ? { resultColumns: fields.resultColumns } : {}),
+        ...(resultColumns !== undefined ? { resultColumns } : {}),
         revision: sql`${questions.revision} + 1`,
         updatedBy: actor.subject.userId,
         updatedAt: services.clock.now(),

@@ -212,8 +212,9 @@ describe("questions", () => {
       },
       "forbidden",
     );
-    // A path through a column that is not a key cannot be followed, so it is refused.
-    await world.seller.fails(
+    // A path through a column that is not a key cannot be followed, so it is refused,
+    // with the broken part marked.
+    const broken = await world.seller.fails(
       questionRoutes.create,
       {
         body: {
@@ -225,8 +226,11 @@ describe("questions", () => {
           },
         },
       },
-      "forbidden",
+      "invalid-query",
     );
+    expect(broken.details?.diagnostics).toEqual([
+      expect.objectContaining({ path: "stages[0].breakouts[0].expr", code: "unknown-foreign-key" }),
+    ]);
   });
 
   it("judges a question built on a question by what that one reads", async () => {

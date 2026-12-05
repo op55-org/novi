@@ -3,6 +3,7 @@ import { isNoviError, newId } from "@novi/core";
 import { and, eq, notInArray } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
+import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -226,6 +227,7 @@ export async function syncDatasource(services: Services, datasourceId: string): 
       .set({ syncStatus: "ok", lastSyncedAt: services.clock.now(), lastSyncError: null })
       .where(eq(dataSources.id, datasourceId));
     services.logger.info("Synced a data source.", { datasourceId, ...counts });
+    await queueProfile(services, services.db, datasourceId);
   } catch (error) {
     const message = isNoviError(error)
       ? error.message

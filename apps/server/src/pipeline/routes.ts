@@ -1,0 +1,88 @@
+import { runRoutes } from "@novi/core";
+import { accessFor } from "../access/checker.ts";
+import type { Router } from "../http/router.ts";
+import type { UserSubject } from "../identity/subject.ts";
+import type { Services } from "../services.ts";
+import {
+  fieldValues,
+  parameterValues,
+  runAdHoc,
+  runDashboard,
+  runQuestion,
+  statementOf,
+} from "./operations.ts";
+import { PROFILE_JOB, profileDatasource } from "./profile.ts";
+import type { RunEnvironment } from "./run.ts";
+import { scopeFor } from "./scope.ts";
+import { eventStream } from "./stream.ts";
+
+/**
+ * The run routes and the profiling job. Streaming runs answer with
+ * `RunEvent`s as JSON lines (see `stream.ts`); the others with JSON.
+ */
+export function registerPipeline(router: Router, services: Services): void {
+  /** What a request's runs share: one subject, one access checker, one "now", the request's signal. */
+  const environment = (subject: UserSubject, signal: AbortSignal): RunEnvironment => {
+    const checker = accessFor(services, subject);
+    return {
+      services,
+      subject,
+      scope: scopeFor(services, checker),
+      signal,
+      now: services.clock.now().getTime(),
+    };
+  };
+  const stream = (requestSignal: AbortSignal, work: Parameters<typeof eventStream>[1]) =>
+    eventStream(
+      {
+        requestSignal,
+        heartbeatMs: services.pipeline.limits.heartbeatMs,
+        validate: services.validateResponses,
+        logger: services.logger,
+      },
+      work,
+    );
+
+  router.streamRoute(runRoutes.question, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (emit, signal) =>
+      runQuestion(environment(subject, signal), emit, params.id, body.parameters ?? {}),
+    ),
+  );
+  router.streamRoute(runRoutes.dashboard, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (emit, signal) =>
+      runDashboard(
+        environment(subject, signal),
+        emit,
+        params.id,
+        body.cardIds,
+        body.parameters ?? {},
+      ),
+    ),
+  );
+  router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>
+    stream(c.req.raw.signal, (emit, signal) =>
+      runAdHoc(environment(subject, signal), emit, body.query, body.parameters ?? {}),
+    ),
+  );
+  router.route(runRoutes.sql, async ({ subject, body, c }) =>
+    statementOf(environment(subject, c.req.raw.signal), body.query),
+  );
+  router.route(runRoutes.fieldValues, async ({ subject, params, query, c }) =>
+    fieldValues(environment(subject, c.req.raw.signal), params.id, query.search, query.limit),
+  );
+  router.route(runRoutes.parameterValues, async ({ subject, params, body, c }) =>
+    parameterValues(
+      environment(subject, c.req.raw.signal),
+      params.id,
+      params.parameterId,
+      body.search,
+      body.limit,
+    ),
+  );
+
+  services.jobs.register(PROFILE_JOB, async (payload) => {
+    const id = payload.datasourceId;
+    if (typeof id !== "string") throw new Error("A profile job needs a datasourceId.");
+    await profileDatasource(services, id);
+  });
+}

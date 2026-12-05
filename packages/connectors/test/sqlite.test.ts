@@ -126,6 +126,18 @@ describe("SQLite specifics", () => {
     expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(3);
   });
 
+  it("has the zone functions the SQLite dialect calls outside UTC on every connection", async () => {
+    const instant = Date.UTC(2026, 6, 1, 22, 15, 30, 250);
+    const result = await run(
+      "SELECT novi_to_zone(?, 'Europe/Podgorica') AS local, novi_from_zone(?, 'Europe/Podgorica') AS instant",
+      [instant, "2026-07-02 00:15:30.250"],
+    );
+    expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([
+      "2026-07-02 00:15:30.250",
+      instant,
+    ]);
+  });
+
   it("binds booleans as 1 and 0", async () => {
     const result = await run("SELECT ? AS yes, ? AS no", [true, false]);
     expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([1, 0]);

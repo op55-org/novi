@@ -13,6 +13,7 @@ import { pruneJobs } from "./queue.ts";
  * | Job | Does | Queued |
  * | --- | --- | --- |
  * | `sync` | Introspects one data source | After it is added or its connection changes; then every `syncIntervalMinutes` |
+ * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs and recent items | Hourly |
  */
 export function registerJobs(services: Services): void {

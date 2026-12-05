@@ -64,6 +64,15 @@ export interface Router {
     contract: R,
     handler: (context: PublicHandlerContext<R>) => Promise<RouteResponse<R>>,
   ): void;
+  /**
+   * Mounts a route whose answer is a stream (`contract.stream`), of access
+   * `user` or `admin`. The request is parsed and its access enforced as for
+   * `route`; the handler then returns the streaming `Response` itself.
+   */
+  streamRoute<R extends RouteContract>(
+    contract: R,
+    handler: (context: UserHandlerContext<R>) => Promise<Response>,
+  ): void;
 }
 
 /** Turns zod issues into the `invalid-request` error clients show beside each field. */
@@ -140,6 +149,34 @@ export function authenticate(
   return loading;
 }
 
+/** Who a request is from, refusing it when no one is signed in or an administrator is needed. */
+async function requireUser(
+  services: Services,
+  c: Context<AppEnv>,
+  contract: RouteContract,
+): Promise<Authenticated> {
+  const auth = await authenticate(services, c);
+  if (!auth) {
+    throw new NoviError("unauthenticated", "Sign in to continue. Your session may have ended.");
+  }
+  if (contract.access === "admin" && !auth.subject.isAdmin) {
+    throw new NoviError("forbidden", "Only administrators can do this.");
+  }
+  return auth;
+}
+
+/** A request's params, query, and body, parsed with the contract's schemas. */
+async function parseInput<R extends RouteContract>(
+  contract: R,
+  c: Context<AppEnv>,
+): Promise<RouteRequest<R>> {
+  return {
+    params: contract.params ? parse(contract.params, c.req.param(), "params") : undefined,
+    query: contract.query ? parse(contract.query, queryObject(c.req.url), "query") : undefined,
+    body: contract.body ? parse(contract.body, await readBody(c), "body") : undefined,
+  } as RouteRequest<R>;
+}
+
 export function createRouter(app: Hono<AppEnv>, services: Services): Router {
   const mount = <R extends RouteContract>(
     contract: R,
@@ -149,11 +186,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       throw new Error(`Route ${contract.path} must start with /api/v1/.`);
     }
     app.on(contract.method, contract.path, async (c) => {
-      const input = {
-        params: contract.params ? parse(contract.params, c.req.param(), "params") : undefined,
-        query: contract.query ? parse(contract.query, queryObject(c.req.url), "query") : undefined,
-        body: contract.body ? parse(contract.body, await readBody(c), "body") : undefined,
-      } as RouteRequest<R>;
+      const input = await parseInput(contract, c);
       const result = await run(c, input);
       if (services.validateResponses) {
         const checked = contract.response.safeParse(result);
@@ -172,17 +205,33 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       if (contract.access === "public") {
         throw new Error(`Route ${contract.path} is public: mount it with publicRoute.`);
       }
+      if (contract.stream !== undefined) {
+        throw new Error(`Route ${contract.path} streams: mount it with streamRoute.`);
+      }
       mount(contract, async (c, input) => {
-        const auth = await authenticate(services, c);
-        if (!auth) {
-          throw new NoviError(
-            "unauthenticated",
-            "Sign in to continue. Your session may have ended.",
-          );
-        }
-        if (contract.access === "admin" && !auth.subject.isAdmin) {
-          throw new NoviError("forbidden", "Only administrators can do this.");
-        }
+        const auth = await requireUser(services, c, contract);
+        const request = c.get("request");
+        return handler({
+          ...input,
+          subject: auth.subject,
+          session: auth.session,
+          actor: { subject: auth.subject, request },
+          request,
+          c,
+        });
+      });
+    },
+
+    streamRoute(contract, handler) {
+      if (contract.stream === undefined || contract.access === "public") {
+        throw new Error(`Route ${contract.path} is not a signed-in stream: mount it with route.`);
+      }
+      if (!contract.path.startsWith("/api/v1/")) {
+        throw new Error(`Route ${contract.path} must start with /api/v1/.`);
+      }
+      app.on(contract.method, contract.path, async (c) => {
+        const input = await parseInput(contract, c);
+        const auth = await requireUser(services, c, contract);
         const request = c.get("request");
         return handler({
           ...input,

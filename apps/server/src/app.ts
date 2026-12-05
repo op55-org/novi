@@ -1,5 +1,6 @@
 import type { DriverRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId } from "@novi/core";
+import { builtinDialects, type DialectRegistry } from "@novi/sql";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -19,6 +20,8 @@ import {
 import { registerIdentityRoutes } from "./identity/routes.ts";
 import { createJobQueue } from "./jobs/queue.ts";
 import { registerModules } from "./modules.ts";
+import type { RunLimits } from "./pipeline/limits.ts";
+import { createPipeline } from "./pipeline/pipeline.ts";
 import { type Clock, systemClock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.ts";
@@ -36,6 +39,10 @@ export interface AppDependencies {
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   drivers: DriverRegistry;
+  /** The SQL dialects; Novi's own when missing. */
+  dialects?: DialectRegistry;
+  /** Limits of query runs beyond those configuration sets (tests lower them). */
+  runLimits?: Partial<RunLimits>;
   connectContext: ConnectContextFactory;
   logger: Logger;
   secrets: SecretBox;
@@ -70,6 +77,8 @@ export function createApp(deps: AppDependencies): NoviApp {
     secrets: deps.secrets,
     passwords: deps.passwords ?? createPasswordHasher(),
     drivers: deps.drivers,
+    dialects: deps.dialects ?? builtinDialects(),
+    pipeline: createPipeline({ ...deps.config.queries, ...deps.runLimits }),
     connections: createConnectionManager({
       db: deps.db,
       secrets: deps.secrets,
