@@ -170,6 +170,35 @@ describe("the access table", () => {
   });
 });
 
+describe("diagnostics", () => {
+  it("are given only to someone who may run every table that was found", async () => {
+    // A join that does not bind: what is read cannot be decided.
+    const query: Query = {
+      ...world.table("orders"),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "x",
+              source: { type: "table", schema: null, table: "missing" },
+              strategy: "left",
+              on: call("=", [col("customer_id"), col("id", { join: "x" })]),
+            },
+          ],
+          filters: [call("=", [col("no_such_column"), lit(1)])],
+        },
+      ],
+    };
+    // A viewer may not compose queries on orders: told so, not what is wrong with it.
+    const viewer = await runError(world.clients.viewer, runRoutes.adHoc, { body: { query } });
+    expect(viewer.code).toBe("forbidden");
+    expect(viewer.details).toBeUndefined();
+    const builder = await runError(world.clients.builder, runRoutes.adHoc, { body: { query } });
+    expect(builder.code).toBe("invalid-query");
+    expect(builder.details?.diagnostics).toBeDefined();
+  });
+});
+
 describe("what cannot be bound to a table refuses the run", () => {
   const orders = () => world.table("orders");
   const shapes: [string, Person, () => Query, string, string?][] = [

@@ -36,7 +36,7 @@ import type { QuestionRow } from "../content/items.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
-import { type GraphAccess, inspectAccess, requireAccess } from "./authorize.ts";
+import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import { type CachedResult, cacheKey } from "./cache.ts";
 import type { Executed, ExecutionControl } from "./executions.ts";
 import type { MemoryHold } from "./memory.ts";
@@ -465,6 +465,9 @@ async function authorize(context: RunContext): Promise<void> {
   const graph = need(context.graph, "resolve");
   const access = await inspectAccess(context.env.scope.checker, graph);
   context.access = access;
+  // What was found is authorized first: the diagnostics of what was not can
+  // name tables and columns, so only someone who may read the rest gets them.
+  requireFound(access, context.spec.origin);
   // What cannot be bound to a table refuses the run; the diagnostics say where.
   if (!access.bound)
     throw (

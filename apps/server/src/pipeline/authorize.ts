@@ -67,16 +67,25 @@ export function lowestLevel(access: GraphAccess): DataLevel {
 /**
  * Refuses unless the subject may run what the graph reads: `view` on all of
  * it for a run as saved, `query` (and `native` for SQL) for one the client
- * composed. Call it only on a bound graph.
+ * composed. A graph that is not bound is refused too.
  */
 export function requireAccess(access: GraphAccess, origin: "saved" | "composed"): void {
-  const need: DataLevel = origin === "saved" ? "view" : "query";
+  requireFound(access, origin);
   if (!access.bound) {
     throw new NoviError(
       "forbidden",
       "What this query reads could not be decided, so it was not run.",
     );
   }
+}
+
+/**
+ * Refuses unless the subject may run every table and source that was found,
+ * whether or not everything was: run before anything about what was not
+ * found is said, since that can name tables and columns.
+ */
+export function requireFound(access: GraphAccess, origin: "saved" | "composed"): void {
+  const need: DataLevel = origin === "saved" ? "view" : "query";
   for (const table of access.tables.values()) {
     if (dataLevels.allows(table.access.level, need)) continue;
     throw new NoviError(
