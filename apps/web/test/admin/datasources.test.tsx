@@ -28,9 +28,8 @@ describe("adding a data source from nothing", () => {
     };
     openApp("/admin/datasources", api);
 
-    // An empty installation says what a data source is, and offers to add one.
+    // An empty installation says so in a line, and offers to add one.
     expect(await screen.findByRole("heading", { name: "No data sources yet" })).toBeTruthy();
-    expect(screen.getByText(/A data source is a database Novi reads/)).toBeTruthy();
     await user.click(screen.getByRole("link", { name: "Add a data source" }));
 
     // The engines the server offers, each with its name.
@@ -68,7 +67,7 @@ describe("adding a data source from nothing", () => {
     await user.clear(files);
     await user.type(files, "/data/orders.csv");
     await user.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(await screen.findByText("It reports DuckDB v2.0.1.")).toBeTruthy();
+    expect(await screen.findByText("DuckDB v2.0.1")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
@@ -88,7 +87,7 @@ describe("adding a data source from nothing", () => {
     expect(await screen.findByText("Waiting for its first sync")).toBeTruthy();
     expect(await screen.findByText("Syncing", {}, { timeout: 5000 })).toBeTruthy();
     expect(await screen.findByText(/^Synced/, {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.getByText("Found 2 tables.")).toBeTruthy();
+    expect(screen.getByText("2 tables")).toBeTruthy();
   }, 20_000);
 
   it("shows an error the server ties to a setting beside it, and offers no way around it", async () => {
@@ -112,7 +111,7 @@ describe("adding a data source from nothing", () => {
     expect(path.getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("asks who may use it, administrators only unless chosen, each choice in a sentence", async () => {
+  it("asks who may use it, administrators only unless chosen, and samples unless told not to", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
     openApp("/admin/datasources/new?engine=sqlite", api);
@@ -123,14 +122,14 @@ describe("adding a data source from nothing", () => {
       false,
       true,
     ]);
-    expect(group.textContent).toContain(
-      "Everyone can explore its tables and build their own questions and dashboards on it.",
-    );
     await user.click(
       within(group).getByRole("radio", { name: /Everyone can see saved questions/ }),
     );
     await user.type(screen.getByRole("textbox", { name: "Name" }), "Shop");
     await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    // Sampling is one of the options most people never change.
+    expect(screen.queryByRole("switch", { name: /Sample tables/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
     await user.click(screen.getByRole("switch", { name: /Sample tables/ }));
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
@@ -140,11 +139,11 @@ describe("adding a data source from nothing", () => {
     });
   });
 
-  it("says how firmly the engine keeps Novi from writing, where the credentials are asked for", async () => {
+  it("asks for an account that can only read only where the engine cannot be held to reading", async () => {
+    // PostgreSQL runs each query in a read-only transaction: no words needed.
     openApp("/admin/datasources/new?engine=postgres", new FakeNovi());
-    expect(
-      await screen.findByText(/Novi also runs every query in a read-only transaction/),
-    ).toBeTruthy();
+    expect(await screen.findByRole("textbox", { name: /Host/ })).toBeTruthy();
+    expect(screen.queryByText("Give Novi an account that can only read.")).toBeNull();
   });
 });
 
@@ -225,9 +224,7 @@ describe("one data source", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText("Sync failed")).toBeTruthy();
     expect(
-      screen.getByText(
-        /Novi could not open \/data\/shop.db: the file is not there. It has not synced yet./,
-      ),
+      screen.getByText(/Novi could not open \/data\/shop.db: the file is not there\./),
     ).toBeTruthy();
     expect(screen.getByText(/test the connection, then sync again/)).toBeTruthy();
   });
@@ -238,7 +235,8 @@ describe("one data source", () => {
     const source = savedSource(engine("sqlite"), { name: "Shop" });
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
-    await user.click(await screen.findByRole("button", { name: "Remove data source" }));
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove data source" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove “Shop”?" });
     expect(dialog.textContent).toContain("Questions built on it stop working");
     const confirm = within(dialog).getByRole("button", { name: "Remove data source" });

@@ -1,22 +1,24 @@
 import { type DatasourceDetail, datasourceRoutes } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { CircleAlert, Database, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Ellipsis, RefreshCw } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
   ButtonLink,
-  Card,
   Dialog,
   DialogError,
   DialogFooter,
   EmptyState,
   ErrorState,
   Field,
+  IconButton,
   Link,
   Loading,
+  Menu,
+  Notice,
   PageHeader,
   Skeleton,
   SkeletonText,
@@ -34,11 +36,12 @@ import {
   isSyncing,
   useSyncEnd,
 } from "./data.ts";
-import { syncWords } from "./SyncStatus.tsx";
+import { SyncSummary, syncWords } from "./SyncStatus.tsx";
 
 /**
- * One data source: where its sync stands (followed while it runs), its
- * settings in the engine's form, and removing it.
+ * One data source: where its sync stands (followed while it runs) in its
+ * title row, its settings in the engine's form, and removing it from the
+ * title row's menu.
  */
 export function DatasourcePage() {
   const { id = "" }: { id?: string } = useParams({ strict: false });
@@ -61,8 +64,6 @@ export function DatasourcePage() {
         <Loading label={t("Loading the data source")}>
           <Skeleton width={260} height={28} />
           <div className="ds-gap" />
-          <Skeleton height={88} radius="card" />
-          <div className="ds-gap" />
           <SkeletonText lines={6} />
         </Loading>
       </AdminDataPage>
@@ -75,7 +76,6 @@ export function DatasourcePage() {
           <DataNoAccess />
         ) : isNotFound(source.error) ? (
           <EmptyState
-            icon={<Database />}
             title={t("This data source does not exist")}
             description={t("It may have been removed, or the link is mistyped.")}
             action={
@@ -102,57 +102,85 @@ export function DatasourcePage() {
   const engine = engines.data?.engines.find((candidate) => candidate.id === detail.engine);
   return (
     <AdminDataPage title={title} crumbs={crumbs}>
-      <PageHeader
-        title={detail.name}
-        description={detail.engineName}
-        actions={
-          <>
-            <ButtonLink
-              to="/admin/data-model/$datasourceId"
-              params={{ datasourceId: detail.id }}
-              icon={<Table2 />}
-            >
-              {t("Describe its tables")}
-            </ButtonLink>
-            <SyncNowButton detail={detail} />
-          </>
-        }
-      />
-      <SyncPanel detail={detail} />
-      {engine ? (
-        <div className="ds-card">
+      <DatasourceHeader detail={detail} />
+      <div className="ds-page">
+        {detail.sync.status === "failed" ? (
+          <Notice tone="danger" role="status" title={t("Sync failed")}>
+            {syncWords(detail.sync).detail}{" "}
+            {t("Check the settings below and test the connection, then sync again.")}
+          </Notice>
+        ) : null}
+        {engine ? (
           <DatasourceForm
             key={detail.id}
             engine={engine}
             saved={detail}
             onSaved={() => toast({ tone: "success", title: t("Saved") })}
           />
-        </div>
-      ) : engines.isError ? (
-        <ErrorState
-          title={t("Novi could not load this data source's form")}
-          error={engines.error}
-          onRetry={() => void engines.refetch()}
-          retrying={engines.isRefetching}
-          size="compact"
-        />
-      ) : (
-        <div className="ds-result" data-tone="danger" role="note">
-          <CircleAlert aria-hidden />
-          <div>
-            <p className="ds-result__title">
-              {t("This server cannot connect to {engine}", { engine: detail.engineName })}
-            </p>
-            <p>
-              {t(
-                "Its engine is not available here, so its settings cannot be changed and its questions do not run. Whoever runs Novi's server can add the engine back.",
-              )}
-            </p>
-          </div>
-        </div>
-      )}
-      <RemoveCard detail={detail} />
+        ) : engines.isError ? (
+          <ErrorState
+            title={t("Novi could not load this data source's form")}
+            error={engines.error}
+            onRetry={() => void engines.refetch()}
+            retrying={engines.isRefetching}
+            size="compact"
+          />
+        ) : (
+          <Notice
+            tone="danger"
+            role="note"
+            title={t("This server cannot connect to {engine}", { engine: detail.engineName })}
+          >
+            {t("Its questions do not run. Whoever runs Novi's server can add the engine back.")}
+          </Notice>
+        )}
+      </div>
     </AdminDataPage>
+  );
+}
+
+/**
+ * The source's name, its engine and where its sync stands (announced as it
+ * changes), and its actions: its tables, a sync, and removing it.
+ */
+function DatasourceHeader({ detail }: { detail: DatasourceDetail }) {
+  const [removing, setRemoving] = useState(false);
+  const words = syncWords(detail.sync, detail.tableCount);
+  return (
+    <>
+      <PageHeader
+        title={detail.name}
+        description={
+          <span className="ds-facts">
+            <span>{detail.engineName}</span>
+            <span role="status" aria-live="polite">
+              {words.tone === "danger" ? null : <SyncSummary sync={detail.sync} />}
+            </span>
+            {words.tone === "danger" || words.detail === null ? null : <span>{words.detail}</span>}
+          </span>
+        }
+        actions={
+          <>
+            <ButtonLink to="/admin/data-model/$datasourceId" params={{ datasourceId: detail.id }}>
+              {t("Describe its tables")}
+            </ButtonLink>
+            <SyncNowButton detail={detail} />
+            <Menu
+              align="end"
+              trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
+              entries={[
+                {
+                  label: t("Remove data source"),
+                  danger: true,
+                  onSelect: () => setRemoving(true),
+                },
+              ]}
+            />
+          </>
+        }
+      />
+      <RemoveDialog detail={detail} open={removing} onOpenChange={setRemoving} />
+    </>
   );
 }
 
@@ -173,7 +201,6 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   });
   return (
     <Button
-      variant="primary"
       icon={<RefreshCw />}
       loading={sync.isPending}
       disabled={!detail.engineAvailable || isSyncing(detail.sync)}
@@ -181,43 +208,6 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
     >
       {isSyncing(detail.sync) ? t("Syncing…") : t("Sync now")}
     </Button>
-  );
-}
-
-/** Where the sync stands, announced as it changes. */
-function SyncPanel({ detail }: { detail: DatasourceDetail }) {
-  const words = syncWords(detail.sync, detail.tableCount);
-  return (
-    <section className="ds-sync" data-tone={words.tone} aria-label={t("Sync")}>
-      <div className="ds-sync__icon">{words.icon}</div>
-      <div className="ds-sync__text" role="status" aria-live="polite">
-        <p className="ds-sync__title">{words.title}</p>
-        {words.detail ? <p>{words.detail}</p> : null}
-        {detail.sync.status === "failed" ? (
-          <p>{t("Check the settings below and test the connection, then sync again.")}</p>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-function RemoveCard({ detail }: { detail: DatasourceDetail }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Card
-      className="ds-card ds-danger"
-      title={t("Remove this data source")}
-      description={t(
-        "Questions built on it stop working. Its tables, fields, and what was written about them go with it.",
-      )}
-      actions={
-        <Button variant="danger" icon={<Trash2 />} onClick={() => setOpen(true)}>
-          {t("Remove data source")}
-        </Button>
-      }
-    >
-      <RemoveDialog detail={detail} open={open} onOpenChange={setOpen} />
-    </Card>
   );
 }
 
@@ -264,7 +254,7 @@ function RemoveDialog({
       onOpenChange={(next) => (remove.isPending ? undefined : onOpenChange(next))}
       title={t("Remove “{name}”?", { name: detail.name })}
       description={t(
-        "Questions built on it stop working, and dashboards show their cards as unavailable; the questions themselves stay. Its tables, fields, and what was written about them, and every group's access to it, are removed. This cannot be undone.",
+        "Questions built on it stop working. Its tables, fields, what was written about them, and every group's access to it are removed. This cannot be undone.",
       )}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>

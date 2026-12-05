@@ -167,7 +167,7 @@ describe.each([...ENGINES, NEWCOMER].map((each) => [each.displayName, each] as c
         engine: engine.id,
         settings: expected,
       });
-      expect(await screen.findByText("It reports Engine 1.0.")).toBeTruthy();
+      expect(await screen.findByText("Engine 1.0")).toBeTruthy();
     });
 
     it("labels every control and puts its help under it", async () => {
@@ -200,8 +200,8 @@ describe("an engine the web app has never seen", () => {
     openApp("/admin/datasources/new", api);
     await user.click(await screen.findByRole("link", { name: /^Newcomer DB/ }));
     expect(await screen.findByRole("heading", { name: "Where it is" })).toBeTruthy();
-    // Its capabilities say it cannot be made to only read, and the form says so.
-    expect(screen.getByText(/cannot be told to only read/)).toBeTruthy();
+    // Its capabilities say it cannot be made to only read, so the form asks for an account that can only read.
+    expect(screen.getByText("Give Novi an account that can only read.")).toBeTruthy();
     // Required controls, a secret among them, are marked when left empty.
     await user.type(screen.getByRole("textbox", { name: "Name" }), "New");
     await user.click(screen.getByRole("button", { name: "Test connection" }));

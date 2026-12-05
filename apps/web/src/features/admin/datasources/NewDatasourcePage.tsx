@@ -1,17 +1,17 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ChevronRight, Database, SearchX } from "lucide-react";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
   ErrorState,
   Link,
+  LinkList,
+  LinkListItem,
   Loading,
   PageHeader,
   Skeleton,
-  SkeletonText,
   useToast,
 } from "../../../ui/index.ts";
 import { AdminDataPage, DataNoAccess } from "./AdminDataPage.tsx";
@@ -39,21 +39,13 @@ export function NewDatasourcePage() {
 
   return (
     <AdminDataPage title={title} crumbs={crumbs}>
-      <PageHeader
-        title={title}
-        description={
-          chosen
-            ? t("Fill in how Novi reaches it, test the connection, then connect.")
-            : t("Which kind of database is it?")
-        }
-      />
+      <PageHeader title={title} />
       {engines.isPending ? (
         <Loading label={t("Loading the kinds of database")}>
-          <div className="ds-engines">
+          <div className="app-list-skeleton ds-engines">
             {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} className="ds-engine" aria-hidden>
-                <Skeleton width={120} height={20} />
-                <SkeletonText lines={2} />
+              <div key={index}>
+                <Skeleton width={120} />
               </div>
             ))}
           </div>
@@ -73,9 +65,7 @@ export function NewDatasourcePage() {
         <EnginePicker engines={engines.data.engines} />
       ) : chosen === undefined ? (
         <EmptyState
-          icon={<SearchX />}
           title={t("This server does not connect to that kind of database")}
-          description={t("Choose one of the kinds it offers.")}
           action={
             <ButtonLink to="/admin/datasources/new" search={{}} variant="primary">
               {t("Choose a kind of database")}
@@ -94,37 +84,22 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
   if (engines.length === 0) {
     return (
       <EmptyState
-        icon={<Database />}
         title={t("This server offers no kinds of database")}
-        description={t(
-          "Novi's server has no engines to connect with. Whoever runs it can say why.",
-        )}
+        description={t("Whoever runs Novi's server can say why.")}
       />
     );
   }
   return (
-    <ul className="ds-engines" aria-label={t("Kinds of database")}>
-      {engines.map((engine) => {
-        const about = engine.form.sections.find((section) => section.description)?.description;
-        return (
-          <li key={engine.id}>
-            <Link
-              to="/admin/datasources/new"
-              search={{ engine: engine.id }}
-              className="ds-engine"
-              quiet
-            >
-              <span className="ds-engine__name">
-                <Database aria-hidden />
-                {engine.displayName}
-                <ChevronRight aria-hidden className="ds-engine__go" />
-              </span>
-              {about ? <span className="ds-engine__about">{about}</span> : null}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <LinkList label={t("Kinds of database")} className="ds-engines">
+      {engines.map((engine) => (
+        <LinkListItem
+          key={engine.id}
+          link={<Link to="/admin/datasources/new" search={{ engine: engine.id }} quiet />}
+          name={engine.displayName}
+          description={engine.form.sections.find((section) => section.description)?.description}
+        />
+      ))}
+    </LinkList>
   );
 }
 

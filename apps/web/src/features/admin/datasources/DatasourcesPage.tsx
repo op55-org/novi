@@ -1,7 +1,7 @@
 import { type DatasourceSummary, datasourceRoutes } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Database, Plus, RefreshCw, Settings2, Table2 } from "lucide-react";
+import { Plus, RefreshCw, Settings2, Table2 } from "lucide-react";
 import { call } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -22,13 +22,6 @@ import { AdminDataPage, DataNoAccess } from "./AdminDataPage.tsx";
 import { datasourcesQuery, invalidateDatasources, isForbidden } from "./data.ts";
 import { SyncSummary } from "./SyncStatus.tsx";
 
-/** What a data source is, for an installation that has none of its own yet. */
-function introText(): string {
-  return t(
-    "A data source is a database Novi reads: PostgreSQL, MySQL, or a DuckDB or SQLite file. Once it is connected, Novi lists its tables and fields, and people can ask questions of them. You need the database's address, its name, and an account that can only read it.",
-  );
-}
-
 /** The data sources: each one's engine, its last sync, and its tables. */
 export function DatasourcesPage() {
   const sources = useQuery(datasourcesQuery());
@@ -41,9 +34,6 @@ export function DatasourcesPage() {
     <AdminDataPage title={t("Data sources")} crumbs={[t("Data sources")]}>
       <PageHeader
         title={t("Data sources")}
-        description={t(
-          "The databases Novi reads. Connect one, test it, and see what its sync found.",
-        )}
         actions={sources.data && sources.data.datasources.length > 0 ? add : undefined}
       />
       {sources.isPending ? (
@@ -69,27 +59,9 @@ export function DatasourcesPage() {
           />
         )
       ) : sources.data.datasources.length === 0 ? (
-        <EmptyState
-          icon={<Database />}
-          tone="mimosa"
-          title={t("No data sources yet")}
-          description={introText()}
-          action={add}
-        />
+        <EmptyState title={t("No data sources yet")} action={add} />
       ) : (
-        <>
-          {sources.data.datasources.length === 1 ? (
-            <EmptyState
-              className="ds-intro"
-              icon={<Database />}
-              tone="mimosa"
-              size="compact"
-              title={t("Connect your own data")}
-              description={introText()}
-            />
-          ) : null}
-          <DatasourceTable sources={sources.data.datasources} />
-        </>
+        <DatasourceTable sources={sources.data.datasources} />
       )}
     </AdminDataPage>
   );
@@ -127,11 +99,12 @@ function DatasourceTable({ sources }: { sources: DatasourceSummary[] }) {
             className="app-item-link"
             quiet
           >
-            <Database aria-hidden />
             <span>{source.name}</span>
           </Link>
           {source.description ? (
-            <span className="app-item-description ds-description">{source.description}</span>
+            <span className="app-item-description app-item-description--flush ds-description">
+              {source.description}
+            </span>
           ) : null}
         </>
       ),
