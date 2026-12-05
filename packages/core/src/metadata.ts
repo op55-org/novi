@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.ts";
-import type { ResultColumn } from "./result.ts";
+import type { QueryColumn } from "./result.ts";
 import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema } from "./types.ts";
 
 /**
@@ -155,13 +155,13 @@ export interface MetadataProvider {
   /** A table of the query's data source; undefined when unknown or not visible to the user. */
   table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
   /** A saved question read as a source: its name and the columns it returns. */
-  question(id: string): { name: string; columns: ResultColumn[] } | undefined;
+  question(id: string): { name: string; columns: QueryColumn[] } | undefined;
 }
 
 /** A `MetadataProvider` over tables and questions already in hand. */
 export function metadataFrom(
   tables: readonly RelationInfo[],
-  questions: Readonly<Record<string, { name: string; columns: ResultColumn[] }>> = {},
+  questions: Readonly<Record<string, { name: string; columns: QueryColumn[] }>> = {},
 ): MetadataProvider {
   const key = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
   const byName = new Map(tables.map((table) => [key(table.schema, table.name), table]));

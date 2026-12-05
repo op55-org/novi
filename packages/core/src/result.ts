@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { baseTypeSchema, fieldDisplaySchema, semanticTypeSchema, timeUnitSchema } from "./types.ts";
+import {
+  type BaseType,
+  baseTypeSchema,
+  fieldDisplaySchema,
+  semanticTypeSchema,
+  timeUnitSchema,
+} from "./types.ts";
 
 /** The version of the result documents this release writes. */
 export const RESULT_VERSION = 1;
@@ -33,17 +39,16 @@ export const fieldOriginSchema = z.object({
 export type FieldOrigin = z.infer<typeof fieldOriginSchema>;
 
 /**
- * A column a query returns. `describe()` in `@novi/query` computes these from
- * a structured query before it runs; for a native query they come from what
- * the driver reports. Results match them by position.
+ * A column a query returns, described before it runs. `describe()` in
+ * `@novi/query` computes these from a structured query; for a native query
+ * they come from what the driver reports. Results match them by position.
  */
-export const resultColumnSchema = z.object({
-  /** Its stable name, unique among the result's columns. */
+export const queryColumnSchema = z.object({
+  /** Its stable name, unique among the query's columns. */
   name: z.string(),
   /** What people see: the field's display name, or one made from the expression. */
   displayName: z.string(),
   baseType: baseTypeSchema,
-  encoding: columnEncodingSchema,
   semanticType: semanticTypeSchema.optional(),
   /** What made it: a grouping, an aggregation, or neither (a table's column, a custom column, SQL). */
   kind: z.enum(["breakout", "aggregation", "raw"]),
@@ -58,12 +63,35 @@ export const resultColumnSchema = z.object({
   display: fieldDisplaySchema.optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
+});
+export type QueryColumn = z.infer<typeof queryColumnSchema>;
+
+/** A column of a result: its description, and how its values travel. */
+export const resultColumnSchema = queryColumnSchema.extend({
+  encoding: columnEncodingSchema,
   /** Set when a number lost precision on the way (more digits than a double holds). */
   lossy: z.boolean().optional(),
   /** Set when not-a-number or infinite values were replaced by null. */
   nonFinite: z.boolean().optional(),
 });
 export type ResultColumn = z.infer<typeof resultColumnSchema>;
+
+/**
+ * What the compiler promises about a column of a statement it wrote, so that
+ * a driver's values can be turned into a result's without trusting the type
+ * the engine reports (SQLite reports none for an expression):
+ *
+ * | `time` | The driver's value is |
+ * | --- | --- |
+ * | `instant` | A point in time: epoch milliseconds, or text with an offset. |
+ * | `report-local` | A date and time on the report zone's clock (a truncated bucket). |
+ * | `source-local` | A date and time on the data source zone's clock (a column stored without a zone). |
+ * | `date` | A calendar day, which becomes its midnight in the report zone. |
+ */
+export interface ColumnDecoding {
+  baseType: BaseType;
+  time?: "instant" | "report-local" | "source-local" | "date" | undefined;
+}
 
 export const columnDataSchema = z.union([
   z.array(z.number().nullable()),

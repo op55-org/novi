@@ -1,7 +1,7 @@
 # Roadmap
 
 What is planned, in order. [Architecture](architecture.md) describes the
-design these milestones build.
+design this work builds.
 
 ## First release
 
