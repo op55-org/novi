@@ -1327,7 +1327,12 @@ Rules for every agent, whatever it runs on:
   leaving a saved question with changes asks first.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
-  bundle. The dashboard editor's grid (`react-grid-layout`, behind
+  bundle. So do the admin screens, area by area.
+- The people screens read the list of people through one hook, a part at
+  a time as the list scrolls or is searched, and every membership through
+  one module (`features/admin/people/memberships.ts`), which tells an
+  administrator's from a sign-in provider's. Permissions are held as a
+  draft and saved together with the revision they were read at. The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written

@@ -17,6 +17,10 @@ the screen they belong to.
 - [Account](#account)
 - [Setup and signing in](#setup-and-signing-in)
 - [Admin and access](#admin-and-access)
+- [People](#people)
+- [Groups](#groups)
+- [Permissions](#permissions)
+- [Settings](#settings)
 - [Planned screens](#planned-screens)
 
 ## Home
@@ -258,6 +262,93 @@ sampled yet is sampled after the next sync, if sampling is on.
 - Access to anything is given to groups. Someone without access to a
   collection, a question, or a data source asks an administrator, saying
   what they need it for.
+
+## People
+
+- **Inviting** someone makes a link that works once, for 7 days. Nobody is
+  emailed: copy the link and send it yourself. Until they accept it, they
+  are listed as *Invited*; their page makes a new link if it expires.
+- **Reset password** makes a link that works once, for 24 hours, and lets
+  the person choose a new password. Their current password works until
+  they do.
+- **Sign out everywhere** ends every session they have; they sign in again
+  on each device.
+- **Deactivating** someone stops them signing in and ends their sessions.
+  What they made stays: questions, dashboards, collections. They can be
+  reactivated.
+- Nobody can deactivate themselves, and the last administrator can be
+  neither deactivated nor taken out of Administrators: Novi always keeps
+  one administrator. The switch and the menu item are not offered then.
+- **Administrator**: someone in the Administrators group, who can do
+  everything and needs no grants.
+- **Attributes** are values about a person that row policies read, such as
+  their region or the accounts they look after. Several values are written
+  with commas between them (`12, 40`). A plain number is kept as a number;
+  one that starts with a zero (`040`) stays text, as identifiers do. A value
+  left as it was keeps its type when the page is saved.
+- A group marked *From sign-in* was given by a sign-in provider: it is set
+  again each time they sign in through it, so it is changed in the
+  provider, not here.
+- A person's page saves their name, email, groups, attributes, and whether
+  they are an administrator together, with **Save changes**.
+
+## Groups
+
+- Access is given to groups, never to one person. Everyone holds every
+  active person and has no member list of its own; Administrators can do
+  everything. Neither can be renamed or removed.
+- Group names are unique, ignoring case.
+- Removing a group removes its memberships and every grant it has. Its
+  people lose what it gave them, unless another of their groups gives the
+  same. Its confirmation says how many people and how many collections and
+  data sources that touches.
+- Members a sign-in provider gives are marked *From sign-in* and cannot be
+  removed here.
+
+## Permissions
+
+- Each group has one sentence per data source ("Analysts **can build
+  questions** on Sales") and one for the top collection. A schema, table,
+  or collection that differs is listed under it as an exception; one that
+  gives the same as the wider grant is not shown.
+- **Data levels.** *Cannot see anything*. *Can see saved questions*: the
+  results of saved questions and dashboards that use the data. *Can build
+  questions*: new questions, previews, drilling through, and the values of
+  a field. *And write SQL*, on a whole data source only: SQL questions,
+  which cannot be limited to tables or rows, so it needs the whole source
+  with no narrower lower grant or row policy for that group.
+- **Collection levels.** *Cannot see*, *can see* (open and run what it
+  holds), *can edit* (add, rename, move, and trash). A collection follows
+  its parent until it has a grant of its own. Personal collections are
+  their owner's and take no grants.
+- Seeing a question needs both: its collection, and the data it reads.
+- Across a person's groups the most permissive grant wins. There is no
+  deny: *cannot see* in one group never removes what another gives.
+- **Row policies** limit the rows a table's grant shows, with a condition
+  on the table's columns, written as a question's filters are. A condition
+  may compare a column with the person's attribute ("Region is the person's
+  region"). Someone without that attribute sees no rows; one with several
+  values sees rows matching any of them with *is*, and none of them with
+  *is not*.
+- A policy does nothing for someone another of their groups lets see the
+  whole table: the rows a person sees are every group's together. The
+  screen says so beside the policy, naming the groups; when Everyone sees
+  every row, the policy does nothing for anyone.
+- Changes are held until **Save changes**, which lists them first.
+  **Discard** forgets them, with Undo. If someone else saved in the
+  meantime, keep yours on top of theirs, or discard yours and see theirs.
+- **One person** shows what one person may do with each table of a data
+  source, whether their rows are limited and by which groups, and through
+  which groups they have it. It reads what is saved, not changes being
+  made.
+
+## Settings
+
+- **Site name**: the name in the browser's title and on the sign-in page.
+- **Time zone**: the zone reports are computed in when neither the
+  question nor its data source names one.
+- **Weeks start on**: the first day of a week, when questions group by
+  week.
 
 ## Planned screens
 
