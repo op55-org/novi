@@ -185,6 +185,39 @@ describe("resolveFile", () => {
   });
 });
 
+describe("resolveFile with a root inside a denied directory", () => {
+  const base = mkdtempSync(join(tmpdir(), "novi-context-nested-"));
+  const own = join(base, "novi");
+  const files = join(own, "files");
+  mkdirSync(files, { recursive: true });
+  mkdirSync(join(own, "db"));
+  writeFileSync(join(files, "sample.sqlite"), "x");
+  writeFileSync(join(own, "secret.key"), "x");
+  writeFileSync(join(own, "db", "data"), "x");
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+  it("opens files under the root, and nothing else of the denied directory", async () => {
+    const context = createConnectContext({ fileRoots: [files], deniedDirectories: [own] });
+    await expect(context.resolveFile(join(files, "sample.sqlite"))).resolves.toMatch(
+      /sample\.sqlite$/,
+    );
+    expect((await refusal(context.resolveFile(join(own, "secret.key")))).code).toBe("forbidden");
+    expect((await refusal(context.resolveFile(join(own, "db", "data")))).code).toBe("forbidden");
+  });
+
+  it("does not open the denied directory because it was listed as a root itself", async () => {
+    const context = createConnectContext({ fileRoots: [own, files], deniedDirectories: [own] });
+    await expect(context.resolveFile(join(files, "sample.sqlite"))).resolves.toBeDefined();
+    expect((await refusal(context.resolveFile(join(own, "secret.key")))).message).toMatch(
+      /own data folder/,
+    );
+    const parent = createConnectContext({ fileRoots: [base], deniedDirectories: [own] });
+    expect((await refusal(parent.resolveFile(join(files, "sample.sqlite")))).code).toBe(
+      "forbidden",
+    );
+  });
+});
+
 describe("splitList", () => {
   it("splits on commas and drops blanks", () => {
     expect(splitList(" a, b ,,c ")).toEqual(["a", "b", "c"]);

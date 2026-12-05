@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { createDriverRegistry } from "@novi/connectors";
 import {
   authRoutes,
   collectionRoutes,
@@ -15,7 +16,6 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp, type NoviApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
-import { createDriverRegistry } from "../src/datasources/driver-registry.ts";
 import { type DatabaseHandle, openPostgresDatabase } from "../src/db/database.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
 import { memoryLogger } from "../src/platform/logger.ts";

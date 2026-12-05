@@ -28,7 +28,11 @@ export interface ConnectContextOptions {
   allowedHosts?: readonly string[] | undefined;
   /** Directories file sources may open files under (`NOVI_FILE_ROOTS`). None means no files. */
   fileRoots?: readonly string[] | undefined;
-  /** Directories never opened even under a root: Novi's own data directory. */
+  /**
+   * Directories never opened even under a root: Novi's own data directory.
+   * A root that itself lies inside one of these is still honoured for the
+   * files under it (the data directory's `files` folder).
+   */
   deniedDirectories?: readonly string[] | undefined;
   /** The data source's zone for dates and times stored without one. `UTC` when absent. */
   sourceTimeZone?: string | undefined;
@@ -200,8 +204,17 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
         `"${given}" is outside the folders this server may open files from. Its operator lists them in NOVI_FILE_ROOTS.`,
       );
     }
+    // A root the operator placed inside a denied directory is the more
+    // specific rule, so files under that root may be opened.
     const deniedReal = await Promise.all(denied.map(realOrResolved));
-    if (deniedReal.some((directory) => isInside(real, directory))) {
+    const refused = deniedReal.some(
+      (directory) =>
+        isInside(real, directory) &&
+        !roots.some(
+          (root) => root !== directory && isInside(root, directory) && isInside(real, root),
+        ),
+    );
+    if (refused) {
       throw new NoviError(
         "forbidden",
         `"${given}" is in Novi's own data folder, which data sources may not read.`,

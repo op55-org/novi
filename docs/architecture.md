@@ -350,8 +350,9 @@ and only one statement is accepted per run, through the engine's prepared
 statement protocol. A driver's `capabilities` say which of these it
 enforces, and the admin screen shows it.
 
-**Files.** SQLite and DuckDB sources may only open files under directories
-the operator lists (`NOVI_FILE_ROOTS`), resolved through symlinks, and never
+**Files.** SQLite and DuckDB sources may only open files in the `files`
+folder of the data directory and under directories the operator lists
+(`NOVI_FILE_ROOTS`), resolved through symlinks, and never the rest of
 Novi's own data directory. SQLite is opened read-only with extensions off.
 DuckDB is opened read-only with external access disabled except for the
 source's own data files, extension installation and loading off, and its
@@ -361,6 +362,11 @@ configuration locked; only `SELECT` statements run.
 link-local and cloud metadata addresses, checked on the resolved address.
 An operator may list the hosts and networks sources may use
 (`NOVI_ALLOWED_HOSTS`).
+
+**Sample data.** A new installation starts with one data source, "Sample
+data": a SQLite database of a made-up online shop, written to the data
+directory's `files` folder, so the first person in has something to
+explore. It is offered once; deleting it does not bring it back.
 
 ### Sync
 

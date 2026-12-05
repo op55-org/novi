@@ -166,7 +166,7 @@ function sealSecrets(
 export async function createDatasource(
   services: Services,
   checker: AccessChecker,
-  actor: Actor & { subject: { type: "user"; userId: string } },
+  actor: Actor,
   input: {
     name: string;
     description?: string | null;
@@ -193,7 +193,7 @@ export async function createDatasource(
         secrets: sealSecrets(services, id, {}, secrets),
         timeZone: input.timeZone ?? null,
         syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
-        createdBy: actor.subject.userId,
+        createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
       });

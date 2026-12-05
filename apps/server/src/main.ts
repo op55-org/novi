@@ -1,9 +1,10 @@
 import { serve } from "@hono/node-server";
+import { builtinDrivers, createConnectContext, createDriverRegistry } from "@novi/connectors";
 import { NoviError } from "@novi/core";
 import { createApp } from "./app.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
-import { createDriverRegistry } from "./datasources/driver-registry.ts";
+import { ensureSampleDatasource } from "./datasources/sample.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { DataDirectoryError } from "./platform/data-dir.ts";
@@ -22,20 +23,19 @@ import { openRuntime } from "./runtime.ts";
  */
 
 /**
- * What drivers may reach. The connectors package will provide the real
- * implementation (`createConnectContext`, with the host and file rules of
- * `NOVI_ALLOWED_HOSTS` and `NOVI_FILE_ROOTS`); until it does, connections
- * are refused rather than allowed without those rules.
+ * What drivers may reach: the hosts in `NOVI_ALLOWED_HOSTS`, and files under
+ * the data directory's `files` folder and the folders in `NOVI_FILE_ROOTS`,
+ * never the rest of the data directory.
  */
-const refusingConnectContext: ConnectContextFactory = ({ sourceTimeZone }) => ({
-  resolveHost: async () => {
-    throw new NoviError("unsupported", "This build cannot connect to data sources yet.");
-  },
-  resolveFile: async () => {
-    throw new NoviError("unsupported", "This build cannot open data source files yet.");
-  },
-  sourceTimeZone,
-});
+const connectContextOf =
+  (config: Config): ConnectContextFactory =>
+  ({ sourceTimeZone }) =>
+    createConnectContext({
+      allowedHosts: config.allowedHosts,
+      fileRoots: [config.filesDir, ...config.fileRoots],
+      deniedDirectories: [config.dataDir],
+      sourceTimeZone,
+    });
 
 async function runServer(config: Config, logger: Logger): Promise<void> {
   const runtime = await openRuntime(config, logger);
@@ -46,12 +46,13 @@ async function runServer(config: Config, logger: Logger): Promise<void> {
     config,
     db: runtime.database.db,
     ready: runtime.database.ready,
-    drivers: createDriverRegistry(),
-    connectContext: refusingConnectContext,
+    drivers: createDriverRegistry(builtinDrivers()),
+    connectContext: connectContextOf(config),
     logger,
     secrets: createSecretBox(runtime.secretKeys),
     webDist: DEFAULT_WEB_DIST,
   });
+  await ensureSampleDatasource(novi.services);
   novi.services.jobs.start();
 
   const setupUrl = await ensureSetupLink(novi.services);
@@ -108,8 +109,8 @@ async function printRecoveryLink(config: Config, logger: Logger, email: string |
       config,
       db: runtime.database.db,
       ready: runtime.database.ready,
-      drivers: createDriverRegistry(),
-      connectContext: refusingConnectContext,
+      drivers: createDriverRegistry(builtinDrivers()),
+      connectContext: connectContextOf(config),
       logger,
       secrets: createSecretBox(runtime.secretKeys),
     });

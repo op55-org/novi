@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 
 /**
@@ -35,7 +35,13 @@ export interface Config {
    * the data directory is used.
    */
   secretKeys: Buffer[];
-  /** Directories file-based data sources may open (absolute). */
+  /**
+   * Absolute. A folder inside the data directory that file-based data
+   * sources may always open: the sample database lives there, and files put
+   * there need no further configuration.
+   */
+  filesDir: string;
+  /** Other directories file-based data sources may open (absolute), from `NOVI_FILE_ROOTS`. */
   fileRoots: string[];
   /** Hosts and networks data sources may connect to; empty means any public address. */
   allowedHosts: string[];
@@ -232,6 +238,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     dataDir,
     databaseUrl,
     secretKeys,
+    filesDir: join(dataDir, "files"),
     fileRoots,
     allowedHosts,
     trustedProxies,

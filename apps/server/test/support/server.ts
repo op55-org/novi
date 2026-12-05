@@ -1,4 +1,5 @@
 import type { DriverRegistry } from "@novi/connectors";
+import { createDriverRegistry } from "@novi/connectors";
 import {
   authRoutes,
   type ErrorBody,
@@ -15,7 +16,6 @@ import {
 import { expect } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { createDriverRegistry } from "../../src/datasources/driver-registry.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { Clock } from "../../src/platform/clock.ts";
