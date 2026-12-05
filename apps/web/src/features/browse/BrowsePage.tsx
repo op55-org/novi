@@ -1,7 +1,6 @@
 import "./browse.css";
 import type { DatasourceSummary } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Database, Table2 } from "lucide-react";
 import { useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -10,6 +9,8 @@ import {
   EmptyState,
   ErrorState,
   Link,
+  LinkList,
+  LinkListItem,
   Loading,
   PageHeader,
   SkeletonText,
@@ -30,12 +31,7 @@ export function BrowsePage() {
   const sources = datasources.data?.datasources ?? [];
   return (
     <Page title={t("Browse data")}>
-      <PageHeader
-        title={t("Browse data")}
-        description={t(
-          "The data you can ask questions about. Open a table to see its rows and start a question.",
-        )}
-      />
+      <PageHeader title={t("Browse data")} />
       {datasources.isPending ? (
         <Loading label={t("Loading your data")}>
           <SkeletonText lines={6} />
@@ -49,15 +45,8 @@ export function BrowsePage() {
         />
       ) : sources.length === 0 ? (
         <EmptyState
-          icon={<Database />}
           title={t("No data sources yet")}
-          description={
-            me.isAdmin
-              ? t("Connect a database and Novi lists its tables here, ready to ask about.")
-              : t(
-                  "An administrator connects databases and decides who may use them. Ask one to add the data you need.",
-                )
-          }
+          description={me.isAdmin ? undefined : t("An administrator can give you access to data.")}
           action={
             me.isAdmin ? (
               <ButtonLink to="/admin/datasources" variant="primary">
@@ -88,16 +77,13 @@ function Source({ source }: { source: DatasourceSummary }) {
   return (
     <section className="browse__source" aria-labelledby={headingId}>
       <header className="browse__source-header">
-        <Database aria-hidden />
-        <div>
-          <h2 id={headingId}>{source.name}</h2>
-          {source.description ? <p>{source.description}</p> : null}
-        </div>
+        <h2 id={headingId}>{source.name}</h2>
+        {source.description ? <p>{source.description}</p> : null}
       </header>
       {!source.access.canQuery ? (
         <p className="browse__note">
           {t(
-            "You can see saved questions on this data, but not build new ones. An administrator can give one of your groups more access.",
+            "You can see saved questions on this data but not build new ones. An administrator can change that.",
           )}
         </p>
       ) : tables.isPending ? (
@@ -115,43 +101,38 @@ function Source({ source }: { source: DatasourceSummary }) {
       ) : listed.length === 0 ? (
         <p className="browse__note">
           {source.sync.status === "pending" || source.sync.status === "running"
-            ? t("Novi is reading this data source's tables. They appear here when it is done.")
+            ? t("Reading its tables…")
             : t("No tables you can ask about here.")}
         </p>
       ) : (
-        <ul className="browse__tables">
+        <LinkList label={t("Tables in {source}", { source: source.name })}>
           {listed.map((table) => (
-            <li key={`${table.schema ?? ""}.${table.name}`}>
-              <Link
-                className="browse__table"
-                data-quiet=""
-                to="/question/new"
-                search={newQuestionSearch(source.id, table)}
-                onClick={() =>
-                  rememberTable({
-                    datasourceId: source.id,
-                    schema: table.schema,
-                    table: table.name,
-                  })
-                }
-              >
-                <Table2 aria-hidden />
-                <span className="browse__table-text">
-                  <span className="browse__table-name">{table.displayName}</span>
-                  {table.description ? (
-                    <span className="browse__table-description">{table.description}</span>
-                  ) : null}
-                </span>
-                {table.rowEstimate !== null ? (
-                  <span className="browse__table-rows">
-                    {t("About {rows} rows", { rows: rowFormat().format(table.rowEstimate) })}
-                  </span>
-                ) : null}
-                <ChevronRight aria-hidden className="browse__table-go" />
-              </Link>
-            </li>
+            <LinkListItem
+              key={`${table.schema ?? ""}.${table.name}`}
+              link={
+                <Link
+                  to="/question/new"
+                  search={newQuestionSearch(source.id, table)}
+                  quiet
+                  onClick={() =>
+                    rememberTable({
+                      datasourceId: source.id,
+                      schema: table.schema,
+                      table: table.name,
+                    })
+                  }
+                />
+              }
+              name={table.displayName}
+              description={table.description ?? undefined}
+              meta={
+                table.rowEstimate === null
+                  ? undefined
+                  : t("About {rows} rows", { rows: rowFormat().format(table.rowEstimate) })
+              }
+            />
           ))}
-        </ul>
+        </LinkList>
       )}
     </section>
   );

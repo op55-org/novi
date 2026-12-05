@@ -8,8 +8,7 @@ import {
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
-import { columnLabel, foreignKeyLabel } from "@novi/query";
-import { ChevronDown, KeyRound } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { formatDate, formatDateTime } from "../../../i18n/format.ts";
 import { locale, t } from "../../../i18n/index.ts";
@@ -19,6 +18,7 @@ import type { FieldChange } from "./edits.ts";
 import { useSaving } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
 import {
+  hidingNote,
   meaningChoices,
   NO_MEANING,
   NOT_TIME,
@@ -30,19 +30,22 @@ import {
 /**
  * One field of a table: its name and what it means, where it is shown,
  * and, opened, its description, the key it points to, how its values are
- * written, how it stores times, and what a sample of it showed.
+ * written, how it stores times, and what a sample of it showed. Each is
+ * labelled and nothing more: what they mean is in the documentation.
  */
 
 export interface FieldItemProps {
   field: Field;
-  table: TableMetadata;
   /** The source's tables, for the key a field points to. */
   tables: readonly TableMetadata[];
-  /** Saves a change, rejecting with the server's error; `what` names it for the toast. */
-  save: (field: Field, change: FieldChange, what: string) => Promise<unknown>;
+  /**
+   * Saves a change, rejecting with the server's error; `what` names it for
+   * the toast, and a `note` says what it means in its place.
+   */
+  save: (field: Field, change: FieldChange, what: string, note?: string) => Promise<unknown>;
 }
 
-export function FieldItem({ field, table, tables, save }: FieldItemProps) {
+export function FieldItem({ field, tables, save }: FieldItemProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const edited = (key: FieldEdit) => field.edited?.includes(key) === true;
@@ -60,7 +63,12 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
     save(field, { semanticType: next }, labels.meaning),
   );
   const visibility = useSaving<FieldVisibility>(field.visibility, (next) =>
-    save(field, { visibility: next }, labels.visibility),
+    save(
+      field,
+      { visibility: next },
+      labels.visibility,
+      next === "hidden" ? hidingNote() : undefined,
+    ),
   );
 
   return (
@@ -79,9 +87,7 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
           <p className="dm-field__db" id={`${id}-db`}>
             <code>{field.name}</code>
             <span className="dm-field__type">{field.databaseType}</span>
-            {field.primaryKey ? (
-              <Badge icon={<KeyRound aria-hidden />}>{t("Primary key")}</Badge>
-            ) : null}
+            {field.primaryKey ? <Badge>{t("Primary key")}</Badge> : null}
           </p>
           <EditedMark
             edited={edited("displayName")}
@@ -165,7 +171,6 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
           </Property>
           <ForeignKey
             field={field}
-            table={table}
             tables={tables}
             save={save}
             putBack={putBack("foreignKey", t("What {field} points to", { field: name }))}
@@ -189,30 +194,32 @@ export function FieldItem({ field, table, tables, save }: FieldItemProps) {
   );
 }
 
-/** A labelled part of an opened field, with the mark of an edit. */
+/**
+ * A part of an opened field: its label (left out where its control brings
+ * its own) and the mark of an edit.
+ */
 function Property({
   label,
   edited,
   what,
   onPutBack,
-  help,
   children,
 }: {
-  label: string;
+  label?: string;
   edited: boolean;
   what: string;
   onPutBack: () => Promise<unknown>;
-  help?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="dm-property">
-      <div className="dm-property__head">
-        <span className="dm-label">{label}</span>
-        <EditedMark edited={edited} what={what} onPutBack={onPutBack} />
-      </div>
+      {label || edited ? (
+        <div className="dm-property__head">
+          {label ? <span className="dm-label">{label}</span> : null}
+          <EditedMark edited={edited} what={what} onPutBack={onPutBack} />
+        </div>
+      ) : null}
       {children}
-      {help ? <p className="dm-help">{help}</p> : null}
     </div>
   );
 }
@@ -231,13 +238,11 @@ function keyFields(table: TableMetadata): Field[] {
 
 function ForeignKey({
   field,
-  table,
   tables,
   save,
   putBack,
 }: {
   field: Field;
-  table: TableMetadata;
   tables: readonly TableMetadata[];
   save: FieldItemProps["save"];
   putBack: () => Promise<unknown>;
@@ -272,39 +277,17 @@ function ForeignKey({
       )
     : undefined;
   const targetField = target?.fields.find((candidate) => candidate.name === shown?.column);
-  const example = target?.fields.find(
-    (candidate) => !candidate.primaryKey && candidate.semanticType !== "key",
-  );
   const declared =
     field.foreignKey?.declaredBy === "database" && field.edited?.includes("foreignKey") !== true;
 
   const targetText = shown
     ? `${target?.displayName ?? shown.table} → ${targetField?.displayName ?? shown.column}`
     : null;
-  const effect =
-    shown && example
-      ? t(
-          "People building a question on {table} can use the fields of {target} too, such as “{example}”.",
-          {
-            table: table.displayName,
-            target: target?.displayName ?? shown.table,
-            example: columnLabel({
-              prefix: foreignKeyLabel(field.displayName),
-              displayName: example.displayName,
-            }),
-          },
-        )
-      : t(
-          "When a field points to another table's key, people building a question on {table} can use that table's fields too, without a join.",
-          { table: table.displayName },
-        );
 
   if (declared && targetText) {
     return (
-      <Property label={label} edited={false} what={what} onPutBack={putBack} help={effect}>
-        <p className="dm-text">
-          {t("{target}. The database declares this key.", { target: targetText })}
-        </p>
+      <Property label={label} edited={false} what={what} onPutBack={putBack}>
+        <p className="dm-text">{t("{target}, declared by the database", { target: targetText })}</p>
       </Property>
     );
   }
@@ -334,7 +317,6 @@ function ForeignKey({
       edited={field.edited?.includes("foreignKey") === true}
       what={what}
       onPutBack={putBack}
-      help={effect}
     >
       <Combobox
         size="compact"
@@ -376,13 +358,7 @@ function DisplayProperty({
     save(field, { display: next }, what),
   );
   return (
-    <Property
-      label={t("How values are written")}
-      edited={field.edited?.includes("display") === true}
-      what={what}
-      onPutBack={putBack}
-      help={t("Everywhere this field appears: tables, charts, and filters.")}
-    >
+    <Property edited={field.edited?.includes("display") === true} what={what} onPutBack={putBack}>
       <FieldDisplayEditor
         field={field}
         display={display.shown}
@@ -416,37 +392,19 @@ function StorageProperty({
   const values = [...kinds];
   if (storage.shown !== null && !values.includes(storage.shown)) values.unshift(storage.shown);
   const options = [
-    ...(optional
-      ? [
-          {
-            value: NOT_TIME,
-            label: t("It does not hold times"),
-            description: t("Novi reads it as it is."),
-          },
-        ]
-      : []),
+    ...(optional ? [{ value: NOT_TIME, label: t("It does not hold times") }] : []),
     ...values.map((kind) => ({
       value: kind,
       label: words[kind].label,
       description: words[kind].description,
     })),
   ];
-  const family = typeFamily(field.baseType);
   return (
     <Property
-      label={t("How times are stored")}
+      label={t("Times stored as")}
       edited={field.edited?.includes("temporalStorage") === true}
       what={what}
       onPutBack={putBack}
-      help={
-        family === "temporal"
-          ? t(
-              "Sync reads this from the database. Change it only when the database does not say how its times are kept.",
-            )
-          : t(
-              "A number or text can hold times, such as seconds since 1970. Say so here, and Novi groups and filters it as a time.",
-            )
-      }
     >
       <Select
         size="compact"
@@ -473,12 +431,8 @@ function Sample({ field }: { field: Field }) {
   const percent = new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 });
   if (print === null) {
     return (
-      <Property label={t("What a sample showed")} edited={false} what="" onPutBack={async () => {}}>
-        <p className="dm-text dm-muted">
-          {t(
-            "Novi has not sampled this field yet. Samples are taken after a sync, when sampling is on for the data source.",
-          )}
-        </p>
+      <Property label={t("Sample")} edited={false} what="" onPutBack={async () => {}}>
+        <p className="dm-text dm-muted">{t("Not sampled yet.")}</p>
       </Property>
     );
   }
@@ -487,18 +441,16 @@ function Sample({ field }: { field: Field }) {
     isTime ? formatDateTime(new Date(number).toISOString()) : numbers.format(number);
   const source =
     print.complete === true && typeof print.sampleRows === "number"
-      ? t("From all {count} rows of the table, read {date}.", {
+      ? t("All {count} rows, read {date}", {
           count: print.sampleRows,
           date: formatDate(print.sampledAt),
         })
       : typeof print.sampleRows === "number"
-        ? t("From a sample of {count} rows, taken {date}. The rest of the table may differ.", {
+        ? t("{count} rows sampled {date}", {
             count: print.sampleRows,
             date: formatDate(print.sampledAt),
           })
-        : t("From a sample taken {date}. The rest of the table may differ.", {
-            date: formatDate(print.sampledAt),
-          });
+        : t("Sampled {date}", { date: formatDate(print.sampledAt) });
   const facts: { term: string; value: string }[] = [];
   if (print.distinctCount !== null)
     facts.push({ term: t("Different values"), value: numbers.format(print.distinctCount) });
@@ -508,7 +460,7 @@ function Sample({ field }: { field: Field }) {
   if (print.max !== null) facts.push({ term: t("Largest"), value: value(print.max) });
   const listed = print.values ?? [];
   return (
-    <Property label={t("What a sample showed")} edited={false} what="" onPutBack={async () => {}}>
+    <Property label={t("Sample")} edited={false} what="" onPutBack={async () => {}}>
       <p className="dm-text dm-muted">{source}</p>
       {facts.length > 0 ? (
         <dl className="dm-facts">

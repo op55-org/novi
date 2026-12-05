@@ -172,6 +172,8 @@ describe("a download", () => {
 
   it("cancels its statement and gives back its place when the client goes", async () => {
     const pipeline = world.server.services.pipeline;
+    // An earlier download may still be giving back its place.
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
     const query = world.native(
       "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c",
     );

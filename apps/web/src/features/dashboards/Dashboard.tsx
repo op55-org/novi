@@ -54,10 +54,12 @@ import {
   DialogError,
   DialogFooter,
   EmptyState,
+  errorMessage,
   IconButton,
   isMac,
   Menu,
   type MenuEntry,
+  Notice,
   useToast,
 } from "../../ui/index.ts";
 import { type ClickAction, DrillMenu } from "../drills/index.ts";
@@ -746,6 +748,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- The page --
   const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
+  const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const emptyDashboard = draft.cards.length === 0;
   const filtered = (card: QuestionCardData) => {
     const saved = savedCards.get(card.id);
@@ -944,7 +947,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <EmptyState
         size="page"
         align="center"
-        icon={<ChartColumnBig />}
         title={t("Nothing here yet.")}
         headingLevel={2}
         action={
@@ -970,11 +972,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Suspense fallback={<ViewGrid items={viewItems} renderItem={renderCard} />}>
         {shown.length === 0 ? (
           <div className="dash-empty-edit">
-            <Button
-              variant="primary"
-              icon={<Plus aria-hidden />}
-              onClick={() => setPicker({ mode: "add" })}
-            >
+            <Button icon={<Plus aria-hidden />} onClick={() => setPicker({ mode: "add" })}>
               {t("Add a question")}
             </Button>
           </div>
@@ -1018,9 +1016,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             <div className="dash__actions">{actionsBar}</div>
           </header>
           {dashboard.archived ? (
-            <p className="dash__banner" role="note">
-              {t("This dashboard is in the trash. It can be restored from the trash.")}
-            </p>
+            <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
           ) : null}
           <FilterBar
             parameters={draft.parameters}
@@ -1042,6 +1038,19 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             dispatch={dispatch}
             cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
           />
+          {shared ? (
+            <Notice
+              tone="danger"
+              role="alert"
+              action={
+                <Button size="compact" onClick={() => runner.retryFailed()}>
+                  {t("Retry")}
+                </Button>
+              }
+            >
+              {errorMessage(shared.error)}
+            </Notice>
+          ) : null}
           <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
             {grid}
           </div>
@@ -1139,9 +1148,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           if (!open && blocker.status === "blocked") blocker.reset();
         }}
         title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” are not saved. If you leave, they are lost.", {
-          name: draft.name,
-        })}
+        description={t("Your changes to “{name}” will be lost.", { name: draft.name })}
         confirmLabel={t("Leave")}
         tone="danger"
         onConfirm={async () => {
@@ -1183,15 +1190,10 @@ function ConflictDialog({
       open={open}
       onOpenChange={(next) => (next || busy ? undefined : onClose())}
       title={t("Someone else saved this dashboard")}
-      description={t("They saved it after you started editing. Nothing of yours is lost yet.")}
     >
       <DialogError error={error} />
       <DialogFooter>
-        <Button
-          variant="danger"
-          loading={busy === "discard"}
-          onClick={() => void run("discard", onDiscard)}
-        >
+        <Button loading={busy === "discard"} onClick={() => void run("discard", onDiscard)}>
           {t("Discard my changes")}
         </Button>
         <Button

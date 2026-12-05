@@ -48,13 +48,5 @@ export function AdminDataPage({ title, crumbs, width, children }: AdminDataPageP
 
 /** The refusal shown to someone who may not administer data. */
 export function DataNoAccess() {
-  return (
-    <NoAccess
-      what={t("data sources")}
-      who={t(
-        "Only administrators can connect data sources and describe their tables. Ask one if something needs changing.",
-      )}
-      headingLevel={1}
-    />
-  );
+  return <NoAccess what={t("data sources")} headingLevel={1} />;
 }

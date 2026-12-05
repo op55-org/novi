@@ -52,7 +52,7 @@ describe("building a question by clicking words", () => {
     popover = await editor("Group by");
     await user.click(within(popover).getByRole("option", { name: /^Created at/ }));
     const month = within(popover).getByRole("option", { name: /^Month/ });
-    expect(month.textContent).toContain("Suggested for this data");
+    expect(month.textContent).toContain("Suggested");
     await user.click(month);
     await screen.findByRole("button", { name: "Grouping: Created at: Month" });
 

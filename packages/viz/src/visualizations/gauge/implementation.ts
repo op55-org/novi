@@ -30,12 +30,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
           ...singleControls().filter((control) => control.key !== "compact"),
           { kind: "number", key: "min", label: "Dial starts at" },
           { kind: "number", key: "max", label: "Dial ends at" },
-          {
-            kind: "bands",
-            key: "bands",
-            label: "Bands",
-            help: "Colored ranges of the dial, each up to its end.",
-          },
+          { kind: "bands", key: "bands", label: "Bands" },
         ],
       },
       titleSection(),

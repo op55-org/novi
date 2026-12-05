@@ -1,14 +1,13 @@
 import type { SyncState } from "@novi/core";
-import { CircleAlert, CircleCheck, Clock } from "lucide-react";
-import type { ReactNode } from "react";
-import { formatDateTime, formatRelative } from "../../../i18n/format.ts";
+import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Spinner } from "../../../ui/index.ts";
 
-/** Where a sync stands, as an icon, a short title, and what to know or do. */
+/** Where a sync stands, in a few words: a short title, and a fact or the reason it failed. */
 export interface SyncWords {
-  tone: "neutral" | "success" | "danger";
-  icon: ReactNode;
+  tone: "neutral" | "danger";
+  /** A sync is waiting or under way. */
+  running: boolean;
   title: string;
   detail: string | null;
 }
@@ -23,53 +22,45 @@ export function syncWords(sync: SyncState, tableCount?: number, now = new Date()
     case "pending":
       return {
         tone: "neutral",
-        icon: <Clock aria-hidden />,
+        running: true,
         title: sync.lastSyncedAt === null ? t("Waiting for its first sync") : t("Waiting to sync"),
-        detail: t("Novi will read its tables and fields in a moment."),
+        detail: null,
       };
     case "running":
-      return {
-        tone: "neutral",
-        icon: <Spinner />,
-        title: t("Syncing"),
-        detail:
-          sync.startedAt === null
-            ? t("Reading its tables and fields.")
-            : t("Reading its tables and fields since {time}.", {
-                time: formatDateTime(sync.startedAt),
-              }),
-      };
+      return { tone: "neutral", running: true, title: t("Syncing"), detail: null };
     case "ok":
       return {
-        tone: "success",
-        icon: <CircleCheck aria-hidden />,
+        tone: "neutral",
+        running: false,
         title:
           sync.lastSyncedAt === null
             ? t("Synced")
             : t("Synced {when}", { when: when(sync.lastSyncedAt) }),
-        detail: tableCount === undefined ? null : t("Found {count} tables.", { count: tableCount }),
+        detail: tableCount === undefined ? null : t("{count} tables", { count: tableCount }),
       };
     case "failed":
       return {
         tone: "danger",
-        icon: <CircleAlert aria-hidden />,
+        running: false,
         title: t("Sync failed"),
         detail: [
           sync.lastError ?? t("The server did not say why."),
           sync.lastSyncedAt === null
-            ? t("It has not synced yet.")
+            ? null
             : t("The last sync that worked was {when}.", { when: when(sync.lastSyncedAt) }),
-        ].join(" "),
+        ]
+          .filter(Boolean)
+          .join(" "),
       };
   }
 }
 
-/** A source's sync in one line, for lists. */
+/** A source's sync in a few words, for lists and title rows; a spinner while it runs. */
 export function SyncSummary({ sync }: { sync: SyncState }) {
   const words = syncWords(sync);
   return (
     <span className="ds-sync-summary" data-tone={words.tone}>
-      {words.icon}
+      {words.running ? <Spinner size={14} /> : null}
       <span>{words.title}</span>
     </span>
   );

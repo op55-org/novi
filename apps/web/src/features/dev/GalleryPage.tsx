@@ -55,6 +55,7 @@ import {
   Logo,
   Menu,
   NoAccess,
+  Notice,
   NumberField,
   PageHeader,
   PasswordField,
@@ -911,7 +912,6 @@ function ToastSection() {
       </Row>
       <div style={{ display: "grid", gap: 8, maxWidth: 420 }}>
         <div className="ui-toast" data-tone="success" role="presentation">
-          <ArchiveRestore className="ui-toast__icon" aria-hidden />
           <div className="ui-toast__text">
             <span className="ui-toast__title">Moved “Finance” to the trash</span>
           </div>
@@ -933,9 +933,7 @@ function DisplaySection() {
         <Badge>Native</Badge>
         <Badge tone="bay">Admin</Badge>
         <Badge tone="success">Synced</Badge>
-        <Badge tone="danger" icon={<Trash2 aria-hidden />}>
-          In the trash
-        </Badge>
+        <Badge tone="danger">Failed</Badge>
         <Badge tone="mimosa">Editing</Badge>
       </Row>
       <Row label="Counts">
@@ -958,7 +956,6 @@ function DisplaySection() {
       <div className="gallery__grid">
         <Card
           title="Revenue"
-          description="Sum of Total from Orders"
           actions={<IconButton label="More actions" icon={<Ellipsis />} size="compact" />}
         >
           <Skeleton height={120} radius="control" />
@@ -1096,9 +1093,7 @@ function StateSection() {
       <div className="gallery__grid gallery__grid--wide">
         <Card>
           <EmptyState
-            icon={<LayoutDashboard />}
             title="No dashboards yet"
-            description="Create one to bring your questions together."
             action={
               <Button variant="primary" icon={<Plus />}>
                 New dashboard
@@ -1116,17 +1111,43 @@ function StateSection() {
           />
         </Card>
         <Card>
+          <ErrorState
+            title="Could not run"
+            error={failure}
+            onRetry={() => undefined}
+            size="small"
+            align="center"
+          />
+        </Card>
+        <Card>
           <NoAccess what="this collection" size="compact" />
         </Card>
         <Card>
           <EmptyState
-            icon={<Search />}
             title="No rows match"
             description="Status is Paid, and Created at is in the last 7 days."
             size="compact"
           />
         </Card>
       </div>
+      <Row label="Notices">
+        <Notice
+          role="note"
+          action={
+            <Button size="compact" icon={<ArchiveRestore />}>
+              Restore
+            </Button>
+          }
+        >
+          This collection is in the trash, so people do not see it.
+        </Notice>
+        <Notice tone="success" title="Connected">
+          PostgreSQL 16.4
+        </Notice>
+        <Notice tone="danger" title="Sync failed">
+          The database refused the user name or password.
+        </Notice>
+      </Row>
     </Section>
   );
 }

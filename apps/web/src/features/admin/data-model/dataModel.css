@@ -1,43 +1,7 @@
 /* The data model: a source's tables beside the chosen table and its fields. */
 
 .dm-sources {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: var(--space-3);
-  max-width: 900px;
-}
-
-.dm-source {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  background: var(--stone-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  color: var(--ink);
-}
-
-a.dm-source:hover {
-  border-color: var(--bay);
-  text-decoration: none;
-}
-
-.dm-source__name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font: var(--text-heading);
-}
-
-.dm-source__name svg {
-  width: 18px;
-  height: 18px;
-  color: var(--bay);
-}
-
-.dm-source__meta {
-  color: var(--ink-2);
-  font: var(--text-small);
+  max-width: 640px;
 }
 
 /* -- Two panes ------------------------------------------------------------- */
@@ -129,7 +93,6 @@ a.dm-source:hover {
   justify-content: space-between;
   gap: var(--space-2);
   padding: 0 var(--space-3);
-  background: var(--stone-2);
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
   font: var(--text-small);
@@ -182,13 +145,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   white-space: nowrap;
 }
 
-.dm-table-link__name > svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--ink-2);
-}
-
 .dm-table-link__meta,
 .dm-table-link__description {
   overflow: hidden;
@@ -207,7 +163,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
   margin-left: auto;
   padding: 0 6px;
   background: var(--stone-2);
@@ -215,11 +170,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   color: var(--ink-2);
   font: var(--text-small);
   font-weight: 400;
-}
-
-.dm-hidden-mark svg {
-  width: 14px;
-  height: 14px;
 }
 
 /* -- One table ------------------------------------------------------------- */
@@ -253,7 +203,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   font-weight: 650;
 }
 
-.dm-help,
 .dm-muted {
   max-width: 75ch;
   color: var(--ink-2);
@@ -275,24 +224,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.dm-note {
-  display: flex;
-  gap: var(--space-2);
-  max-width: 75ch;
-  padding: var(--space-2) var(--space-3);
-  background: var(--stone-2);
-  border-radius: var(--radius-control);
-  color: var(--ink-2);
-  font: var(--text-small);
-}
-
-.dm-note svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
 }
 
 /* Text edited in place: it reads as text until hovered or focused. */
@@ -491,9 +422,8 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: var(--space-4) var(--space-5);
-  margin-top: var(--space-3);
-  padding: var(--space-3) 0 0;
-  border-top: 1px dashed var(--line);
+  margin-top: var(--space-4);
+  padding-bottom: var(--space-2);
 }
 
 .dm-display {
@@ -501,10 +431,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   grid-template-columns: auto minmax(0, 200px);
   align-items: center;
   gap: var(--space-2) var(--space-3);
-}
-
-.dm-display .dm-help {
-  grid-column: 2;
 }
 
 .dm-facts {

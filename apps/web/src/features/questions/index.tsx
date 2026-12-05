@@ -2,7 +2,7 @@ import "./questions.css";
 import { isNoviError, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { ChartColumnBig, FileQuestion, Link2Off, SquareCode } from "lucide-react";
+import { ChartColumnBig } from "lucide-react";
 import { useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -37,24 +37,14 @@ export function NewQuestionPage() {
     return (
       <Page title={t("New SQL query")}>
         <PageHeader title={t("New SQL query")} />
-        <EmptyState
-          icon={<SquareCode />}
-          title={t("The SQL editor will be here")}
-          description={t(
-            "Write SQL against a data source with completion for its tables and fields, run it, and chart the result.",
-          )}
-          headingLevel={2}
-        />
+        <EmptyState title={t("The SQL editor is coming.")} headingLevel={2} />
       </Page>
     );
   }
   if (draft === undefined) {
     return (
       <Page title={t("New question")}>
-        <PageHeader
-          title={t("New question")}
-          description={t("What data do you want to ask about? Pick a table to see its rows.")}
-        />
+        <PageHeader title={t("New question")} />
         <DataPicker forDashboard={dashboard} />
       </Page>
     );
@@ -108,7 +98,6 @@ export function SavedQuestionPage() {
           <NoAccess what={t("this question")} headingLevel={1} />
         ) : isNoviError(error) && error.code === "not-found" ? (
           <EmptyState
-            icon={<FileQuestion />}
             title={t("This question does not exist")}
             description={t("It may have been deleted, or the link is mistyped.")}
             headingLevel={1}
@@ -130,9 +119,8 @@ export function SavedQuestionPage() {
       <Page title={data.name} width="full">
         <PageHeader title={data.name} description={data.description} />
         <EmptyState
-          icon={<SquareCode />}
           title={t("This question is written in SQL")}
-          description={t("SQL questions will open in the SQL editor, which is coming.")}
+          description={t("The SQL editor is coming.")}
           headingLevel={2}
         />
       </Page>
@@ -147,7 +135,6 @@ function BrokenLink({ message }: { message: string }) {
   return (
     <Page title={t("Question")}>
       <EmptyState
-        icon={<Link2Off />}
         title={t("This link cannot be opened")}
         description={message}
         headingLevel={1}

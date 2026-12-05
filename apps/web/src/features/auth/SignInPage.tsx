@@ -1,7 +1,7 @@
 import { authRoutes, isNoviError } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
-import { CircleAlert, Clock, LogIn } from "lucide-react";
+import { LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
@@ -51,9 +51,7 @@ export function SignInPage() {
 
   const failure = signIn.error;
   return (
-    <AuthFrame
-      foot={t("Forgot your password? Ask an administrator for a link to choose a new one.")}
-    >
+    <AuthFrame foot={t("Forgot your password? Ask an administrator.")}>
       <div className="auth__head">
         <h1 className="auth__title">{t("Sign in to {site}", { site: siteName })}</h1>
       </div>
@@ -98,11 +96,11 @@ export function SignInPage() {
             />
           </Field>
           {failure && wait !== null ? (
-            <AuthAlert icon={<Clock aria-hidden />}>
+            <AuthAlert>
               {t("Too many attempts to sign in.")} {tryAgainIn(wait)}
             </AuthAlert>
           ) : failure && !(isNoviError(failure) && failure.code === "rate-limited") ? (
-            <AuthAlert icon={<CircleAlert aria-hidden />}>{failure.message}</AuthAlert>
+            <AuthAlert>{failure.message}</AuthAlert>
           ) : null}
           <Button
             type="submit"
@@ -115,7 +113,7 @@ export function SignInPage() {
           </Button>
         </form>
       ) : providers.length === 0 ? (
-        <AuthAlert icon={<CircleAlert aria-hidden />}>
+        <AuthAlert>
           {t("No way to sign in is set up here. Ask the person who runs Novi.")}
         </AuthAlert>
       ) : null}

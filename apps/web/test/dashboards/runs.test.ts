@@ -271,6 +271,51 @@ describe("running a dashboard's cards", () => {
     expect(runs.snapshot("b").run?.status).toBe("failed");
   });
 
+  it("says when every card failed for one reason, and asks again for those that failed", async () => {
+    const { runs, streams } = runner();
+    const seen: unknown[] = [];
+    runs.subscribeShared(() => seen.push(runs.sharedFailure));
+    runs.plan([card("a"), card("b"), card("c")], {});
+    for (const id of ["a", "b", "c"]) runs.setVisibility(id, "visible");
+    await settle();
+    const unreachable = { code: "unavailable", message: "Novi's server could not be reached." };
+    streams[0]?.send({ type: "error", error: unreachable });
+    streams[0]?.end();
+    await settle();
+    expect(String(runs.sharedFailure?.error)).toContain("could not be reached");
+    // Told once, not once per card.
+    expect(seen).toHaveLength(1);
+
+    runs.retryFailed();
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["a", "b", "c"]);
+    expect(runs.sharedFailure).toBeNull();
+
+    // A card with an answer: each failure is its card's own again.
+    streams[1]?.send({ type: "result", key: "a", result: result(1) });
+    streams[1]?.send({ type: "error", error: unreachable });
+    streams[1]?.end();
+    await settle();
+    expect(runs.snapshot("b").run?.status).toBe("failed");
+    expect(runs.sharedFailure).toBeNull();
+  });
+
+  it("does not share a refusal, which is card by card", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    streams[0]?.send({
+      type: "error",
+      error: { code: "forbidden", message: "You may not see this data." },
+    });
+    streams[0]?.end();
+    await settle();
+    expect(runs.snapshot("a").run?.status).toBe("failed");
+    expect(runs.sharedFailure).toBeNull();
+  });
+
   it("asks for a card not saved yet through its question", async () => {
     const { runs, streams } = runner();
     const unsaved: PlannedCard = {

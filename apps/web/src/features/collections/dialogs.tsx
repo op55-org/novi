@@ -112,7 +112,6 @@ export function NewCollectionDialog({
         onOpenChange(next);
       }}
       title={t("New collection")}
-      description={t("A collection holds questions, dashboards, and other collections.")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -282,10 +281,8 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
       title={t("Move “{name}”", { name: item.name })}
       description={
         item.type === "collection"
-          ? t(
-              "Everything in it moves with it. People see it where it goes, with that collection's access.",
-            )
-          : t("People see it where it goes, with that collection's access.")
+          ? t("Everything in it moves too, and takes the access of where it goes.")
+          : t("It takes the access of where it goes.")
       }
     >
       <form

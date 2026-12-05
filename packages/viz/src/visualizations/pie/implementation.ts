@@ -126,7 +126,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             kind: "number",
             key: "minShare",
             label: "Smallest slice",
-            help: "Slices under this share of the whole join “Other”: 0.02 is 2%.",
+            help: "A share of the whole: 0.02 is 2%.",
             min: 0,
             max: 0.5,
             advanced: true,

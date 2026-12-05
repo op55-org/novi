@@ -43,7 +43,7 @@ export interface PhraseEditorApi {
 export interface PhraseProps {
   /** The part as words: "Sum of Total". */
   children: ReactNode;
-  /** What kind of part it is, said to assistive technology and as the editor's title: "Measure". */
+  /** What kind of part it is, said to assistive technology and naming its editor: "Measure". */
   kind: string;
   /**
    * Its accessible name. By default its kind and its words ("Measure: Sum
@@ -132,7 +132,7 @@ export function Phrase({
           ? t("{kind}. Press Enter to change it, Delete to remove it.", { kind })
           : t("{kind}. Press Enter to change it.", { kind })}
       </span>
-      <PopoverContent className="ui-phrase__editor" title={kind} aria-label={kind}>
+      <PopoverContent className="ui-phrase__editor" aria-label={kind}>
         {typeof editor === "function" ? editor(api) : editor}
         <div className="ui-phrase__editor-footer">
           {onRemove ? (
@@ -166,7 +166,7 @@ export interface PhraseAddProps {
   children?: ReactNode;
   /** Chooses what to add; shown in a popover. */
   editor: ReactNode | ((api: PhraseEditorApi) => ReactNode);
-  /** The editor's title; the label by default. */
+  /** The editor's accessible name; the label by default. */
   title?: string;
   className?: string;
 }
@@ -194,11 +194,7 @@ export function PhraseAdd({ label, children, editor, title, className }: PhraseA
           <Primitive.Trigger asChild>{button}</Primitive.Trigger>
         </Tooltip>
       )}
-      <PopoverContent
-        className="ui-phrase__editor"
-        title={title ?? label}
-        aria-label={title ?? label}
-      >
+      <PopoverContent className="ui-phrase__editor" aria-label={title ?? label}>
         {typeof editor === "function" ? editor({ close: () => setOpen(false) }) : editor}
       </PopoverContent>
     </Primitive.Root>

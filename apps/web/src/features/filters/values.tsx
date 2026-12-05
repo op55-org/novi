@@ -115,7 +115,7 @@ export function ValuesEditor(props: ValuesProps) {
     listed && all.data?.timedOut
       ? t("Listing the values took too long. Type to search them.")
       : listed && all.data?.truncated
-        ? t("There are too many values to list. Type to search them.")
+        ? t("Too many values to list. Type to search them.")
         : listed && all.isError
           ? t("The values could not be listed. Type the ones you want.")
           : undefined;
@@ -189,15 +189,13 @@ function Checklist({
         {shown.length === 0 ? (
           <p className="filter-values__none">
             {options.length === 0
-              ? t("There are no values to choose from.")
+              ? t("No values to choose from.")
               : t("Nothing matches “{search}”.", { search })}
           </p>
         ) : null}
       </fieldset>
       {someFailed ? (
-        <p className="filter-values__hint">
-          {t("Some of the questions this filter is wired to could not list their values.")}
-        </p>
+        <p className="filter-values__hint">{t("Some questions could not list their values.")}</p>
       ) : null}
     </div>
   );
@@ -328,7 +326,7 @@ function TypedValues({
         ))}
       </div>
       {source !== null && !numeric && suggestions.data?.truncated ? (
-        <p className="filter-values__hint">{t("More values match. Keep typing to narrow them.")}</p>
+        <p className="filter-values__hint">{t("More match. Keep typing.")}</p>
       ) : null}
       {values.length > 0 ? (
         <Button size="compact" variant="quiet" onClick={() => onChange([])}>

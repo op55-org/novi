@@ -6,16 +6,14 @@ import { cx } from "./cx.ts";
 export interface BadgeProps {
   /** `neutral` for plain facts; the others carry meaning, so pair them with words. */
   tone?: "neutral" | "bay" | "success" | "danger" | "mimosa";
-  icon?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-/** A short label beside something: "Admin", "Syncing", "Failed". */
-export function Badge({ tone = "neutral", icon, className, children }: BadgeProps) {
+/** A short label beside something, in words alone: "Admin", "Syncing", "Failed". */
+export function Badge({ tone = "neutral", className, children }: BadgeProps) {
   return (
     <span className={cx("ui-badge", className)} data-tone={tone}>
-      {icon}
       {children}
     </span>
   );

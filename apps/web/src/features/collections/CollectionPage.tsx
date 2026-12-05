@@ -9,12 +9,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import {
-  ArchiveRestore,
   ChartColumnBig,
   Ellipsis,
   FolderInput,
   FolderPlus,
-  FolderX,
   LayoutDashboard,
   Pencil,
   Plus,
@@ -28,7 +26,6 @@ import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
-  Badge,
   Button,
   ConfirmDialog,
   EmptyState,
@@ -39,6 +36,7 @@ import {
   Menu,
   type MenuEntry,
   NoAccess,
+  Notice,
   PageHeader,
   Skeleton,
   Table,
@@ -78,7 +76,6 @@ export function CollectionPage() {
       return (
         <Page title={t("Collection not found")}>
           <EmptyState
-            icon={<FolderX />}
             title={t("This collection does not exist")}
             description={t("It may have been deleted, or the link is mistyped.")}
             headingLevel={1}
@@ -224,11 +221,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                 align="end"
                 entries={manage}
                 trigger={
-                  <IconButton
-                    variant="secondary"
-                    label={t("Collection actions")}
-                    icon={<Ellipsis />}
-                  />
+                  <IconButton variant="quiet" label={t("Collection actions")} icon={<Ellipsis />} />
                 }
               />
             ) : null}
@@ -322,22 +315,19 @@ function ArchivedNotice({ collection }: { collection: Collection }) {
       toast({ tone: "error", title: t("Novi could not restore it"), description: error.message }),
   });
   return (
-    <div className="app-notice" role="status">
-      <Badge tone="danger" icon={<Trash2 aria-hidden />}>
-        {t("In the trash")}
-      </Badge>
-      <span>{t("This collection is in the trash, so people do not see it.")}</span>
-      {collection.canManage ? (
-        <Button
-          size="compact"
-          icon={<ArchiveRestore />}
-          loading={restore.isPending}
-          onClick={() => restore.mutate()}
-        >
-          {t("Restore")}
-        </Button>
-      ) : null}
-    </div>
+    <Notice
+      className="app-notice"
+      role="status"
+      action={
+        collection.canManage ? (
+          <Button size="compact" loading={restore.isPending} onClick={() => restore.mutate()}>
+            {t("Restore")}
+          </Button>
+        ) : undefined
+      }
+    >
+      {t("This collection is in the trash, so people do not see it.")}
+    </Notice>
   );
 }
 
@@ -346,24 +336,10 @@ function EmptyCollection({ collection }: { collection: Collection }) {
   const canAdd = collection.canEdit && !collection.archived;
   return (
     <EmptyState
-      icon={<FolderPlus />}
       title={t("Nothing here yet")}
-      description={
-        canAdd
-          ? t(
-              "Save questions and dashboards here, or make collections inside it to keep things in order.",
-            )
-          : t("When someone saves questions or dashboards here, you will see them.")
-      }
       action={
         canAdd ? (
-          <Button
-            variant="primary"
-            icon={<FolderPlus />}
-            onClick={() => shell.newCollection(collection.id)}
-          >
-            {t("New collection")}
-          </Button>
+          <Button onClick={() => shell.newCollection(collection.id)}>{t("New collection")}</Button>
         ) : undefined
       }
     />

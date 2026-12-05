@@ -10,7 +10,7 @@ import {
   sortByColumns,
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
-import { ChartColumnBig, CircleStop, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
+import { ChartColumnBig, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -133,8 +133,12 @@ export function ResultArea({
     [sorted, truncated, canSort],
   );
 
+  // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
-    () => <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />,
+    () =>
+      sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
+        <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />
+      ) : undefined,
     [query, metadata, onEdit],
   );
 
@@ -149,7 +153,7 @@ export function ResultArea({
         <NoAccess
           size="compact"
           what={t("the data this question reads")}
-          who={`${failure.message} ${t("An administrator can give one of your groups access. Ask them, and say what you need it for.")}`}
+          who={`${failure.message} ${t("An administrator can give you access.")}`}
         />
       </div>
     );
@@ -158,11 +162,9 @@ export function ResultArea({
       <div className="viz-state">
         <EmptyState
           size="compact"
-          icon={<CircleStop />}
           title={t("The run was stopped")}
-          description={t("Nothing ran to the end, so there is no answer to show yet.")}
           action={
-            <Button variant="primary" icon={<RotateCw />} onClick={() => runner.retry()}>
+            <Button icon={<RotateCw />} onClick={() => runner.retry()}>
               {t("Run again")}
             </Button>
           }
@@ -317,9 +319,6 @@ function EmptyFilters({
   onEdit: ResultAreaProps["onEdit"];
 }) {
   const filters = sentence(query, metadata.provider).filter((part) => part.kind === "filter");
-  if (filters.length === 0) {
-    return t("The question ran and found no rows. The table may be empty.");
-  }
   return (
     <>
       {t("These filters leave every row out:")}{" "}
@@ -350,7 +349,7 @@ function EmptyFilters({
   );
 }
 
-/** What the run came to: rows, whether it was cut short, how long it took, and when it ran. */
+/** What the run came to: its rows (unless cut short, which the drawing says), how long it took, and when it ran. */
 function ResultFooter({
   result,
   finishedAt,
@@ -366,12 +365,8 @@ function ResultFooter({
   const when = cached ?? (finishedAt === null ? null : new Date(finishedAt).toISOString());
   return (
     <p className="question-result__footer">
-      <span>{t("{count} rows", { count: result.rowCount })}</span>
-      {result.truncated ? (
-        <span>
-          {t("Cut short: there are more. Add a filter or a summary to narrow the question.")}
-        </span>
-      ) : null}
+      {/* A result cut short says so under its drawing ("Showing the first 2,000 rows"), once. */}
+      {result.truncated ? null : <span>{t("{count} rows", { count: result.rowCount })}</span>}
       <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
       {when ? (
         <span>
@@ -380,7 +375,7 @@ function ResultFooter({
             : t("Ran {when}", { when: formatRelative(when) })}
         </span>
       ) : null}
-      {stale ? <span>{t("Stopped: this is the answer from before your last change.")}</span> : null}
+      {stale ? <span>{t("Stopped: this answer is from before your last change.")}</span> : null}
       {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
     </p>
   );

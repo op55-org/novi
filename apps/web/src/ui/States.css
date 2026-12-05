@@ -1,15 +1,15 @@
 /*
  * The states every data-bearing view has (docs/design.md, "States"):
- * empty, error, and no access. Each says what would be here and offers the
- * one next step.
+ * empty, error, and no access. Words only: a title, a line where one is
+ * needed, and the one next step. The page around a state gives it its
+ * space, so a state adds none above itself.
  */
 
 .ui-state {
   display: grid;
   justify-items: start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   max-width: 560px;
-  padding: var(--space-7) 0;
 }
 
 .ui-state[data-align="center"] {
@@ -19,47 +19,11 @@
 }
 
 .ui-state[data-size="compact"] {
-  gap: var(--space-2);
-  padding: var(--space-3) 0;
+  gap: var(--space-1);
 }
 
-.ui-state__icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: var(--space-1);
-  background: var(--stone-2);
-  border-radius: var(--radius-card);
-  color: var(--ink-2);
-}
-
-.ui-state__icon svg {
-  width: 24px;
-  height: 24px;
-}
-
-.ui-state[data-tone="error"] .ui-state__icon {
-  background: var(--danger-wash);
-  color: var(--danger);
-}
-
-.ui-state[data-tone="mimosa"] .ui-state__icon {
-  background: var(--mimosa-wash);
-  color: var(--ink);
-}
-
-.ui-state[data-size="compact"] .ui-state__icon {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-control);
-}
-
+/* A heading under the page's title. */
 .ui-state__title {
-  font: var(--text-title);
-}
-
-.ui-state[data-size="compact"] .ui-state__title {
   font: var(--text-heading);
 }
 
@@ -75,9 +39,42 @@
   margin-top: var(--space-2);
 }
 
+/* Too small a box for the rest: the title and its buttons on one line. */
+.ui-state[data-size="small"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+}
+
+.ui-state[data-size="small"][data-align="center"] {
+  justify-content: center;
+}
+
+.ui-state[data-size="small"] .ui-state__title {
+  font: var(--text-body);
+  font-weight: 600;
+}
+
+.ui-state[data-size="small"] .ui-state__actions {
+  gap: 0;
+  margin-top: 0;
+}
+
+/* The page's own title, when the state is the page. */
+.ui-state[data-level="1"]:not([data-size="compact"]) .ui-state__title {
+  font: var(--text-title);
+}
+
+/* Why it failed, behind "Why?". */
+.ui-state__why {
+  display: grid;
+  gap: var(--space-2);
+  max-width: min(360px, calc(100vw - var(--space-4)));
+}
+
 .ui-state__details {
   width: 100%;
-  margin-top: var(--space-2);
 }
 
 .ui-state[data-align="center"] .ui-state__details {
@@ -124,9 +121,4 @@
   font: var(--text-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.ui-state[data-size="compact"] .ui-state__icon svg {
-  width: 18px;
-  height: 18px;
 }

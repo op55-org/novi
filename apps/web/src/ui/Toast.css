@@ -41,21 +41,6 @@
   animation: ui-toast-out var(--duration-fast) var(--ease);
 }
 
-.ui-toast__icon {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-}
-
-.ui-toast[data-tone="success"] .ui-toast__icon {
-  color: color-mix(in srgb, var(--success) 40%, var(--stone-0));
-}
-
-.ui-toast[data-tone="error"] .ui-toast__icon {
-  color: color-mix(in srgb, var(--danger) 45%, var(--stone-0));
-}
-
 .ui-toast__text {
   display: grid;
   flex: 1;

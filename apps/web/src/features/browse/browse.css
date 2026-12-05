@@ -1,4 +1,4 @@
-/* Browse data: data sources, each with its tables as a list of links. */
+/* Browse data: each data source, its name and description over a list of its tables. */
 
 .browse {
   display: grid;
@@ -11,17 +11,8 @@
 }
 
 .browse__source-header {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.browse__source-header > svg {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-  color: var(--ink-2);
+  display: grid;
+  gap: 2px;
 }
 
 .browse__source-header h2 {
@@ -35,76 +26,4 @@
 
 .browse__note {
   color: var(--ink-2);
-}
-
-.browse__tables {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.browse__table {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 56px;
-  height: 100%;
-  padding: var(--space-3);
-  background: var(--stone-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  color: var(--ink);
-  text-decoration: none;
-  transition: border-color var(--duration-fast) var(--ease);
-}
-
-.browse__table:hover {
-  border-color: var(--ink-3);
-}
-
-.browse__table:focus-visible {
-  box-shadow: var(--focus-ring);
-  outline: none;
-}
-
-.browse__table > svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--bay);
-}
-
-.browse__table-text {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-}
-
-.browse__table-name {
-  font-weight: 650;
-}
-
-.browse__table-description {
-  overflow: hidden;
-  color: var(--ink-2);
-  font: var(--text-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browse__table-rows {
-  flex: none;
-  color: var(--ink-2);
-  font: var(--text-small);
-  font-variant-numeric: tabular-nums;
-}
-
-.browse__table-go {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--ink-3);
 }

@@ -1,5 +1,4 @@
 import "./Field.css";
-import { CircleAlert } from "lucide-react";
 import { createContext, type ReactNode, useContext, useId } from "react";
 import { t } from "../i18n/index.ts";
 
@@ -43,7 +42,11 @@ export function useFieldControl(own: {
 
 export interface FieldProps {
   label: ReactNode;
-  /** A sentence under the control that says what to enter or what it does. */
+  /**
+   * A few words under the control, only where the format cannot be guessed
+   * or a wrong value does harm ("At least 8 characters."). A label that
+   * needs a sentence is the wrong label.
+   */
   help?: ReactNode;
   /** What is wrong with the value and how to fix it. Marks the control invalid. */
   error?: ReactNode;
@@ -93,8 +96,7 @@ export function Field({
       <FieldContext.Provider value={control}>{children}</FieldContext.Provider>
       {hasError ? (
         <p className="ui-field__error" id={errorId}>
-          <CircleAlert aria-hidden />
-          <span>{error}</span>
+          {error}
         </p>
       ) : null}
       {help ? (
@@ -135,8 +137,7 @@ export function FieldSet({ legend, help, error, optional, className, children }:
         {children}
         {hasError ? (
           <p className="ui-field__error" id={`${id}-error`}>
-            <CircleAlert aria-hidden />
-            <span>{error}</span>
+            {error}
           </p>
         ) : null}
         {help ? (

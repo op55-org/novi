@@ -172,7 +172,12 @@ stairs, and Novi turns a cell of a table into a point.
   quiet until hovered or focused.
 - **Icons name actions.** An icon stands for a thing that can be pressed or
   a kind of thing in a list. None is put beside a heading, a label, or a
-  message to dress it.
+  message to dress it: states, notices, toasts, field errors, and badges
+  are words alone. A list whose rows are all one kind leaves the kind's
+  icon out.
+- **Notices** (what needs attention now: a failed sync, something in the
+  trash, what a test found) are a tint with no hairline and no icon, a line
+  of words, and at most one action.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
   table rows 32 px.
 - **Motion** answers an action: a popover opening, a card settling after a
@@ -205,10 +210,18 @@ stairs, and Novi turns a cell of a table into a point.
   on narrow windows and hides on phones behind a menu button.
 - **New** is the one filled button in the sidebar: a question, a SQL query,
   a dashboard, or a collection.
-- The header holds where you are (breadcrumbs) and search. Page actions sit
-  at the right of the page's own title row, the primary one last.
+- The header holds the trail back (breadcrumbs) and search. A trail shows
+  only when it has somewhere to go back to: a page one level down shows
+  none, since its title already says where you are. Page actions sit at
+  the right of the page's own title row, the primary one last.
 - Content is left-aligned on a 12-column grid with a 1200 px reading
   measure for lists and forms; dashboards and questions use the full width.
+- Every page starts with the same title row: its title, its subject's own
+  line under it where it has one (a collection's description, a data
+  source's engine), and its actions at the right.
+- Places to go (admin's areas, the kinds of database, a source's tables,
+  what was opened recently) are one list in one frame, its rows a table's
+  height and inset. Things to act on are a table.
 - Admin is the same shell with its own sidebar, entered and left through
   one link, so people always know which mode they are in.
 
@@ -260,8 +273,12 @@ A question is shown, and edited, as a sentence of parts:
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or break out by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
-  dashboard. A card whose question the person may not see says so, without
-  its title.
+  dashboard. When every card failed for one reason (the server cannot be
+  reached), the page says it once above the cards, with one Retry, and
+  each card says only "Could not run". A card whose question the person
+  may not see says so, without its title.
+- One filled button: **Save** while editing. A destructive choice beside
+  it (removing a filter, discarding changes) is a plain button.
 
 ## Words
 
@@ -293,23 +310,26 @@ A cluttered screen is a failed one. Before adding words, remove some.
 | A callout is for now | Banners and notes are for what needs attention at this moment: an error, a warning about what is about to happen. Never for how the product works. |
 | Explain at the moment of need | What a choice means is said when it is being chosen, in a few words beside it or on the confirmation, not in advance for every choice on the screen. |
 | Once | A thing is said once per screen. Nothing on screen repeats what a title, a label, or a button already says. |
-| Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name. |
+| Advanced is closed | Options most people never change are behind one disclosure, closed, with a plain name: one per form, at its end ("Advanced options"). |
 
 Explanations, background, and how-to belong in the documentation site
-(planned, separate from the app). The app links to it from one Help entry,
+(planned, separate from the app); until it is written,
+[guide-notes.md](guide-notes.md) collects them by screen. The app links to it from one Help entry,
 and from a "Learn more" link only where a decision has consequences a
 person cannot undo or see: who can read what, credentials, deleting.
 
 ## States
 
-Every data-bearing view has all of these, designed, not improvised:
+Every data-bearing view has all of these, designed, not improvised. A
+state is words only: a title, a second line where the title cannot say it
+alone, and its one action.
 
 | State | Shows |
 | --- | --- |
 | Loading | A skeleton of the final shape after 200 ms; never a spinner over nothing |
 | Empty | What would be here and the action that creates it |
 | No results | "No rows match", with the filters that caused it |
-| Error | What failed, why, and Retry; technical detail behind "Show details" |
+| Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |

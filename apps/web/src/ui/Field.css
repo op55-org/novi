@@ -25,18 +25,9 @@
 }
 
 .ui-field__error {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  max-width: 75ch;
   color: var(--danger);
   font: var(--text-small);
-}
-
-.ui-field__error svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 2px;
 }
 
 /* A group of controls with one label (radio buttons, a segmented control). */

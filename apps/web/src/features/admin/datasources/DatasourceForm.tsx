@@ -8,8 +8,6 @@ import {
 } from "@novi/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { ChevronRight, CircleAlert, CircleCheck, PlugZap, ShieldCheck } from "lucide-react";
-import { Collapsible } from "radix-ui";
 import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
@@ -22,7 +20,7 @@ import {
   Form,
   formValueToSubmit,
   initialFormValue,
-  Link,
+  Notice,
   RadioGroup,
   Select,
   Switch,
@@ -32,19 +30,13 @@ import {
   validateForm,
 } from "../../../ui/index.ts";
 import { invalidateDatasources } from "./data.ts";
-import {
-  accessChoices,
-  type InitialAccess,
-  readOnlySentence,
-  syncIntervalChoices,
-  timeZones,
-} from "./words.ts";
+import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
 /**
  * Adding or changing a data source: its name, the engine's own connection
  * form (rendered from the driver's `FormSpec`, never written per engine),
- * who may use it (when adding), sampling, and, one click further, its time
- * zone and how often it syncs.
+ * who may use it (when adding), and, under the form's one "Advanced
+ * options", sampling, its time zone, and how often it syncs.
  *
  * Saving a connection that changed tests it first. A test that fails
  * because the database could not be reached offers to save anyway, which
@@ -76,7 +68,9 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     description: saved?.description ?? "",
     settings: initialFormValue(engine.form, saved?.settings),
     access: "none",
-    profiling: saved?.profiling ?? true,
+    // Sampling reads rows nobody asked for, which an engine that bills by
+    // the data read charges for: off by default there, as the server does.
+    profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
   };
@@ -272,36 +266,17 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   });
 
   const saving = save.isPending || (check.state === "testing" && check.whileSaving);
-  const readOnlyNote = (
-    <div className="ds-note">
-      <ShieldCheck aria-hidden />
-      <p>
-        {t(
-          "Novi only reads from data sources. Where the database asks for an account, give Novi one that can only read.",
-        )}{" "}
-        {readOnlySentence(engine.capabilities.readOnly)}
-      </p>
-    </div>
-  );
 
   return (
     <form ref={formRef} className="ds-form" onSubmit={(event) => void submit(event)} noValidate>
-      <section className="ds-form__section" aria-labelledby={`${nameId}-about`}>
-        <h2 className="ds-form__title" id={`${nameId}-about`}>
-          {t("About it")}
-        </h2>
-        <Field
-          id={nameId}
-          label={t("Name")}
-          help={t("What people will see it called: “Shop”, “Warehouse”, “Billing”.")}
-          error={nameError}
-          required
-        >
+      <div className="ds-form__group">
+        <Field id={nameId} label={t("Name")} error={nameError} required>
           <TextField
             value={draft.name}
             onChange={(event) => change({ name: event.target.value })}
             autoComplete="off"
             maxLength={255}
+            placeholder={t("Warehouse")}
           />
         </Field>
         <Field label={t("Description")} optional error={server.fields.description}>
@@ -312,60 +287,31 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
             placeholder={t("What it holds, and who looks after it")}
           />
         </Field>
-      </section>
+      </div>
 
-      <section className="ds-form__section" aria-labelledby={`${nameId}-connection`}>
-        <h2 className="ds-form__title" id={`${nameId}-connection`}>
-          {t("Connection")}
-        </h2>
-        {readOnlyNote}
-        <Form
-          spec={engine.form}
-          value={draft.settings}
-          onChange={changeSettings}
-          secrets={secrets}
-          errors={settingErrors}
-          disabled={save.isPending}
-        />
-      </section>
+      {engine.capabilities.readOnly === "none" ? (
+        // This engine cannot be held to reading, so the account is what keeps the data safe.
+        <p className="ds-form__caution">{t("Give Novi an account that can only read.")}</p>
+      ) : null}
 
-      {adding ? (
-        <section className="ds-form__section">
+      <Form
+        spec={engine.form}
+        value={draft.settings}
+        onChange={changeSettings}
+        secrets={secrets}
+        errors={settingErrors}
+        disabled={save.isPending}
+        advanced={<AdvancedSettings draft={draft} change={change} />}
+      >
+        {adding ? (
           <RadioGroup
-            legend={<span className="ds-form__title">{t("Who may use it")}</span>}
-            help={t("You can change this later in Permissions, group by group.")}
+            legend={t("Who may use it")}
             value={draft.access}
             onValueChange={(value) => change({ access: value as InitialAccess })}
             options={accessChoices()}
           />
-        </section>
-      ) : (
-        <section className="ds-form__section" aria-labelledby={`${nameId}-access`}>
-          <h2 className="ds-form__title" id={`${nameId}-access`}>
-            {t("Who may use it")}
-          </h2>
-          <p className="ds-form__text">
-            {t("Which groups may see and build questions on it is set in")}{" "}
-            <Link to="/admin/permissions">{t("Permissions")}</Link>.
-          </p>
-        </section>
-      )}
-
-      <section className="ds-form__section" aria-labelledby={`${nameId}-syncing`}>
-        <h2 className="ds-form__title" id={`${nameId}-syncing`}>
-          {t("Syncing")}
-        </h2>
-        <Switch
-          checked={draft.profiling}
-          onCheckedChange={(profiling) => change({ profiling })}
-          description={t(
-            "After each sync, Novi reads up to 10,000 rows of each table to learn what its fields hold. That gives filters lists of values and charts sensible bins. On a warehouse that bills by the data it reads, each sample is a query that reads rows nobody asked for, and costs money.",
-          )}
-        >
-          {t("Sample tables to learn what their fields hold")}
-        </Switch>
-        <SyncOptions draft={draft} change={change} />
-      </section>
+        ) : null}
+      </Form>
 
       <div className="ds-form__result" id={resultId}>
         <CheckResult
@@ -383,7 +329,6 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           onClick={testNow}
           loading={check.state === "testing" && !check.whileSaving}
           disabled={saving}
-          icon={<PlugZap />}
           aria-describedby={resultId}
         >
           {t("Test connection")}
@@ -408,9 +353,14 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   );
 }
 
-/** The time zone and how often to sync, one click further: they rarely need changing. */
-function SyncOptions({ draft, change }: { draft: Draft; change: (patch: Partial<Draft>) => void }) {
-  const [open, setOpen] = useState(false);
+/** What most people never change: sampling, the time zone, and how often to sync. */
+function AdvancedSettings({
+  draft,
+  change,
+}: {
+  draft: Draft;
+  change: (patch: Partial<Draft>) => void;
+}) {
   const zones = useMemo(
     () => [
       { value: "", label: t("UTC (the default)") },
@@ -421,40 +371,27 @@ function SyncOptions({ draft, change }: { draft: Draft; change: (patch: Partial<
     [],
   );
   return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} className="ui-form__advanced">
-      <Collapsible.Trigger className="ui-form__advanced-toggle">
-        <ChevronRight aria-hidden />
-        {t("Time zone and sync schedule")}
-      </Collapsible.Trigger>
-      <Collapsible.Content className="ui-form__advanced-body">
-        <Field
-          label={t("Time zone")}
-          help={t(
-            "Dates and times this database stores without a time zone are read as this zone's local time.",
-          )}
-        >
-          <Combobox
-            value={draft.timeZone ?? ""}
-            onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
-            options={zones}
-            searchLabel={t("Search time zones")}
-            emptyText={t("No time zone matches.")}
-          />
-        </Field>
-        <Field
-          label={t("How often to sync")}
-          help={t(
-            "Sync reads the list of tables and fields, not their rows. Novi also syncs after the connection changes.",
-          )}
-        >
-          <Select
-            value={String(draft.syncIntervalMinutes)}
-            onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
-            options={syncIntervalChoices(draft.syncIntervalMinutes)}
-          />
-        </Field>
-      </Collapsible.Content>
-    </Collapsible.Root>
+    <>
+      <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
+        {t("Sample tables after each sync")}
+      </Switch>
+      <Field label={t("Database time zone")}>
+        <Combobox
+          value={draft.timeZone ?? ""}
+          onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
+          options={zones}
+          searchLabel={t("Search time zones")}
+          emptyText={t("No time zone matches.")}
+        />
+      </Field>
+      <Field label={t("Sync tables and fields")}>
+        <Select
+          value={String(draft.syncIntervalMinutes)}
+          onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
+          options={syncIntervalChoices(draft.syncIntervalMinutes)}
+        />
+      </Field>
+    </>
   );
 }
 
@@ -470,17 +407,15 @@ interface CheckResultProps {
 function CheckResult({ check, saving, saveError, adding, onSaveAnyway }: CheckResultProps) {
   if (saveError) {
     return (
-      <div className="ds-result" data-tone="danger" role="alert">
-        <CircleAlert aria-hidden />
-        <div>
-          <p className="ds-result__title">
-            {adding
-              ? t("Novi could not add this data source")
-              : t("Novi could not save the changes")}
-          </p>
-          <p>{saveError instanceof Error ? saveError.message : t("Try again.")}</p>
-        </div>
-      </div>
+      <Notice
+        tone="danger"
+        role="alert"
+        title={
+          adding ? t("Novi could not add this data source") : t("Novi could not save the changes")
+        }
+      >
+        {saveError instanceof Error ? saveError.message : t("Try again.")}
+      </Notice>
     );
   }
   switch (check.state) {
@@ -488,51 +423,41 @@ function CheckResult({ check, saving, saveError, adding, onSaveAnyway }: CheckRe
       return <div role="status" />;
     case "testing":
       return (
-        <div className="ds-result" role="status">
-          <p>{t("Testing the connection…")}</p>
+        <div className="ds-testing" role="status">
+          {t("Testing the connection…")}
         </div>
       );
     case "passed":
       return (
-        <div className="ds-result" data-tone="success" role="status">
-          <CircleCheck aria-hidden />
-          <div>
-            <p className="ds-result__title">
-              {saving ? t("Connected. Saving…") : t("Novi connected to the database.")}
-            </p>
-            <p>{t("It reports {version}.", { version: check.version })}</p>
-          </div>
-        </div>
+        <Notice
+          tone="success"
+          role="status"
+          title={saving ? t("Connected. Saving…") : t("Connected")}
+        >
+          {check.version}
+        </Notice>
       );
-    case "failed":
+    case "failed": {
+      const anyway = check.whileSaving && mayConnectAnyway(check.error);
       return (
-        <div className="ds-result" data-tone="danger" role="alert">
-          <CircleAlert aria-hidden />
-          <div>
-            <p className="ds-result__title">{t("Novi could not connect")}</p>
-            <p>
-              {check.error instanceof Error
-                ? check.error.message
-                : t("The test failed in a way the server did not explain.")}
-            </p>
-            {check.whileSaving && mayConnectAnyway(check.error) ? (
-              <div className="ds-result__actions">
-                <p>
-                  {adding
-                    ? t(
-                        "You can add it anyway, for a database that is not reachable yet; its sync will fail until it is.",
-                      )
-                    : t(
-                        "You can save anyway, for a database that is not reachable yet; its sync will fail until it is.",
-                      )}
-                </p>
-                <Button onClick={onSaveAnyway}>
-                  {adding ? t("Connect anyway") : t("Save anyway")}
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <Notice
+          tone="danger"
+          role="alert"
+          title={t("Novi could not connect")}
+          action={
+            anyway ? (
+              <Button onClick={onSaveAnyway}>
+                {adding ? t("Connect anyway") : t("Save anyway")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {check.error instanceof Error
+            ? check.error.message
+            : t("The test failed in a way the server did not explain.")}
+          {anyway ? ` ${t("Its sync fails until the database can be reached.")}` : null}
+        </Notice>
       );
+    }
   }
 }

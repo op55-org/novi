@@ -259,7 +259,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const choices: Choice[] = options.map((option, index) => ({
     id: String(index),
     label: option.label,
-    description: option.preferred ? t("Suggested for this data") : undefined,
+    description: option.preferred ? t("Suggested") : undefined,
     selected: current !== undefined && sameExpr(current.expr, option.expr),
   }));
   return (
@@ -452,13 +452,8 @@ export function ReadOnlyPart({ text, removable }: { text: string; removable: boo
   return (
     <p className="question-editor__note">
       {removable
-        ? t(
-            "“{part}” is part of this question. It cannot be changed here yet; it can be removed.",
-            {
-              part: text,
-            },
-          )
-        : t("“{part}” is part of this question. It cannot be changed here yet.", { part: text })}
+        ? t("“{part}” cannot be changed here yet. It can be removed.", { part: text })
+        : t("“{part}” cannot be changed here yet.", { part: text })}
     </p>
   );
 }

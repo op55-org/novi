@@ -5,6 +5,7 @@ import { FieldSet } from "./Field.tsx";
 export interface RadioOption {
   value: string;
   label: ReactNode;
+  /** A few words under the label, only where the label cannot say it: "Only on a network you trust." */
   description?: ReactNode;
   disabled?: boolean;
 }
@@ -25,8 +26,8 @@ export interface RadioGroupProps {
 }
 
 /**
- * One choice from a few, all visible at once, each with a line saying what
- * it means. Native radio buttons: arrow keys move between them.
+ * One choice from a few, all visible at once, each named by its label.
+ * Native radio buttons: arrow keys move between them.
  */
 export function RadioGroup({
   legend,

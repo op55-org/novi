@@ -40,7 +40,6 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             kind: "column",
             key: "order",
             label: "Columns, in order",
-            help: "Drag to reorder.",
             accepts: {},
             min: 1,
             max: 2000,
@@ -67,26 +66,14 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             label: "Each column",
             controls: [
               { kind: "text", key: "title", label: "Title" },
-              {
-                kind: "format",
-                key: "display",
-                label: "Format and colors",
-                help: "Thresholds color the cells by their values.",
-              },
+              { kind: "format", key: "display", label: "Format and colors" },
             ],
           },
         ],
       },
       {
         title: "Totals",
-        controls: [
-          {
-            kind: "toggle",
-            key: "totals",
-            label: "Totals row",
-            help: "Sums of the columns that add up: counts, sums, and amounts.",
-          },
-        ],
+        controls: [{ kind: "toggle", key: "totals", label: "Totals row" }],
       },
       titleSection(),
     ],

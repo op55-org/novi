@@ -16,9 +16,9 @@
   |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/order.csv
   |click=role=button[name="Connect" s]|expect=text=Novi could not connect|shot=test-failed
   |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/orders.csv\n${NOVI_WALKTHROUGH_FILES}/customers.csv
-  |click=role=button[name="Test connection"]|expect=text=Novi connected to the database|shot=test-passed
+  |click=role=button[name="Test connection"]|expect=text=Connected|shot=test-passed
   |click=role=button[name="Connect" s]|expect=role=heading[name="Shop" s]|shot=added
-  |expect=text=Found 2 tables|shot=synced
+  |expect=text=2 tables|shot=synced
 # Describing a table and a field, then putting a value back.
   |click=role=link[name="Describe its tables"]|expect=role=link[name=/^Orders/]|shot=tables
   |click=role=link[name=/^Orders/]|expect=role=textbox[name=/Display name of the table/]|shot=table
@@ -27,9 +27,9 @@
   |click=role=button[name="More about Amount eur"]|wait=300|shot=field
   |click=role=button[name=/Put back what sync found for Display name of/]|expect-none=.dm-edited
   |wait=300|shot=put-back
-# Removing it again, which asks for its name.
+# Removing it again, from its title row's menu, which asks for its name.
   |goto=/admin/datasources|click=role=link[name="Shop" s]|expect=role=heading[name="Shop" s]
-  |click=role=button[name="Remove data source"]
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Shop|shot=remove
   |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300|shot=removed
 

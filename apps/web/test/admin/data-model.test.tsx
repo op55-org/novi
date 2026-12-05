@@ -164,7 +164,7 @@ describe("the data model", () => {
     );
   });
 
-  it("points a field at another table's key, and says what that gives people", async () => {
+  it("points a field at another table's key", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
@@ -177,31 +177,43 @@ describe("the data model", () => {
       foreignKey: { schema: "public", table: "customers", column: "id" },
       semanticType: "foreign-key",
     });
-    expect(
-      await screen.findByText(
-        "People building a question on Orders can use the fields of Customers too, such as “Customer → Name”.",
-      ),
-    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "What Customer ID points to" }).textContent,
+      ).toContain("Customers → ID"),
+    );
   });
 
-  it("shows what a sample showed as a sample, and says hiding does not protect data", async () => {
+  it("shows what a sample showed as a sample", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
     await user.click(await screen.findByRole("button", { name: "More about Status" }));
-    expect(
-      screen.getByText(/From a sample of 10,000 rows, taken .* The rest of the table may differ\./),
-    ).toBeTruthy();
+    expect(screen.getByText(/^10,000 rows sampled /)).toBeTruthy();
     expect(screen.getByText("Different values").nextSibling?.textContent).toBe("3");
     expect(screen.getByText("Missing").nextSibling?.textContent).toBe("2%");
-    expect(
-      screen.getByText(/Hiding a field tidies what people see; it does not protect data/),
-    ).toBeTruthy();
     // How a time column stores its times, each kind with an example.
     await user.click(screen.getByRole("button", { name: "More about Created at" }));
     expect(
       screen.getByRole("combobox", { name: "How Created at stores times" }).textContent,
     ).toContain("A moment, with its time zone");
+  });
+
+  it("says that hiding does not restrict access when a field is hidden, and only then", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    expect(screen.queryByText("Hiding does not restrict access.")).toBeNull();
+    await user.click(await screen.findByRole("combobox", { name: "Where Status is shown" }));
+    await user.click(await screen.findByRole("option", { name: /^Only in details/ }));
+    await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(screen.queryByText("Hiding does not restrict access.")).toBeNull();
+    await user.click(screen.getByRole("combobox", { name: "Where Status is shown" }));
+    await user.click(await screen.findByRole("option", { name: "Hidden" }));
+    await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(2));
+    expect(api.callsTo("PATCH", /fields\//)[1]?.body).toEqual({ visibility: "hidden" });
+    expect(await screen.findByText("Hiding does not restrict access.")).toBeTruthy();
   });
 
   it("keeps thousands of tables usable: draws only those in view, and searches them all", async () => {

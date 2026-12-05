@@ -1,12 +1,22 @@
 import "./home.css";
 import { datasourceRoutes, type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { ChartColumnBig, Database, Sparkles } from "lucide-react";
+import type { ReactElement, ReactNode } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
-import { ButtonLink, EmptyState, ErrorState, Link, Loading, Skeleton } from "../../ui/index.ts";
+import {
+  ButtonLink,
+  EmptyState,
+  ErrorState,
+  Link,
+  LinkList,
+  LinkListItem,
+  Loading,
+  PageHeader,
+  Skeleton,
+} from "../../ui/index.ts";
 import { collectionParam, itemIcon, itemKind } from "../collections/items.tsx";
 
 /** Home: what the person opened recently; for someone new, the one obvious next step. */
@@ -17,15 +27,16 @@ export function HomePage() {
 
   return (
     <Page title={t("Home")}>
-      <div className="home__greeting">
-        <h1>{t("Hello, {name}", { name: firstName })}</h1>
-      </div>
+      <PageHeader title={t("Hello, {name}", { name: firstName })} />
       {recents.isPending ? (
         <Loading label={t("Loading recent items")}>
-          <div className="home__skeleton">
-            <Skeleton radius="card" />
-            <Skeleton radius="card" />
-            <Skeleton radius="card" />
+          <div className="app-list-skeleton">
+            {[48, 36, 42].map((width) => (
+              <div key={width}>
+                <Skeleton width={16} height={16} />
+                <Skeleton width={`${width}%`} />
+              </div>
+            ))}
           </div>
         </Loading>
       ) : recents.isError ? (
@@ -38,59 +49,34 @@ export function HomePage() {
       ) : recents.data.items.length === 0 ? (
         <GettingStarted />
       ) : (
-        <section aria-labelledby="home-recents">
+        <section className="home__recents" aria-labelledby="home-recents">
           <h2 className="home__section-title" id="home-recents">
             {t("Recently opened")}
           </h2>
-          <ul className="home__recents">
+          <LinkList label={t("Recently opened")}>
             {recents.data.items.map((item) => (
-              <li key={`${item.type}:${item.id}`}>
-                <RecentItem item={item} />
-              </li>
+              <LinkListItem
+                key={`${item.type}:${item.id}`}
+                link={itemLink(item)}
+                icon={itemIcon(item.type)}
+                name={item.name}
+                meta={`${itemKind(item.type)} · ${t("changed {when}", { when: formatRelative(item.updatedAt) })}`}
+              />
             ))}
-          </ul>
+          </LinkList>
         </section>
       )}
     </Page>
   );
 }
 
-function RecentItem({ item }: { item: Item }) {
-  const body = (
-    <>
-      <span className="home__recent-icon" aria-hidden>
-        {itemIcon(item.type)}
-      </span>
-      <span className="home__recent-name">{item.name}</span>
-      <span className="home__recent-meta">
-        {itemKind(item.type)} · {t("changed {when}", { when: formatRelative(item.updatedAt) })}
-      </span>
-    </>
-  );
+/** The link to an item's page, empty: the list draws the row inside it. */
+function itemLink(item: Item): ReactElement<{ className?: string; children?: ReactNode }> {
   if (item.type === "collection") {
-    return (
-      <Link
-        to="/collection/$id"
-        params={{ id: collectionParam(item.id) }}
-        className="home__recent"
-        data-quiet=""
-      >
-        {body}
-      </Link>
-    );
+    return <Link to="/collection/$id" params={{ id: collectionParam(item.id) }} quiet />;
   }
-  if (item.type === "dashboard") {
-    return (
-      <Link to="/dashboard/$id" params={{ id: item.id }} className="home__recent" data-quiet="">
-        {body}
-      </Link>
-    );
-  }
-  return (
-    <Link to="/question/$id" params={{ id: item.id }} className="home__recent" data-quiet="">
-      {body}
-    </Link>
-  );
+  if (item.type === "dashboard") return <Link to="/dashboard/$id" params={{ id: item.id }} quiet />;
+  return <Link to="/question/$id" params={{ id: item.id }} quiet />;
 }
 
 /**
@@ -104,50 +90,28 @@ function GettingStarted() {
   if (canConnect && sources.isPending) {
     return (
       <Loading>
-        <Skeleton height={180} radius="card" />
+        <Skeleton width={240} height={24} />
       </Loading>
     );
   }
   const noData = canConnect && sources.data?.datasources.length === 0;
-  return (
-    <div className="home__start">
-      {noData ? (
-        <EmptyState
-          icon={<Database />}
-          tone="mimosa"
-          title={t("Connect your data")}
-          description={t(
-            "Novi answers questions about the data in your databases. Connect one to begin: you need its address, a database name, and an account that can read it.",
-          )}
-          action={
-            <ButtonLink to="/admin/datasources" variant="primary" icon={<Database />}>
-              {t("Connect your data")}
-            </ButtonLink>
-          }
-        />
-      ) : (
-        <EmptyState
-          icon={<Sparkles />}
-          tone="mimosa"
-          title={t("Ask your first question")}
-          description={t(
-            "Pick a table and Novi shows what is in it. Then sum, group, filter, and chart it, without writing SQL. What you open shows up here.",
-          )}
-          action={
-            <>
-              <ButtonLink
-                to="/question/new"
-                search={{}}
-                variant="primary"
-                icon={<ChartColumnBig />}
-              >
-                {t("Ask a question")}
-              </ButtonLink>
-              <ButtonLink to="/browse">{t("Browse data")}</ButtonLink>
-            </>
-          }
-        />
-      )}
-    </div>
+  return noData ? (
+    <EmptyState
+      title={t("Connect your data")}
+      action={
+        <ButtonLink to="/admin/datasources" variant="primary">
+          {t("Add a data source")}
+        </ButtonLink>
+      }
+    />
+  ) : (
+    <EmptyState
+      title={t("Ask your first question")}
+      action={
+        <ButtonLink to="/question/new" search={{}} variant="primary">
+          {t("New question")}
+        </ButtonLink>
+      }
+    />
   );
 }

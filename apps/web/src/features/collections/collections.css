@@ -39,15 +39,15 @@
   white-space: nowrap;
 }
 
+/* Under a name that has no icon. */
+.app-item-description--flush {
+  padding-left: 0;
+}
+
 .app-item-meta {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.app-collection__actions-hint {
-  color: var(--ink-2);
-  font: var(--text-small);
 }
 
 .app-list-skeleton {
@@ -78,20 +78,7 @@
   }
 }
 
-/* Says a page's subject is in the trash, with the way out. */
+/* Says a page's subject is in the trash, with the way out, above what it holds. */
 .app-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-5);
-  padding: var(--space-2) var(--space-3);
-  background: var(--stone-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-}
-
-.app-notice > span {
-  flex: 1;
-  min-width: 200px;
 }

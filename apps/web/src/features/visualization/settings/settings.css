@@ -20,13 +20,6 @@
   font: var(--text-small);
 }
 
-.viz-panel__issues > svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
-}
-
 .viz-panel__issues-title {
   font-weight: 650;
 }
@@ -177,10 +170,10 @@
   gap: var(--space-2);
 }
 
+/* Inside the panel's frame, lists have hairlines between their rows and no box of their own. */
 .viz-columns__list {
   display: grid;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
+  border-block: 1px solid var(--line);
 }
 
 .viz-columns__item {
@@ -188,7 +181,7 @@
   align-items: center;
   gap: 2px;
   min-height: 32px;
-  padding: 0 2px 0 var(--space-3);
+  padding: 0 2px 0 0;
 }
 
 .viz-columns__item + .viz-columns__item {
@@ -321,8 +314,7 @@
 /* Settings repeated per series or per column: rows that open. */
 .viz-entries {
   display: grid;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
+  border-block: 1px solid var(--line);
 }
 
 .viz-entry + .viz-entry {
@@ -335,7 +327,7 @@
   gap: var(--space-2);
   width: 100%;
   min-height: 36px;
-  padding: 0 var(--space-3) 0 var(--space-2);
+  padding: 0 var(--space-1);
   background: none;
   border: 0;
   border-radius: var(--radius-control);
@@ -364,5 +356,5 @@
 .viz-entry__controls {
   display: grid;
   gap: var(--space-4);
-  padding: var(--space-2) var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-1) var(--space-4);
 }

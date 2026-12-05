@@ -109,7 +109,7 @@ whatever is allowed.
 ## Connecting data sources
 
 What each engine's connection form asks for. Settings marked *advanced*
-are under the form's "Advanced".
+are under the form's "Advanced options".
 
 ### Encryption
 

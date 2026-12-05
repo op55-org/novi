@@ -17,21 +17,26 @@ export function useDocumentTitle(title: string): void {
 export interface PageProps {
   /** The page's name, for the browser's title and the last breadcrumb. */
   title: string;
-  /** The path to this page: links above it, then its name. Its name alone when absent. */
+  /**
+   * The path to this page: links above it, then its name. The header shows
+   * it only when it has somewhere to go back to (two items or more); a
+   * page's name alone would repeat its title.
+   */
   crumbs?: ReactNode[];
   /** `measure` for lists and forms (1200 px at most); `full` for dashboards and questions. */
   width?: "measure" | "full" | "narrow";
   children: ReactNode;
 }
 
-/** A page of the app: its content, its breadcrumbs in the header, and its title in the browser. */
+/** A page of the app: its content, its trail in the header, and its title in the browser. */
 export function Page({ title, crumbs, width = "measure", children }: PageProps) {
   useDocumentTitle(title);
   const shell = useMaybeShell();
   const target = shell?.crumbsTarget ?? null;
+  const trail = crumbs !== undefined && crumbs.length > 1 ? crumbs : null;
   return (
     <>
-      {target ? createPortal(<Breadcrumbs>{crumbs ?? [title]}</Breadcrumbs>, target) : null}
+      {target && trail ? createPortal(<Breadcrumbs>{trail}</Breadcrumbs>, target) : null}
       <div className="app-page" data-width={width}>
         {children}
       </div>

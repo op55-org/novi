@@ -142,7 +142,10 @@ app renders it, so a visualization writes no UI for its settings.
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
 Any control can say `visibleWhen` (shown while another setting has one of
-some values), `advanced` (under "More options"), and `help`. Shared
+some values), `advanced` (under "More options"), and `help`: a few words,
+only where the format cannot be guessed or a wrong value does harm ("A
+share of the whole: 0.02 is 2%."). Name the control well instead of
+explaining it ([How much to say](design.md#how-much-to-say)). Shared
 sections: `titleSection()`, `axesSection()`, `columnsSection()`,
 `legendControl()`.
 
@@ -411,7 +414,8 @@ In short:
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
-`advanced`. What each setting means goes in the engine's section of
+`advanced`. Sections group settings by space alone: leave out their
+`title` and `description`, since a form has no headings inside it. What each setting means goes in the engine's section of
 `docs/running.md`.
 
 ### The dialect

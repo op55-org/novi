@@ -12,6 +12,7 @@ export interface SwitchProps
   onCheckedChange: (checked: boolean) => void;
   /** Its label, which names the setting, not the state ("Sync automatically"). */
   children?: ReactNode;
+  /** A few words under the label, rarely: a label that needs a sentence is the wrong label. */
   description?: ReactNode;
   ref?: Ref<HTMLInputElement>;
 }

@@ -2,7 +2,6 @@ import "./dashboard.css";
 import { dashboardRoutes, isNoviError } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { LayoutDashboard } from "lucide-react";
 import { apiQuery } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
@@ -48,7 +47,6 @@ export function DashboardPage() {
           <NoAccess what={t("this dashboard")} headingLevel={1} />
         ) : isNoviError(error) && error.code === "not-found" ? (
           <EmptyState
-            icon={<LayoutDashboard />}
             title={t("This dashboard does not exist")}
             description={t("It may have been deleted, or the link is mistyped.")}
             headingLevel={1}

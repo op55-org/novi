@@ -1,4 +1,11 @@
-import { NoviError, type ParameterValues, type ResultSet, routeUrl, runRoutes } from "@novi/core";
+import {
+  isNoviError,
+  NoviError,
+  type ParameterValues,
+  type ResultSet,
+  routeUrl,
+  runRoutes,
+} from "@novi/core";
 import { type RunStreamEvent, type RunStreamOptions, runStream } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/index.ts";
@@ -51,6 +58,23 @@ export interface CardRunState {
 
 const IDLE: CardRunState = { run: null, phase: null, startedAt: null, finishedAt: null };
 
+/**
+ * Every card that ran failed, and for one reason (the server cannot be
+ * reached): the page says it once, and the cards stay quiet.
+ */
+export interface SharedFailure {
+  /** One of the errors, for its message. */
+  error: unknown;
+  /** What the failures share: the error's code and message. */
+  reason: string;
+}
+
+/** What makes two failures one: their code and message. */
+export function failureReason(error: unknown): string {
+  if (isNoviError(error)) return `${error.code}\u0000${error.message}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
 interface Entry {
   id: string;
   key: string;
@@ -99,6 +123,10 @@ export class DashboardRunner {
   /** Set when the page goes; planning again starts it once more. */
   #stopped = false;
   #busyListeners = new Set<() => void>();
+  /** The cards the page planned last: those that count toward a shared failure. */
+  #planned = new Set<string>();
+  #shared: SharedFailure | null = null;
+  #sharedListeners = new Set<() => void>();
 
   constructor(dashboardId: string, options: DashboardRunnerOptions = {}) {
     this.#dashboardId = dashboardId;
@@ -126,6 +154,20 @@ export class DashboardRunner {
     return () => this.#busyListeners.delete(listener);
   };
 
+  /**
+   * Set when at least two cards ran, none has an answer, and every one
+   * that failed failed for the same reason; a refusal is not shared, since
+   * access is card by card. The same object until that changes.
+   */
+  get sharedFailure(): SharedFailure | null {
+    return this.#shared;
+  }
+
+  subscribeShared = (listener: () => void): (() => void) => {
+    this.#sharedListeners.add(listener);
+    return () => this.#sharedListeners.delete(listener);
+  };
+
   // -- What the page says ---------------------------------------------------
 
   /**
@@ -136,6 +178,7 @@ export class DashboardRunner {
     this.#stopped = false;
     this.#values = values;
     const planned = new Set<string>();
+    this.#planned = planned;
     for (const card of cards) {
       planned.add(card.id);
       const entry = this.#entry(card.id);
@@ -149,6 +192,7 @@ export class DashboardRunner {
       }
     }
     this.#cancelStale();
+    this.#updateShared();
     this.#schedule();
   }
 
@@ -172,6 +216,14 @@ export class DashboardRunner {
     const entry = this.#entries.get(id);
     if (!entry) return;
     entry.doneKey = null;
+    this.#schedule();
+  }
+
+  /** Asks again for every card whose run failed. */
+  retryFailed(): void {
+    for (const entry of this.#entries.values()) {
+      if (entry.state.run?.status === "failed") entry.doneKey = null;
+    }
     this.#schedule();
   }
 
@@ -229,6 +281,30 @@ export class DashboardRunner {
   #set(entry: Entry, next: Partial<CardRunState>): void {
     entry.state = { ...entry.state, ...next };
     for (const listener of entry.listeners) listener();
+    if (next.run !== undefined) this.#updateShared();
+  }
+
+  #updateShared(): void {
+    let shared: SharedFailure | null = null;
+    let failed = 0;
+    let other = false;
+    for (const id of this.#planned) {
+      const run = this.#entries.get(id)?.state.run;
+      if (!run) continue;
+      if (run.status !== "failed") {
+        if (run.result !== undefined) other = true;
+        continue;
+      }
+      const reason = failureReason(run.error);
+      const refused = isNoviError(run.error) && run.error.code === "forbidden";
+      if (refused || (shared !== null && shared.reason !== reason)) other = true;
+      shared ??= { error: run.error, reason };
+      failed += 1;
+    }
+    const next = !other && failed >= 2 ? shared : null;
+    if (next?.reason === this.#shared?.reason) return;
+    this.#shared = next;
+    for (const listener of this.#sharedListeners) listener();
   }
 
   #needs(entry: Entry): boolean {

@@ -6,11 +6,6 @@
   padding: 0;
 }
 
-.ui-popover__title {
-  margin-bottom: var(--space-3);
-  font: var(--text-heading);
-}
-
 .ui-popover__arrow {
   fill: var(--stone-1);
   stroke: var(--line);

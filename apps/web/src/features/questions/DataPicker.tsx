@@ -1,7 +1,7 @@
 import type { DatasourceSummary, TableMetadata } from "@novi/core";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Database, Table2 } from "lucide-react";
+import { Table2 } from "lucide-react";
 import { useMemo } from "react";
 import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
@@ -74,15 +74,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
   if (choices.all.length === 0) {
     return (
       <EmptyState
-        icon={<Database />}
         title={t("No data to ask about yet")}
-        description={
-          me.isAdmin
-            ? t("Connect a database, and its tables will be listed here.")
-            : t(
-                "An administrator connects databases and decides who may use them. Ask one to give you data to explore.",
-              )
-        }
+        description={me.isAdmin ? undefined : t("An administrator can give you access to data.")}
         action={
           me.isAdmin ? (
             <ButtonLink to="/admin/datasources" variant="primary">
@@ -101,7 +94,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
         choices={choices.all}
         label={t("Tables")}
         searchLabel={t("Search tables")}
-        emptyText={t("No table matches. Try another word, or browse your data.")}
+        emptyText={t("No table matches.")}
         onChoose={(choice) => {
           const entry = choices.byId.get(choice.id.replace(/^recent:/, ""));
           if (!entry) return;
