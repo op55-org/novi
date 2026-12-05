@@ -45,6 +45,68 @@ const REFUSED_WORDS = new Map([
 ]);
 
 /**
+ * The session's SQL mode, set before every statement. The statement gate's
+ * lexer reads a backslash in a string as an escape and double quotes as a
+ * string, so `NO_BACKSLASH_ESCAPES` and `ANSI_QUOTES` must be off, or a
+ * string could end where the lexer thinks it goes on and hide a second
+ * statement. The dialect's SQL reads `||` as "or" (`PIPES_AS_CONCAT` off).
+ * The modes kept are MySQL 8.0's defaults that MariaDB also has.
+ */
+export const MYSQL_SQL_MODE =
+  "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
+
+/**
+ * What a run sets on its session before its statement: UTC, the SQL mode
+ * above, and the time limit, which MariaDB counts in seconds.
+ */
+export function sessionSettings(mariadb: boolean, limitMs: number): string {
+  const base = `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}'`;
+  return mariadb
+    ? `${base}, max_statement_time = ${(limitMs / 1000).toFixed(3)}`
+    : `${base}, max_execution_time = ${Math.max(1, Math.round(limitMs))}`;
+}
+
+/** The oldest MySQL the dialect's SQL runs on: `CAST(... AS DOUBLE)` arrived in 8.0.17. */
+export const MYSQL_MINIMUM_VERSION = [8, 0, 17] as const;
+
+/** A probe of the named time zone tables: without them it returns missing. */
+const ZONE_PROBE = "CONVERT_TZ('2026-01-01 00:00:00', 'UTC', 'America/New_York')";
+
+/**
+ * Refuses a server the dialect cannot run on: MySQL older than
+ * `MYSQL_MINIMUM_VERSION`, or any server whose named time zones are not
+ * loaded (`zoneProbe` is what `ZONE_PROBE` returned). MariaDB's versions are
+ * not checked. Returns the version as shown to the person.
+ */
+export function checkServer(version: string, zoneProbe: unknown): string {
+  const mariadb = /mariadb/i.test(version);
+  if (!mariadb) {
+    const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number) ?? [];
+    const [major = 0, minor = 0, patch = 0] = parts;
+    const [needMajor, needMinor, needPatch] = MYSQL_MINIMUM_VERSION;
+    const older =
+      major !== needMajor
+        ? major < needMajor
+        : minor !== needMinor
+          ? minor < needMinor
+          : patch < needPatch;
+    if (parts.length === 3 && older) {
+      throw new NoviError(
+        "unsupported",
+        `This server runs MySQL ${version}. Novi needs MySQL ${MYSQL_MINIMUM_VERSION.join(".")} or later.`,
+      );
+    }
+  }
+  if (zoneProbe === null || zoneProbe === undefined) {
+    throw new NoviError(
+      "unsupported",
+      "This server does not know named time zones such as America/New_York, which Novi needs to read times in a report's time zone. An administrator of the server can load them with mysql_tzinfo_to_sql (for example: mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql), then restart it.",
+    );
+  }
+  return mariadb ? `MariaDB ${version}` : `MySQL ${version}`;
+}
+
+/**
  * MySQL and MariaDB, through `mysql2`. Experimental: it is written against
  * the library's documented API and has not yet run against a server.
  */
@@ -55,7 +117,7 @@ export function mysqlDriver(): Driver {
     dialect: "mysql",
     form: serverForm(
       3306,
-      "Experimental: this connection has not yet been tested against a MySQL or MariaDB server. It needs MySQL 5.7.8 or MariaDB 10.2.4, or later.",
+      "Experimental: this connection has not yet been tested against a MySQL or MariaDB server. It needs MySQL 8.0.17 or later (or MariaDB), with the server's time zone tables loaded.",
     ),
     capabilities: {
       structured: true,
@@ -242,9 +304,8 @@ class MysqlConnection implements Connection {
   async test(): Promise<{ version: string }> {
     const connection = await this.#acquire();
     try {
-      const rows = await query(connection, "SELECT VERSION()");
-      const version = String(rows[0]?.[0] ?? "");
-      return { version: /mariadb/i.test(version) ? `MariaDB ${version}` : `MySQL ${version}` };
+      const rows = await query(connection, `SELECT VERSION(), ${ZONE_PROBE}`);
+      return { version: checkServer(String(rows[0]?.[0] ?? ""), rows[0]?.[1] ?? null) };
     } catch (error) {
       throw this.#translate(error);
     } finally {
@@ -302,11 +363,8 @@ class MysqlConnection implements Connection {
     try {
       const limit = RunControl.remaining(options, startedAt);
       const mariadb = await untilStopped(this.#isMariadb(connection), control);
-      // Set on the session (the reset on release undoes it); MariaDB counts seconds.
-      const setLimit = mariadb
-        ? `SET time_zone = '+00:00', max_statement_time = ${(limit / 1000).toFixed(3)}`
-        : `SET time_zone = '+00:00', max_execution_time = ${limit}`;
-      await untilStopped(query(connection, setLimit), control);
+      // Set on the session (the reset on release undoes it).
+      await untilStopped(query(connection, sessionSettings(mariadb, limit)), control);
       await untilStopped(query(connection, "START TRANSACTION READ ONLY"), control);
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
       const fieldsReady = new Promise<MysqlField[]>((resolve) => {

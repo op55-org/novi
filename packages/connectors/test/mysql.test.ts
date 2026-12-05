@@ -1,5 +1,6 @@
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
+import { checkServer, MYSQL_SQL_MODE, sessionSettings } from "../src/drivers/mysql/driver.ts";
 import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
 import { createConnectContext, mysqlDriver } from "../src/index.ts";
 
@@ -44,6 +45,7 @@ describe("the MySQL driver", () => {
         "INSERT INTO t VALUES (1)",
         "SELECT * FROM t INTO OUTFILE '/tmp/out'",
         "SELECT /*! 1; DROP TABLE t */ 2",
+        "SELECT /*M! 1; DROP TABLE t */ 2",
         "SET @a = 1",
         "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
       ]) {
@@ -102,6 +104,43 @@ describe("the MySQL driver", () => {
       ).rejects.toMatchObject({ code: "query-cancelled" });
     } finally {
       await source.close();
+    }
+  });
+});
+
+describe("the MySQL session", () => {
+  it("fixes the SQL mode the statement gate's lexer assumes, on every run", () => {
+    for (const mode of ["NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "PIPES_AS_CONCAT", "ANSI"]) {
+      expect(MYSQL_SQL_MODE.split(",")).not.toContain(mode);
+    }
+    expect(sessionSettings(false, 1500)).toBe(
+      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_execution_time = 1500`,
+    );
+    expect(sessionSettings(true, 1500)).toBe(
+      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_statement_time = 1.500`,
+    );
+  });
+
+  it("refuses servers older than the dialect needs, or without named time zones", () => {
+    const zone = "2025-12-31 19:00:00";
+    expect(checkServer("8.0.17", zone)).toBe("MySQL 8.0.17");
+    expect(checkServer("8.4.3-log", zone)).toBe("MySQL 8.4.3-log");
+    expect(checkServer("10.11.6-MariaDB", zone)).toBe("MariaDB 10.11.6-MariaDB");
+    for (const old of ["8.0.16", "5.7.44", "8.0.4-rc"]) {
+      expect(() => checkServer(old, zone)).toThrow(
+        expect.objectContaining({
+          code: "unsupported",
+          message: expect.stringContaining("8.0.17"),
+        }),
+      );
+    }
+    for (const version of ["8.0.36", "10.11.6-MariaDB"]) {
+      expect(() => checkServer(version, null)).toThrow(
+        expect.objectContaining({
+          code: "unsupported",
+          message: expect.stringContaining("mysql_tzinfo_to_sql"),
+        }),
+      );
     }
   });
 });
