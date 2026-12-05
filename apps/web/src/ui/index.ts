@@ -28,9 +28,11 @@ export {
 export { IconButton } from "./IconButton.tsx";
 export { isMac, Kbd, shortcut } from "./Kbd.tsx";
 export { ExternalLink, isSafeUrl, Link, LinkButton } from "./Link.tsx";
+export { LinkList, LinkListItem } from "./LinkList.tsx";
 export { Logo, LogoMark } from "./Logo.tsx";
 export { fold, matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
 export { ContextMenu, Menu, type MenuEntry } from "./Menu.tsx";
+export { Notice } from "./Notice.tsx";
 export { NumberField } from "./NumberField.tsx";
 export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";

@@ -1,6 +1,6 @@
 import "./Form.css";
 import type { FormControl, FormSpec, FormValue, Json } from "@novi/core";
-import { ChevronRight, KeyRound, Trash2 } from "lucide-react";
+import { ChevronRight, Trash2 } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { type ReactNode, useId, useState } from "react";
 import { t } from "../i18n/index.ts";
@@ -23,6 +23,10 @@ export interface FormProps {
   /** Messages by control key: from `validateForm`, or from the server. */
   errors?: FormErrors;
   disabled?: boolean;
+  /** The host's own controls, after the spec's and before its advanced options. */
+  children?: ReactNode;
+  /** The host's own advanced controls, in the one "Advanced options" with the spec's. */
+  advanced?: ReactNode;
 }
 
 /** A choice's options as the strings selects and radio buttons hold. */
@@ -38,11 +42,22 @@ const RADIO_LIMIT = 4;
  * `formValueToSubmit(spec, value)`.
  *
  * Controls with `visibleWhen` show only while the control they depend on
- * has one of the listed values. Advanced controls are under "Advanced
- * options" in their section, opened by themselves when one of them has an
- * error.
+ * has one of the listed values. A form has one disclosure, "Advanced
+ * options", closed, at its end: every section's advanced controls and the
+ * host's, opened by itself when one of them has an error. Sections are
+ * grouped by space; a section's title and description are drawn when the
+ * spec gives them, which should be rare.
  */
-export function Form({ spec, value, onChange, secrets = {}, errors = {}, disabled }: FormProps) {
+export function Form({
+  spec,
+  value,
+  onChange,
+  secrets = {},
+  errors = {},
+  disabled,
+  children,
+  advanced,
+}: FormProps) {
   const set = (key: string, next: Json | undefined) => {
     const copy: Record<string, Json> = { ...value };
     if (next === undefined) delete copy[key];
@@ -50,24 +65,27 @@ export function Form({ spec, value, onChange, secrets = {}, errors = {}, disable
     onChange(copy);
   };
 
+  const render = (control: FormControl) => (
+    <FormControlField
+      key={control.key}
+      control={control}
+      value={value[control.key]}
+      stored={secrets[control.key]?.set === true}
+      error={errors[control.key]}
+      disabled={disabled}
+      onChange={(next) => set(control.key, next)}
+    />
+  );
+  const shown = spec.sections.map((section) =>
+    section.controls.filter((control) => isVisible(control, value)),
+  );
+  const hidden = shown.flat().filter((control) => control.advanced);
+
   return (
     <div className="ui-form">
       {spec.sections.map((section, index) => {
-        const shown = section.controls.filter((control) => isVisible(control, value));
-        if (shown.length === 0) return null;
-        const basic = shown.filter((control) => !control.advanced);
-        const advanced = shown.filter((control) => control.advanced);
-        const render = (control: FormControl) => (
-          <FormControlField
-            key={control.key}
-            control={control}
-            value={value[control.key]}
-            stored={secrets[control.key]?.set === true}
-            error={errors[control.key]}
-            disabled={disabled}
-            onChange={(next) => set(control.key, next)}
-          />
-        );
+        const basic = (shown[index] ?? []).filter((control) => !control.advanced);
+        if (basic.length === 0) return null;
         return (
           <section key={index} className="ui-form__section">
             {section.title || section.description ? (
@@ -79,14 +97,16 @@ export function Form({ spec, value, onChange, secrets = {}, errors = {}, disable
               </div>
             ) : null}
             {basic.map(render)}
-            {advanced.length > 0 ? (
-              <Advanced hasError={advanced.some((control) => errors[control.key] !== undefined)}>
-                {advanced.map(render)}
-              </Advanced>
-            ) : null}
           </section>
         );
       })}
+      {children}
+      {hidden.length > 0 || advanced ? (
+        <Advanced hasError={hidden.some((control) => errors[control.key] !== undefined)}>
+          {hidden.map(render)}
+          {advanced}
+        </Advanced>
+      ) : null}
     </div>
   );
 }
@@ -116,7 +136,11 @@ interface ControlProps {
 
 function FormControlField({ control, value, stored, error, disabled, onChange }: ControlProps) {
   const id = useId();
-  const optional = !control.required && control.kind !== "toggle";
+  // "Optional" only where the control can be left empty: one with a default always has a value.
+  const optional =
+    !control.required &&
+    control.kind !== "toggle" &&
+    !("default" in control && control.default !== undefined);
   switch (control.kind) {
     case "toggle":
       return (
@@ -279,7 +303,6 @@ function SecretInput({
     return (
       <div className="ui-secret">
         <span className="ui-secret__saved" id={`${id}-state`}>
-          <KeyRound aria-hidden />
           {t("Saved. It is not shown.")}
         </span>
         <Button
@@ -309,7 +332,6 @@ function SecretInput({
     return (
       <div className="ui-secret">
         <span className="ui-secret__saved" data-removing="">
-          <Trash2 aria-hidden />
           {t("{label} will be removed when you save.", { label })}
         </span>
         <Button

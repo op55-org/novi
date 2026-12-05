@@ -174,7 +174,7 @@ export function SearchPalette({
       onOpenChange={onOpenChange}
       commands={commands}
       search={search}
-      placeholder={t("Search questions, dashboards, collections, or type a command")}
+      placeholder={t("Search, or type a command")}
     />
   );
 }

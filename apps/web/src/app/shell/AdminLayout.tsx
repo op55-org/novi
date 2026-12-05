@@ -13,9 +13,6 @@ export function AdminLayout() {
       <Page title={t("Admin")}>
         <NoAccess
           what={t("administration")}
-          who={t(
-            "Only administrators can change data sources, people, permissions, and settings. Ask one if something needs changing.",
-          )}
           action={
             <ButtonLink to="/" variant="primary">
               {t("Go to Home")}

@@ -3,12 +3,16 @@ import type { ReactNode } from "react";
 
 export interface PageHeaderProps {
   title: ReactNode;
+  /**
+   * What the page's subject says of itself: a collection's own
+   * description, a data source's engine. Never an introduction to the page.
+   */
   description?: ReactNode;
   /** The page's actions, the primary one last. */
   actions?: ReactNode;
 }
 
-/** A page's title row: its name, a sentence about it, and its actions at the right. */
+/** A page's title row: its name, its subject's own line under it, and its actions at the right. */
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
     <header className="ui-page-header">

@@ -1,7 +1,7 @@
 import "./floating.css";
 import "./Popover.css";
 import { Popover as Primitive } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { cx } from "./cx.ts";
 
 /**
@@ -22,16 +22,16 @@ export const PopoverTrigger = Primitive.Trigger;
 export const PopoverAnchor = Primitive.Anchor;
 export const PopoverClose = Primitive.Close;
 
-export interface PopoverContentProps
-  extends Omit<ComponentProps<typeof Primitive.Content>, "title"> {
-  /** A heading at the top. */
-  title?: ReactNode;
+/**
+ * A popover's content. It has no heading (docs/design.md, "How much to
+ * say"): give it `aria-label`, naming it for assistive technology.
+ */
+export interface PopoverContentProps extends ComponentProps<typeof Primitive.Content> {
   /** `none` for content that brings its own padding (a list). */
   padding?: "default" | "none";
 }
 
 export function PopoverContent({
-  title,
   padding = "default",
   className,
   children,
@@ -50,7 +50,6 @@ export function PopoverContent({
         className={cx("ui-floating", "ui-popover", className)}
         data-padding={padding}
       >
-        {title ? <h2 className="ui-popover__title">{title}</h2> : null}
         {children}
       </Primitive.Content>
     </Primitive.Portal>

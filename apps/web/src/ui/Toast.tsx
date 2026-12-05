@@ -1,5 +1,5 @@
 import "./Toast.css";
-import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Toast as Primitive } from "radix-ui";
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { t } from "../i18n/index.ts";
@@ -28,8 +28,6 @@ export function useToast(): (options: ToastOptions) => void {
   return show;
 }
 
-const ICONS = { success: CircleCheck, error: CircleAlert, info: Info } as const;
-
 /**
  * Brief messages at the bottom of the window that confirm an action or say
  * it failed, with an action such as Undo. Screen readers announce them;
@@ -57,7 +55,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {children}
         {items.map((item) => {
           const tone = item.tone ?? "info";
-          const Icon = ICONS[tone];
           return (
             <Primitive.Root
               key={item.id}
@@ -68,7 +65,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               duration={item.action || tone === "error" ? 8000 : 5000}
               type={tone === "error" ? "foreground" : "background"}
             >
-              <Icon className="ui-toast__icon" aria-hidden />
               <div className="ui-toast__text">
                 <Primitive.Title className="ui-toast__title">{item.title}</Primitive.Title>
                 {item.description ? (

@@ -31,11 +31,6 @@
   font: var(--text-heading);
 }
 
-.ui-card__description {
-  margin-top: 2px;
-  color: var(--ink-2);
-}
-
 .ui-card__actions {
   display: flex;
   flex: none;

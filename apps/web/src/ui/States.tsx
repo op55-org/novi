@@ -1,36 +1,39 @@
 import "./States.css";
 import { isNoviError } from "@novi/core";
-import { ChevronRight, CircleAlert, Lock, RotateCw, ServerOff } from "lucide-react";
+import { ChevronRight, RotateCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { isUnreachable } from "../api/client.ts";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
 
 interface StateLayoutProps {
-  icon: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   /** `page` fills a page; `compact` sits in a card or a panel. */
   size?: "page" | "compact";
   align?: "start" | "center";
-  tone?: "neutral" | "error" | "mimosa";
-  /** The title's heading level, to fit the page's outline. */
+  /**
+   * The title's heading level, to fit the page's outline. At level 1 the
+   * state is the page and its title is the page's; below, it is a heading.
+   */
   headingLevel?: 1 | 2 | 3;
   className?: string;
   children?: ReactNode;
   role?: "alert" | "status";
 }
 
+/**
+ * A state's words: its title, a line under it where one is needed, and its
+ * actions. No icon: the title says what is here, or is not (docs/design.md,
+ * "Icons name actions").
+ */
 function StateLayout({
-  icon,
   title,
   description,
   actions,
   size = "page",
   align = "start",
-  tone = "neutral",
   headingLevel = 2,
   className,
   children,
@@ -42,12 +45,9 @@ function StateLayout({
       className={cx("ui-state", className)}
       data-size={size}
       data-align={align}
-      data-tone={tone}
+      data-level={headingLevel}
       role={role}
     >
-      <div className="ui-state__icon" aria-hidden>
-        {icon}
-      </div>
       <Heading className="ui-state__title">{title}</Heading>
       {description ? <p className="ui-state__description">{description}</p> : null}
       {actions ? <div className="ui-state__actions">{actions}</div> : null}
@@ -57,21 +57,22 @@ function StateLayout({
 }
 
 export interface EmptyStateProps {
-  icon: ReactNode;
-  /** What would be here: "No dashboards yet". */
+  /** What would be here, in one line: "No dashboards yet". */
   title: ReactNode;
-  /** An invitation: what to do to fill it. */
+  /**
+   * A second line, only where the title cannot say it alone: who can give
+   * access, why a link cannot open. Never how the product works.
+   */
   description?: ReactNode;
   /** The action that fills it; one primary button. */
   action?: ReactNode;
   size?: "page" | "compact";
   align?: "start" | "center";
-  tone?: "neutral" | "mimosa";
   headingLevel?: 1 | 2 | 3;
   className?: string;
 }
 
-/** What would be here, and the action that creates it. */
+/** What would be here, in one line, and the one action that creates it. */
 export function EmptyState({ action, ...rest }: EmptyStateProps) {
   return <StateLayout {...rest} actions={action} />;
 }
@@ -130,10 +131,8 @@ export function ErrorState({
   const [open, setOpen] = useState(false);
   return (
     <StateLayout
-      icon={isUnreachable(error) ? <ServerOff /> : <CircleAlert />}
       title={title}
       description={description ?? errorMessage(error)}
-      tone="error"
       size={size}
       align={align}
       headingLevel={headingLevel}
@@ -181,14 +180,8 @@ export interface NoAccessProps {
 export function NoAccess({ what, who, action, size, align, headingLevel }: NoAccessProps) {
   return (
     <StateLayout
-      icon={<Lock />}
       title={t("You don't have access to {what}", { what })}
-      description={
-        who ??
-        t(
-          "An administrator can give one of your groups access. Ask them, and say what you need it for.",
-        )
-      }
+      description={who ?? t("An administrator can give you access.")}
       actions={action}
       size={size}
       align={align}

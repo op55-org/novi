@@ -1,4 +1,3 @@
-import { Compass } from "lucide-react";
 import { t } from "../i18n/index.ts";
 import { ButtonLink, EmptyState, Logo } from "../ui/index.ts";
 import { Page } from "./shell/Page.tsx";
@@ -7,11 +6,7 @@ import { Page } from "./shell/Page.tsx";
 export function NotFoundPage({ standalone = false }: { standalone?: boolean }) {
   const state = (
     <EmptyState
-      icon={<Compass />}
       title={t("This page does not exist")}
-      description={t(
-        "The link may be mistyped, or what it pointed to has moved. Start again from Home, or search for what you need.",
-      )}
       action={
         <ButtonLink variant="primary" to="/">
           {t("Go to Home")}

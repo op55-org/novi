@@ -1,6 +1,6 @@
 import "./Dialog.css";
 import { NoviError } from "@novi/core";
-import { CircleAlert, X } from "lucide-react";
+import { X } from "lucide-react";
 import { AlertDialog, Dialog as Primitive } from "radix-ui";
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
@@ -12,7 +12,11 @@ export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
-  /** A sentence under the title saying what the dialog is for. */
+  /**
+   * A line under the title, only for what the person must know before they
+   * act: what moving something changes, what cannot be undone. Not what the
+   * dialog is for; its title says that.
+   */
   description?: ReactNode;
   /** The element that opens it, if the dialog owns its trigger. */
   trigger?: ReactElement;
@@ -94,10 +98,9 @@ export function DialogFooter({ children }: { children: ReactNode }) {
 export function DialogError({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <div className="ui-dialog__error" role="alert">
-      <CircleAlert aria-hidden />
-      <span>{error instanceof Error ? error.message : t("Something went wrong. Try again.")}</span>
-    </div>
+    <p className="ui-dialog__error" role="alert">
+      {error instanceof Error ? error.message : t("Something went wrong. Try again.")}
+    </p>
   );
 }
 

@@ -26,11 +26,9 @@ function useRetry(reset: () => void) {
   return { retry, retrying };
 }
 
-/** Says why Novi's server could not be reached, under a title that says it could not. */
+/** Says what to do when Novi's server cannot be reached, under a title that says it cannot. */
 function unreachableDescription(): string {
-  return t(
-    "Check your connection, then try again. If the connection is fine, the server may be starting or stopped.",
-  );
+  return t("Check your connection and try again. If it keeps happening, tell whoever runs Novi.");
 }
 
 /**
@@ -59,15 +57,11 @@ export function ServerUnreachable({
           align="center"
           headingLevel={1}
         />
-        <p className="app-standalone__hint">
-          {t("If this keeps happening, tell whoever runs Novi for your team.")}
-          {import.meta.env.DEV ? (
-            <>
-              {" "}
-              {t("In development, start the server with")} <code>pnpm dev</code>.
-            </>
-          ) : null}
-        </p>
+        {import.meta.env.DEV ? (
+          <p className="app-standalone__hint">
+            {t("In development, start the server with")} <code>pnpm dev</code>.
+          </p>
+        ) : null}
       </div>
     </main>
   );
