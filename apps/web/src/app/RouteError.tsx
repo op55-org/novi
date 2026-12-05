@@ -26,6 +26,13 @@ function useRetry(reset: () => void) {
   return { retry, retrying };
 }
 
+/** Says why Novi's server could not be reached, under a title that says it could not. */
+function unreachableDescription(): string {
+  return t(
+    "Check your connection, then try again. If the connection is fine, the server may be starting or stopped.",
+  );
+}
+
 /**
  * Novi's server cannot be reached, so nothing else can be shown: who is
  * signed in is not known. Says so plainly, with Retry.
@@ -46,16 +53,20 @@ export function ServerUnreachable({
         <ErrorState
           title={t("Novi's server is not reachable")}
           error={error}
+          description={unreachableDescription()}
           onRetry={onRetry}
           retrying={retrying}
           align="center"
           headingLevel={1}
         />
         <p className="app-standalone__hint">
-          {t(
-            "If you run Novi yourself, check that its server is running. In development, start it with",
-          )}{" "}
-          <code>pnpm dev</code>.
+          {t("If this keeps happening, tell whoever runs Novi for your team.")}
+          {import.meta.env.DEV ? (
+            <>
+              {" "}
+              {t("In development, start the server with")} <code>pnpm dev</code>.
+            </>
+          ) : null}
         </p>
       </div>
     </main>
@@ -96,6 +107,7 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
             : t("Novi could not open this page")
         }
         error={error}
+        description={isUnreachable(error) ? unreachableDescription() : undefined}
         onRetry={retry}
         retrying={retrying}
         headingLevel={1}

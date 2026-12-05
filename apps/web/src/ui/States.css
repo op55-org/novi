@@ -78,7 +78,10 @@
 .ui-state__details {
   width: 100%;
   margin-top: var(--space-2);
-  text-align: left;
+}
+
+.ui-state[data-align="center"] .ui-state__details {
+  text-align: center;
 }
 
 .ui-state__details > summary {
@@ -112,6 +115,7 @@
 
 .ui-state__details pre {
   margin: var(--space-2) 0 0;
+  text-align: left;
   padding: var(--space-3);
   overflow: auto;
   background: var(--stone-2);

@@ -5,8 +5,10 @@ import { useRef } from "react";
  * dialog's own trigger, but Novi's dialogs are mostly opened from menus and
  * other buttons; without this, focus would fall to the page's body.
  *
- * The element to return to is the last one focused outside a menu or a
- * list, so a dialog opened from a menu item returns to the menu's button.
+ * A dialog opened from a menu item returns to the menu's button. Radix keeps
+ * a menu's button from taking focus when it is clicked, so the button is
+ * found through the menu, which is labelled by it. Otherwise focus returns
+ * to the last element focused outside a menu or a list.
  */
 let lastFocused: HTMLElement | null = null;
 
@@ -23,6 +25,15 @@ if (typeof document !== "undefined") {
   );
 }
 
+function openerOf(active: Element | null): HTMLElement | null {
+  if (!(active instanceof HTMLElement) || active === document.body) return lastFocused;
+  const passing = active.closest(PASSING);
+  if (!passing) return active;
+  const label = passing.getAttribute("aria-labelledby");
+  const button = label ? document.getElementById(label) : null;
+  return button ?? lastFocused;
+}
+
 /**
  * Remembers what had focus when `open` turns true, and returns a handler for
  * Radix's `onCloseAutoFocus` that puts focus back there.
@@ -32,16 +43,17 @@ export function useReturnFocus(open: boolean): (event: Event) => void {
   const wasOpen = useRef(false);
   // Read while rendering the opening: by the time effects run, focus has moved into the dialog.
   if (open && !wasOpen.current) {
-    const active = document.activeElement;
-    opener.current =
-      active instanceof HTMLElement && active !== document.body && !active.closest(PASSING)
-        ? active
-        : lastFocused;
+    opener.current = openerOf(document.activeElement);
   }
   wasOpen.current = open;
   return (event) => {
-    const target = opener.current;
-    if (target?.isConnected) {
+    // When the opener is gone (its row was moved to the trash), the page's
+    // main area takes focus, so the keyboard carries on from the page rather
+    // than from the top of the document.
+    const target = opener.current?.isConnected
+      ? opener.current
+      : document.querySelector<HTMLElement>("main[tabindex]");
+    if (target) {
       event.preventDefault();
       target.focus({ preventScroll: true });
     }

@@ -81,6 +81,8 @@ export interface ErrorStateProps {
   title: ReactNode;
   /** The error; its message says why. */
   error: unknown;
+  /** Says why in place of the error's message, when the title already says what the message would. */
+  description?: ReactNode;
   /** Tries again. Leave it out when trying again cannot help. */
   onRetry?: () => void;
   retrying?: boolean;
@@ -116,6 +118,7 @@ export function errorMessage(error: unknown): string {
 export function ErrorState({
   title,
   error,
+  description,
   onRetry,
   retrying,
   size,
@@ -129,7 +132,7 @@ export function ErrorState({
     <StateLayout
       icon={isUnreachable(error) ? <ServerOff /> : <CircleAlert />}
       title={title}
-      description={errorMessage(error)}
+      description={description ?? errorMessage(error)}
       tone="error"
       size={size}
       align={align}

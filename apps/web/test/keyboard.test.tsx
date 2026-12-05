@@ -197,6 +197,37 @@ describe("Dialog", () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
+  it("returns focus to the menu's button when a menu item opened it", async () => {
+    function FromMenu() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <Button>Elsewhere</Button>
+          <Menu
+            trigger={<Button>Actions</Button>}
+            entries={[{ label: "Rename", onSelect: () => setOpen(true) }]}
+          />
+          <Dialog open={open} onOpenChange={setOpen} title="Rename collection">
+            <Field label="Name">
+              <TextField defaultValue="Sales" />
+            </Field>
+          </Dialog>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    wrap(<FromMenu />);
+    // Something else had focus last: the dialog must still return to the menu's button.
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await screen.findByRole("dialog", { name: "Rename collection" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   describe("confirmation", () => {
     function Trash({ onConfirm }: { onConfirm: () => Promise<unknown> }) {
       const [open, setOpen] = useState(true);
