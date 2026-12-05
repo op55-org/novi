@@ -52,6 +52,7 @@ import { createTestServer, makeGroup, ORIGIN, type TestClient, type TestServer }
  * | regionalUnion | Regional | as regional, with two countries | `view` on Shared |
  * | regionalMissing | Regional | as regional, without the attributes | `view` on Shared |
  * | regionalLifted | Regional and Builders | Builders' grant has no policy, which lifts Regional's | `view` on Shared |
+ * | ordersOnly | OrdersOnly | `query` on orders, nothing else | `view` on Shared |
  *
  * Finance is a collection only Analysts may see.
  */
@@ -89,7 +90,8 @@ export type Person =
   | "regional"
   | "regionalUnion"
   | "regionalMissing"
-  | "regionalLifted";
+  | "regionalLifted"
+  | "ordersOnly";
 
 export type SavedName =
   | "byStatus"
@@ -141,13 +143,14 @@ export async function buildSampleWorld(
   }
 
   const group = (name: string) => makeGroup(admin, name);
-  const [analysts, builders, viewers, readers, querying, regionalGroup] = [
+  const [analysts, builders, viewers, readers, querying, regionalGroup, ordersOnly] = [
     await group("Analysts"),
     await group("Builders"),
     await group("Viewers"),
     await group("Readers"),
     await group("Querying"),
     await group("Regional"),
+    await group("OrdersOnly"),
   ];
   const person = (name: string, groupIds: string[]) =>
     server.addUser(admin, { email: `${name.toLowerCase()}@example.com`, name, groupIds });
@@ -163,6 +166,7 @@ export async function buildSampleWorld(
     regionalUnion: await person("RegionalUnion", [regionalGroup]),
     regionalMissing: await person("RegionalMissing", [regionalGroup]),
     regionalLifted: await person("RegionalLifted", [regionalGroup, builders]),
+    ordersOnly: await person("OrdersOnly", [ordersOnly]),
   };
 
   const country = "Sweden";
@@ -213,6 +217,7 @@ export async function buildSampleWorld(
         grant(regionalGroup, { kind: "table", tableId: tableId("orders") }, "query", {
           rowPolicy: call("=", [col("customer_id"), attr("customer_ids")]),
         }),
+        grant(ordersOnly, { kind: "table", tableId: tableId("orders") }, "query"),
       ],
     },
   });
@@ -234,7 +239,7 @@ export async function buildSampleWorld(
       grants: [
         { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "none" },
         { groupId: analysts, collectionId: ROOT_COLLECTION_ID, level: "edit" },
-        ...[builders, viewers, readers, regionalGroup].map((groupId) => ({
+        ...[builders, viewers, readers, regionalGroup, ordersOnly].map((groupId) => ({
           groupId,
           collectionId: shared,
           level: "view" as const,
@@ -346,6 +351,11 @@ export async function buildSampleWorld(
     parameterId: "created",
     target: { type: "column", stage: 0, column: col("created_at") },
   };
+  // Through the foreign key to customers.
+  const countryWire = {
+    parameterId: "country",
+    target: { type: "column", stage: 0, column: col("country", { via: ["customer_id"] }) },
+  };
   const recentQuestion = await save("Recent orders", {
     ...table("orders"),
     stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
@@ -365,6 +375,7 @@ export async function buildSampleWorld(
           values: { source: "targets" },
         },
         { id: "created", name: "Created", slug: "created", type: "date-range" },
+        { id: "country", name: "Country", slug: "country", type: "text" },
       ],
       tabs: [],
       cards: [
@@ -372,7 +383,7 @@ export async function buildSampleWorld(
         card("native", nativeId, 4),
         card("finance", financeId, 8, [statusWire]),
         card("byStatusAgain", byStatus, 12, [statusWire, createdWire]),
-        card("byCountryVia", byCountryVia, 16, [statusWire]),
+        card("byCountryVia", byCountryVia, 16, [statusWire, countryWire]),
         card("recent", recentQuestion, 20, [createdWire]),
       ],
     },

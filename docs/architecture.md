@@ -387,7 +387,10 @@ After a source is added, and on a schedule, Novi:
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
-   category.
+   category. Profiling is a `profile` job queued after each sync. Its
+   samples are runs through the [pipeline](#running-a-query) as the
+   system: the first 10,000 rows of each table, at most 200 fields, 30
+   seconds per query.
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
@@ -410,39 +413,84 @@ separate rules:
 
 Whatever the operation, the run goes through one pipeline of fixed phases:
 
-1. **Load** the query; bind and check parameter values.
-2. **Resolve sources**: expand questions used as sources, refusing cycles,
-   other data sources, and expansions too deep.
-3. **Authorize** every question and every table the resolved query reads,
-   and collect each table's row policy ([Access](#access)). A path that
-   cannot decide refuses.
-4. **Prepare**: apply parameters, resolve relative dates, attach row
-   policies, cap the rows.
-5. **Compile** with the source's dialect.
+1. **Load** the query and bind parameter values, so a filter a parameter
+   adds is authorized with the rest of the query.
+2. **Resolve sources**: load and expand questions used as sources, each
+   once per request, refusing cycles, other data sources, expansions
+   deeper than 8, more than 32 distinct questions, and statements that
+   would repeat question bodies more than 64 times or read tables more
+   than 256 times. Anything that does not resolve is refused with the
+   paths of its problems.
+3. **Authorize** every question and every table the resolved query reads
+   (its source, joins, tables reached through foreign keys, and the tables
+   of the questions it is built on), and the whole source when a native
+   query is read anywhere ([Access](#access)). A path that cannot decide
+   refuses. Administrators pass here and go through every other phase.
+4. **Prepare**: resolve relative dates against the run's clock, build each
+   table's row policy, cap the rows.
+5. **Compile** with the source's dialect. The compiler asks for each
+   table's policy where the table is read, and refuses a table that was
+   not authorized.
 6. **Look up the cache**, under a key of the source and its settings
-   version, the statement, its parameters, the time zone, and the user
-   attributes the row policies read.
-7. **Execute** on the driver within the limits.
+   version, the statement and its parameters, the report and source time
+   zones, the row and byte caps, and the row policies as applied (with the
+   person's attribute values in them).
+7. **Execute** on the driver within the limits, and store the result if
+   caching is on.
 8. **Normalize** to a result set, described by `describe()`.
-9. **Record** the execution, and store the result if caching is on.
+9. **Record** one `query_executions` row: who, what, how long, how many
+   rows, whether the cache answered, the error code. It holds a hash of the
+   statement's text, never parameter values, SQL with values in it, or
+   rows.
 
-Extensions add work at named hooks between phases; they cannot reorder the
-phases or run before authorization. Field values for filters, drill-through
-rows, previews, and downloads are runs like any other.
+Extensions add work at named hooks between phases (`afterAuthorize`,
+`afterPrepare`, `afterCompile`, `afterExecute`, `afterNormalize`,
+`afterRecord`); they cannot reorder the phases or run before
+authorization. Field values for filters, drill-through rows, previews,
+profiling, and downloads are runs like any other.
 
-**Transport.** A run answers with a stream of JSON lines: `started`,
-`heartbeat` while the data source works (so proxies keep the connection),
-then `result` or `error`. Closing the connection cancels the statement. A
-dashboard asks for all its visible cards in one stream and receives each
-card's result as it completes.
+**Routes.**
 
-**Limits.** 2,000 rows by default for an unaggregated query shown in the
-app and 10,000 at most; a byte limit on any result; a time limit per run;
-downloads stream from the driver up to their own limit.
+| Route | Operation | Answers with |
+| --- | --- | --- |
+| `POST /api/v1/questions/:id/run` | A saved question, with parameter values | A stream |
+| `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
+| `POST /api/v1/queries/run` | An ad-hoc query | A stream |
+| `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
+| `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
+| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see | JSON |
+
+**Transport.** A run answers with a stream of JSON lines: `started` with
+the run's id, `heartbeat` every 10 seconds while the data source works (so
+proxies keep the connection), then `result` or `error`. Closing the
+connection cancels the statement. A dashboard run streams `started` and
+then `result` or `error` for each card, keyed by card id, as each
+completes, and ends with `done`. A card the person may not see answers
+`forbidden` alone, without its title or query. Identical statements within
+one dashboard run execute once.
+
+**Cache.** In memory, bounded by bytes (`NOVI_QUERY_CACHE_MB`), and off for
+a data source unless its cache lifetime is set. Authorization always comes
+before a lookup, so a change of access applies to the next run.
+
+**Limits.**
+
+| Limit | Default |
+| --- | --- |
+| Rows of an unaggregated final stage without its own limit | 2,000 |
+| Rows or groups of any result, native results included | 10,000 |
+| Bytes of a result | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
+| Time of a run | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
+| Runs at once | 4 per person, 16 per data source |
+| Waiting for a turn | Up to 15 seconds in a queue of 50, then `rate-limited` with the reason |
+
+A result a limit cut carries `truncated`. Downloads stream from the driver
+up to their own limit.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
-person can act on. The database's own error text is shown only to people
-who may write native queries on that source.
+person can act on, with the paths of any resolve problems. The database's
+own error text is shown only to people who may write native queries on
+that source.
 
 ## Results
 
@@ -590,6 +638,11 @@ and by the admin screens to explain):
   gives the same table unrestricted; the admin screen says so beside the
   policy and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
+  An attribute with several values matches any of them where the policy
+  compares it with `=` (or none of them, with `!=`) or lists it in `in`;
+  a policy that uses such a value anywhere else refuses the run.
+- A row policy is checked like any expression on its table before it is
+  applied; one that does not resolve to a condition refuses the run.
 - Whole-source access, which native queries need, is what one group gives
   on the source itself, lowered by that group's narrower grants and
   policies.
@@ -690,6 +743,9 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
+| `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
+| `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
+| `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step for rolling upgrades; a server is ready only when the
