@@ -1,9 +1,10 @@
-import type { Expr, Stage } from "@novi/core";
-import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
+import type { ColumnInfo, Expr, Stage } from "@novi/core";
+import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, lex, redshift } from "../src/index.ts";
-import { relations, tableQuery } from "./fixtures.ts";
+import { type Engine, openEngines } from "./engines.ts";
+import { DATASOURCE, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
 
 /**
  * What must hold in Redshift statements themselves, beyond what the suites
@@ -285,5 +286,107 @@ describe("Redshift errors", () => {
     });
     expect(error.code).toBe("query-failed");
     expect(error.message).toMatch(/medians and percentiles of only one value/);
+  });
+});
+
+describe("Redshift's whole numbers, on the engine", () => {
+  // Each of Redshift's number types at its smallest and largest.
+  const LIMITS = {
+    s: ["-32768", "32767"],
+    i: ["-2147483648", "2147483647"],
+    b: ["-9223372036854775808", "9223372036854775807"],
+    d: ["-99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
+  };
+  const TYPES = { s: "smallint", i: "integer", b: "bigint", d: "numeric(38,0)" };
+  let engines: Engine[] = [];
+  let engine: Engine;
+  beforeAll(async () => {
+    engines = await openEngines();
+    engine = engines.find((candidate) => candidate.id === "redshift") as Engine;
+    await engine.create(
+      "limits",
+      [["id", "integer"], ...Object.entries(TYPES)],
+      [0, 1].map((row) => [row + 1, ...Object.values(LIMITS).map((pair) => pair[row] as string)]),
+    );
+  });
+  afterAll(async () => {
+    for (const each of engines) await each.close();
+  });
+
+  const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo => ({
+    name,
+    displayName: name,
+    baseType,
+    semanticType: null,
+    temporalStorage: null,
+    primaryKey: name === "id",
+    foreignKey: null,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+  });
+  const metadata = metadataFrom([
+    {
+      schema: SCHEMAS.redshift,
+      name: "limits",
+      displayName: "Limits",
+      columns: [
+        column("id", "integer"),
+        column("s", "integer"),
+        column("i", "integer"),
+        column("b", "integer"),
+        column("d", "decimal"),
+      ],
+    },
+  ]);
+  /** Each row's value of `expr`, as the engine's text: exact, past a double's precision. */
+  const values = async (expr: Expr): Promise<string[]> => {
+    const query = {
+      type: "structured" as const,
+      version: 1 as const,
+      datasourceId: DATASOURCE,
+      source: { type: "table" as const, schema: SCHEMAS.redshift, table: "limits" },
+      stages: [
+        {
+          custom: [{ name: "v", expr }],
+          fields: [custom("v")],
+          orderBy: [{ by: col("id"), direction: "asc" as const }],
+        },
+      ],
+    };
+    const compiled = compile(resolve(query, metadata), redshift, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    const rows = await engine.raw(compiled.request.text, compiled.request.params);
+    return rows.map((row) => String(row[0]));
+  };
+
+  it("adds, subtracts, multiplies, and negates SMALLINT and INTEGER columns without overflowing them", async () => {
+    expect(await values(call("+", [col("s"), col("s")]))).toEqual(["-65536", "65534"]);
+    expect(await values(call("+", [col("i"), col("i")]))).toEqual(["-4294967296", "4294967294"]);
+    expect(await values(call("-", [col("s"), lit(1)]))).toEqual(["-32769", "32766"]);
+    expect(await values(call("*", [col("s"), col("s")]))).toEqual(["1073741824", "1073676289"]);
+    expect(await values(call("*", [col("i"), col("i")]))).toEqual([
+      "4611686018427387904",
+      "4611686014132420609",
+    ]);
+    expect(await values(call("-", [col("s")]))).toEqual(["32768", "-32767"]);
+    expect(await values(call("-", [col("i")]))).toEqual(["2147483648", "-2147483647"]);
+    expect(await values(call("abs", [col("s")]))).toEqual(["32768", "32767"]);
+    expect(await values(call("abs", [col("i")]))).toEqual(["2147483648", "2147483647"]);
+  });
+
+  it("rounds whole-number columns past their type's range", async () => {
+    // With digits, round gives a double on every engine; without, a whole number.
+    expect(await values(call("round", [col("s"), lit(-1)]))).toEqual(["-32770", "32770"]);
+    expect(await values(call("round", [col("i"), lit(-1)]))).toEqual(["-2147483650", "2147483650"]);
+    expect(await values(call("round", [col("b")]))).toEqual([...LIMITS.b]);
+  });
+
+  it("fails, rather than wraps, where a result does not fit a BIGINT", async () => {
+    // A DECIMAL(38) past 38 digits fails on Redshift too; PostgreSQL widens it, so only a cluster shows it.
+    await expect(values(call("+", [col("b"), col("b")]))).rejects.toThrow(/out of range|overflow/i);
+    await expect(values(call("-", [col("b")]))).rejects.toThrow(/out of range|overflow/i);
   });
 });

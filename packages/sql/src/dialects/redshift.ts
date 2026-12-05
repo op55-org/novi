@@ -197,11 +197,40 @@ function percentile(fraction: number): FunctionWriter {
   });
 }
 
+/**
+ * A whole number as a `BIGINT`. Redshift keeps arithmetic on `SMALLINT`s
+ * and `INTEGER`s in their own type, and fails a statement whose result does
+ * not fit it, where other engines give the number.
+ */
+const wide = (value: Compiled): Sql =>
+  value.type === "integer" ? sql`CAST(${value.sql} AS BIGINT)` : value.sql;
+
+/** Arithmetic with whole numbers widened first (`wide`). */
+const widened =
+  (operator: string): FunctionWriter =>
+  (context) => ({
+    sql: sql`(${join(
+      context.args.map((arg) => wide(arg as Compiled)),
+      ` ${operator} `,
+    )})`,
+    type: context.call.type,
+  });
+
 const functions: Record<string, FunctionWriter> = {
   // Redshift's VAR_SAMP and STDDEV_SAMP make no promise of a numerically
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
+  "+": widened("+"),
+  "*": widened("*"),
+  "-": (context) => {
+    const [value, other] = context.args as [Compiled, Compiled | undefined];
+    return {
+      sql: other === undefined ? sql`(- ${wide(value)})` : sql`(${wide(value)} - ${wide(other)})`,
+      type: context.call.type,
+    };
+  },
+  abs: (context) => ({ sql: sql`ABS(${wide(first(context))})`, type: context.call.type }),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
   length: (context) => ({ sql: sql`CHAR_LENGTH(${first(context).sql})`, type: "integer" }),
