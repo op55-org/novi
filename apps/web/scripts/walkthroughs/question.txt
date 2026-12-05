@@ -1,0 +1,154 @@
+# Asking a question on the sample data, from nothing: the six steps of the
+# question page (start, shape it by clicking words, see the answer change,
+# click the chart, keep it, never lose work), with each state shot.
+#
+# Against a running app with the sample data source, signed in as an
+# administrator (see the header of screenshot.mjs).
+
+/question/new
+  expect=role=option[name="Orders"]
+  shot=question-01-what-data
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  shot=question-02-orders
+  click=role=button[name="Add a measure"]
+  expect=role=option[name="Count of rows"]
+  shot=question-03-measure
+  click=role=option[name="Sum"]
+  expect=role=option[name="Total"]
+  shot=question-04-measure-column
+  click=role=option[name="Total"]
+  expect=css=.viz-tile
+  shot=question-05-sum-of-total
+  click=role=button[name="Add a grouping"]
+  expect=role=option[name=/^Created at/]
+  shot=question-06-group-by
+  click=role=option[name=/^Created at/]
+  expect=role=option[name=/^Month/]
+  shot=question-07-group-by-unit
+  click=role=option[name=/^Month/]
+  expect=css=.viz-chart
+  click=role=button[name="Add a filter"]
+  expect=role=option[name="Status"]
+  click=role=option[name="Status"]
+  expect=role=checkbox[name="Completed"]
+  shot=question-08-filter-values
+  click=text=Completed
+  click=role=button[name="Add filter"]
+  expect=role=button[name="Filter: Status is Completed"]
+  wait=600
+  shot=question-09-the-question
+  # See the answer change: the picker beside it, settings in a panel, the table.
+  click=role=button[name=/^Visualization:/]
+  expect=css=.question-result__panel--picker
+  shot=question-10-picker
+  click=role=button[name="Settings"]
+  expect=css=.question-result__panel--settings
+  wait=400
+  shot=question-11-settings
+  click=role=button[name="Close Settings"]
+  click=role=radio[name="Table"]
+  expect=css=.viz-grid
+  shot=question-12-as-table
+  click=role=radio[name="Chart"]
+  expect=css=.viz-chart
+  # Click the chart: from the keyboard, a point's menu.
+  focus=css=.viz-chart [role=figure]
+  press=ArrowRight
+  press=ArrowRight
+  press=Enter
+  expect=role=menu
+  shot=question-13-drill-menu
+  press=Escape
+  # Keep it.
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  wait=400
+  shot=question-14-save
+  click=role=dialog >> role=button[name="Save"]
+  expect=role=textbox[name="Question name"]
+  expect=css=.viz-chart
+  wait=600
+  shot=question-15-saved
+  # Change it: Save changes and Save as new appear.
+  click=role=button[name="Measure: Sum of Total"]
+  expect=role=option[name="Average"]
+  click=role=option[name="Average"]
+  click=role=option[name="Total"]
+  expect=role=button[name="Save changes"]
+  wait=600
+  shot=question-16-changed
+  # Never lose work: leaving asks first.
+  click=role=link[name="Home"]
+  expect=role=alertdialog
+  shot=question-17-leave
+  click=role=alertdialog >> role=button[name="Cancel"]
+  click=role=button[name="Undo"]
+  expect-none=role=button[name="Save changes"]
+  wait=400
+  shot=question-18-undone
+
+# A new question on Orders: a filter that leaves every row out.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add a filter"]
+  click=role=option[name="Total"]
+  click=role=textbox[name="From"]
+  type=1000000
+  click=role=textbox[name="To"]
+  type=2000000
+  shot=question-20-filter-number
+  press=Enter
+  expect=text=No rows match
+  wait=400
+  shot=question-21-no-rows
+  # A filter on a time: quick periods first.
+  click=role=button[name="Add another filter"]
+  click=role=option[name=/^Created at/]
+  expect=role=button[name="Previous 30 days"]
+  shot=question-22-filter-time
+
+# A run that cannot reach the server: the error, with Retry.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  offline=**/api/v1/queries/run
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Count of rows"]
+  expect=text=This question could not run
+  wait=300
+  shot=question-23-run-error
+  online=**/api/v1/queries/run
+
+# A run that takes a while: what it waits on, for how long, and Cancel.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  delay=**/api/v1/queries/run=6000
+  click=role=button[name="Add a grouping"]
+  click=role=option[name="Status"]
+  expect=role=button[name="Cancel"]
+  wait=2200
+  shot=question-24-running
+  click=role=button[name="Cancel"]
+  wait=300
+  shot=question-25-cancelled
+  online=**/api/v1/queries/run
+
+# A broken question still reads, with the broken part marked.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  eval=(() => { const url = new URL(location.href); const text = url.searchParams.get("q").replace(/-/g, "+").replace(/_/g, "/"); const draft = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)))); draft.query.stages[0].filters = [{ type: "call", fn: "=", args: [{ type: "column", name: "discount_code" }, { type: "literal", value: "WINTER" }] }]; const bytes = new TextEncoder().encode(JSON.stringify(draft)); let binary = ""; for (const b of bytes) binary += String.fromCharCode(b); url.searchParams.set("q", btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")); location.href = url.toString(); })()
+  expect=role=button[name=/has a problem/]
+  wait=400
+  shot=question-26-broken
+  click=role=button[name=/has a problem/]
+  expect=role=list[name="Problems"]
+  shot=question-27-broken-popover
+
+# Browse data.
+/browse
+  expect=role=link[name=/^Orders/]
+  shot=browse-01

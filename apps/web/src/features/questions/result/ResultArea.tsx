@@ -269,7 +269,7 @@ export function ResultArea({
           </aside>
         ) : null}
       </div>
-      {result ? (
+      {result && !notice && run?.status !== "failed" ? (
         <ResultFooter
           result={result}
           finishedAt={snapshot.finishedAt}

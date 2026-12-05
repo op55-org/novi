@@ -61,8 +61,10 @@
 }
 
 .question-title__input {
-  max-width: 100%;
+  width: calc(100% + 12px);
+  max-width: calc(100% + 12px);
   margin: 0 -6px;
+  text-overflow: ellipsis;
   padding: 0 6px;
   background: transparent;
   border: 1px solid transparent;

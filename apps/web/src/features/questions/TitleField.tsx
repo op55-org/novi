@@ -64,7 +64,6 @@ export function TitleField({ question }: { question: Question }) {
         aria-label={t("Question name")}
         value={name}
         maxLength={255}
-        size={Math.max(8, Math.min(name.length + 1, 60))}
         disabled={rename.isPending}
         onChange={(event) => setName(event.target.value)}
         onBlur={commit}

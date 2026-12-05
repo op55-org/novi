@@ -81,7 +81,9 @@ export function DrillMenu({ drills, anchor, onDrill, onClose, returnTo }: DrillM
                 <DropdownMenu.SubTrigger className="ui-item">
                   {ICONS[drill.kind]}
                   <span className="ui-item__label">{drill.label}</span>
-                  <ChevronRight className="ui-item__end" aria-hidden />
+                  <span className="ui-item__end">
+                    <ChevronRight size={16} aria-hidden />
+                  </span>
                 </DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.SubContent
