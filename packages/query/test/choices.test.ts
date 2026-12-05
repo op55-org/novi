@@ -30,6 +30,7 @@ describe("measuresFor", () => {
       "Median",
       "Variance",
       "Standard deviation",
+      "Approximate number of distinct values",
     ]);
   });
 
@@ -39,8 +40,13 @@ describe("measuresFor", () => {
       "min",
       "max",
       "count-distinct",
+      "approx-distinct",
     ]);
-    expect(measuresFor("boolean").map((choice) => choice.fn)).toEqual(["count", "count-distinct"]);
+    expect(measuresFor("boolean").map((choice) => choice.fn)).toEqual([
+      "count",
+      "count-distinct",
+      "approx-distinct",
+    ]);
   });
 
   it("leaves out what the data source cannot run", () => {

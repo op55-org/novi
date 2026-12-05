@@ -102,6 +102,29 @@ describe("sentence", () => {
     expect(phrases(table)[0]).toMatchObject({ text: "Old orders", severity: "error" });
   });
 
+  it("reads a relative period of one day as the day", () => {
+    const within = (direction: string, amount: number, includeCurrent: boolean) =>
+      text(
+        ordersQuery({
+          filters: [
+            call("time-relative", [col("created_at")], {
+              direction,
+              amount,
+              unit: "day",
+              includeCurrent,
+            }),
+          ],
+        }),
+      );
+    expect(within("current", 1, false)).toBe("Orders where Created at is today");
+    expect(within("last", 1, false)).toBe("Orders where Created at is yesterday");
+    expect(within("next", 1, false)).toBe("Orders where Created at is tomorrow");
+    expect(within("last", 1, true)).toBe(
+      "Orders where Created at is in the previous day and today",
+    );
+    expect(within("last", 7, false)).toBe("Orders where Created at is in the previous 7 days");
+  });
+
   it("reads a stage's listed columns as one phrase", () => {
     const listed = ordersQuery({ fields: [col("id"), col("total")] });
     expect(text(listed)).toBe("Orders showing ID and Total");
