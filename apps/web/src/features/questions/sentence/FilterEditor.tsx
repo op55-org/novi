@@ -39,8 +39,8 @@ import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.ts
 export function FilterEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const groups = useMemo(
-    () => scope(env.query, stage, "filters", env.metadata.provider),
-    [env.query, stage, env.metadata],
+    () => scope(env.query, stage, "filters", env.metadata.provider, env.context),
+    [env.query, stage, env.metadata, env.context],
   );
   const reading = useMemo(
     () => (at ? readFilter(env.query, at, env.metadata.provider) : undefined),

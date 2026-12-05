@@ -100,7 +100,9 @@ export function QuestionSentence({
 
   const environment = useMemo<SentenceEnvironment | null>(() => {
     if (!onEdit) return null;
-    const context: EditContext = { metadata: metadata.provider };
+    // What is offered and accepted is what the person may build on, so a choice never makes a
+    // draft they may not run.
+    const context: EditContext = { metadata: metadata.provider, buildableOnly: true };
     return {
       query,
       metadata,

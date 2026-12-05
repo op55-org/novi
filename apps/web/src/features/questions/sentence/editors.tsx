@@ -100,8 +100,8 @@ const asExpr = (ref: ScopeEntry["ref"]): Expr | undefined =>
 export function MeasureEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const groups = useMemo(
-    () => scope(env.query, stage, "aggregations", env.metadata.provider),
-    [env.query, stage, env.metadata],
+    () => scope(env.query, stage, "aggregations", env.metadata.provider, env.context),
+    [env.query, stage, env.metadata, env.context],
   );
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentCall = current?.expr.type === "call" ? current.expr : undefined;
@@ -179,8 +179,8 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
 export function GroupingEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const groups = useMemo(
-    () => scope(env.query, stage, "breakouts", env.metadata.provider),
-    [env.query, stage, env.metadata],
+    () => scope(env.query, stage, "breakouts", env.metadata.provider, env.context),
+    [env.query, stage, env.metadata, env.context],
   );
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentColumn = useMemo(() => {
@@ -285,8 +285,8 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 export function SortEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const groups = useMemo(
-    () => scope(env.query, stage, "orderBy", env.metadata.provider),
-    [env.query, stage, env.metadata],
+    () => scope(env.query, stage, "orderBy", env.metadata.provider, env.context),
+    [env.query, stage, env.metadata, env.context],
   );
   const current = at ? (partAt(env.query, at) as OrderBy | undefined) : undefined;
   const summarized = groups.some((group) => group.kind === "output");

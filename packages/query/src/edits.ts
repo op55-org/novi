@@ -29,6 +29,7 @@ import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
+import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
 import { filterText } from "./sentence.ts";
@@ -807,7 +808,31 @@ function settle(
       }),
     };
   }
+  const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
+  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
   return { query, dropped };
+}
+
+/**
+ * The name of a table `after` reads that `before` did not and that the
+ * metadata says the person may not build on; undefined when there is none.
+ * A query that read such a table already may still be changed: removing a
+ * part, choosing other data, or anything else that brings no new one in.
+ */
+function newlyBlocked(
+  before: StructuredQuery,
+  after: StructuredQuery,
+  metadata: MetadataProvider,
+): string | undefined {
+  const key = (ref: { schema: string | null; table: string }) =>
+    `${ref.schema ?? ""}\u0000${ref.table}`;
+  const read = new Set(requiredMetadata(before, metadata).tables.map(key));
+  for (const ref of requiredMetadata(after, metadata).tables) {
+    if (read.has(key(ref))) continue;
+    const relation = metadata.table(ref);
+    if (relation?.buildable === false) return relation.displayName;
+  }
+  return undefined;
 }
 
 /** What people called a part, for the list of what an edit dropped. */

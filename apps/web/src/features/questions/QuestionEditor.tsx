@@ -6,7 +6,14 @@ import {
   type Visualization as StoredVisualization,
   type StructuredQuery,
 } from "@novi/core";
-import { type EditResult, hasErrors, resolve, sameExpr, sentence } from "@novi/query";
+import {
+  type EditResult,
+  hasErrors,
+  requiredMetadata,
+  resolve,
+  sameExpr,
+  sentence,
+} from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
@@ -33,6 +40,7 @@ import {
   Loading,
   Menu,
   type MenuEntry,
+  NoAccess,
   Notice,
   Skeleton,
   useToast,
@@ -50,7 +58,7 @@ import {
   savedDraft,
 } from "./draft.ts";
 import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
-import { useQuestionMetadata } from "./metadata.ts";
+import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
@@ -124,6 +132,10 @@ export function QuestionEditor({
 
   const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(query);
   const canQuery = metadata?.canQuery(query) ?? false;
+  // Someone who may build on this data source keeps the sentence's controls even on a draft
+  // they may not run (a question opened with less access, or access that changed): they repair
+  // it by removing parts, choosing other data, or Undo. What is offered is what they may run.
+  const mayBuild = metadata?.datasource?.access.canQuery ?? canQuery;
   const canChangeChart = canQuery || question?.canEdit === true;
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
@@ -299,7 +311,7 @@ export function QuestionEditor({
           }
         />
       ) : null}
-      {canQuery || canChangeChart ? (
+      {mayBuild || canChangeChart ? (
         <>
           <IconButton
             label={t("Undo")}
@@ -389,7 +401,7 @@ export function QuestionEditor({
     <QuestionSentence
       query={query}
       metadata={metadata}
-      onEdit={canQuery ? onEdit : undefined}
+      onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
     />
   ) : (
@@ -398,8 +410,20 @@ export function QuestionEditor({
     </Loading>
   );
 
+  // A draft that is not the saved question as saved runs as a query: one reading a table the
+  // person may not build on cannot, and says which and who can change that.
+  const blocked =
+    metadata && !broken && !canQuery && !asSaved ? blockedTable(query, metadata) : undefined;
   let stageNotice: ReactNode;
-  if (metadata && broken) {
+  if (blocked !== undefined) {
+    stageNotice = (
+      <NoAccess
+        size="compact"
+        what={t("build questions on {table}", { table: blocked })}
+        headingLevel={2}
+      />
+    );
+  } else if (metadata && broken) {
     stageNotice = (
       <EmptyState
         size="compact"
@@ -557,6 +581,15 @@ export function QuestionEditor({
       />
     </Page>
   );
+}
+
+/** The name of a table the query reads that the person may not build on; undefined when none. */
+function blockedTable(query: StructuredQuery, metadata: QuestionMetadata): string | undefined {
+  for (const ref of requiredMetadata(query, metadata.provider).tables) {
+    const table = metadata.table(ref);
+    if (table && table.access.level !== "query") return table.displayName;
+  }
+  return metadata.datasource?.access.canQuery === false ? metadata.datasource.name : undefined;
 }
 
 /** Where a saved question is: its collection's path, then its name; for a new question, its name. */
