@@ -1,5 +1,6 @@
 import {
   AUTO_VISUALIZATION,
+  type Question,
   type StructuredQuery,
   structuredQuerySchema,
   type Visualization,
@@ -32,9 +33,18 @@ export function sameDraft(a: QuestionDraft, b: QuestionDraft): boolean {
   return sameExpr(a.query, b.query) && sameExpr(a.visualization, b.visualization);
 }
 
-/** A draft as text for an address: versioned JSON in base64url. */
-export function encodeDraft(draft: QuestionDraft): string {
-  const json = JSON.stringify({ version: DRAFT_VERSION, ...draft });
+/**
+ * A draft as text for an address: versioned JSON in base64url. A draft of
+ * a saved question carries the revision it was started from, which saving
+ * sends, so a reload never puts it over someone else's newer save.
+ */
+export function encodeDraft(draft: QuestionDraft, revision?: number): string {
+  const json = JSON.stringify({
+    version: DRAFT_VERSION,
+    query: draft.query,
+    visualization: draft.visualization,
+    ...(revision === undefined ? {} : { revision }),
+  });
   const bytes = new TextEncoder().encode(json);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -46,7 +56,9 @@ export function encodeDraft(draft: QuestionDraft): string {
  * a draft (a link cut short), or a draft of a version this release does
  * not know, which is refused rather than guessed at.
  */
-export function decodeDraft(text: string): QuestionDraft | { error: string } {
+export function decodeDraft(
+  text: string,
+): (QuestionDraft & { revision?: number | undefined }) | { error: string } {
   const broken = {
     error: t(
       "This link does not hold a whole question. It may have been cut short when it was copied.",
@@ -72,5 +84,20 @@ export function decodeDraft(text: string): QuestionDraft | { error: string } {
   const query = structuredQuerySchema.safeParse(record.query);
   const visualization = visualizationSchema.safeParse(record.visualization ?? AUTO_VISUALIZATION);
   if (!query.success || !visualization.success) return broken;
-  return { query: query.data, visualization: visualization.data };
+  const revision = record.revision;
+  if (revision !== undefined && !(Number.isInteger(revision) && Number(revision) >= 1)) {
+    return broken;
+  }
+  return {
+    query: query.data,
+    visualization: visualization.data,
+    ...(typeof revision === "number" ? { revision } : {}),
+  };
+}
+
+/** The draft a saved question is, as saved. */
+export function savedDraft(question: Question): QuestionDraft | null {
+  return question.query.type === "structured"
+    ? { query: question.query, visualization: question.visualization }
+    : null;
 }

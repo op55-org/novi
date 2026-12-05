@@ -41,7 +41,14 @@ import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { collectionName, collectionParam } from "../collections/items.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
-import { decodeDraft, draftOf, encodeDraft, type QuestionDraft, sameDraft } from "./draft.ts";
+import {
+  decodeDraft,
+  draftOf,
+  encodeDraft,
+  type QuestionDraft,
+  sameDraft,
+  savedDraft,
+} from "./draft.ts";
 import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
@@ -53,8 +60,13 @@ import { TitleField } from "./TitleField.tsx";
 export interface QuestionEditorProps {
   /** The draft to start from: the address's, the saved question's, or a new one on a table. */
   initial: QuestionDraft;
-  /** The saved question being looked at or changed; null for a new one. */
+  /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
+  /**
+   * The revision of the saved question the draft was started from, when
+   * the address says; the question's own otherwise.
+   */
+  baseRevision?: number | undefined;
   /**
    * The dashboard a new question is built for: saving puts it on that
    * dashboard, and the page goes back to it with the question placed.
@@ -73,7 +85,12 @@ const isTyping = (target: EventTarget | null) =>
  * and a shared link all bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  baseRevision,
+  forDashboard,
+}: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -82,13 +99,21 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   const present = state.present;
   const query = present.query;
 
-  const saved = useMemo<QuestionDraft | null>(
-    () =>
-      question && question.query.type === "structured"
-        ? { query: question.query, visualization: question.visualization }
-        : null,
-    [question],
-  );
+  // The saved question the draft was started from: what saving sends, until a save of the
+  // person's own succeeds or a newer version is taken while nothing is unsaved.
+  const [base, setBase] = useState<{ revision: number; draft: QuestionDraft } | null>(() => {
+    const draft = question ? savedDraft(question) : null;
+    return question && draft ? { revision: baseRevision ?? question.revision, draft } : null;
+  });
+  useEffect(() => {
+    if (!question || !base || question.revision <= base.revision) return;
+    const draft = savedDraft(question);
+    if (!draft || !sameDraft(present, base.draft)) return;
+    setBase({ revision: question.revision, draft });
+    if (!sameDraft(present, draft)) dispatch({ type: "reset", draft });
+  }, [question, present, base]);
+
+  const saved = base?.draft ?? null;
   const dirty = saved === null || !sameDraft(present, saved);
   const changed = question !== null && dirty;
 
@@ -107,14 +132,15 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   useEffect(() => {
     const q = search.q;
     let holds: boolean;
+    const revision = base?.revision;
     if (!changed && question !== null) holds = q === undefined;
     else if (q === undefined) holds = false;
     else {
       const read = decodeDraft(q);
-      holds = !("error" in read) && sameDraft(read, present);
+      holds = !("error" in read) && sameDraft(read, present) && read.revision === revision;
     }
     if (holds || q !== seen.current) return;
-    const next = question !== null && !changed ? undefined : encodeDraft(present);
+    const next = question !== null && !changed ? undefined : encodeDraft(present, revision);
     seen.current = next;
     void navigate({
       to: ".",
@@ -122,7 +148,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       replace: replaceNext.current,
     });
     replaceNext.current = false;
-  }, [present, changed]);
+  }, [present, changed, base?.revision]);
   useEffect(() => {
     if (search.q === seen.current) return;
     seen.current = search.q;
@@ -184,7 +210,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     [query, metadata],
   );
   const broken = hasErrors(problems);
-  const asSaved = question !== null && sameExpr(query, question.query);
+  const asSaved = question !== null && base !== null && sameExpr(query, base.draft.query);
   const request = useMemo<RunRequest | null>(() => {
     if (question !== null && asSaved) return { kind: "question", questionId: question.id };
     if (!metadata || broken || !canQuery) return null;
@@ -206,10 +232,18 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   const suggestedName = sentenceText(parts);
   const name = question?.name ?? (suggestedName || t("New question"));
   const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
-  const saveChanges = useSaveChanges(question, () => {
+  const saveChanges = useSaveChanges(question, (next) => {
+    const draft = savedDraft(next);
+    if (draft) setBase({ revision: next.revision, draft });
     replaceNext.current = true;
     toast({ title: t("Saved"), tone: "success" });
   });
+  // A rename from the revision the draft started from is the person's own: the draft moves onto it.
+  const onRenamed = useCallback((next: Question, sent: number) => {
+    setBase((current) =>
+      current && current.revision === sent ? { ...current, revision: next.revision } : current,
+    );
+  }, []);
   const trash = useMutation({
     mutationFn: () => {
       if (!question) throw new Error("There is no saved question.");
@@ -315,7 +349,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
               loading={saveChanges.isPending}
               onClick={() =>
                 saveChanges.mutate(
-                  { draft: present, metadata },
+                  { draft: present, metadata, revision: base?.revision ?? question.revision },
                   {
                     onError: (error) =>
                       toast({
@@ -390,7 +424,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.canEdit ? (
-                  <TitleField question={question} />
+                  <TitleField question={question} onRenamed={onRenamed} />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}

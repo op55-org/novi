@@ -12,19 +12,28 @@ import { saveFailure } from "./dialogs.tsx";
  * it reads as the page's title and is a text field underneath. Enter or
  * leaving the field saves; Escape puts the name back.
  */
-export function TitleField({ question }: { question: Question }) {
+export function TitleField({
+  question,
+  onRenamed,
+}: {
+  question: Question;
+  /** Renamed: the question as saved, and the revision the rename was sent with. */
+  onRenamed?: (saved: Question, sent: number) => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState(question.name);
   useEffect(() => setName(question.name), [question.name]);
 
+  // A rename changes the name alone, so it goes on top of the question as last read.
   const rename = useMutation({
-    mutationFn: (next: string) =>
+    mutationFn: (next: { name: string; revision: number }) =>
       call(questionRoutes.update, {
         params: { id: question.id },
-        body: { revision: question.revision, name: next },
+        body: { revision: next.revision, name: next.name },
       }),
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, sent) => {
+      onRenamed?.(saved, sent.revision);
       queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
       await invalidateContent(queryClient);
       toast({ title: t("Renamed"), tone: "success" });
@@ -45,7 +54,7 @@ export function TitleField({ question }: { question: Question }) {
       setName(question.name);
       return;
     }
-    rename.mutate(next);
+    rename.mutate({ name: next, revision: question.revision });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {

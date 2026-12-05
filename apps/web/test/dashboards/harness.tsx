@@ -407,7 +407,7 @@ export class FakeDashboardApi {
  * once `gate` lets them through. Closing the connection ends it, as the
  * server's does.
  */
-function stream(
+export function stream(
   events: () => RunEvent[],
   gate: Gate,
   signal: AbortSignal | null,

@@ -69,7 +69,9 @@ export function SavedQuestionPage() {
   const { q } = savedRoute.useSearch();
   const question = useQuery(apiQuery(questionRoutes.get, { params: { id } }));
   // The draft is read once per question: later changes of the address are the editor's.
-  const initial = useMemo<QuestionDraft | { error: string } | undefined>(() => {
+  const initial = useMemo<
+    (QuestionDraft & { revision?: number | undefined }) | { error: string } | undefined
+  >(() => {
     const data = question.data;
     if (data?.query.type !== "structured") return undefined;
     return q === undefined
@@ -128,7 +130,14 @@ export function SavedQuestionPage() {
   }
   if (initial === undefined) return null;
   if ("error" in initial) return <BrokenLink message={initial.error} />;
-  return <QuestionEditor key={data.id} initial={initial} question={data} />;
+  return (
+    <QuestionEditor
+      key={data.id}
+      initial={initial}
+      question={data}
+      baseRevision={initial.revision}
+    />
+  );
 }
 
 function BrokenLink({ message }: { message: string }) {

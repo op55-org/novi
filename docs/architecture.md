@@ -1411,6 +1411,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   and the back button work; an address of an unknown version is refused.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
+- A draft of a saved question remembers the revision it was started from
+  (in the address too), and saving sends that one: a newer version read in
+  the background changes nothing on screen while there are unsaved
+  changes, and saving then meets the server's conflict. With nothing
+  unsaved, the page takes the newer version. A rename changes the name
+  alone and goes on top of the version last read.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. The dashboard editor's grid (`react-grid-layout`, behind
