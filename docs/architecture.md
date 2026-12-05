@@ -569,7 +569,10 @@ up to their own limit.
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
 own error text is shown only to people who may write native queries on
-that source.
+that source. Why a source could not be reached (its host, port, database,
+or file) is shown only to administrators; everyone else reads that Novi
+could not reach the data source and to ask an administrator. Diagnostics
+are given only after every table that was found is authorized.
 
 ## Results
 

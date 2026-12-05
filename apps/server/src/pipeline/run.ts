@@ -702,15 +702,17 @@ async function executeStatement(
   let hold: MemoryHold | undefined;
   try {
     hold = await memory.reserve(limits.maxResultBytes, signal);
-    const { connection } = await services.connections.get(source.id);
     const started = performance.now();
-    checkTime(context);
-    const timeoutMs = Math.max(1, context.deadline - Date.now());
-    const handle = await connection.run(statement.request, {
-      signal,
-      timeoutMs,
-      maxBytes: limits.maxResultBytes,
-      lingering: (stopped) => lingering.push(stopped),
+    const handle = await reach(async () => {
+      const { connection } = await services.connections.get(source.id);
+      checkTime(context);
+      const timeoutMs = Math.max(1, context.deadline - Date.now());
+      return connection.run(statement.request, {
+        signal,
+        timeoutMs,
+        maxBytes: limits.maxResultBytes,
+        lingering: (stopped) => lingering.push(stopped),
+      });
     });
     const collected = await collect(handle, {
       maxRows: statement.maxRows,
@@ -736,6 +738,22 @@ async function executeStatement(
   } finally {
     if (lingering.length === 0) release();
     else void Promise.allSettled(lingering).then(release);
+  }
+}
+
+/**
+ * Opens the source and starts the statement. Authorization is done by now,
+ * so a refusal here comes from the operator's rules for hosts and files:
+ * it is the source that cannot be reached, said as such.
+ */
+async function reach<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isNoviError(error) && error.code === "forbidden") {
+      throw new NoviError("datasource-unavailable", error.message);
+    }
+    throw error;
   }
 }
 
@@ -878,6 +896,13 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
     return new NoviError(
       "internal",
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
+    );
+  }
+  // Where a source is (its host, port, database, or file) is for administrators.
+  if (error.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
+    return new NoviError(
+      "datasource-unavailable",
+      "Novi could not reach this data source. Ask an administrator to check its connection.",
     );
   }
   const details = error.details;

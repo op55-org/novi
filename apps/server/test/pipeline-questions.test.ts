@@ -1,5 +1,14 @@
+import { copyFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { col, type Query, questionRoutes, resultRows, runRoutes } from "@novi/core";
+import {
+  col,
+  datasourceRoutes,
+  type Query,
+  questionRoutes,
+  resultRows,
+  runRoutes,
+} from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
@@ -124,5 +133,32 @@ describe("a structured question whose table changed", () => {
       ...before,
       "aisle",
     ]);
+  });
+});
+
+describe("a data source that cannot be reached", () => {
+  it("is described in the driver's words to administrators only", async () => {
+    const copy = join(dirname(world.samplePath), "copy.sqlite");
+    copyFileSync(world.samplePath, copy);
+    const source = await world.clients.admin.ok(datasourceRoutes.create, {
+      body: { name: "Copy", engine: "sqlite", settings: { path: copy }, access: "query" },
+    });
+    await world.server.services.jobs.runDue();
+    const moved = join(dirname(world.samplePath), "moved-away.sqlite");
+    await world.clients.admin.ok(datasourceRoutes.update, {
+      params: { id: source.id },
+      body: { settings: { path: moved } },
+    });
+    const query = { ...world.table("orders"), datasourceId: source.id };
+    const admin = await runError(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    expect(admin.code).toBe("datasource-unavailable");
+    // The driver's own words, which say what to check about the file.
+    expect(admin.message).toMatch(/SQLite file/);
+    const builder = await runError(world.clients.builder, runRoutes.adHoc, { body: { query } });
+    expect(builder).toEqual({
+      code: "datasource-unavailable",
+      message:
+        "Novi could not reach this data source. Ask an administrator to check its connection.",
+    });
   });
 });
