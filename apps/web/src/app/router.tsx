@@ -9,12 +9,6 @@ import {
   type SearchSchemaInput,
 } from "@tanstack/react-router";
 import { AccountPage } from "../features/account/AccountPage.tsx";
-import { DataModelPage, DataModelSourcesPage } from "../features/admin/data-model/index.ts";
-import {
-  DatasourcePage,
-  DatasourcesPage,
-  NewDatasourcePage,
-} from "../features/admin/datasources/index.ts";
 import { AuthLayout } from "../features/auth/AuthLayout.tsx";
 import { LinkPage } from "../features/auth/LinkPage.tsx";
 import { safeNext } from "../features/auth/next.ts";
@@ -172,10 +166,14 @@ const adminHomeRoute = createRoute({
   component: AdminHomePage,
 });
 
+/** The data administration screens, loaded when one of their routes is opened. */
+const datasources = () => import("../features/admin/datasources/index.ts");
+const dataModel = () => import("../features/admin/data-model/index.ts");
+
 const adminDatasourcesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "datasources",
-  component: DatasourcesPage,
+  component: lazyRouteComponent(datasources, "DatasourcesPage"),
 });
 
 const adminNewDatasourceRoute = createRoute({
@@ -184,31 +182,31 @@ const adminNewDatasourceRoute = createRoute({
   validateSearch: (search: { engine?: string } & SearchSchemaInput) => ({
     engine: typeof search.engine === "string" ? search.engine : undefined,
   }),
-  component: NewDatasourcePage,
+  component: lazyRouteComponent(datasources, "NewDatasourcePage"),
 });
 
 const adminDatasourceRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "datasources/$id",
-  component: DatasourcePage,
+  component: lazyRouteComponent(datasources, "DatasourcePage"),
 });
 
 const adminDataModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model",
-  component: DataModelSourcesPage,
+  component: lazyRouteComponent(dataModel, "DataModelSourcesPage"),
 });
 
 const adminSourceModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model/$datasourceId",
-  component: DataModelPage,
+  component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
 const adminTableModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model/$datasourceId/$tableId",
-  component: DataModelPage,
+  component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
 const adminPeopleRoute = createRoute({
