@@ -28,7 +28,7 @@ import {
 import { isForbidden, isNotFound, personQuery, usePeople, useSettled } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
-import { dataLevelWords, joinNames, sourceChoiceWords } from "./words.ts";
+import { dataLevelWords, joinNames } from "./words.ts";
 
 /**
  * What one person may do with each table of a data source, and which of
@@ -189,6 +189,18 @@ function Explanation({ userId, source }: { userId: string; source: { id: string;
  * groups behind its level and its rows. A deactivated person is said to be
  * first: what follows is what their groups give, out of their reach.
  */
+/**
+ * What a person's access to a whole data source comes to. The tables below
+ * say what they may do with each table; the whole source is what questions
+ * written in SQL need, so that is what the sentence says.
+ */
+function sqlWords(access: EffectiveAccess["source"], place: string): string {
+  if (access.level === "query" && access.native) return t("Can write SQL on {place}.", { place });
+  return access.level === "none"
+    ? t("Cannot see questions written in SQL on {place}.", { place })
+    : t("Can see questions written in SQL on {place}.", { place });
+}
+
 function AccessView({ access, source }: { access: EffectiveAccess; source: { name: string } }) {
   const [search, setSearch] = useState("");
   const found = useMemo(
@@ -273,16 +285,7 @@ function AccessView({ access, source }: { access: EffectiveAccess; source: { nam
     <div className="perm-access">
       {deactivated}
       <div className="perm-summary">
-        <p className="perm-sentence">
-          {t("On all of {place}: {level}.", {
-            level: sourceChoiceWords(
-              access.source.level === "query" && access.source.native
-                ? "native"
-                : access.source.level,
-            ),
-            place: source.name,
-          })}
-        </p>
+        <p className="perm-sentence">{sqlWords(access.source, source.name)}</p>
         <p className="perm-summary__groups">{t("In {groups}", { groups: joinNames(groups) })}</p>
       </div>
       {access.tables.length > 8 ? (

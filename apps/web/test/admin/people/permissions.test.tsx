@@ -571,7 +571,8 @@ describe("what one person may do", () => {
     expect(row("Customers")).toBe(
       "Customerscan see saved questionsthrough SupportLimitedby Support",
     );
-    expect(screen.getByText("On all of Warehouse: cannot see anything.")).toBeTruthy();
+    // The whole source is what SQL needs; the tables above say the rest.
+    expect(screen.getByText("Cannot see questions written in SQL on Warehouse.")).toBeTruthy();
     expect(screen.getByText("In Everyone and Support")).toBeTruthy();
     expect(screen.queryByText(/is deactivated/)).toBeNull();
   });
