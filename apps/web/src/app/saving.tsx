@@ -253,9 +253,10 @@ export function ConflictDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (next || busy ? undefined : onClose())}
+      onOpenChange={(next) => (next ? undefined : onClose())}
       title={title}
       description={t("Your changes are not saved yet.")}
+      held={busy !== null}
     >
       {changed && changed.length > 0 ? (
         <ul className="app-conflict__changed" aria-label={t("What they changed")}>

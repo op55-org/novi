@@ -1843,9 +1843,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   put back included, stays a change. A save sends only what changed. On
   the question page, a change sent from a dialog (save, save as, add to
   a dashboard, move, the trash) cannot be taken back, so while it is on
-  its way the dialog stays, Cancel and Escape do nothing, and the page
-  beneath takes no edits; leaving the page first disowns its answer, and
-  a line says what was made. A test and the save after it act on what
+  its way the dialog holds (the design system's `Dialog` takes `held`:
+  its close button is unavailable, Cancel, Escape, and a click outside do
+  nothing, and it is marked busy), and the page beneath takes no edits;
+  leaving the page first disowns its answer, and a line says what was
+  made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data

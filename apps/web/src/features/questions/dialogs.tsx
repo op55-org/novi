@@ -8,7 +8,7 @@ import {
 import { describe as describeQuery } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
@@ -69,8 +69,6 @@ export function SaveDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const save = useSubmit();
-  // Decided at the press, not at the next render: a save on its way holds the dialog open.
-  const sending = useRef(false);
   const [name, setName] = useState(suggestedName);
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(null);
@@ -86,7 +84,6 @@ export function SaveDialog({
   }, [open, suggestedName, collectionId, me.user.personalCollectionId]);
 
   const close = () => {
-    if (sending.current) return;
     save.end();
     onOpenChange(false);
   };
@@ -97,7 +94,7 @@ export function SaveDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (sending.current || name.trim() === "" || collection === null) return;
+    if (name.trim() === "" || collection === null) return;
     const sent = draft;
     const body = {
       name: name.trim(),
@@ -109,35 +106,29 @@ export function SaveDialog({
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
-    sending.current = true;
-    void save
-      .run(() => call(questionRoutes.create, { body }), {
-        settle: () => invalidateContent(queryClient),
-        done: (question) => {
-          sending.current = false;
-          close();
-          onSaved(question, sent);
-        },
-        doneAfterLeaving: (question) => {
-          void invalidateContent(queryClient);
-          toast({
-            tone: "success",
-            title: t("Saved “{name}”", { name: question.name }),
-            action: {
-              label: t("Open"),
-              onAction: () =>
-                void navigate({
-                  to: "/question/$id",
-                  params: { id: question.id },
-                  search: { q: undefined },
-                }),
-            },
-          });
-        },
-      })
-      .finally(() => {
-        sending.current = false;
-      });
+    void save.run(() => call(questionRoutes.create, { body }), {
+      settle: () => invalidateContent(queryClient),
+      done: (question) => {
+        close();
+        onSaved(question, sent);
+      },
+      doneAfterLeaving: (question) => {
+        void invalidateContent(queryClient);
+        toast({
+          tone: "success",
+          title: t("Saved “{name}”", { name: question.name }),
+          action: {
+            label: t("Open"),
+            onAction: () =>
+              void navigate({
+                to: "/question/$id",
+                params: { id: question.id },
+                search: { q: undefined },
+              }),
+          },
+        });
+      },
+    });
   };
 
   return (
@@ -145,6 +136,7 @@ export function SaveDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={title}
+      held={save.busy}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>

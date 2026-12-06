@@ -11,7 +11,7 @@ import {
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
 import { ConflictDialog, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
@@ -412,8 +412,6 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
   const navigate = useNavigate();
   const toast = useToast();
   const move = useSubmit();
-  // A move that was sent cannot be taken back: while it is on its way, the dialog stays.
-  const sending = useRef(false);
   const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
@@ -421,7 +419,6 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
   }, [open]);
 
   const close = () => {
-    if (sending.current) return;
     move.end();
     onOpenChange(false);
   };
@@ -448,6 +445,7 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Move “{name}”", { name: item.name })}
+      held={move.busy}
       description={
         item.type === "collection"
           ? t("Everything in it moves too, and takes the access of where it goes.")
@@ -459,34 +457,27 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (!target || sending.current) return;
+          if (!target) return;
           const name = item.name;
-          sending.current = true;
-          void move.run(
-            () =>
-              send(target).finally(() => {
-                sending.current = false;
-              }),
-            {
-              settle: () => invalidateContent(queryClient),
-              done: (to) => {
-                close();
-                onMoved?.(to);
-              },
-              doneAfterLeaving: (to) => {
-                void invalidateContent(queryClient);
-                toast({
-                  tone: "success",
-                  title: t("Moved “{name}”", { name }),
-                  action: {
-                    label: t("Open"),
-                    onAction: () =>
-                      void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
-                  },
-                });
-              },
+          void move.run(() => send(target), {
+            settle: () => invalidateContent(queryClient),
+            done: (to) => {
+              close();
+              onMoved?.(to);
             },
-          );
+            doneAfterLeaving: (to) => {
+              void invalidateContent(queryClient);
+              toast({
+                tone: "success",
+                title: t("Moved “{name}”", { name }),
+                action: {
+                  label: t("Open"),
+                  onAction: () =>
+                    void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
+                },
+              });
+            },
+          });
         }}
       >
         <Field label={t("Move to")}>

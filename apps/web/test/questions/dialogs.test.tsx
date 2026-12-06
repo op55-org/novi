@@ -55,6 +55,9 @@ describe("a new question's save, sent from its dialog", () => {
     await limitTo(user, "10");
     const { created, dialog } = await sendSave(user, api);
 
+    // Everyone can tell it holds: it is busy, and its close button is unavailable.
+    expect(dialog.getAttribute("aria-busy")).toBe("true");
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveProperty("disabled", true);
     await user.keyboard("{Escape}");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
@@ -180,6 +183,8 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(moved.count()).toBe(1));
 
+    expect(dialog.getAttribute("aria-busy")).toBe("true");
+    expect(within(dialog).getByRole("button", { name: "Close" })).toHaveProperty("disabled", true);
     await user.keyboard("{Escape}");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await settle();
