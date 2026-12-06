@@ -8,7 +8,7 @@ import {
   widenedArithmetic,
   without,
 } from "../compile/functions.ts";
-import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import type { Compiled, Dialect, FunctionWriter, StoredText, TextMatch } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
@@ -61,8 +61,9 @@ import {
  * - `timezone`: `TIMESTAMP` and `TIMESTAMPTZ` convert without moving an
  *   instant.
  * - `extra_float_digits`: a double arrives as it is stored (17 significant
- *   digits; a `REAL`'s 8 nearly always read back as it). How a number
- *   shows and what `round` means do not depend on it.
+ *   digits). A `REAL`'s 8 do not always identify it, so results send it
+ *   as the double that is exactly its value. How a number shows and what
+ *   `round` means do not depend on it.
  * - `enable_numeric_rounding`: a decimal cast to an integer or a smaller
  *   scale is rounded, as on other engines, not truncated.
  * - `enable_case_sensitive_identifier`: a quoted name is the name exactly as
@@ -144,16 +145,19 @@ const translate = (text: Sql, table: CharTable): Sql =>
 /** Unicode's simple case folding, by Node's tables (Redshift's own are not documented). */
 const fold = (text: Sql): Sql => translate(text, foldTable());
 
-/** Text as a case-sensitive `VARCHAR`, which drops the padding of a `CHAR`. */
-const caseSensitive = (text: Sql): Sql =>
-  sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+/**
+ * Text under the case-sensitive collation. No cast with a length: a
+ * finished pattern is longer than its needle, and a cast would cut it.
+ */
+const caseSensitive = (text: Sql): Sql => sql`COLLATE(${text}, 'case_sensitive')`;
 
 /**
  * Whether `text` holds `needle` where asked, compared case-sensitively
  * whatever the column's or database's collation: both sides under the
  * same collation (Redshift refuses to compare a case-sensitive operand
  * with a case-insensitive one), and, when case is to be ignored, after
- * both are folded here, so the database folds nothing of its own.
+ * both are folded here, so the database folds nothing of its own. A
+ * `CHAR` column arrives without its padding (`storedText`).
  */
 function textMatch(text: Sql, needle: Compiled, where: TextMatch, withCase: boolean): Sql {
   const side = withCase ? caseSensitive : (value: Sql) => caseSensitive(fold(value));
@@ -319,6 +323,25 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** Redshift's padded text types, as `format_type` names them. */
+const PADDED = /^(?:character|bpchar|char|nchar)(?:\(|$)/i;
+
+/**
+ * A `CHAR` column read as text without the spaces it is padded with, as a
+ * `VARCHAR` (a column's value is at most 65,535 bytes, so the cast cuts
+ * nothing). Redshift ignores trailing spaces when it compares text, so one
+ * value compares with the column as stored.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  if (!PADDED.test(databaseType)) return undefined;
+  return {
+    sql: sql`CAST(${column} AS VARCHAR(65535))`,
+    column,
+    key: "bpchar",
+    equals: (value) => sql`(${column} = ${value})`,
+  };
+}
+
 /** Aggregates Redshift computes by sorting the value (`WITHIN GROUP`). */
 const SORTED = ["median", "percentile"];
 /** Aggregates of distinct values. */
@@ -480,11 +503,17 @@ export const redshift: Dialect = {
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch,
+  storedText,
   // IS TRUE is accepted only in a WHERE clause.
   definite: (condition, negate) =>
     negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,
   joinText: (parts) => sql`(${join(parts, " || ")})`,
-  output: (value) => plainOutput(redshift, value),
+  // A REAL arrives with eight digits, which do not always identify it; as a
+  // DOUBLE PRECISION, its exact value, it arrives with seventeen.
+  output: (value) =>
+    value.type === "float" && value.time === undefined
+      ? sql`CAST(${value.sql} AS DOUBLE PRECISION)`
+      : plainOutput(redshift, value),
   limit: limitClause,
   mapError(error) {
     const state = String(errorField(error, "code") ?? "");

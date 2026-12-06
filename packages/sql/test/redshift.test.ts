@@ -242,18 +242,19 @@ describe("Redshift statements", () => {
   });
 
   it("match text under one case-sensitive collation on both sides, whatever the column's", () => {
-    const exact = (text: string) => `COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
-    // A needle that is itself a column gets the collation too.
+    // A needle that is itself a column gets the collation too, on the finished pattern.
     const withCase = whereOf(
       "products",
       call("contains", [col("title"), col("category")], { caseSensitive: true }),
     ).where;
-    expect(withCase).toContain(`(${exact('t0."title"')} LIKE COLLATE(CAST(('%' || `);
-    expect(withCase).toMatch(/t0\."category".* AS VARCHAR\(65535\)\), 'case_sensitive'\) ESCAPE/);
+    expect(withCase).toContain(`(COLLATE(t0."title", 'case_sensitive') LIKE COLLATE(('%' || `);
+    expect(withCase).toMatch(/t0\."category".*'%'\), 'case_sensitive'\) ESCAPE/);
+    // No length that could cut the subject or the pattern.
+    expect(withCase).not.toContain("VARCHAR(65535)");
     // Folded here, then compared with case, so the database folds nothing more.
     const folded = whereOf("products", call("contains", [col("title"), col("category")])).where;
     expect(folded).toMatch(
-      /^WHERE \(COLLATE\(CAST\(TRANSLATE\(t0\."title", .* LIKE COLLATE\(CAST\(TRANSLATE\(/,
+      /^WHERE \(COLLATE\(TRANSLATE\(t0\."title", .* LIKE COLLATE\(TRANSLATE\(/,
     );
     expect(folded.match(/'case_sensitive'/g)).toHaveLength(2);
   });
@@ -502,5 +503,107 @@ describe("Redshift's whole numbers, on the engine", () => {
     // A DECIMAL(38) past 38 digits fails on Redshift too; PostgreSQL widens it, so only a cluster shows it.
     await expect(values(call("+", [col("b"), col("b")]))).rejects.toThrow(/out of range|overflow/i);
     await expect(values(call("-", [col("b")]))).rejects.toThrow(/out of range|overflow/i);
+  });
+});
+
+describe("Redshift's text and reals, on the engine", () => {
+  let engines: Engine[] = [];
+  let engine: Engine;
+  // Cut at 65,535 characters, "%" and the needle lose its last character and the "%" after it.
+  const long = `${"x".repeat(65_534)}y`;
+  beforeAll(async () => {
+    engines = await openEngines();
+    engine = engines.find((candidate) => candidate.id === "redshift") as Engine;
+    await engine.create(
+      "texts",
+      [
+        ["id", "integer"],
+        ["a", "varchar(65535)"],
+        ["b", "varchar(65535)"],
+        ["c", "char(5)"],
+        ["r", "real"],
+      ],
+      [[1, long, long, "ab", "10.00001049041748"]],
+    );
+  });
+  afterAll(async () => {
+    for (const each of engines) await each.close();
+  });
+
+  const info = (
+    name: string,
+    baseType: ColumnInfo["baseType"],
+    databaseType: string,
+  ): ColumnInfo => ({
+    name,
+    displayName: name,
+    baseType,
+    databaseType,
+    semanticType: null,
+    temporalStorage: null,
+    primaryKey: name === "id",
+    foreignKey: null,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+  });
+  const metadata = metadataFrom([
+    {
+      schema: SCHEMAS.redshift,
+      name: "texts",
+      displayName: "Texts",
+      columns: [
+        info("id", "integer", "integer"),
+        info("a", "string", "character varying(65535)"),
+        info("b", "string", "character varying(65535)"),
+        info("c", "string", "character(5)"),
+        info("r", "float", "real"),
+      ],
+    },
+  ]);
+  const run = async (stage: Stage) => {
+    const compiled = compile(
+      resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS.redshift, table: "texts" },
+          stages: [stage],
+        },
+        metadata,
+      ),
+      redshift,
+      { reportTimeZone: "UTC", weekStart: 1 },
+    );
+    return {
+      text: compiled.request.text,
+      rows: await engine.raw(compiled.request.text, compiled.request.params),
+    };
+  };
+
+  it("match a needle as long as the text, which a cast of the pattern would cut", async () => {
+    for (const caseSensitive of [true, false]) {
+      const { rows } = await run({
+        filters: [call("contains", [col("a"), col("b")], { caseSensitive })],
+        fields: [col("id")],
+      });
+      expect({ caseSensitive, rows }).toEqual({ caseSensitive, rows: [[1]] });
+    }
+  });
+
+  it("read a CHAR without its padding, so its ends match", async () => {
+    const { rows } = await run({
+      filters: [call("ends-with", [col("c"), lit("b")], { caseSensitive: true })],
+      fields: [col("c")],
+    });
+    expect(rows).toEqual([["ab"]]);
+  });
+
+  it("send a REAL as the double that is exactly its value", async () => {
+    // A REAL's eight digits, 10.000010, read back as 10.000009536743164.
+    const { text, rows } = await run({ fields: [col("r")] });
+    expect(text).toContain(`CAST(t0."r" AS DOUBLE PRECISION) AS c0`);
+    expect(rows).toEqual([[10.00001049041748]]);
   });
 });
