@@ -331,10 +331,13 @@ export class SharedPlaces implements Places {
       source.idle.unref();
     }
     if (!this.#membership.current || this.#stopped) return { ...demand.running };
-    // What it holds, but never less than its statements use.
+    // What it holds, up to its part when that shrank (it gives the rest back as its
+    // statements end, rather than starting its own waiting runs on them), and never
+    // less than its statements use.
     const held = { ...source.held };
     for (const workClass of WORK_CLASSES) {
-      held[workClass] = Math.max(held[workClass], demand.running[workClass]);
+      const usable = Math.min(source.held[workClass], source.target[workClass]);
+      held[workClass] = Math.max(usable, demand.running[workClass]);
     }
     return held;
   }
