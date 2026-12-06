@@ -1019,9 +1019,14 @@ authorized before it joins. Joining takes no place at the data source
 (places count executions), and at most 1,000 runs of one server wait on
 one. Each waiter leaves on its own (its client goes, or its own time is
 up). The statement is cancelled when no run waits on it on any server
-([Several servers](#several-servers)). It runs within the time of the run
-that started it. A finished execution is not kept: later runs read the
-cache, if there is one.
+([Several servers](#several-servers)). It runs as the run that started it,
+within that run's time. A refusal of that run's own (its person's limit,
+the server's memory, the server not current, its wait for a turn running
+out) ends that run alone: the execution passes to the next run waiting on
+it, which starts it as itself and waits only what is left of its own time
+for a turn. Only what the statement did (it failed, its source refused it)
+reaches every run sharing it. A finished execution is not kept: later runs
+read the cache, if there is one.
 
 **Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
 results at once, across sources and requests (four results at the result
@@ -1051,7 +1056,11 @@ server; it is authorized as any run.
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it
   for everyone. The refresh is recorded as a run of kind `refresh`, as
-  the person whose run found the entry, without taking their place.
+  the person whose run found the entry, without taking their place, in the
+  class of work of that run (a profiling sample's refresh is maintenance).
+  It claims the statement before any run can join it: a refresh that does
+  not get the claim does nothing, so a run that joins one is never failed
+  by it.
 - In the database, entries are bounded in total (least recently used go
   first), and removed when they expire, when their source's connection
   settings or metadata generation move on, and with their source. The
@@ -1069,7 +1078,7 @@ server; it is authorized as any run.
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server; a data source's statement limit, all servers together (below) |
-| Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
+| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
@@ -1136,7 +1145,7 @@ query work is rows in that database.
 | --- | --- | --- |
 | Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next round of any server deletes one that lapsed |
 | Its part of each source's limit | `source_shares`, by class of work | Its row in `servers` is |
-| The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed on each heartbeat, never past the run's deadline) |
+| The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
 
@@ -1227,10 +1236,16 @@ that waits longer is given up and tried again a poll interval later.
 key (a keyed digest of the cache key) in `shared_executions`. The first
 claim runs it; a server that does not get the claim waits for the outcome
 instead, and claims the statement itself if the claim is given up or its
-lease lapses (its server died). The runner stores the result for the
-waiters (as a cached entry when the source caches, else kept for 1 minute
-for them alone), and marks the claim done, or failed with its error, which
-every waiter gets.
+lease lapses (its server died, or stopped renewing it). A server that wins
+the claim of a statement whose source caches looks the result up once
+more first: another server may have kept it since. The runner stores the
+result for the waiters (as a cached entry when the source caches, else
+kept for 1 minute for them alone) and marks the claim done in one
+transaction, only while its token still holds the claim; a runner whose
+claim was taken over gives its result to its own runs and stores it
+nowhere. Or it marks the claim failed with its error, which every waiter
+gets. A claim whose run was refused for a reason of its own is given up,
+not failed, and another run claims it.
 
 - **Cancelling.** A run that leaves stops only its own wait. When the last
   run on the runner's server leaves, the runner asks whether any other

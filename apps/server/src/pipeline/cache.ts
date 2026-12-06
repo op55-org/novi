@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Collected } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
+import type { ClaimedWrite } from "./claims.ts";
 
 /**
  * Results kept for data sources that allow it (a cache lifetime set on the
@@ -105,9 +106,17 @@ export interface ResultStore {
   read(entry: StoredEntry): Promise<CachedResult | null>;
   /**
    * Keeps a result for `key`, replacing the cached one (for `kind: "cache"`).
-   * Returns the entry, or null when it was not kept (too large, or the store failed).
+   * Returns the entry, or null when it was not kept (too large, or the store
+   * failed). With `claim`, the result is kept only while the claim holds,
+   * in one transaction with ending the claim; when it no longer holds,
+   * nothing is kept and `ClaimLost` is thrown.
    */
-  write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null>;
+  write(
+    key: string,
+    result: CachedResult,
+    meta: EntryMeta,
+    claim?: ClaimedWrite,
+  ): Promise<StoredEntry | null>;
   /**
    * An entry by its id, for runs that waited on another server's execution
    * of the statement whose cache key is `key`.

@@ -15,6 +15,7 @@ import type {
   ResultStore,
   StoredEntry,
 } from "./cache.ts";
+import { type ClaimedWrite, ClaimLost } from "./claims.ts";
 
 /**
  * Results kept in the application database, so every server reads them:
@@ -196,7 +197,12 @@ export class DatabaseResultStore implements ResultStore {
     }
   }
 
-  async write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null> {
+  async write(
+    key: string,
+    result: CachedResult,
+    meta: EntryMeta,
+    claim?: ClaimedWrite,
+  ): Promise<StoredEntry | null> {
     const id = newId();
     const storedKey = this.storedKey(key);
     try {
@@ -212,6 +218,8 @@ export class DatabaseResultStore implements ResultStore {
         chunks.push({ resultId: id, seq, data: sealed.subarray(at, at + CHUNK_BYTES) });
       }
       await this.#db.transaction(async (tx) => {
+        // Only while its claim holds: a runner whose claim was taken over stores nothing.
+        if (claim && !(await claim.holds(tx))) throw new ClaimLost();
         if (meta.kind === "cache") {
           await tx
             .delete(storedResults)
@@ -232,7 +240,9 @@ export class DatabaseResultStore implements ResultStore {
           usedAt: sql`now()`,
         });
         for (const chunk of chunks) await tx.insert(storedResultChunks).values(chunk);
+        await claim?.done(tx, id);
       });
+      await claim?.committed();
       await this.#tidy(meta);
       return {
         id,
@@ -245,6 +255,7 @@ export class DatabaseResultStore implements ResultStore {
         inMemory: false,
       };
     } catch (error) {
+      if (error instanceof ClaimLost) throw error;
       this.#logger.warn("A result could not be stored for other servers.", {
         datasourceId: meta.datasourceId,
         error,
@@ -337,8 +348,13 @@ export class TieredResultStore implements ResultStore {
     return result;
   }
 
-  async write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null> {
-    const stored = await this.#database.write(key, result, meta);
+  async write(
+    key: string,
+    result: CachedResult,
+    meta: EntryMeta,
+    claim?: ClaimedWrite,
+  ): Promise<StoredEntry | null> {
+    const stored = await this.#database.write(key, result, meta, claim);
     if (stored !== null && meta.kind === "cache") {
       this.#memory.keep(key, result, { ...meta, id: stored.id });
     } else if (meta.kind === "cache") {

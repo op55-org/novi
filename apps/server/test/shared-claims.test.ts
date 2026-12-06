@@ -1,0 +1,264 @@
+import { eq, sql } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { accessFor } from "../src/access/checker.ts";
+import { rowsOf } from "../src/db/database.ts";
+import { sharedExecutions } from "../src/db/schema.ts";
+import { systemSubject } from "../src/identity/subject.ts";
+import { runQuery } from "../src/pipeline/run.ts";
+import { scopeFor } from "../src/pipeline/scope.ts";
+import { type Cluster, startCluster } from "./support/cluster.ts";
+import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+
+/**
+ * Whose a shared execution is, and what its claim may do: a run refused
+ * for a reason of its own ends alone, a refresh decides its claim before
+ * anything joins it, a result is stored only while its claim holds, a
+ * claim's lease lapses for a server that is up, and its deadline moves
+ * with the run's.
+ */
+
+let cluster: Cluster | null = null;
+afterEach(async () => {
+  await cluster?.stop();
+  cluster = null;
+});
+
+describe("a run refused for a reason of its own", () => {
+  it("is refused alone; the runs sharing its statement are answered (the reviewer's probe)", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 10,
+      runLimits: { perUser: 1, queueWaitMs: 1_500 },
+    });
+    const on = cluster;
+    const slow = opening();
+    on.source.hold = (text) => (text.includes("'mine'") ? slow.promise : null);
+    // The analyst's one place is taken by a slow statement of their own.
+    const mine = run(on, 0, "analyst", on.native("select 'mine' as n"));
+    await waitFor(() => on.source.running === 1);
+    // The analyst asks for a card everyone looks at: it waits for the analyst's place.
+    const theirs = run(on, 0, "analyst", on.native("select 'popular card' as n"));
+    await sleep(100);
+    // An administrator, with every place of their own free, asks for it on both servers.
+    const adminHere = run(on, 0, "admin", on.native("select 'popular card' as n"));
+    const adminThere = run(on, 1, "admin", on.native("select 'popular card' as n"));
+    const [analyst, here, there] = await Promise.all([theirs, adminHere, adminThere]);
+    slow.open();
+    await mine;
+    expect(analyst.error?.code).toBe("rate-limited");
+    expect(analyst.error?.message).toContain("You already have 1 queries running");
+    expect(here.error).toBeNull();
+    expect(there.error).toBeNull();
+    const popular = on.source.received.filter((statement) => statement.text.includes("popular"));
+    expect(popular).toHaveLength(1);
+  });
+});
+
+describe("a refresh in the background", () => {
+  it("fails nobody who joined it when another server computes the statement (the reviewer's probe)", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 10,
+      cacheTtlSeconds: 2,
+    });
+    const on = cluster;
+    const query = on.native("select 'busy card' as n");
+    expect((await run(on, 0, "analyst", query)).error).toBeNull();
+    // Into the entry's last second, where a read starts a refresh.
+    await sleep(1_150);
+    // Server 1 computes it again (someone pressed Refresh there), slowly.
+    const elsewhere = opening();
+    on.source.hold = () => elsewhere.promise;
+    const refreshThere = run(on, 1, "analyst", query, true);
+    await waitFor(() => on.source.running === 1);
+    // Server 0: a read is served the entry and starts a refresh, held where it asks whether
+    // it may claim the statement (a round trip).
+    const membership = on.servers[0]?.novi.services.membership as unknown as {
+      whenCurrent: (ms: number) => Promise<boolean>;
+    };
+    const original = membership.whenCurrent;
+    const asked = opening();
+    const answer = opening();
+    let first = true;
+    membership.whenCurrent = async (ms: number) => {
+      if (first) {
+        first = false;
+        asked.open();
+        await answer.promise;
+      }
+      return original.call(membership, ms);
+    };
+    const served = await run(on, 0, "analyst", query);
+    await asked.promise;
+    // Meanwhile someone on server 0 presses Refresh on the same card.
+    const pressed = run(on, 0, "admin", query, true);
+    await sleep(50);
+    answer.open();
+    membership.whenCurrent = original;
+    elsewhere.open();
+    const answers = await Promise.all([pressed, refreshThere]);
+    expect(served.result?.cachedAt).not.toBeNull();
+    for (const answered of answers) expect(answered.error).toBeNull();
+    const logged = on.servers[0]?.logs.lines.filter((line) => line.level === "error");
+    expect(logged).toEqual([]);
+  });
+
+  it("takes the class of work of the run that found the entry", { timeout: 30_000 }, async () => {
+    cluster = await startCluster({
+      servers: 1,
+      statementLimit: 5,
+      delayMs: 10,
+      cacheTtlSeconds: 2,
+    });
+    const on = cluster;
+    const services = on.servers[0]?.novi.services;
+    if (!services) throw new Error("No server.");
+    const subject = systemSubject("profile");
+    const env = () => ({
+      services,
+      subject,
+      scope: scopeFor(services, accessFor(services, subject)),
+      signal: new AbortController().signal,
+      now: Date.now(),
+    });
+    const spec = {
+      kind: "profile" as const,
+      origin: "composed" as const,
+      source: { type: "query" as const, query: on.native("select 'sample' as n") },
+    };
+    await runQuery(env(), spec);
+    await sleep(1_150);
+    const held = opening();
+    on.source.hold = () => held.promise;
+    // Served the kept sample; its refresh runs as maintenance, not as a question.
+    await runQuery(env(), spec);
+    await waitFor(() => on.source.running === 1);
+    const gate = services.pipeline.gate;
+    expect(gate.running(`source:${on.datasourceId}:maintenance`)).toBe(1);
+    expect(gate.running(`source:${on.datasourceId}:question`)).toBe(0);
+    held.open();
+    await waitFor(() => on.source.running === 0);
+  });
+});
+
+describe("a claim won after a lookup that missed", () => {
+  it("serves what another server kept meanwhile instead of running again (the reviewer's probe)", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 30,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    const query = on.native("select 'card' as n");
+    // Server 1's run is held between its lookup and its claim, for one round trip.
+    const membership = on.servers[1]?.novi.services.membership as unknown as {
+      whenCurrent: (ms: number) => Promise<boolean>;
+    };
+    const original = membership.whenCurrent;
+    const asked = opening();
+    const answer = opening();
+    membership.whenCurrent = async (ms: number) => {
+      asked.open();
+      await answer.promise;
+      return original.call(membership, ms);
+    };
+    const second = run(on, 1, "analyst", query);
+    await asked.promise;
+    // Server 0 runs it and keeps it.
+    expect((await run(on, 0, "analyst", query)).error).toBeNull();
+    answer.open();
+    membership.whenCurrent = original;
+    const answered = await second;
+    expect(answered.error).toBeNull();
+    expect(answered.result?.cachedAt).not.toBeNull();
+    expect(on.source.received).toHaveLength(1);
+  });
+});
+
+describe("a claim whose lease lapses while its server is up", () => {
+  it("is taken over, and its runner's late result is kept nowhere", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: 5,
+      delayMs: 20,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    const query = on.native("select 'taken over' as n");
+    const late = opening();
+    let first = true;
+    on.source.hold = () => {
+      if (!first) return null;
+      first = false;
+      return late.promise;
+    };
+    const runner = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.running === 1);
+    // Server 0's heartbeat goes on, but its claims' leases are no longer renewed.
+    const renewals = on.servers[0]?.stage.hold((text) =>
+      text.startsWith('update "shared_executions" set "lease_expires_at"'),
+    );
+    await renewals?.reached;
+    const waiter = run(on, 1, "admin", query);
+    // Its lease lapses: server 1 claims the statement, runs it, and keeps the result.
+    await waitFor(() => on.source.received.length === 2, 10_000);
+    expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
+    expect((await waiter).error).toBeNull();
+    const kept = async () =>
+      rowsOf(
+        await on.db.execute(
+          sql`select id, computed_at from stored_results where kind = 'cache' order by computed_at`,
+        ),
+      );
+    const before = await kept();
+    expect(before).toHaveLength(1);
+    // Server 0's statement ends now: its result goes to its own run, and is stored nowhere.
+    late.open();
+    const answered = await runner;
+    expect(answered.error).toBeNull();
+    expect(await kept()).toEqual(before);
+    // A third server reads the newer result.
+    const third = await run(on, 2, "analyst", query);
+    expect(third.result?.cachedAt).not.toBeNull();
+    expect(on.source.received).toHaveLength(2);
+    renewals?.release();
+  });
+});
+
+describe("a claim's deadline", () => {
+  it("moves with the run's, so its lease outlives the deadline it claimed with", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 5 });
+    const on = cluster;
+    const claims0 = on.servers[0]?.novi.services.pipeline.claims;
+    const claims1 = on.servers[1]?.novi.services.pipeline.claims;
+    if (!claims0 || !claims1) throw new Error("No claims.");
+    const key = "a statement waiting long for its place";
+    const claim = await claims0.claim(key, on.datasourceId, Date.now() + 300);
+    if (claim === null) throw new Error("Not claimed.");
+    // Its run waited for a place past its first deadline, then runs with the time it has left.
+    await sleep(800);
+    await claim.running(Date.now() + 10_000);
+    // Well past the first deadline and a lease (2 seconds here), it holds the claim.
+    await sleep(3_000);
+    expect(await claims1.claim(key, on.datasourceId, Date.now() + 10_000)).toBeNull();
+    const [row] = await on.db
+      .select({ live: sql<boolean>`${sharedExecutions.leaseExpiresAt} > now()` })
+      .from(sharedExecutions)
+      .where(eq(sharedExecutions.serverId, on.servers[0]?.novi.services.membership?.id as string));
+    expect(row?.live).toBe(true);
+    await claim.abandon();
+  });
+});
