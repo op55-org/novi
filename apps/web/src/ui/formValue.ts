@@ -92,13 +92,19 @@ export function validateForm(
 
 /**
  * The value to send: only the controls that show, with empty text left
- * out, and secrets only when they are replaced or removed.
+ * out, and secrets only when they are replaced or removed. A stored secret
+ * the person removed is removed even when its control was hidden after:
+ * otherwise it would be kept, unseen, against what they asked.
  */
 export function formValueToSubmit(spec: FormSpec, value: FormValue): FormValue {
   const out: Record<string, Json> = {};
   for (const control of formControls(spec)) {
-    if (!isVisible(control, value)) continue;
     const current = value[control.key];
+    if (control.kind === "secret" && current === null) {
+      out[control.key] = null;
+      continue;
+    }
+    if (!isVisible(control, value)) continue;
     if (current === undefined) continue;
     if (control.kind === "secret") {
       if (current === null || (typeof current === "string" && current !== ""))

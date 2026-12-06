@@ -20,10 +20,11 @@ import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
 import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
-import { KeptWork } from "./keep.ts";
+import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
 import { parseExactJson } from "./search.ts";
+import type { Session } from "./session.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
 import { Shell, ShellPending } from "./shell/Shell.tsx";
 
@@ -34,9 +35,12 @@ import { Shell, ShellPending } from "./shell/Shell.tsx";
  */
 
 export interface RouterContext {
+  /** The cache of this session's answers. */
   queryClient: QueryClient;
   /** Work kept in this tab while its page is left (see `keep.ts`). */
   keep: KeptWork;
+  /** Who the page holds things for, and starting clean when that changes (see `session.ts`). */
+  session: Session;
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -65,7 +69,7 @@ const signInRoute = createRoute({
   validateSearch: (search: { next?: string } & SearchSchemaInput) => ({
     next: safeNext(search.next),
   }),
-  beforeLoad: ({ context, search }) => guardSignedOut(context.queryClient, search.next),
+  beforeLoad: ({ context, search }) => guardSignedOut(context, search.next),
   component: SignInPage,
 });
 
@@ -86,7 +90,7 @@ const resetRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: ({ context, location }) => guardSignedIn(context.queryClient, location.href),
+  beforeLoad: ({ context, location }) => guardSignedIn(context, location.href),
   component: Shell,
   errorComponent: RootError,
   pendingComponent: ShellPending,
@@ -225,15 +229,22 @@ const adminDataModelRoute = createRoute({
   component: lazyRouteComponent(dataModel, "DataModelSourcesPage"),
 });
 
+/** One source's data model: what is not saved yet lives here, above the table shown. */
 const adminSourceModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model/$datasourceId",
+  component: lazyRouteComponent(dataModel, "DataModelSource"),
+});
+
+const adminSourceModelIndexRoute = createRoute({
+  getParentRoute: () => adminSourceModelRoute,
+  path: "/",
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
 const adminTableModelRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: "data-model/$datasourceId/$tableId",
+  getParentRoute: () => adminSourceModelRoute,
+  path: "$tableId",
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
@@ -362,8 +373,7 @@ const routeTree = rootRoute.addChildren([
       adminNewDatasourceRoute,
       adminDatasourceRoute,
       adminDataModelRoute,
-      adminSourceModelRoute,
-      adminTableModelRoute,
+      adminSourceModelRoute.addChildren([adminSourceModelIndexRoute, adminTableModelRoute]),
       adminPeopleRoute,
       adminPersonRoute,
       adminGroupsRoute,
@@ -379,15 +389,15 @@ const routeTree = rootRoute.addChildren([
   ...devRoutes,
 ]);
 
-/** The app's router. Tests pass a memory history to open a page at an address. */
-export function createAppRouter(
-  queryClient: QueryClient,
-  options: { history?: RouterHistory } = {},
-) {
+/**
+ * A session's router (see `create.tsx`, which makes one each time the page
+ * starts clean, over the tab's one history).
+ */
+export function createAppRouter(context: RouterContext, history: RouterHistory) {
   return createRouter({
     routeTree,
-    context: { queryClient, keep: new KeptWork() },
-    ...(options.history ? { history: options.history } : {}),
+    context,
+    history,
     // TanStack Query decides when data is fresh; the router keeps no cache of its own.
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: RouteError,
@@ -396,8 +406,10 @@ export function createAppRouter(
   });
 }
 
+export type AppRouter = ReturnType<typeof createAppRouter>;
+
 declare module "@tanstack/react-router" {
   interface Register {
-    router: ReturnType<typeof createAppRouter>;
+    router: AppRouter;
   }
 }

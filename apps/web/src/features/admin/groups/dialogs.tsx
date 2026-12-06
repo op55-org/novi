@@ -9,6 +9,7 @@ import {
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -26,7 +27,6 @@ import {
 import { invalidatePeople, usePeople, useSettled } from "../people/data.ts";
 import { changeMembers } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
-import { isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 
 /** Making a group, or renaming one: its name, which no other group has. */
 export function GroupNameDialog({

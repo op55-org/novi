@@ -94,7 +94,8 @@ async function addMember(base) {
   const created = await send(
     base,
     "/api/v1/users",
-    { email: MEMBER_EMAIL, name: "Mia Member" },
+    // The person the people walkthrough also prepares, by the same name, so both run on one installation.
+    { email: MEMBER_EMAIL, name: "Mia Horvat" },
     cookie,
   );
   if (created.response.status === 409) return; // Added by an earlier run.

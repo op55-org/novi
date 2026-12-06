@@ -2,6 +2,7 @@ import type { SyncState } from "@novi/core";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Spinner } from "../../../ui/index.ts";
+import { syncContinues } from "./data.ts";
 
 /** Where a sync stands, in a few words: a short title, and a fact or the reason it failed. */
 export interface SyncWords {
@@ -12,11 +13,38 @@ export interface SyncWords {
   detail: string | null;
 }
 
+/** How far an unfinished sync has got, in a few words; null when the server did not say. */
+function progressWords(sync: SyncState): string | null {
+  const progress = sync.progress;
+  if (!progress) return null;
+  return progress.schemas > 0
+    ? t("{tables} tables and {schemas} schemas read so far", {
+        tables: progress.tables,
+        schemas: progress.schemas,
+      })
+    : t("{tables} tables read so far", { tables: progress.tables });
+}
+
+/** How many tables a source has, and the schemas they come from when only some are read. */
+export function tableWords(tableCount: number, schemas: readonly string[] | null = null): string {
+  return schemas === null
+    ? t("{count} tables", { count: tableCount })
+    : t("{count} tables from {schemas} chosen schemas", {
+        count: tableCount,
+        schemas: schemas.length,
+      });
+}
+
 /**
  * What to say about a sync. `tableCount` is how many tables the source
- * has, when the server says.
+ * has, when the server says, and `schemas` the ones it is limited to.
  */
-export function syncWords(sync: SyncState, tableCount?: number, now = new Date()): SyncWords {
+export function syncWords(
+  sync: SyncState,
+  tableCount?: number,
+  now = new Date(),
+  schemas: readonly string[] | null = null,
+): SyncWords {
   const when = (iso: string) => formatRelative(iso, now);
   switch (sync.status) {
     case "pending":
@@ -24,10 +52,10 @@ export function syncWords(sync: SyncState, tableCount?: number, now = new Date()
         tone: "neutral",
         running: true,
         title: sync.lastSyncedAt === null ? t("Waiting for its first sync") : t("Waiting to sync"),
-        detail: null,
+        detail: progressWords(sync),
       };
     case "running":
-      return { tone: "neutral", running: true, title: t("Syncing"), detail: null };
+      return { tone: "neutral", running: true, title: t("Syncing"), detail: progressWords(sync) };
     case "ok":
       return {
         tone: "neutral",
@@ -36,14 +64,18 @@ export function syncWords(sync: SyncState, tableCount?: number, now = new Date()
           sync.lastSyncedAt === null
             ? t("Synced")
             : t("Synced {when}", { when: when(sync.lastSyncedAt) }),
-        detail: tableCount === undefined ? null : t("{count} tables", { count: tableCount }),
+        detail: tableCount === undefined ? null : tableWords(tableCount, schemas),
       };
     case "incomplete":
+      // Its time ran out or it was stopped: the server's next pass goes on with it.
+      if (syncContinues(sync)) {
+        return { tone: "neutral", running: true, title: t("Syncing"), detail: progressWords(sync) };
+      }
       return {
-        tone: "neutral",
+        tone: "danger",
         running: false,
-        title: t("Sync incomplete"),
-        detail: sync.lastError,
+        title: t("Sync stopped"),
+        detail: sync.lastError ?? t("The server did not say why."),
       };
     case "failed":
       return {

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { engine } from "./engines.ts";
+import { ENGINES, engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
 afterEach(() => {
@@ -32,18 +32,13 @@ describe("adding a data source from nothing", () => {
     expect(await screen.findByRole("heading", { name: "No data sources yet" })).toBeTruthy();
     await user.click(screen.getByRole("link", { name: "Add a data source" }));
 
-    // The engines the server offers, each with its name.
+    // The engines the server offers, in its order, each with its name.
     const kinds = await screen.findByRole("list", { name: "Kinds of database" });
     expect(
       within(kinds)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual([
-      "PostgreSQL",
-      expect.stringContaining("MySQL / MariaDB"),
-      "SQLite",
-      expect.stringContaining("DuckDB"),
-    ]);
+    ).toEqual(ENGINES.map((each) => expect.stringContaining(each.displayName)));
     await user.click(within(kinds).getByRole("link", { name: /^DuckDB/ }));
 
     // Connecting with nothing typed marks the name, and takes the person to it.
@@ -75,7 +70,13 @@ describe("adding a data source from nothing", () => {
       name: "Shop",
       description: null,
       engine: "duckdb",
-      settings: { dataFiles: "/data/orders.csv", maxConnections: 2, memoryLimitMb: 2048 },
+      // Defaults are sent; the disk limit waits for spilling to be turned on, so it is not.
+      settings: {
+        dataFiles: "/data/orders.csv",
+        maxConnections: 2,
+        memoryLimitMb: 2048,
+        spill: false,
+      },
       timeZone: null,
       syncIntervalMinutes: 60,
       profiling: true,

@@ -570,3 +570,10 @@
     height: 44px;
   }
 }
+
+/* What someone else changed, in a conflict: a short list of labels. */
+.app-conflict__changed {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  color: var(--ink);
+}

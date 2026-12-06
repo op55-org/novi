@@ -8,7 +8,8 @@
 //   --base <url>      a running app (`pnpm dev`); without it, a preview of the
 //                     built app (`pnpm build` first) is started and stopped
 //   --out <dir>       where to write (default: tmp/screenshots at the repository root)
-//   --sizes <list>    desktop, narrow, phone, small (default: desktop,phone)
+//   --sizes <list>    desktop, narrow, phone, small, zoomed (a desktop window
+//                     zoomed to 200%) (default: desktop,phone)
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
 //   --strict          console errors and warnings fail the run, as page errors do,
@@ -98,6 +99,8 @@ const SIZES = {
     hasTouch: true,
     deviceScaleFactor: 2,
   },
+  // A 1280 by 800 window at 200% zoom: half the CSS pixels, each drawn twice as large.
+  zoomed: { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 },
 };
 
 /** How long `expect=` and `expect-none=` wait, in milliseconds. */

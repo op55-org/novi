@@ -738,12 +738,17 @@ After a source is added, and on a schedule, Novi:
      not read stays as it was. One that could not read anything is
      `failed`.
    - An administrator may limit a source to chosen schemas (`schemas`, for
-     engines whose tables live in schemas).
+     engines whose tables live in schemas), by name in the connection
+     form's Advanced options. Where a source's tables are counted, a
+     limited source says so.
    - A sync reads one database, once. Changing a source's connection or
      its schemas ends the sync under way: a pass that was reading records
      nothing more, the source waits for a sync, and the next one reads
      every table through the connection as it now is. A pass still running
      after its sync finished records nothing either.
+   - The admin screens follow a sync through every pass the server will
+     continue, saying how many tables and schemas it has read, until it
+     ends; one that stopped and will not go on says why and what to do.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
@@ -1517,6 +1522,16 @@ Every response carries one (`apps/server/src/http/security.ts`).
   or to the element a page names with `FloatingContainer`: a dashboard in
   full screen names itself, since the browser shows nothing outside it.
   Toasts move into whatever is full screen.
+- Everything a page holds belongs to one session (`app/session.ts`): the
+  cache of server answers, requests on their way, drafts kept in the
+  browser, toasts and their actions, and the router's state. When the
+  session ends or changes, in the tab or another (a sign out, a sign in, a
+  request answered `unauthenticated`, an answer for "me" naming someone
+  else), the page draws nothing, stops every request (their answers are
+  disowned), forgets what it kept, and starts again with a new cache and
+  router: at sign-in, coming back afterwards only for the same person, or
+  at home for a new one. Tabs of a browser tell each other on a
+  `BroadcastChannel`, or through a storage event where there is none.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, live in the URL (`?q=`: the query and
   its visualization as a versioned draft, base64url), so drills, reloads,
@@ -1541,16 +1556,26 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
-- Saves on the people, groups, permissions, and settings screens hold to
-  one module (`features/admin/people/saving.tsx`): one at a time for each
+- Saves hold to one module (`app/saving.tsx`): one at a time for each
   thing they change, each with its own answer; their requests end when
   the screen goes away; and when someone else saved first, the person
   chooses whose changes stay. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
-  checks. Each takes a save's answer through one helper
-  (`features/admin/people/drafts.ts`): what changed since the save was
-  sent, a field put back included, stays a change.
+  checks: permissions, people, settings, and a data source's connection.
+  A data source's other properties carry no revision, so its form reads
+  them again just before saving and compares. Each takes a save's answer
+  through one helper (`features/admin/people/drafts.ts`): what changed
+  since the save was sent, a field put back included, stays a change. A
+  save sends only what changed. A test and the save after it act on what
+  the form held when the button was pressed; a change before the save is
+  sent ends that try.
+- The data model saves a property at a time through one store per data
+  source (`features/admin/data-model/saves.tsx`), held above the rows and
+  the table shown: a table's or field's changes go one at a time in
+  order, each answer sets only the properties its change set, and a
+  change that failed keeps its value and Retry until it is saved or given
+  up; leaving the source's data model with one asks first.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
@@ -1586,8 +1611,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
-  `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
-  `--strict` fails on console errors and warnings. With `--script` it
+  `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
+  light and dark, at desktop and phone widths and in a window zoomed to
+  200% (`--sizes zoomed`), and `--strict` fails on console errors and
+  warnings. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script

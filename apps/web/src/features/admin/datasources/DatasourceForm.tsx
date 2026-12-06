@@ -5,11 +5,13 @@ import {
   type FormSpec,
   type FormValue,
   isNoviError,
+  type RouteInput,
 } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
-import { call } from "../../../api/index.ts";
+import { useQueryClient } from "@tanstack/react-query";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { apiQuery, call } from "../../../api/index.ts";
+import { type Attempt, ConflictDialog, isAbort, useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls } from "../../../ui/formValue.ts";
 import {
@@ -27,6 +29,7 @@ import {
   serverFieldErrors,
   TextArea,
   TextField,
+  useToast,
   validateForm,
 } from "../../../ui/index.ts";
 import { invalidateDatasources } from "./data.ts";
@@ -41,6 +44,22 @@ import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } fro
  * Saving a connection that changed tests it first. A test that fails
  * because the database could not be reached offers to save anyway, which
  * the server allows; one that fails because a setting is wrong does not.
+ *
+ * What it holds to:
+ * - The draft and the read it was started from move together. With
+ *   changes, a newer read changes neither: saving names the connection's
+ *   revision the draft started from, so the server refuses a change based
+ *   on an older one; the other properties carry no revision, so they are
+ *   read again just before saving and compared. Either way the person sees
+ *   what the other person changed and takes theirs or keeps theirs under
+ *   their own. Without changes, a newer read is taken.
+ * - Connect (or Save) takes one snapshot of the form; the test and the save
+ *   act on it. A change to the form before the save is sent ends that
+ *   attempt: the form is untested again and nothing is saved.
+ * - Leaving the screen ends what was pending. A save already sent cannot be
+ *   taken back; if it made a source, a toast says so, with a way to it.
+ * - Only what changed is sent, so a change here keeps someone else's
+ *   change to another property.
  */
 
 export interface DatasourceFormProps {
@@ -60,6 +79,23 @@ interface Draft {
   profiling: boolean;
   timeZone: string | null;
   syncIntervalMinutes: number;
+  /** The schemas to read, as typed: names separated by commas; empty for all of them. */
+  schemas: string;
+}
+
+/** The schemas typed, as the API takes them: null for every schema. */
+function schemasOf(text: string): string[] | null {
+  const names = text
+    .split(/[,\n]/)
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  return names.length === 0 ? null : names;
+}
+
+/** The draft and the read it was started from (none when adding). */
+interface Held {
+  base: DatasourceDetail | undefined;
+  draft: Draft;
 }
 
 function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft {
@@ -73,10 +109,112 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
+    schemas: saved?.schemas?.join(", ") ?? "",
   };
 }
 
-/** Where the last test or save stands. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+type Update = NonNullable<RouteInput<typeof datasourceRoutes.update>["body"]>;
+
+/** What saving `draft` over `base` sends: only what differs. */
+function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update {
+  const out: Update = {};
+  const name = draft.name.trim();
+  if (name !== base.name) out.name = name;
+  const description = draft.description.trim() === "" ? null : draft.description.trim();
+  if (description !== base.description) out.description = description;
+  if (draft.timeZone !== base.timeZone) out.timeZone = draft.timeZone;
+  if (draft.syncIntervalMinutes !== base.syncIntervalMinutes) {
+    out.syncIntervalMinutes = draft.syncIntervalMinutes;
+  }
+  if (draft.profiling !== base.profiling) out.profiling = draft.profiling;
+  const schemas = schemasOf(draft.schemas);
+  if (engine.capabilities.schemas && !same(schemas, base.schemas)) out.schemas = schemas;
+  const settings = formValueToSubmit(engine.form, draft.settings);
+  if (!same(settings, formValueToSubmit(engine.form, startDraft(engine, base).settings))) {
+    out.settings = settings;
+  }
+  return out;
+}
+
+/** Whether a change touches the connection, which the server keeps a revision of. */
+const touchesConnection = (changes: Update) =>
+  changes.settings !== undefined || changes.timeZone !== undefined;
+
+/**
+ * `mine`, made from `from`, moved onto `to`: what was changed stays as
+ * changed, every other property and setting is as `to` has it.
+ */
+function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
+  const pick = <K extends keyof Draft>(key: K): Draft[K] =>
+    same(mine[key], from[key]) ? to[key] : mine[key];
+  const settings: Record<string, FormValue[string]> = { ...to.settings };
+  for (const key of new Set([...Object.keys(from.settings), ...Object.keys(mine.settings)])) {
+    if (same(mine.settings[key], from.settings[key])) continue;
+    const value = mine.settings[key];
+    if (value === undefined) delete settings[key];
+    else settings[key] = value;
+  }
+  return {
+    name: pick("name"),
+    description: pick("description"),
+    settings,
+    access: mine.access,
+    profiling: pick("profiling"),
+    timeZone: pick("timeZone"),
+    syncIntervalMinutes: pick("syncIntervalMinutes"),
+    schemas: pick("schemas"),
+  };
+}
+
+/** What differs between two reads of a source, by the labels the form shows. */
+function changedBetween(engine: Engine, before: DatasourceDetail, after: DatasourceDetail) {
+  const labels: string[] = [];
+  if (before.name !== after.name) labels.push(t("Name"));
+  if (before.description !== after.description) labels.push(t("Description"));
+  let connection = false;
+  for (const control of formControls(engine.form)) {
+    // A secret is never sent back: only whether one is stored can differ.
+    const changed =
+      control.kind === "secret"
+        ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
+        : !same(before.settings[control.key], after.settings[control.key]);
+    if (changed) {
+      labels.push(control.label);
+      connection = true;
+    }
+  }
+  // A new revision with nothing to show replaced a secret with another.
+  if (
+    !connection &&
+    before.settingsVersion !== after.settingsVersion &&
+    before.timeZone === after.timeZone
+  ) {
+    labels.push(t("Connection settings"));
+  }
+  if (before.timeZone !== after.timeZone) labels.push(t("Database time zone"));
+  if (before.syncIntervalMinutes !== after.syncIntervalMinutes) {
+    labels.push(t("Sync tables and fields"));
+  }
+  if (before.profiling !== after.profiling) labels.push(t("Sample tables after each sync"));
+  if (!same(before.schemas, after.schemas)) labels.push(t("Schemas"));
+  return labels;
+}
+
+/** Whether `fresh` changed, since `base`, a property `changes` would set without a revision. */
+function crossedWithoutRevision(base: DatasourceDetail, fresh: DatasourceDetail, changes: Update) {
+  return (
+    (changes.name !== undefined && fresh.name !== base.name) ||
+    (changes.description !== undefined && fresh.description !== base.description) ||
+    (changes.syncIntervalMinutes !== undefined &&
+      fresh.syncIntervalMinutes !== base.syncIntervalMinutes) ||
+    (changes.profiling !== undefined && fresh.profiling !== base.profiling) ||
+    (changes.schemas !== undefined && !same(fresh.schemas, base.schemas))
+  );
+}
+
+/** Where the last test stands. */
 type Check =
   | { state: "idle" }
   | { state: "testing"; whileSaving: boolean }
@@ -90,6 +228,9 @@ interface ServerErrors {
 }
 
 const NO_ERRORS: ServerErrors = { fields: {}, settings: {} };
+
+/** The source's own settings under "Advanced options", which an error about one of them opens. */
+const ADVANCED_FIELDS = ["profiling", "timeZone", "syncIntervalMinutes", "schemas"] as const;
 
 /**
  * What a failure says about particular controls: the setting a driver
@@ -118,36 +259,78 @@ function mayConnectAnyway(error: unknown): boolean {
   return isNoviError(error) && error.code === "datasource-unavailable";
 }
 
+/** Where pressing Connect, Save, or Test stands: whether it saves, and whether its save was sent. */
+interface Pending {
+  attempt: Attempt;
+  /** Only a test: a change to anything but the settings leaves it standing. */
+  testOnly: boolean;
+  /** The save is on its way: the server may make it whatever happens here. */
+  sent: boolean;
+}
+
 export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFormProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
   const adding = saved === undefined;
-  // What the form started from: the saved source, until a save gives a newer one.
-  const [start, setStart] = useState<Draft>(() => startDraft(engine, saved));
-  const [draft, setDraft] = useState<Draft>(start);
-  // Set when a save succeeds, so leaving right after it is not taken for leaving unsaved work.
-  const justSaved = useRef(false);
+  const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
+  const latest = useRef(held);
+  latest.current = held;
+  const attempts = useAttempts();
+  const pending = useRef<Pending | null>(null);
+  const [busy, setBusy] = useState<"idle" | "checking" | "saving">("idle");
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const [conflict, setConflict] = useState<{ theirs: DatasourceDetail; changed: string[] } | null>(
+    null,
+  );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const formRef = useRef<HTMLFormElement>(null);
   const nameId = useId();
   const resultId = useId();
 
-  const secrets = saved?.secrets ?? {};
-  const sentSettings = formValueToSubmit(engine.form, draft.settings);
-  const connectionChanged =
-    adding ||
-    JSON.stringify(sentSettings) !== JSON.stringify(formValueToSubmit(engine.form, start.settings));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(start);
+  const { base, draft } = held;
+  const changes = base ? changesOf(engine, base, draft) : null;
+  const dirty = changes
+    ? Object.keys(changes).length > 0
+    : !same(draft, startDraft(engine, undefined));
 
+  // Without changes, a newer read of the source is taken; with changes, the
+  // draft stays on the read it started from.
+  if (saved !== undefined && base !== undefined && saved !== base && !dirty && busy === "idle") {
+    setHeld({ base: saved, draft: startDraft(engine, saved) });
+  }
+
+  const secrets = base?.secrets ?? {};
   const clientSettingErrors = tried ? validateForm(engine.form, draft.settings, secrets) : {};
   const settingErrors = { ...server.settings, ...clientSettingErrors };
   const nameError =
     tried && draft.name.trim() === "" ? t("Give the data source a name.") : server.fields.name;
 
+  /**
+   * A change to the form ends a save that was not sent yet, since what it
+   * would save is not this, and a test of settings that changed.
+   */
+  const changed = (settings: boolean) => {
+    const current = pending.current;
+    if (!current || current.sent || (current.testOnly && !settings)) return;
+    attempts.end();
+    pending.current = null;
+    setBusy("idle");
+    setCheck({ state: "idle" });
+  };
+
   const change = (patch: Partial<Draft>) => {
-    justSaved.current = false;
-    setDraft((current) => ({ ...current, ...patch }));
+    changed(false);
+    setHeld((current) => ({ ...current, draft: { ...current.draft, ...patch } }));
     // What the server said about a field no longer holds once it changes.
     setServer((current) => {
       const fields = { ...current.fields };
@@ -157,79 +340,45 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   };
 
   const changeSettings = (settings: FormValue) => {
-    const changed = new Set(
+    const keys = new Set(
       [...Object.keys(settings), ...Object.keys(draft.settings)].filter(
-        (key) => JSON.stringify(settings[key]) !== JSON.stringify(draft.settings[key]),
+        (key) => !same(settings[key], draft.settings[key]),
       ),
     );
-    justSaved.current = false;
-    setDraft((current) => ({ ...current, settings }));
+    changed(true);
+    setHeld((current) => ({ ...current, draft: { ...current.draft, settings } }));
     setServer((current) => ({
       ...current,
       settings: Object.fromEntries(
-        Object.entries(current.settings).filter(([key]) => !changed.has(key)),
+        Object.entries(current.settings).filter(([key]) => !keys.has(key)),
       ),
     }));
     // A test result is about the values it tried.
     setCheck({ state: "idle" });
   };
 
-  const test = useMutation({
-    mutationFn: () =>
-      call(datasourceRoutes.test, {
-        body: {
-          engine: engine.id,
-          settings: sentSettings,
-          ...(saved ? { datasourceId: saved.id } : {}),
-        },
-      }),
-  });
-
-  const save = useMutation({
-    mutationFn: async (): Promise<DatasourceDetail> => {
-      const common = {
-        name: draft.name.trim(),
-        description: draft.description.trim() === "" ? null : draft.description.trim(),
-        timeZone: draft.timeZone,
-        syncIntervalMinutes: draft.syncIntervalMinutes,
-        profiling: draft.profiling,
-      };
-      if (saved === undefined) {
-        return call(datasourceRoutes.create, {
-          body: { ...common, engine: engine.id, settings: sentSettings, access: draft.access },
-        });
-      }
-      return call(datasourceRoutes.update, {
-        params: { id: saved.id },
-        body: {
-          ...common,
-          settingsVersion: saved.settingsVersion,
-          ...(connectionChanged ? { settings: sentSettings } : {}),
-        },
-      });
-    },
-    onSuccess: async (detail) => {
-      justSaved.current = true;
-      const next = startDraft(engine, detail);
-      setStart(next);
-      setDraft(next);
-      setTried(false);
-      setCheck({ state: "idle" });
-      await invalidateDatasources(queryClient);
-      onSaved(detail);
-    },
-    onError: (error) => setServer(serverErrors(error, engine.form)),
-  });
-
-  /** Runs the test with the values as typed; true when it passed. */
-  const runTest = async (whileSaving: boolean): Promise<boolean> => {
+  /** Tests `settings` within `attempt`; true when it passed and the attempt still stands. */
+  const runTest = async (attempt: Attempt, settings: FormValue, whileSaving: boolean) => {
     setCheck({ state: "testing", whileSaving });
     setServer(NO_ERRORS);
+    setSaveError(null);
     try {
-      const { version } = await test.mutateAsync();
+      const { version } = await call(
+        datasourceRoutes.test,
+        {
+          body: {
+            engine: engine.id,
+            settings,
+            ...(saved ? { datasourceId: saved.id } : {}),
+          },
+        },
+        { signal: attempt.signal },
+      );
+      if (!attempt.current()) return false;
       setCheck({ state: "passed", version });
       return true;
     } catch (error) {
+      if (!attempt.current() || isAbort(error)) return false;
       setCheck({ state: "failed", error, whileSaving });
       setServer(serverErrors(error, engine.form));
       return false;
@@ -252,24 +401,161 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   };
 
   const testNow = () => {
-    if (!ready()) return;
-    void runTest(false);
+    if (pending.current?.sent || !ready()) return;
+    const attempt = attempts.start();
+    const mine: Pending = { attempt, testOnly: true, sent: false };
+    pending.current = mine;
+    void runTest(attempt, formValueToSubmit(engine.form, draft.settings), false).finally(() => {
+      if (pending.current === mine) pending.current = null;
+    });
+  };
+
+  /** What was made or saved after the screen was left: said in a toast, with a way to it. */
+  const madeAfterLeaving = (detail: DatasourceDetail) =>
+    toast({
+      tone: "success",
+      title: adding
+        ? t("Connected “{name}”", { name: detail.name })
+        : t("Saved “{name}”", { name: detail.name }),
+      action: {
+        label: t("Open"),
+        onAction: () => void navigate({ to: "/admin/datasources/$id", params: { id: detail.id } }),
+      },
+    });
+
+  /** A save someone else got ahead of: read what they saved, and ask. */
+  const meetConflict = async (
+    attempt: Attempt,
+    from: DatasourceDetail,
+    fresh?: DatasourceDetail,
+  ) => {
+    const theirs =
+      fresh ??
+      (await call(datasourceRoutes.get, { params: { id: from.id } }, { signal: attempt.signal }));
+    if (!attempt.current()) return;
+    queryClient.setQueryData(
+      apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
+      theirs,
+    );
+    setConflict({ theirs, changed: changedBetween(engine, from, theirs) });
   };
 
   const submit = async (event?: FormEvent, anyway = false) => {
     event?.preventDefault();
-    if (!ready()) return;
-    if (connectionChanged && !anyway && !(await runTest(true))) return;
-    save.mutate();
+    // One save at a time; a test or save not sent yet gives way to this one.
+    if (pending.current?.sent || !ready()) return;
+    const snapshot = latest.current;
+    const attempt = attempts.start();
+    const mine: Pending = { attempt, testOnly: false, sent: false };
+    pending.current = mine;
+    const finish = () => {
+      if (pending.current === mine) pending.current = null;
+      if (attempt.current()) setBusy("idle");
+    };
+    const from = snapshot.base;
+    const sentChanges = from ? changesOf(engine, from, snapshot.draft) : null;
+    const settings = formValueToSubmit(engine.form, snapshot.draft.settings);
+    const testFirst = !anyway && (from === undefined || sentChanges?.settings !== undefined);
+    setSaveError(null);
+    try {
+      if (testFirst && !(await runTest(attempt, settings, true))) return finish();
+      if (!attempt.current()) return finish();
+
+      let body: Update | null = null;
+      if (from && sentChanges) {
+        if (Object.keys(sentChanges).length === 0) return finish();
+        // Name, description, sampling and the interval carry no revision: compare a fresh read.
+        setBusy("checking");
+        const fresh = await call(
+          datasourceRoutes.get,
+          { params: { id: from.id } },
+          { signal: attempt.signal },
+        );
+        if (!attempt.current()) return finish();
+        if (crossedWithoutRevision(from, fresh, sentChanges)) {
+          await meetConflict(attempt, from, fresh);
+          return finish();
+        }
+        body = touchesConnection(sentChanges)
+          ? { ...sentChanges, settingsVersion: from.settingsVersion }
+          : sentChanges;
+      }
+
+      setBusy("saving");
+      mine.sent = true;
+      let detail: DatasourceDetail;
+      try {
+        detail =
+          from && body
+            ? await call(datasourceRoutes.update, { params: { id: from.id }, body })
+            : await call(datasourceRoutes.create, {
+                body: {
+                  name: snapshot.draft.name.trim(),
+                  description:
+                    snapshot.draft.description.trim() === ""
+                      ? null
+                      : snapshot.draft.description.trim(),
+                  engine: engine.id,
+                  settings,
+                  timeZone: snapshot.draft.timeZone,
+                  syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
+                  profiling: snapshot.draft.profiling,
+                  access: snapshot.draft.access,
+                  // Every schema unless some are chosen.
+                  ...(engine.capabilities.schemas && schemasOf(snapshot.draft.schemas)
+                    ? { schemas: schemasOf(snapshot.draft.schemas) }
+                    : {}),
+                },
+              });
+      } catch (error) {
+        if (!mounted.current || !attempt.current()) return finish();
+        if (from && isNoviError(error) && error.code === "conflict") {
+          setCheck({ state: "idle" });
+          await meetConflict(attempt, from);
+          return finish();
+        }
+        setSaveError(error);
+        setServer(serverErrors(error, engine.form));
+        return finish();
+      }
+
+      void invalidateDatasources(queryClient);
+      if (!mounted.current) {
+        madeAfterLeaving(detail);
+        return finish();
+      }
+      // The answer is to what was sent: changes made since stay changes, on top of it.
+      setHeld((current) => {
+        const next = startDraft(engine, detail);
+        return {
+          base: detail,
+          draft:
+            current.draft === snapshot.draft
+              ? next
+              : rebaseDraft(snapshot.draft, current.draft, next),
+        };
+      });
+      setTried(false);
+      setCheck({ state: "idle" });
+      finish();
+      if (latest.current.draft === snapshot.draft) unsaved.current = false;
+      onSaved(detail);
+    } catch (error) {
+      if (attempt.current() && !isAbort(error)) setSaveError(error);
+      finish();
+    }
   };
 
+  // Read when someone leaves, which can be before the screen draws again after a save.
+  const unsaved = useRef(false);
+  unsaved.current = dirty && busy !== "saving";
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty && !justSaved.current && !save.isPending,
-    enableBeforeUnload: () => dirty && !justSaved.current,
+    shouldBlockFn: () => unsaved.current,
+    enableBeforeUnload: () => unsaved.current,
     withResolver: true,
   });
 
-  const saving = save.isPending || (check.state === "testing" && check.whileSaving);
+  const saving = busy !== "idle" || (check.state === "testing" && check.whileSaving);
 
   return (
     <form ref={formRef} className="ds-form" onSubmit={(event) => void submit(event)} noValidate>
@@ -304,8 +590,11 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         onChange={changeSettings}
         secrets={secrets}
         errors={settingErrors}
-        disabled={save.isPending}
-        advanced={<AdvancedSettings draft={draft} change={change} />}
+        disabled={busy === "saving"}
+        advanced={
+          <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
+        }
+        advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
       >
         {adding ? (
           <RadioGroup
@@ -320,8 +609,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       <div className="ds-form__result" id={resultId}>
         <CheckResult
           check={check}
-          saving={save.isPending}
-          saveError={save.error}
+          saving={busy === "saving"}
+          saveError={saveError}
           adding={adding}
           onSaveAnyway={() => void submit(undefined, true)}
         />
@@ -342,6 +631,28 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         </Button>
       </div>
 
+      <ConflictDialog
+        open={conflict !== null}
+        title={t("Someone else changed this data source")}
+        changed={conflict?.changed}
+        onClose={() => setConflict(null)}
+        onTakeTheirs={() => {
+          if (!conflict) return;
+          setHeld({ base: conflict.theirs, draft: startDraft(engine, conflict.theirs) });
+        }}
+        onKeepMine={() => {
+          if (!conflict) return;
+          setHeld((current) => ({
+            base: conflict.theirs,
+            draft: rebaseDraft(
+              startDraft(engine, current.base),
+              current.draft,
+              startDraft(engine, conflict.theirs),
+            ),
+          }));
+        }}
+      />
+
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {
@@ -357,13 +668,20 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   );
 }
 
-/** What most people never change: sampling, the time zone, and how often to sync. */
+/**
+ * What most people never change: sampling, the time zone, how often to
+ * sync, and, where the engine has schemas, which ones to read.
+ */
 function AdvancedSettings({
+  engine,
   draft,
   change,
+  errors,
 }: {
+  engine: Engine;
   draft: Draft;
   change: (patch: Partial<Draft>) => void;
+  errors: Record<string, string>;
 }) {
   const zones = useMemo(
     () => [
@@ -379,7 +697,7 @@ function AdvancedSettings({
       <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
         {t("Sample tables after each sync")}
       </Switch>
-      <Field label={t("Database time zone")}>
+      <Field label={t("Database time zone")} error={errors.timeZone}>
         <Combobox
           value={draft.timeZone ?? ""}
           onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
@@ -388,13 +706,24 @@ function AdvancedSettings({
           emptyText={t("No time zone matches.")}
         />
       </Field>
-      <Field label={t("Sync tables and fields")}>
+      <Field label={t("Sync tables and fields")} error={errors.syncIntervalMinutes}>
         <Select
           value={String(draft.syncIntervalMinutes)}
           onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
           options={syncIntervalChoices(draft.syncIntervalMinutes)}
         />
       </Field>
+      {engine.capabilities.schemas ? (
+        <Field label={t("Schemas")} help={t("Separate names with commas.")} error={errors.schemas}>
+          <TextField
+            value={draft.schemas}
+            onChange={(event) => change({ schemas: event.target.value })}
+            placeholder={t("All schemas")}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </Field>
+      ) : null}
     </>
   );
 }

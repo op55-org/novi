@@ -1,7 +1,7 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { useLeaveSignal } from "../../../app/saving.tsx";
 import { keepChangesSince } from "../people/drafts.ts";
-import { useLeaveSignal } from "../people/saving.tsx";
 import {
   changesBetween,
   type GrantChange,

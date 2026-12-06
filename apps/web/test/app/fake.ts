@@ -1,0 +1,534 @@
+import {
+  type Collection,
+  type CollectionNode,
+  type Dashboard,
+  type Item,
+  type Me,
+  type Question,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
+import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
+
+/**
+ * Novi's sign-in, account, and content in memory, as one browser sees it:
+ * one session cookie, shared by every tab. It answers as the server does:
+ * routes that need a session refuse without one; a collection is seen and
+ * changed by the nearest grant on its path; personal collections are their
+ * owner's; moving and trashing a collection needs `edit` on it and on the
+ * collection it is in; the root and personal collections stay in place.
+ * Every answer passes the real contracts (the client checks each one).
+ */
+
+const NOW = "2026-12-05T10:00:00.000Z";
+const SOURCE_ID = "01a24000-0000-7000-8000-0000000d0001";
+
+let counter = 0;
+/** A fresh id in the shape the server makes. */
+export function newId(): string {
+  counter++;
+  return `01a24000-0000-7000-8000-${String(counter).padStart(12, "0")}`;
+}
+
+type Level = "none" | "view" | "edit";
+
+export interface Person {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  isAdmin: boolean;
+  personalCollectionId: string;
+}
+
+interface StoredCollection {
+  id: string;
+  name: string;
+  description: string | null;
+  parentId: string | null;
+  ownerId: string | null;
+  archived: boolean;
+  updatedAt: string;
+}
+
+interface StoredThing {
+  type: "question" | "dashboard";
+  id: string;
+  name: string;
+  collectionId: string;
+  archived: boolean;
+}
+
+export class FakeBrowserNovi {
+  people = new Map<string, Person>();
+  collections = new Map<string, StoredCollection>([
+    [
+      ROOT_COLLECTION_ID,
+      {
+        id: ROOT_COLLECTION_ID,
+        name: "Our analytics",
+        description: null,
+        parentId: null,
+        ownerId: null,
+        archived: false,
+        updatedAt: NOW,
+      },
+    ],
+  ]);
+  things = new Map<string, StoredThing>();
+  /** Content grants: a collection's id, then each person's level there. */
+  grants = new Map<string, Map<string, Level>>();
+  /** Whose the browser's session cookie is; null when no one is signed in. */
+  signedIn: string | null = null;
+  /** What each person opened, newest first. */
+  recents = new Map<string, string[]>();
+  readonly wire = new Wire((call) => this.answer(call));
+  readonly fetch = this.wire.fetch;
+
+  /** Adds a person with their personal collection. */
+  addPerson(name: string, options: { isAdmin?: boolean; password?: string } = {}): Person {
+    const id = newId();
+    const personal = newId();
+    this.collections.set(personal, {
+      id: personal,
+      name: `${name}'s personal collection`,
+      description: null,
+      parentId: null,
+      ownerId: id,
+      archived: false,
+      updatedAt: NOW,
+    });
+    const person: Person = {
+      id,
+      name,
+      email: `${name.toLowerCase()}@example.com`,
+      password: options.password ?? "correct horse",
+      isAdmin: options.isAdmin ?? false,
+      personalCollectionId: personal,
+    };
+    this.people.set(id, person);
+    return person;
+  }
+
+  /** Adds a collection inside another. */
+  addCollection(name: string, parentId: string, description: string | null = null): string {
+    const id = newId();
+    this.collections.set(id, {
+      id,
+      name,
+      description,
+      parentId,
+      ownerId: null,
+      archived: false,
+      updatedAt: NOW,
+    });
+    return id;
+  }
+
+  /** Adds a question or dashboard to a collection. */
+  addThing(type: "question" | "dashboard", name: string, collectionId: string): string {
+    const id = newId();
+    this.things.set(id, { type, id, name, collectionId, archived: false });
+    return id;
+  }
+
+  /** Gives a person a level on a collection, which what is inside it inherits. */
+  grant(personId: string, collectionId: string, level: Level): void {
+    const held = this.grants.get(collectionId) ?? new Map<string, Level>();
+    held.set(personId, level);
+    this.grants.set(collectionId, held);
+  }
+
+  /** The calls to one route, by method and path pattern. */
+  callsTo(method: string, path: RegExp): Call[] {
+    return this.wire.callsTo(method, path);
+  }
+
+  // -- Access, as the server decides it ---------------------------------------
+
+  private path(id: string): StoredCollection[] {
+    const out: StoredCollection[] = [];
+    let current = this.collections.get(id);
+    while (current && out.length < 100) {
+      out.push(current);
+      current = current.parentId ? this.collections.get(current.parentId) : undefined;
+    }
+    return out;
+  }
+
+  level(personId: string, collectionId: string): Level {
+    const person = this.people.get(personId);
+    const path = this.path(collectionId);
+    if (!person || path.length === 0) return "none";
+    if (person.isAdmin) return "edit";
+    const owner = path.at(-1)?.ownerId ?? null;
+    if (owner !== null) return owner === personId ? "edit" : "none";
+    for (const step of path) {
+      const level = this.grants.get(step.id)?.get(personId);
+      if (level !== undefined) return level;
+    }
+    return "none";
+  }
+
+  private inTrash(collectionId: string): boolean {
+    return this.path(collectionId).some((step) => step.archived);
+  }
+
+  private isTop(node: StoredCollection): boolean {
+    return node.id === ROOT_COLLECTION_ID || node.parentId === null;
+  }
+
+  private refusal(have: Level, what: string): Answer {
+    return have === "none"
+      ? refuse(403, "forbidden", `You do not have access to this ${what}.`)
+      : refuse(
+          403,
+          "forbidden",
+          `You can see this ${what} but not change it. Ask an administrator for edit access.`,
+        );
+  }
+
+  // -- Answers ------------------------------------------------------------------
+
+  me(person: Person): Me {
+    return {
+      user: {
+        id: person.id,
+        email: person.email,
+        name: person.name,
+        attributes: {},
+        personalCollectionId: person.personalCollectionId,
+        lastSignInAt: null,
+      },
+      groups: [],
+      isAdmin: person.isAdmin,
+      can: {
+        manageDataSources: person.isAdmin,
+        managePeople: person.isAdmin,
+        managePermissions: person.isAdmin,
+        manageSettings: person.isAdmin,
+      },
+      sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+    };
+  }
+
+  private describe(personId: string, id: string): Collection {
+    const path = this.path(id);
+    const node = path[0];
+    if (!node) throw new Error(`No collection ${id}`);
+    const level = this.level(personId, id);
+    const parentLevel = node.parentId ? this.level(personId, node.parentId) : "none";
+    return {
+      id,
+      name: node.name,
+      description: node.description,
+      parentId: node.parentId,
+      personalOwnerId: path.at(-1)?.ownerId ?? null,
+      path: path
+        .slice(1)
+        .reverse()
+        .map((step) => ({ id: step.id, name: step.name })),
+      archived: path.some((step) => step.archived),
+      canEdit: level === "edit",
+      canManage: !this.isTop(node) && level === "edit" && parentLevel === "edit",
+    };
+  }
+
+  private node(personId: string, row: StoredCollection): CollectionNode {
+    return {
+      id: row.id,
+      name: row.name,
+      parentId: row.parentId,
+      personalOwnerId: this.path(row.id).at(-1)?.ownerId ?? null,
+      canEdit: this.level(personId, row.id) === "edit",
+    };
+  }
+
+  private collectionItem(personId: string, row: StoredCollection): Item {
+    return {
+      type: "collection",
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      collectionId: row.parentId,
+      dashboardId: null,
+      display: null,
+      archived: this.inTrash(row.id),
+      updatedAt: row.updatedAt,
+      canEdit: this.level(personId, row.id) === "edit",
+    };
+  }
+
+  private thingItem(personId: string, row: StoredThing): Item {
+    return {
+      type: row.type,
+      id: row.id,
+      name: row.name,
+      description: null,
+      collectionId: row.collectionId,
+      dashboardId: null,
+      display: row.type === "question" ? "table" : null,
+      archived: row.archived || this.inTrash(row.collectionId),
+      updatedAt: NOW,
+      canEdit: this.level(personId, row.collectionId) === "edit",
+    };
+  }
+
+  private dashboard(personId: string, row: StoredThing): Dashboard {
+    return {
+      id: row.id,
+      name: row.name,
+      description: null,
+      collectionId: row.collectionId,
+      parameters: [],
+      tabs: [],
+      cards: [],
+      revision: 1,
+      archived: row.archived,
+      createdBy: null,
+      updatedBy: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      canEdit: this.level(personId, row.collectionId) === "edit",
+    };
+  }
+
+  private question(personId: string, row: StoredThing): Question {
+    return {
+      id: row.id,
+      name: row.name,
+      description: null,
+      collectionId: row.collectionId,
+      dashboardId: null,
+      datasourceId: SOURCE_ID,
+      query: { type: "native", version: 1, datasourceId: SOURCE_ID, text: "select 1", tags: [] },
+      visualization: { type: "table", settings: {} },
+      resultColumns: [],
+      revision: 1,
+      archived: row.archived,
+      createdBy: null,
+      updatedBy: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      canEdit: this.level(personId, row.collectionId) === "edit",
+      canEditQuery: false,
+    };
+  }
+
+  private answer({ method, path, body = {} }: Call): Answer {
+    const route = `${method} ${path}`;
+    if (route === "GET /api/v1/auth/status") {
+      return ok({
+        setupRequired: false,
+        signedIn: this.signedIn !== null,
+        siteName: "Novi",
+        methods: [{ id: "password", name: "Password", shape: "credentials" }],
+      });
+    }
+    if (route === "POST /api/v1/auth/sign-in") {
+      const person = [...this.people.values()].find(
+        (each) => each.email === String(body.email).trim().toLowerCase(),
+      );
+      if (!person || person.password !== body.password) {
+        return refuse(401, "invalid-credentials", "That email and password do not match.");
+      }
+      this.signedIn = person.id;
+      return ok(this.me(person));
+    }
+    if (route === "POST /api/v1/auth/sign-out") {
+      this.signedIn = null;
+      return ok({ ok: true });
+    }
+
+    const person = this.signedIn ? this.people.get(this.signedIn) : undefined;
+    if (!person) return refuse(401, "unauthenticated", "Sign in to continue.");
+    const who = person.id;
+
+    if (route === "POST /api/v1/auth/sign-out-everywhere") {
+      this.signedIn = null;
+      return ok({ ok: true });
+    }
+    if (route === "GET /api/v1/me") return ok(this.me(person));
+    if (route === "PATCH /api/v1/me") {
+      person.name = String(body.name);
+      return ok(this.me(person));
+    }
+    if (route === "PUT /api/v1/me/password") {
+      if (body.currentPassword !== person.password) {
+        return refuse(403, "forbidden", "That is not your current password.");
+      }
+      person.password = String(body.newPassword);
+      return ok(this.me(person));
+    }
+    if (route === "GET /api/v1/recents") {
+      const items = (this.recents.get(who) ?? []).flatMap((id) => {
+        const collection = this.collections.get(id);
+        if (collection) {
+          return this.level(who, id) === "none" ? [] : [this.collectionItem(who, collection)];
+        }
+        const thing = this.things.get(id);
+        return thing && this.level(who, thing.collectionId) !== "none"
+          ? [this.thingItem(who, thing)]
+          : [];
+      });
+      return ok({ items });
+    }
+    if (route === "GET /api/v1/search") return ok({ items: [] });
+    if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
+    if (route === "GET /api/v1/trash") {
+      const collections = [...this.collections.values()]
+        .filter((row) => row.archived && this.level(who, row.id) === "edit")
+        .map((row) => this.collectionItem(who, row));
+      const things = [...this.things.values()]
+        .filter((row) => row.archived && this.level(who, row.collectionId) === "edit")
+        .map((row) => this.thingItem(who, row));
+      return ok({ items: [...collections, ...things] });
+    }
+    if (route === "GET /api/v1/collections") {
+      const collections = [...this.collections.values()]
+        .filter((row) => !this.inTrash(row.id))
+        .filter((row) => {
+          const owner = this.path(row.id).at(-1)?.ownerId ?? null;
+          return owner === null || owner === who;
+        })
+        .filter((row) => this.level(who, row.id) !== "none")
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((row) => this.node(who, row));
+      return ok({ collections });
+    }
+    if (route === "POST /api/v1/collections") return this.create(who, body);
+    if (route === "POST /api/v1/dashboards") {
+      const collectionId = String(body.collectionId);
+      const level = this.level(who, collectionId);
+      if (level !== "edit") return this.refusal(level, "collection");
+      const id = this.addThing("dashboard", String(body.name), collectionId);
+      const row = this.things.get(id);
+      return row ? ok(this.dashboard(who, row)) : refuse(500, "internal", "Lost.");
+    }
+
+    const collection = /^\/api\/v1\/collections\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (collection?.[1]) return this.onCollection(who, method, collection[1], collection[2], body);
+    const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
+    if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
+    return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  private create(who: string, body: Record<string, unknown>): Answer {
+    const parentId = String(body.parentId);
+    if (!this.collections.has(parentId)) {
+      return refuse(404, "not-found", "There is no such collection.");
+    }
+    const level = this.level(who, parentId);
+    if (level !== "edit") return this.refusal(level, "collection");
+    if (this.inTrash(parentId)) {
+      return refuse(
+        409,
+        "conflict",
+        "That collection is in the trash. Restore it, or choose another collection.",
+      );
+    }
+    const id = this.addCollection(
+      String(body.name),
+      parentId,
+      typeof body.description === "string" ? body.description : null,
+    );
+    return ok(this.describe(who, id));
+  }
+
+  private manageable(who: string, row: StoredCollection): Answer | null {
+    const level = this.level(who, row.id);
+    if (level !== "edit") return this.refusal(level, "collection");
+    if (this.isTop(row)) {
+      return refuse(
+        403,
+        "forbidden",
+        row.id === ROOT_COLLECTION_ID
+          ? "The root collection cannot be moved or put in the trash."
+          : "A personal collection cannot be moved or put in the trash.",
+      );
+    }
+    const parentLevel = this.level(who, row.parentId ?? "");
+    if (parentLevel !== "edit") return this.refusal(parentLevel, "collection it is in");
+    return null;
+  }
+
+  private onCollection(
+    who: string,
+    method: string,
+    id: string,
+    action: string | undefined,
+    body: Record<string, unknown>,
+  ): Answer {
+    const row = this.collections.get(id);
+    if (!row) return refuse(404, "not-found", "There is no such collection.");
+    const level = this.level(who, id);
+    if (method === "GET") {
+      if (level === "none") return this.refusal(level, "collection");
+      if (action === undefined) {
+        this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
+        return ok(this.describe(who, id));
+      }
+      const children = [...this.collections.values()]
+        .filter((child) => child.parentId === id && !child.archived)
+        .filter((child) => this.level(who, child.id) !== "none")
+        .map((child) => this.collectionItem(who, child));
+      const things = [...this.things.values()]
+        .filter((thing) => thing.collectionId === id && !thing.archived)
+        .map((thing) => this.thingItem(who, thing));
+      return ok({ items: [...children, ...things] });
+    }
+    if (method === "PATCH") {
+      if (level !== "edit") return this.refusal(level, "collection");
+      if (row.ownerId !== null && body.name !== undefined) {
+        return refuse(403, "forbidden", "A personal collection is named after its owner.");
+      }
+      if (typeof body.name === "string") row.name = body.name;
+      if (body.description !== undefined) row.description = body.description as string | null;
+      return ok(this.describe(who, id));
+    }
+    const refused = this.manageable(who, row);
+    if (refused) return refused;
+    if (action === "move") {
+      const to = String(body.parentId);
+      const toLevel = this.level(who, to);
+      if (toLevel !== "edit") return this.refusal(toLevel, "collection");
+      if (this.path(to).some((step) => step.id === id)) {
+        return refuse(400, "invalid-request", "A collection cannot go inside itself.");
+      }
+      row.parentId = to;
+      return ok(this.describe(who, id));
+    }
+    if (action === "trash") {
+      row.archived = true;
+      return ok({ ok: true });
+    }
+    if (action === "restore") {
+      row.archived = false;
+      return ok(this.describe(who, id));
+    }
+    return refuse(404, "not-found", "No such action.");
+  }
+
+  private onThing(
+    who: string,
+    id: string,
+    action: string | undefined,
+    body: Record<string, unknown>,
+  ): Answer {
+    const row = this.things.get(id);
+    if (!row) return refuse(404, "not-found", "There is no such item.");
+    const level = this.level(who, row.collectionId);
+    if (level !== "edit") return this.refusal(level, row.type);
+    if (action === "move") {
+      const to = String(body.collectionId);
+      const toLevel = this.level(who, to);
+      if (toLevel !== "edit") return this.refusal(toLevel, "collection");
+      row.collectionId = to;
+    } else if (action === "trash") {
+      row.archived = true;
+      return ok({ ok: true });
+    } else if (action === "restore") {
+      row.archived = false;
+    }
+    return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+  }
+}

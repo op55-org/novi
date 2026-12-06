@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../i18n/index.ts";
+import { Button, Dialog, DialogError, DialogFooter } from "../ui/index.ts";
+
+/**
+ * What every save in the app holds to. A save runs once at a time for each
+ * thing it changes: pressing again, or Enter held down, while it is on its
+ * way does nothing. Its requests end when the screen goes away, so nothing
+ * is sent after someone chose to leave. And when someone else saved first,
+ * the person chooses between their changes and the other ones.
+ */
+
+/** The reason requests are aborted with when their screen goes away. */
+function leftTheScreen(): DOMException {
+  return new DOMException("The screen was left.", "AbortError");
+}
+
+/**
+ * A signal for a screen's requests, aborted when the screen goes away. Read
+ * it when a request starts (in an event, after the screen has mounted).
+ */
+export function useLeaveSignal(): () => AbortSignal {
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const made = new AbortController();
+    controller.current = made;
+    return () => made.abort(leftTheScreen());
+  }, []);
+  return useCallback(() => {
+    controller.current ??= new AbortController();
+    return controller.current.signal;
+  }, []);
+}
+
+/** One try at what a person asked for: one press of Connect, one opening of a dialog. */
+export interface Attempt {
+  /** Aborted when the attempt ends: give it to requests that only read or check. */
+  readonly signal: AbortSignal;
+  /** Whether this attempt is still the one in force. */
+  current(): boolean;
+}
+
+/** The reason an attempt's requests are aborted with when it ends. */
+function attemptEnded(): DOMException {
+  return new DOMException("The attempt was ended.", "AbortError");
+}
+
+/** Attempts at one thing, one at a time (see `useAttempts`). */
+export interface Attempts {
+  /** Ends the attempt in force, if any, and starts another. */
+  start(): Attempt;
+  /** Ends the attempt in force: what it asked for was dropped (closed, changed, left). */
+  end(): void;
+}
+
+/**
+ * Attempts at one thing, one at a time. Starting one ends the last; `end`
+ * ends the one in force; the screen going away ends it too. An ended
+ * attempt's reading requests are stopped, and whatever answers it later
+ * must not act on the screen: check `current()` after each wait. A change
+ * already sent cannot be taken back by ending; say what it made instead.
+ */
+export function useAttempts(): Attempts {
+  const live = useRef<AbortController | null>(null);
+  const end = useCallback(() => {
+    const ending = live.current;
+    live.current = null;
+    ending?.abort(attemptEnded());
+  }, []);
+  useEffect(() => end, [end]);
+  const start = useCallback((): Attempt => {
+    end();
+    const controller = new AbortController();
+    live.current = controller;
+    return { signal: controller.signal, current: () => live.current === controller };
+  }, [end]);
+  return useMemo(() => ({ start, end }), [start, end]);
+}
+
+/** What happens with a submission's answer. */
+export interface SubmitHandlers<T> {
+  /** The answer, while the dialog or form that asked is still open. */
+  done: (result: T) => void | Promise<void>;
+  /**
+   * The answer after the person closed or left what asked: whatever it made
+   * must not act on the screen; say in a line what was made, with a way to it.
+   */
+  doneAfterLeaving?: (result: T) => void;
+}
+
+/** A dialog's or form's submissions (see `useSubmit`). */
+export interface Submit {
+  /**
+   * Runs `work` unless a submission of this opening is on its way, which
+   * pressing again or holding Enter would otherwise start twice.
+   */
+  run: <T>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => Promise<void>;
+  /** Whether a submission is on its way. */
+  busy: boolean;
+  /** Why the last submission failed, while it is the one shown. */
+  error: unknown;
+  /** Ends this opening: what is on its way is disowned, and its error forgotten. */
+  end: () => void;
+}
+
+/**
+ * The submissions of one dialog or form, for each time it is opened: one at
+ * a time, each acting on what was sent. Closing ends the opening (call
+ * `end`), as does the screen going away; an answer that comes later does
+ * not close, navigate, or show an error, and when the server made
+ * something, `doneAfterLeaving` says so.
+ */
+export function useSubmit(): Submit {
+  const attempts = useAttempts();
+  const live = useRef<Attempt | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const end = useCallback(() => {
+    attempts.end();
+    live.current = null;
+    setBusy(false);
+    setError(null);
+  }, [attempts]);
+  const run = useCallback(
+    async <T,>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => {
+      if (live.current?.current()) return;
+      const attempt = attempts.start();
+      live.current = attempt;
+      setBusy(true);
+      setError(null);
+      try {
+        const result = await work(attempt);
+        if (!attempt.current()) {
+          handlers.doneAfterLeaving?.(result);
+          return;
+        }
+        await handlers.done(result);
+      } catch (caught) {
+        if (attempt.current() && !isAbort(caught)) setError(caught);
+      } finally {
+        if (attempt.current()) {
+          live.current = null;
+          setBusy(false);
+        }
+      }
+    },
+    [attempts],
+  );
+  return { run, busy, error, end };
+}
+
+/** Whether an error is a request ended on purpose (the screen went away), not a failure. */
+export function isAbort(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && "name" in error && error.name === "AbortError"
+  );
+}
+
+/** Saves kept to one at a time for each thing. */
+export interface OneAtATime<K> {
+  /**
+   * Runs `work` unless a save for `key` is on its way. Resolves with what
+   * `work` resolved with, or with undefined when it did not run; rejects
+   * with what it rejected with.
+   */
+  run: <T>(key: K, work: () => Promise<T>) => Promise<T | undefined>;
+  /** Whether a save for `key` is on its way. */
+  isPending: (key: K) => boolean;
+}
+
+/** Saves that run one at a time for each thing, by a key that names the thing. */
+export function useOneAtATime<K = string>(): OneAtATime<K> {
+  // The ref decides at once, before the screen draws again; the state draws it.
+  const running = useRef(new Set<K>());
+  const [pending, setPending] = useState<ReadonlySet<K>>(() => new Set());
+  const run = useCallback(async <T,>(key: K, work: () => Promise<T>) => {
+    if (running.current.has(key)) return undefined;
+    running.current.add(key);
+    setPending(new Set(running.current));
+    try {
+      return await work();
+    } finally {
+      running.current.delete(key);
+      setPending(new Set(running.current));
+    }
+  }, []);
+  const isPending = useCallback((key: K) => pending.has(key), [pending]);
+  return { run, isPending };
+}
+
+/**
+ * Asked when someone else saved what is being changed here first: drop
+ * these changes and take theirs, or put these changes on top of theirs
+ * (to look over and save again).
+ */
+export function ConflictDialog({
+  open,
+  title,
+  changed,
+  onClose,
+  onTakeTheirs,
+  onKeepMine,
+}: {
+  open: boolean;
+  /** "Someone else saved these permissions". */
+  title: string;
+  /** What they changed, by the labels the screen shows, where the screen can tell. */
+  changed?: readonly string[];
+  onClose: () => void;
+  onTakeTheirs: () => Promise<void> | void;
+  onKeepMine: () => Promise<void> | void;
+}) {
+  const once = useOneAtATime<"choice">();
+  const [busy, setBusy] = useState<"theirs" | "mine" | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const choose = (which: "theirs" | "mine", action: () => Promise<void> | void) =>
+    void once.run("choice", async () => {
+      setBusy(which);
+      setError(null);
+      try {
+        await action();
+        onClose();
+      } catch (caught) {
+        if (!isAbort(caught)) setError(caught);
+      } finally {
+        setBusy(null);
+      }
+    });
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => (next || busy ? undefined : onClose())}
+      title={title}
+      description={t("Your changes are not saved yet.")}
+    >
+      {changed && changed.length > 0 ? (
+        <ul className="app-conflict__changed" aria-label={t("What they changed")}>
+          {changed.map((label) => (
+            <li key={label}>{label}</li>
+          ))}
+        </ul>
+      ) : null}
+      <DialogError error={error} />
+      <DialogFooter>
+        <Button loading={busy === "theirs"} onClick={() => choose("theirs", onTakeTheirs)}>
+          {t("Discard my changes")}
+        </Button>
+        <Button
+          variant="primary"
+          loading={busy === "mine"}
+          onClick={() => choose("mine", onKeepMine)}
+        >
+          {t("Keep my changes on top of theirs")}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}

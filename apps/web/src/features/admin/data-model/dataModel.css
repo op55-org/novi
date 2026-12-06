@@ -172,6 +172,19 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   font-weight: 400;
 }
 
+/* A table holding a change that could not be saved: words, in the color of errors. */
+.dm-unsaved-mark {
+  flex: none;
+  margin-left: auto;
+  color: var(--danger);
+  font: var(--text-small);
+  font-weight: 400;
+}
+
+.dm-hidden-mark + .dm-unsaved-mark {
+  margin-left: var(--space-2);
+}
+
 /* -- One table ------------------------------------------------------------- */
 
 .dm-table {
@@ -416,6 +429,11 @@ a.dm-table-link[aria-current="page"]:focus-visible {
 
 .dm-field__toggle[data-open] svg {
   transform: rotate(180deg);
+}
+
+/* A closed row's changes that could not be saved, under it. */
+.dm-field__unsaved {
+  padding: 0 var(--space-3) var(--space-2);
 }
 
 .dm-field__more {

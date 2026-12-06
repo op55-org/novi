@@ -1,0 +1,70 @@
+# Setting Novi up, signing out and in, collections made, renamed, moved,
+# trashed, and restored, the account, and signing out: walked through on a
+# new installation. Setting up works once, so each size and theme runs on an
+# installation of its own: start the server on an empty NOVI_DATA_DIR, take
+# the token from the setup link it logs, and run
+#
+#   NOVI_WALKTHROUGH_SETUP_TOKEN=<token> \
+#   NOVI_WALKTHROUGH_EMAIL=ada@example.com NOVI_WALKTHROUGH_PASSWORD=walkthrough-admin \
+#     node scripts/screenshot.mjs --base <url> --sizes desktop --themes light \
+#     --strict --out <dir> --script scripts/walkthroughs/foundation.steps
+#
+# with no NOVI_SCREENSHOT_* variables: the walkthrough signs in itself.
+
+# Setting up, then signing out and in through the forms.
+/setup#token=${NOVI_WALKTHROUGH_SETUP_TOKEN}|expect=role=heading[name="Set up Novi"]|shot=setup
+  |click=role=button[name="Create administrator"]|expect=text=Enter your name.|shot=setup-invalid
+  |fill=role=textbox[name="Your name"]::Ada Admin
+  |fill=role=textbox[name="Email"]::${NOVI_WALKTHROUGH_EMAIL}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_PASSWORD}
+  |click=role=button[name="Create administrator"]|expect=role=heading[name="Hello, Ada"]
+  |expect=text=Novi is set up|shot=set-up
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=button[name=/^Account menu for/]|click=role=menuitem[name="Sign out"]
+  |expect=role=heading[name=/^Sign in to/]|shot=signed-out
+  |fill=role=textbox[name="Email"]::${NOVI_WALKTHROUGH_EMAIL}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_PASSWORD}
+  |click=role=button[name="Sign in" s]|expect=role=heading[name="Hello, Ada"]|shot=signed-in
+
+# Two collections made from the New menu, one renamed and moved into the other.
+/collection/root|expect=role=heading[name="Our analytics"]|shot=root
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=button[name="New" s]|click=role=menuitem[name="Collection"]
+  |expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::Finance|shot=new-collection
+  |click=role=dialog >> role=button[name="Create collection"]|expect=text=Created “Finance”
+  |expect=role=heading[name="Finance" s]|wait=300|shot=created
+  |goto=/collection/root|expect=role=heading[name="Our analytics"]
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=button[name="New" s]|click=role=menuitem[name="Collection"]
+  |expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::Report
+  |click=role=dialog >> role=button[name="Create collection"]|expect=role=heading[name="Report" s]
+  |click=role=button[name="Collection actions"]|click=role=menuitem[name="Rename"]
+  |expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::Reports|shot=rename
+  |click=role=dialog >> role=button[name="Save"]|expect=role=heading[name="Reports" s]
+  |wait=300|shot=renamed
+  |click=role=button[name="Collection actions"]|click=role=menuitem[name="Move"]
+  |expect=role=dialog|click=role=dialog >> css=.ui-input--trigger
+  |wait=200|shot=move-picker
+  |click=role=option[name=/Finance/]|wait=200|shot=move
+  |click=role=dialog >> role=button[name="Move" s]|expect=text=Moved “Reports”|wait=300|shot=moved
+
+# Moved to the trash, and restored from it.
+  |click=role=button[name="Collection actions"]|click=role=menuitem[name="Move to trash"]
+  |expect=role=alertdialog|shot=trash-confirm
+  |click=role=alertdialog >> role=button[name="Move to trash"]
+  |expect=text=Moved “Reports” to the trash|wait=300|shot=trashed
+  |goto=/trash|expect=role=button[name="Restore Reports"]|shot=trash
+  |click=role=button[name="Restore Reports"]|expect=text=Restored “Reports”|wait=300|shot=restored
+  |goto=/collection/root|expect=role=link[name="Finance" s]|shot=tree
+
+# The account: the name changed, a password refused, then signing out.
+/account|expect=role=textbox[name="Name"]|shot=account
+  |fill=role=textbox[name="Name"]::Ada Lovelace|click=role=button[name="Save name"]
+  |expect=text=/^Saved$/|wait=300|shot=name-saved
+  |fill=css=input[autocomplete="current-password"]::wrong-password
+  |fill=css=input[autocomplete="new-password"]::another-password
+  |expect-error=**/api/v1/me/password
+  |click=role=button[name="Change password"]|expect=css=input[aria-invalid="true"]|shot=password-refused
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=button[name=/^Account menu for/]|click=role=menuitem[name="Sign out"]
+  |expect=role=heading[name=/^Sign in to/]|shot=signed-out-again

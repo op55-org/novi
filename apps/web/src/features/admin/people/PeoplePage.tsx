@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, UserPlus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { call } from "../../../api/index.ts";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -39,7 +40,6 @@ import { GroupsField } from "./GroupsField.tsx";
 import { LinkView } from "./links.tsx";
 import { membershipsOf } from "./memberships.ts";
 import { usePersonActions } from "./personActions.tsx";
-import { isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** The words for whether a person can sign in. */
 export function statusWords(user: UserDetail): string {

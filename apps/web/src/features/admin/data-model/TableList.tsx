@@ -4,13 +4,16 @@ import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { IconButton, Link, TextField } from "../../../ui/index.ts";
+import { tableWords } from "../datasources/index.ts";
+import { usePendingSaves } from "./saves.tsx";
 import { databaseName, rowEstimateText } from "./words.ts";
 
 /**
  * The tables of a source, searchable and grouped by schema where the
  * engine has schemas. Only the rows in view are drawn, so thousands of
- * tables scroll as fast as ten. The list is one stop for Tab; the arrow
- * keys, Home, End, Page Up, and Page Down move between tables.
+ * tables scroll as fast as ten. The list is one stop for Tab, always on a
+ * row in view; the arrow keys, Home, End, Page Up, and Page Down move
+ * between tables from it.
  */
 
 /** Pixels: each row has a fixed height, so a row's place is known without drawing it. */
@@ -37,14 +40,21 @@ function matches(table: TableMetadata, words: string[]): boolean {
 
 export interface TableListProps {
   datasourceId: string;
+  /** The only schemas the source reads; null for all of them. */
+  schemas: readonly string[] | null;
   tables: TableMetadata[];
   /** Whether to list tables under their schemas. */
   grouped: boolean;
   selectedId: string | undefined;
 }
 
-export function TableList({ datasourceId, tables, grouped, selectedId }: TableListProps) {
+export function TableList({ datasourceId, schemas, tables, grouped, selectedId }: TableListProps) {
   const navigate = useNavigate();
+  const pending = usePendingSaves();
+  const unsaved = useMemo(
+    () => new Set(pending.filter((save) => save.status === "failed").map((save) => save.tableId)),
+    [pending],
+  );
   const [query, setQuery] = useState("");
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(
@@ -102,12 +112,20 @@ export function TableList({ datasourceId, tables, grouped, selectedId }: TableLi
     (row) => row.kind === "table" && row.table.id === selectedId,
   );
   const [active, setActive] = useState<number>(-1);
-  const current =
+  const preferred =
     active >= 0 && active < rows.length && rows[active]?.kind === "table"
       ? active
       : selectedIndex >= 0
         ? selectedIndex
         : (tableIndexes[0] ?? -1);
+  // Only drawn rows can take focus: when the one Tab would stop at is
+  // scrolled out of view, the first table in view takes its place.
+  const inViewFirst = firstAt(offsets, scrollTop);
+  const inViewLast = firstAt(offsets, scrollTop + view);
+  const inView = (index: number) => index >= inViewFirst && index <= inViewLast;
+  const current = inView(preferred)
+    ? preferred
+    : (tableIndexes.find((index) => inView(index)) ?? preferred);
 
   /** Scrolls so that a row is in view. */
   const reveal = (index: number) => {
@@ -167,7 +185,7 @@ export function TableList({ datasourceId, tables, grouped, selectedId }: TableLi
 
   const countText =
     words.length === 0
-      ? t("{count} tables", { count: tables.length })
+      ? tableWords(tables.length, schemas)
       : t("{count} of {total} tables match", { count: shown.length, total: tables.length });
 
   return (
@@ -268,6 +286,9 @@ export function TableList({ datasourceId, tables, grouped, selectedId }: TableLi
                     <span className="dm-table-link__name">
                       <span>{table.displayName}</span>
                       {table.visible ? null : <span className="dm-hidden-mark">{t("Hidden")}</span>}
+                      {unsaved.has(table.id) ? (
+                        <span className="dm-unsaved-mark">{t("Not saved")}</span>
+                      ) : null}
                     </span>
                     <span className="dm-table-link__meta">
                       <code>{databaseName(table)}</code>

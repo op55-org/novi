@@ -8,7 +8,9 @@ import { useRouter } from "@tanstack/react-router";
  * entry is JSON text with the time it was kept; what reads it back checks
  * it as any outside input.
  *
- * One store per app: the router's context carries it.
+ * It belongs to the person signed in: the session forgets it all when they
+ * sign out or someone else signs in. One store per app: the router's
+ * context carries it.
  */
 export class KeptWork {
   readonly #memory = new Map<string, { text: string; at: number }>();
@@ -58,6 +60,21 @@ export class KeptWork {
       sessionStorage.removeItem(this.#prefix + key);
     } catch {
       // Nothing was stored.
+    }
+  }
+
+  /** Forgets everything kept here, in memory and in session storage. */
+  clear(): void {
+    this.#memory.clear();
+    try {
+      const keys: string[] = [];
+      for (let index = 0; index < sessionStorage.length; index++) {
+        const key = sessionStorage.key(index);
+        if (key?.startsWith(this.#prefix)) keys.push(key);
+      }
+      for (const key of keys) sessionStorage.removeItem(key);
+    } catch {
+      // Storage is off: only the memory held anything.
     }
   }
 

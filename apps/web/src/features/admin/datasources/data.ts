@@ -18,9 +18,38 @@ import { apiKey, apiQuery } from "../../../api/index.ts";
 /** How often a page asks where a sync stands while one is waiting or running, in milliseconds. */
 export const SYNC_POLL_MS = 2000;
 
-/** Whether a sync is waiting or running, so a page showing it should keep asking. */
+/**
+ * How often a page asks while a sync waits for the server's next pass, in
+ * milliseconds: the next pass starts within a minute.
+ */
+export const SYNC_PASS_POLL_MS = 5000;
+
+/** Whether a sync is waiting or running. */
 export function isSyncing(sync: SyncState | undefined): boolean {
   return sync?.status === "pending" || sync?.status === "running";
+}
+
+/**
+ * Whether a sync stopped before it read every table and the server goes on
+ * with it in its next pass: its time ran out, or it was stopped. One the
+ * database ended does not go on until the next sync.
+ */
+export function syncContinues(sync: SyncState | undefined): boolean {
+  return (
+    sync?.status === "incomplete" &&
+    (sync.progress?.stoppedBy === "time-limit" || sync.progress?.stoppedBy === "stopped")
+  );
+}
+
+/** Whether a page showing a sync should keep asking where it stands. */
+export function isFollowing(sync: SyncState | undefined): boolean {
+  return isSyncing(sync) || syncContinues(sync);
+}
+
+/** How often to ask about a sync, in milliseconds; false when it has ended. */
+function pollFor(sync: SyncState | undefined): number | false {
+  if (isSyncing(sync)) return SYNC_POLL_MS;
+  return syncContinues(sync) ? SYNC_PASS_POLL_MS : false;
 }
 
 /** The engines this server offers, with their forms. */
@@ -31,15 +60,19 @@ export const datasourcesQuery = () => ({
   ...apiQuery(datasourceRoutes.list),
   refetchInterval: (query: {
     state: { data?: { datasources: DatasourceSummary[] } | undefined };
-  }) =>
-    query.state.data?.datasources.some((source) => isSyncing(source.sync)) ? SYNC_POLL_MS : false,
+  }) => {
+    const polls = (query.state.data?.datasources ?? [])
+      .map((source) => pollFor(source.sync))
+      .filter((each): each is number => each !== false);
+    return polls.length > 0 ? Math.min(...polls) : false;
+  },
 });
 
 /** One data source as administrators see it, followed while it syncs. */
 export const datasourceQuery = (id: string) => ({
   ...apiQuery(datasourceRoutes.get, { params: { id } }),
   refetchInterval: (query: { state: { data?: DatasourceDetail | undefined } }) =>
-    isSyncing(query.state.data?.sync) ? SYNC_POLL_MS : false,
+    pollFor(query.state.data?.sync),
 });
 
 /** A source's tables and fields. */
@@ -55,17 +88,18 @@ export function invalidateDatasources(queryClient: QueryClient): Promise<void> {
 }
 
 /**
- * When a sync this page watched ends, marks the source's tables and the
- * list stale, so what sync found shows without a reload.
+ * When a sync this page followed ends (the server's further passes
+ * included), marks the source's tables and the list stale, so what sync
+ * found shows without a reload.
  */
 export function useSyncEnd(id: string | undefined, sync: SyncState | undefined): void {
   const queryClient = useQueryClient();
-  const was = useRef(sync?.status);
+  const was = useRef(isFollowing(sync));
   useEffect(() => {
     const before = was.current;
-    was.current = sync?.status;
+    was.current = isFollowing(sync);
     if (id === undefined || sync === undefined) return;
-    if ((before === "pending" || before === "running") && !isSyncing(sync)) {
+    if (before && !isFollowing(sync)) {
       void queryClient.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) });
       void queryClient.invalidateQueries({
         queryKey: apiKey(metadataRoutes.tables, { params: { id } }),

@@ -43,3 +43,12 @@ export function rememberTable(table: RecentTable): void {
     // A browser that keeps nothing lists tables without a recent group.
   }
 }
+
+/** Forgets the tables used recently, for when the person who used them signs out. */
+export function forgetRecentTables(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}

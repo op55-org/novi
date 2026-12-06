@@ -1,4 +1,4 @@
-export { api, call, onSessionEnded, runStream } from "./api.ts";
+export { api, call, endRequests, onSessionEnded, runStream } from "./api.ts";
 export type {
   ApiClient,
   CallArgs,
@@ -6,5 +6,5 @@ export type {
   RunStreamEvent,
   RunStreamOptions,
 } from "./client.ts";
-export { createApiClient, isUnreachable, UNREACHABLE } from "./client.ts";
+export { createApiClient, isUnreachable, sessionEnded, UNREACHABLE } from "./client.ts";
 export * from "./queries.ts";

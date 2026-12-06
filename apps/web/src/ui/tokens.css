@@ -29,6 +29,9 @@
   --mimosa: #f2c230;
   --mimosa-wash: #fdf3cf;
 
+  /* What can be pressed on ground of the ink's colour (a toast) */
+  --on-ink-accent: #f2c230;
+
   /* Meaning */
   --danger: #b3261e;
   --danger-wash: #fbe9e7;
@@ -97,6 +100,7 @@
     --on-bay: #06262b;
     --mimosa: #f5cb45;
     --mimosa-wash: #3a3212;
+    --on-ink-accent: #0b5c66;
     --danger: #ff8a80;
     --danger-wash: #40201d;
     --success: #6fd3a0;
@@ -121,6 +125,7 @@
   --on-bay: #06262b;
   --mimosa: #f5cb45;
   --mimosa-wash: #3a3212;
+  --on-ink-accent: #0b5c66;
   --danger: #ff8a80;
   --danger-wash: #40201d;
   --success: #6fd3a0;

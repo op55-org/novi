@@ -1,9 +1,10 @@
 import "./account.css";
 import { isNoviError, meRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
-import { call, meQuery, useMe } from "../../api/index.ts";
+import { type FormEvent, useState } from "react";
+import { call, useMe } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
@@ -22,7 +23,7 @@ import {
   TextField,
   useToast,
 } from "../../ui/index.ts";
-import { rememberSignIn, useSignOut } from "../auth/session.ts";
+import { rememberMe, useSignOut } from "../auth/session.ts";
 
 /**
  * The signed-in person's own settings: who they are and their name, their
@@ -77,16 +78,15 @@ function NameForm() {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [name, setName] = useState(me.user.name);
-  useEffect(() => setName(me.user.name), [me.user.name]);
+  const save = useSubmit();
+  // The name in the field, and whether the person typed in it since the
+  // server's name was taken: a newer name is taken only while they have not.
+  const [held, setHeld] = useState({ base: me.user.name, name: me.user.name, typed: false });
+  if (me.user.name !== held.base && !held.typed) {
+    setHeld({ base: me.user.name, name: me.user.name, typed: false });
+  }
+  const name = held.name;
 
-  const save = useMutation({
-    mutationFn: () => call(meRoutes.update, { body: { name: name.trim() } }),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(meQuery().queryKey, updated);
-      toast({ tone: "success", title: t("Saved") });
-    },
-  });
   const empty = name.trim() === "";
   const server =
     isNoviError(save.error) && save.error.code === "invalid-request"
@@ -99,23 +99,43 @@ function NameForm() {
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!empty) save.mutate();
+        if (empty) return;
+        const sent = name.trim();
+        void save.run(() => call(meRoutes.update, { body: { name: sent } }), {
+          done: (updated) => {
+            rememberMe(queryClient, updated);
+            // What was typed since it was sent stays typed.
+            setHeld((current) =>
+              current.name.trim() === sent
+                ? { base: updated.user.name, name: updated.user.name, typed: false }
+                : { ...current, base: updated.user.name },
+            );
+            toast({ tone: "success", title: t("Saved") });
+          },
+          doneAfterLeaving: (updated) => {
+            rememberMe(queryClient, updated);
+            toast({ tone: "success", title: t("Saved your name") });
+          },
+        });
       }}
     >
       <Field label={t("Name")} error={empty ? t("A name is needed.") : server.name}>
         <TextField
           value={name}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => {
+            const typed = event.target.value;
+            setHeld((current) => ({ ...current, name: typed, typed: true }));
+          }}
           autoComplete="name"
           maxLength={255}
         />
       </Field>
-      <DialogError error={save.isError && !server.name ? save.error : null} />
+      <DialogError error={save.error && !server.name ? save.error : null} />
       <div className="account__form-actions">
         <Button
           type="submit"
           variant="primary"
-          loading={save.isPending}
+          loading={save.busy}
           disabled={empty || name.trim() === me.user.name}
         >
           {t("Save name")}
@@ -129,25 +149,10 @@ function PasswordForm() {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const change = useSubmit();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [tried, setTried] = useState(false);
-
-  const change = useMutation({
-    mutationFn: () =>
-      call(meRoutes.changePassword, { body: { currentPassword: current, newPassword: next } }),
-    onSuccess: (me) => {
-      rememberSignIn(queryClient, me);
-      setCurrent("");
-      setNext("");
-      setTried(false);
-      toast({
-        tone: "success",
-        title: t("Password changed"),
-        description: t("You were signed out everywhere else."),
-      });
-    },
-  });
 
   const wrongCurrent = isNoviError(change.error) && change.error.code === "forbidden";
   const server =
@@ -157,17 +162,37 @@ function PasswordForm() {
   const currentError =
     tried && current === ""
       ? t("Enter your current password.")
-      : wrongCurrent
-        ? change.error?.message
+      : wrongCurrent && change.error instanceof Error
+        ? change.error.message
         : server.currentPassword;
   const nextError =
     tried && next.length < 8 ? t("A password needs at least 8 characters.") : server.newPassword;
+
+  const changed = () =>
+    toast({
+      tone: "success",
+      title: t("Password changed"),
+      description: t("You were signed out everywhere else."),
+    });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (current === "" || next.length < 8) return;
-    change.mutate();
+    const body = { currentPassword: current, newPassword: next };
+    void change.run(() => call(meRoutes.changePassword, { body }), {
+      done: (updated) => {
+        rememberMe(queryClient, updated);
+        setCurrent("");
+        setNext("");
+        setTried(false);
+        changed();
+      },
+      doneAfterLeaving: (updated) => {
+        rememberMe(queryClient, updated);
+        changed();
+      },
+    });
   };
 
   return (
@@ -187,9 +212,9 @@ function PasswordForm() {
           onChange={(event) => setNext(event.target.value)}
         />
       </Field>
-      <DialogError error={change.isError && !currentError && !nextError ? change.error : null} />
+      <DialogError error={change.error && !currentError && !nextError ? change.error : null} />
       <div className="account__form-actions">
-        <Button type="submit" loading={change.isPending}>
+        <Button type="submit" loading={change.busy}>
           {t("Change password")}
         </Button>
       </div>

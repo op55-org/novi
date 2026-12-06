@@ -1,6 +1,6 @@
 import "./dataModel.css";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -20,13 +20,14 @@ import {
   DataNoAccess,
   datasourceQuery,
   datasourcesQuery,
+  isFollowing,
   isForbidden,
   isNotFound,
-  isSyncing,
   SyncSummary,
   tablesQuery,
   useSyncEnd,
 } from "../datasources/index.ts";
+import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
 
@@ -90,6 +91,19 @@ export function DataModelSourcesPage() {
         </LinkList>
       )}
     </AdminDataPage>
+  );
+}
+
+/**
+ * One source's data model, around its pages: its saves outlive the table
+ * shown and the rows opened.
+ */
+export function DataModelSource() {
+  const { datasourceId = "" }: { datasourceId?: string } = useParams({ strict: false });
+  return (
+    <ModelSavesProvider key={datasourceId} datasourceId={datasourceId}>
+      <Outlet />
+    </ModelSavesProvider>
   );
 }
 
@@ -205,9 +219,9 @@ export function DataModelPage() {
       {header}
       {list.length === 0 ? (
         <EmptyState
-          title={isSyncing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
+          title={isFollowing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
-            isSyncing(detail.sync)
+            isFollowing(detail.sync)
               ? undefined
               : detail.sync.status === "failed"
                 ? t("The last sync failed: {reason}", {
@@ -225,6 +239,7 @@ export function DataModelPage() {
         <div className="dm-layout" data-has-table={tableId === undefined ? undefined : ""}>
           <TableList
             datasourceId={datasourceId}
+            schemas={detail.schemas}
             tables={list}
             grouped={grouped}
             selectedId={tableId}

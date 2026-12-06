@@ -12,8 +12,11 @@
 /admin/datasources|shot=list
   |click=role=link[name="Add a data source"]|expect=text=DuckDB|shot=engines
   |click=role=link[name=/DuckDB/]|expect=role=textbox[name=/Data files/]|shot=form
+  |click=role=button[name="Advanced options"]|expect=role=switch[name=/^Use disk when memory runs out/]
+  |shot=advanced
   |fill=role=textbox[name="Name" s]::Shop
   |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/order.csv
+  |expect-error=**/api/v1/datasources/test
   |click=role=button[name="Connect" s]|expect=text=Novi could not connect|shot=test-failed
   |fill=role=textbox[name=/Data files/]::${NOVI_WALKTHROUGH_FILES}/orders.csv\n${NOVI_WALKTHROUGH_FILES}/customers.csv
   |click=role=button[name="Test connection"]|expect=text=Connected|shot=test-passed
@@ -27,6 +30,20 @@
   |click=role=button[name="More about Amount eur"]|wait=300|shot=field
   |click=role=button[name=/Put back what sync found for Display name of/]|expect-none=.dm-edited
   |wait=300|shot=put-back
+# A change that cannot be saved stays, above the rows, with Try again; leaving asks first.
+  |api-fail=**/api/v1/fields/*
+  |fill=role=textbox[name=/Display name of the field amount_eur/]::Amount|press=Enter
+  |expect=role=button[name="Try again"]|wait=300|shot=save-failed
+  |click-if-visible=role=link[name="All tables"]|wait=200|shot=list-unsaved
+  |click=role=link[name=/^Customers/]|expect=role=textbox[name=/Display name of the field full_name/]
+  |click-if-visible=role=link[name="All tables"]
+  |click=role=link[name=/^Orders/]|expect=role=button[name="Try again"]|shot=kept
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=link[name="Data sources"]|expect=role=alertdialog[name="Leave without saving?"]|shot=leave
+  |click=role=alertdialog >> role=button[name="Cancel"]|expect-none=role=alertdialog
+  |click-if-visible=role=button[name="Close menu"]
+  |online=**/api/v1/fields/*
+  |click=role=button[name="Try again"]|expect-none=role=button[name="Try again"]|wait=300|shot=retried
 # Removing it again, from its title row's menu, which asks for its name.
   |goto=/admin/datasources|click=role=link[name="Shop" s]|expect=role=heading[name="Shop" s]
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]

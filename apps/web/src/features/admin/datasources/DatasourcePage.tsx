@@ -31,9 +31,9 @@ import {
   datasourceQuery,
   enginesQuery,
   invalidateDatasources,
+  isFollowing,
   isForbidden,
   isNotFound,
-  isSyncing,
   useSyncEnd,
 } from "./data.ts";
 import { SyncSummary, syncWords } from "./SyncStatus.tsx";
@@ -104,8 +104,8 @@ export function DatasourcePage() {
     <AdminDataPage title={title} crumbs={crumbs}>
       <DatasourceHeader detail={detail} />
       <div className="ds-page">
-        {detail.sync.status === "failed" ? (
-          <Notice tone="danger" role="status" title={t("Sync failed")}>
+        {syncWords(detail.sync).tone === "danger" ? (
+          <Notice tone="danger" role="status" title={syncWords(detail.sync).title}>
             {syncWords(detail.sync).detail}{" "}
             {t("Check the settings below and test the connection, then sync again.")}
           </Notice>
@@ -145,7 +145,7 @@ export function DatasourcePage() {
  */
 function DatasourceHeader({ detail }: { detail: DatasourceDetail }) {
   const [removing, setRemoving] = useState(false);
-  const words = syncWords(detail.sync, detail.tableCount);
+  const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
   return (
     <>
       <PageHeader
@@ -199,10 +199,10 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
     <Button
       icon={<RefreshCw />}
       loading={sync.isPending}
-      disabled={!detail.engineAvailable || isSyncing(detail.sync)}
+      disabled={!detail.engineAvailable || isFollowing(detail.sync)}
       onClick={() => sync.mutate()}
     >
-      {isSyncing(detail.sync) ? t("Syncing…") : t("Sync now")}
+      {isFollowing(detail.sync) ? t("Syncing…") : t("Sync now")}
     </Button>
   );
 }
