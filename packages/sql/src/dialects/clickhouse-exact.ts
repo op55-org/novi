@@ -119,8 +119,10 @@ function digitsOf(value: Compiled): Digits | null {
 }
 
 function isExact(value: Compiled): boolean {
-  return value.type === "integer" || value.type === "decimal";
+  return isExactType(value.type);
 }
+
+const isExactType = (type: string): boolean => type === "integer" || type === "decimal";
 
 /** The type to compute a result of `digits` in, as a conversion of an operand of `scale`; null past 76 digits. */
 function holder(digits: Digits, whole: boolean): ((value: Sql, scale: number) => Sql) | null {
@@ -229,6 +231,38 @@ const tagged =
     const written = writer(context);
     const known = isExact(written) ? digits(context) : undefined;
     return known === undefined ? written : { ...written, digits: known };
+  };
+
+/**
+ * A choice between numbers (a case, a coalesce) with each in one type: for
+ * an exact result the type that holds them all, for a double `Float64`.
+ * ClickHouse makes a choice between numbers of different types with no
+ * common one (an `UInt64` or a `Float32` column, a bound `Int64`) a
+ * `Variant`, which it refuses to sort by. `values` are the arguments that
+ * are values rather than conditions.
+ */
+const oneType =
+  (writer: FunctionWriter, values: (context: CallContext) => number[]): FunctionWriter =>
+  (context) => {
+    const indexes = new Set(values(context));
+    const number = (arg: Compiled) => isExact(arg) || arg.type === "float";
+    if (context.call.type === "float") {
+      const args = context.args.map((arg, index) =>
+        indexes.has(index) && number(arg) ? { ...arg, sql: sql`toFloat64(${arg.sql})` } : arg,
+      );
+      return writer({ ...context, args });
+    }
+    const digits = isExactType(context.call.type)
+      ? widest(context.args.filter((_, index) => indexes.has(index)))
+      : undefined;
+    const convert = digits === undefined ? null : holder(digits, context.call.type === "integer");
+    if (digits === undefined || convert === null) return writer(context);
+    const args = context.args.map((arg, index) =>
+      indexes.has(index) && isExact(arg)
+        ? { ...arg, sql: convert(arg.sql, digits.scale), digits }
+        : arg,
+    );
+    return { ...writer({ ...context, args }), digits };
   };
 
 const first = (context: CallContext): Compiled => context.args[0] as Compiled;
@@ -348,11 +382,14 @@ export function exactWriters(options: {
     },
     min: tagged(options.min, (context) => digitsOf(first(context)) ?? undefined),
     max: tagged(options.max, (context) => digitsOf(first(context)) ?? undefined),
-    coalesce: tagged(STANDARD_FUNCTIONS.coalesce as FunctionWriter, (context) =>
-      widest(context.args),
+    coalesce: oneType(STANDARD_FUNCTIONS.coalesce as FunctionWriter, (context) =>
+      context.args.map((_, index) => index),
     ),
-    case: tagged(STANDARD_FUNCTIONS.case as FunctionWriter, (context) =>
-      widest(context.args.filter((arg) => arg.type !== "boolean")),
+    // A case's values follow its conditions, and the last stands alone when there is one.
+    case: oneType(STANDARD_FUNCTIONS.case as FunctionWriter, (context) =>
+      context.args.flatMap((_, index) =>
+        index % 2 === 1 || (index === context.args.length - 1 && index % 2 === 0) ? [index] : [],
+      ),
     ),
   };
 }

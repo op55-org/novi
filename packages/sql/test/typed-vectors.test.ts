@@ -689,6 +689,37 @@ describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through })
       expect(wrong).toEqual([]);
     });
 
+    it("sort by a choice between a column and a constant", async () => {
+      const engine = engines.find((each) => each.id === id);
+      if (engine === undefined) return;
+      const wrong: string[] = [];
+      for (const [index, type] of TYPES[id].entries()) {
+        const x = col(`n${index}`);
+        for (const [name, expr] of [
+          ["coalesce", call("coalesce", [x, lit(0)])],
+          ["case", call("case", [call(">", [x, lit(0)]), x, lit(0)])],
+        ] as const) {
+          const outcomes = await runStages(
+            engine,
+            [
+              {
+                custom: [{ name: "v", expr }],
+                fields: [col("id"), { type: "custom", name: "v" }],
+                orderBy: [{ by: { type: "custom", name: "v" }, direction: "asc" }],
+              },
+            ],
+            through,
+          );
+          // As for every vector, only a type wider than 64 bits may fail.
+          const failed = "refused" in outcomes ? [] : outcomes.filter((each) => "failed" in each);
+          if (failed.length > 0 && !type.wide) {
+            wrong.push(`${type.sql} ${name}: ${JSON.stringify(failed[0])}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
     it.each(AGGREGATES.map((aggregate) => [aggregate.name, aggregate] as const))(
       "%s",
       async (_, aggregate) => {
