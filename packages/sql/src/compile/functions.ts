@@ -429,8 +429,14 @@ export function substringBounds(
   const from = context.dialect.toInteger(start.sql);
   const begin = sql`(CASE WHEN ${from} < 1 THEN 1 ELSE ${from} END)`;
   if (length === undefined) return { begin, count: undefined };
-  const end = sql`(${from} + ${context.dialect.toInteger(length.sql)})`;
-  return { begin, count: sql`(CASE WHEN ${end} < ${begin} THEN 0 ELSE ${end} - ${begin} END)` };
+  const take = context.dialect.toInteger(length.sql);
+  // Before the first character, length + start - 1 of it remain; written so
+  // no step leaves a 32-bit whole number (the length is not negative there,
+  // and the start not positive).
+  return {
+    begin,
+    count: sql`(CASE WHEN ${take} < 0 THEN 0 WHEN ${from} >= 1 THEN ${take} WHEN ${take} + ${from} <= 1 THEN 0 ELSE ${take} + ${from} - 1 END)`,
+  };
 }
 
 /** The functions written the same way on every engine (through the dialect's hooks). */

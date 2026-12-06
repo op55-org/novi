@@ -76,8 +76,22 @@ describe("part of text", () => {
       [call("substring", [col("label"), minusCount(4), lit(3)]), part(0, 3)],
       [call("substring", [col("label"), lit(2), minusCount(1)]), part(2, -3)],
       [call("substring", [col("label"), minusCount(9), minusCount(7)]), part(5, 3)],
+      // Starts and lengths at the ends of a 32-bit whole number.
+      [call("substring", [col("label"), minusCount(2147483651), lit(2)]), part(2147483647, 2)],
+      [call("substring", [col("label"), minusCount(-2147483644), lit(5)]), part(-2147483648, 5)],
+      [call("substring", [col("label"), lit(1), minusCount(2147483651)]), part(1, 2147483647)],
     ];
-    expect(cases.map(([, expected]) => expected)).toEqual(["10", "", label, "10", "", " Of"]);
+    expect(cases.map(([, expected]) => expected)).toEqual([
+      "10",
+      "",
+      label,
+      "10",
+      "",
+      " Of",
+      "",
+      "",
+      label,
+    ]);
     for (const [expr, expected] of cases) {
       expect(await valueOn(expr)).toBe(expected);
     }
