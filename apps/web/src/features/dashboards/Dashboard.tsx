@@ -46,14 +46,12 @@ import {
 import { apiKey, apiQuery, call } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
+import { ConflictDialog } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
-  Dialog,
-  DialogError,
-  DialogFooter,
   EmptyState,
   errorMessage,
   FloatingContainer,
@@ -89,11 +87,16 @@ import {
   type DashboardDraft,
   type DraftCard,
   documentOf,
-  draftOf,
   type QuestionCard as QuestionCardData,
   sameDraft,
 } from "./document.ts";
-import { type EditorState, editorReducer, initialEditor, isDirty } from "./editor.ts";
+import {
+  type EditorState,
+  editorReducer,
+  initialEditor,
+  isDirty,
+  restoredEditor,
+} from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
@@ -111,7 +114,7 @@ import {
 import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
-import { mergeDrafts, type ReplacedThing } from "./merge.ts";
+import type { ReplacedThing } from "./merge.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
 import { canExplore, fetchCardQuestion, useCardQuestions } from "./questions.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
@@ -163,15 +166,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // -- The draft, and changes kept while a new question was being built --
   const keep = useKeptWork();
   const [stash] = useState(() => peekStashedEdit(keep, dashboard.id));
-  const [state, dispatch] = useReducer(editorReducer, dashboard, (read): EditorState => {
-    const initial = initialEditor(read);
-    if (!stash) return initial;
-    const present =
-      stash.revision === read.revision
-        ? stash.draft
-        : mergeDrafts(stash.base, stash.draft, draftOf(read)).draft;
-    return { ...initial, present, past: [initial.present] };
-  });
+  // Kept changes come back through the merge a conflict uses, which says what it replaced.
+  const [state, dispatch] = useReducer(
+    editorReducer,
+    dashboard,
+    (read): EditorState => (stash ? restoredEditor(stash, read) : initialEditor(read)),
+  );
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
     if (stash) clearStashedEdit(keep, dashboard.id);
@@ -1189,12 +1189,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       />
       <ConflictDialog
         open={conflict}
+        title={t("Someone else saved this dashboard")}
         onClose={() => setConflict(false)}
-        onKeep={async () => {
+        onKeepMine={async () => {
           const latestRead = await latestDashboard();
           dispatch({ type: "rebase", dashboard: latestRead });
         }}
-        onDiscard={async () => {
+        onTakeTheirs={async () => {
           const latestRead = await latestDashboard();
           dispatch({ type: "discard", dashboard: latestRead });
           setEditing(false);
@@ -1215,55 +1216,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         }}
       />
     </Page>
-  );
-}
-
-/** Someone else saved while the person was editing: keep editing their changes on top, or discard them. */
-function ConflictDialog({
-  open,
-  onClose,
-  onKeep,
-  onDiscard,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onKeep: () => Promise<void>;
-  onDiscard: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState<"keep" | "discard" | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const run = async (which: "keep" | "discard", action: () => Promise<void>) => {
-    setBusy(which);
-    setError(null);
-    try {
-      await action();
-      onClose();
-    } catch (caught) {
-      setError(caught);
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next || busy ? undefined : onClose())}
-      title={t("Someone else saved this dashboard")}
-    >
-      <DialogError error={error} />
-      <DialogFooter>
-        <Button loading={busy === "discard"} onClick={() => void run("discard", onDiscard)}>
-          {t("Discard my changes")}
-        </Button>
-        <Button
-          variant="primary"
-          loading={busy === "keep"}
-          onClick={() => void run("keep", onKeep)}
-        >
-          {t("Keep my changes on top of theirs")}
-        </Button>
-      </DialogFooter>
-    </Dialog>
   );
 }
 

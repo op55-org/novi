@@ -149,3 +149,45 @@ describe("building a new question from the editor", () => {
     expect(nameField().value).toBe("Shop, weekly");
   });
 });
+
+describe("coming back from building a question after someone else saved", () => {
+  useBoxes(1200, 800);
+
+  it("puts my draft on their save as a conflict does, saying once what of theirs mine replaced", async () => {
+    const api = shop();
+    const { router, queryClient } = openDashboard(api);
+    await screen.findByRole("region", { name: "Orders" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.clear(nameField());
+    await user.type(nameField(), "Mine");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+    await screen.findByRole("heading", { level: 1, name: "New question" }, { timeout: 5000 });
+
+    // Someone renames the dashboard and adds a note while the question is built.
+    api.board = {
+      ...api.board,
+      revision: api.board.revision + 1,
+      name: "Theirs",
+      cards: [...api.board.cards, textCard("Their note", { x: 0, y: 9, w: 6, h: 3 })],
+    };
+    // The page reads the dashboard afresh on the way back (a reload, or a cache that let it go).
+    queryClient.removeQueries();
+    router.history.back();
+
+    await screen.findByRole("button", { name: "Save" });
+    expect(nameField().value).toBe("Mine");
+    expect(await screen.findByText("Their note")).toBeDefined();
+    expect(await screen.findByText("Yours replaced their changes to the name")).toBeDefined();
+
+    // Saved, it goes on top of their save: their note stays.
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves.at(-1)?.name).toBe("Mine");
+    expect(api.board.cards.some((card) => card.kind === "text" && card.text === "Their note")).toBe(
+      true,
+    );
+  });
+});

@@ -1296,7 +1296,9 @@ scheduled reports use.
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
   kept; the saved question belongs to the dashboard and is placed on
-  return.
+  return. Coming back after someone else saved puts the draft on their
+  save by the same merge, which says the same of what it replaced. What
+  is kept belongs to the session, and is forgotten when it ends.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
   its question alone, and a filter added or rewired since then filters
