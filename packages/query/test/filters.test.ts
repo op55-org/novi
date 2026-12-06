@@ -3,6 +3,7 @@ import { call, col, custom, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   buildFilter,
+  editFilter,
   type FilterEditor,
   type FilterInput,
   operatorsFor,
@@ -243,5 +244,31 @@ describe("buildFilter and readFilter", () => {
     expect(shiftDay("0099-03-01", -1)).toBe("0099-02-28");
     expect(shiftDay("275760-09-13", 1)).toBeUndefined();
     expect(shiftDay("soon", 1)).toBeUndefined();
+  });
+});
+
+describe("editFilter", () => {
+  const status = { ref: col("status"), baseType: "string" as const };
+  const matchingCase = call("contains", [col("status"), lit("Pro")], { caseSensitive: true });
+
+  it("keeps what the editor does not show, and drops only what the new operator does not take", () => {
+    expect(editFilter(matchingCase, status, "contains", { editor: "one", value: "Ship" })).toEqual(
+      call("contains", [col("status"), lit("Ship")], { caseSensitive: true }),
+    );
+    expect(
+      editFilter(matchingCase, status, "starts-with", { editor: "one", value: "Ship" }),
+    ).toEqual(call("starts-with", [col("status"), lit("Ship")], { caseSensitive: true }));
+    // Turned off in the editor, it is off.
+    expect(
+      editFilter(matchingCase, status, "contains", {
+        editor: "one",
+        value: "Ship",
+        caseSensitive: false,
+      }),
+    ).toEqual(call("contains", [col("status"), lit("Ship")], { caseSensitive: false }));
+    // An operator that does not take it leaves it.
+    expect(editFilter(matchingCase, status, "in", { editor: "list", values: ["Shipped"] })).toEqual(
+      call("in", [col("status"), lit("Shipped")]),
+    );
   });
 });

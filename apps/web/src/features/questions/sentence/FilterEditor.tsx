@@ -2,12 +2,15 @@ import type { BaseType, Expr } from "@novi/core";
 import {
   addFilter,
   buildFilter,
+  editFilter,
+  type FilterColumn,
   type FilterInput,
   type FilterReading,
   type FilterValue,
   familyOf,
   type OperatorChoice,
   operatorsFor,
+  partAt,
   type RelativeOptions,
   readFilter,
   replacePart,
@@ -17,7 +20,7 @@ import {
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Select, TextField } from "../../../ui/index.ts";
+import { Button, Checkbox, Select, TextField } from "../../../ui/index.ts";
 import {
   DateRange,
   fieldValuesSource,
@@ -88,15 +91,26 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
     );
   }
 
+  // A filter being changed is built from the one it replaces, so what its editor does not
+  // show (matching case, say) stays as it was.
+  const editing = readColumn === column && reading?.kind === "operator";
+  const original = editing && at ? (partAt(env.query, at) as Expr | undefined) : undefined;
+  const listing = { supports: env.metadata.supports };
+  const build: ColumnFilterProps["build"] = (target, operator, input) =>
+    original
+      ? editFilter(original, target, operator, input, listing)
+      : buildFilter(target, operator, input, listing);
+
   return (
     <>
       <StepHeader title={column.label} onBack={() => setColumn(null)} />
       <ColumnFilter
         key={JSON.stringify(column.ref)}
         column={column}
-        reading={readColumn === column && reading?.kind === "operator" ? reading : undefined}
+        reading={editing ? reading : undefined}
         applyLabel={at ? t("Update filter") : t("Add filter")}
         onApply={commit}
+        build={build}
       />
     </>
   );
@@ -109,6 +123,8 @@ interface ColumnFilterProps {
   reading: OperatorReading | undefined;
   applyLabel: string;
   onApply: (expr: Expr) => void;
+  /** Builds the filter; one being changed starts from what it was (`editFilter`). */
+  build: (column: FilterColumn, operator: string, input: FilterInput) => Expr | { error: string };
 }
 
 /** The operators offered first for a type, in order; the rest follow in the library's order. */
@@ -197,6 +213,7 @@ function OperatorForm({
   reading,
   applyLabel,
   onApply,
+  build,
   operators,
   intro,
 }: ColumnFilterProps & { operators: readonly OperatorChoice[]; intro?: ReactNode }) {
@@ -208,11 +225,12 @@ function OperatorForm({
   const [input, setInput] = useState<FilterInput | null>(initial?.input ?? emptyInput(choice));
   const [tried, setTried] = useState(false);
   const errorId = useId();
+  // Only a filter that matches case says so, and can stop: text filters have no such control.
+  const matchesCase = initial?.input.editor === "one" && initial.input.caseSensitive === true;
   const field = column.field ? env.metadata.field(column.field) : undefined;
   const ref = column.ref.type === "output" ? null : column.ref;
 
-  const built =
-    ref && input ? buildFilter({ ref, baseType: column.baseType }, operator, input) : null;
+  const built = ref && input ? build({ ref, baseType: column.baseType }, operator, input) : null;
   const error = built && "error" in built ? built.error : null;
 
   const submit = (event: FormEvent) => {
@@ -225,16 +243,26 @@ function OperatorForm({
   let editor: ReactNode = null;
   if (input?.editor === "one") {
     editor = (
-      <TextField
-        aria-label={t("Value")}
-        size="compact"
-        inputMode={numeric ? "decimal" : undefined}
-        value={String(input.value)}
-        onChange={(event) => setInput({ editor: "one", value: event.target.value })}
-        invalid={tried && error !== null}
-        aria-describedby={tried && error ? errorId : undefined}
-        autoFocus
-      />
+      <>
+        <TextField
+          aria-label={t("Value")}
+          size="compact"
+          inputMode={numeric ? "decimal" : undefined}
+          value={String(input.value)}
+          onChange={(event) => setInput({ ...input, value: event.target.value })}
+          invalid={tried && error !== null}
+          aria-describedby={tried && error ? errorId : undefined}
+          autoFocus
+        />
+        {matchesCase ? (
+          <Checkbox
+            checked={input.caseSensitive !== false}
+            onCheckedChange={(on) => setInput({ ...input, caseSensitive: on })}
+          >
+            {t("Match case")}
+          </Checkbox>
+        ) : null}
+      </>
     );
   } else if (input?.editor === "two") {
     editor = (
@@ -349,7 +377,7 @@ function BooleanFilter(props: ColumnFilterProps) {
   }
   const current = props.reading?.input.editor === "one" ? props.reading.input.value : undefined;
   const choose = (value: boolean) => {
-    const built = buildFilter({ ref, baseType: props.column.baseType }, "=", {
+    const built = props.build({ ref, baseType: props.column.baseType }, "=", {
       editor: "one",
       value,
     });
@@ -402,7 +430,7 @@ type TimeMode = "quick" | "more";
  * before, after, missing) one step away.
  */
 function TimeFilter(props: ColumnFilterProps) {
-  const { column, reading, onApply, applyLabel } = props;
+  const { column, reading, onApply, applyLabel, build } = props;
   const env = useSentenceEnvironment();
   const ref = column.ref.type === "output" ? null : column.ref;
   const operators = operatorsFor(column.baseType, { supports: env.metadata.supports });
@@ -449,16 +477,14 @@ function TimeFilter(props: ColumnFilterProps) {
   };
   const applyRange = () => {
     if (!changedDays && reading && readRange) {
-      apply(buildFilter(typed, reading.operator, reading.input));
+      apply(build(typed, reading.operator, reading.input));
       return;
     }
     const from = range.from?.trim() || null;
     const to = range.to?.trim() || null;
-    if (from && to && between)
-      apply(buildFilter(typed, between.fn, { editor: "date-range", from, to }));
-    else if (from && atLeast)
-      apply(buildFilter(typed, atLeast.fn, { editor: "date", value: from }));
-    else if (to && atMost) apply(buildFilter(typed, atMost.fn, { editor: "date", value: to }));
+    if (from && to && between) apply(build(typed, between.fn, { editor: "date-range", from, to }));
+    else if (from && atLeast) apply(build(typed, atLeast.fn, { editor: "date", value: from }));
+    else if (to && atMost) apply(build(typed, atMost.fn, { editor: "date", value: to }));
     else setError(t("Choose a first day, a last day, or both."));
   };
   const presetIs = (candidate: RelativeOptions) =>
@@ -476,9 +502,7 @@ function TimeFilter(props: ColumnFilterProps) {
               variant={presetIs(preset.period) ? "secondary" : "quiet"}
               aria-pressed={presetIs(preset.period)}
               onClick={() =>
-                apply(
-                  buildFilter(typed, relative.fn, { editor: "relative", period: preset.period }),
-                )
+                apply(build(typed, relative.fn, { editor: "relative", period: preset.period }))
               }
             >
               {preset.label}
@@ -514,7 +538,7 @@ function TimeFilter(props: ColumnFilterProps) {
           className="question-filter__section"
           onSubmit={(event) => {
             event.preventDefault();
-            apply(buildFilter(typed, relative.fn, { editor: "relative", period }));
+            apply(build(typed, relative.fn, { editor: "relative", period }));
           }}
         >
           <h3 className="question-filter__heading">{t("Relative to today")}</h3>
