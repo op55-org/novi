@@ -14,13 +14,13 @@ import { actionsOf, type ContentAction, isTrashed, requireAction } from "../acce
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
-import { dashboards, dataSources, questions, users } from "../db/schema.ts";
+import { dataSources, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
-import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import { ownerDashboards, questionFacts } from "./placement.ts";
 import { writeQuestionRevision } from "./revisions.ts";
 
 /**
@@ -147,25 +147,6 @@ export async function authorizeQueryChange(
   return authorizeQuery(services, checker, query, questionId);
 }
 
-/** The collection a question goes in, or the live dashboard it will belong to, checked for `edit`. */
-async function requirePlacement(
-  executor: Executor,
-  checker: AccessChecker,
-  place: { collectionId?: string | undefined; dashboardId?: string | undefined },
-): Promise<void> {
-  if (place.collectionId !== undefined) {
-    await requireWritableCollection(checker, place.collectionId);
-    return;
-  }
-  const [dashboard] = await executor
-    .select({ collectionId: dashboards.collectionId, archivedAt: dashboards.archivedAt })
-    .from(dashboards)
-    .where(eq(dashboards.id, place.dashboardId ?? ""))
-    .for("share");
-  if (!dashboard) throw new NoviError("not-found", "There is no such dashboard.");
-  requireAction(await dashboardFacts(checker, dashboard), "edit");
-}
-
 export async function createQuestion(
   services: Services,
   checker: AccessChecker,
@@ -180,7 +161,14 @@ export async function createQuestion(
     resultColumns?: QueryColumn[];
   },
 ): Promise<Question> {
-  await requirePlacement(services.db, checker, input);
+  if (input.dashboardId !== undefined) {
+    throw new NoviError(
+      "invalid-request",
+      "A question that belongs to a dashboard is made on the dashboard and saved with it. Add it there.",
+    );
+  }
+  const collectionId = input.collectionId ?? "";
+  await requireWritableCollection(checker, collectionId);
   // A structured question stores the columns `describe()` gives; a native one
   // none until a run of it stores them (never the client's).
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
@@ -188,13 +176,13 @@ export async function createQuestion(
   const id = newId(now.getTime());
   const row = await services.db.transaction(async (tx) => {
     await lockCollectionTree(tx, "shared");
-    await requirePlacement(tx, accessFor({ db: tx }, checker.subject), input);
+    await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
       .insert(questions)
       .values({
         id,
-        collectionId: input.collectionId ?? null,
-        dashboardId: input.dashboardId ?? null,
+        collectionId,
+        dashboardId: null,
         name: input.name,
         description: input.description ?? null,
         datasourceId: input.query.datasourceId,

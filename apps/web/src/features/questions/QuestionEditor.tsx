@@ -2,6 +2,8 @@ import {
   type Collection,
   collectionRoutes,
   type DownloadFormat,
+  newId,
+  type OwnedQuestion,
   type Question,
   questionRoutes,
   routeUrl,
@@ -10,6 +12,7 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import {
+  describe as describeQuery,
   type EditResult,
   hasErrors,
   requiredMetadata,
@@ -52,10 +55,17 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { collectionName, collectionParam } from "../collections/items.tsx";
+import { returnQuestion } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
-import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
+import {
+  DashboardQuestionDialog,
+  SaveDialog,
+  SqlDialog,
+  saveFailure,
+  useSaveChanges,
+} from "./dialogs.tsx";
 import {
   draftAddress,
   draftOf,
@@ -83,10 +93,13 @@ export interface QuestionEditorProps {
   /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
   /**
-   * The dashboard a new question is built for: saving puts it on that
-   * dashboard, and the page goes back to it with the question placed.
+   * The dashboard a new question is built for: it belongs to that
+   * dashboard, and the page goes back to it with the question placed, to be
+   * saved with the dashboard.
    */
   forDashboard?: string | undefined;
+  /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
+  owned?: OwnedQuestion | undefined;
 }
 
 const isTyping = (target: EventTarget | null) =>
@@ -100,7 +113,7 @@ const isTyping = (target: EventTarget | null) =>
  * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard }: QuestionEditorProps) {
+export function QuestionEditor({ initial, question, forDashboard, owned }: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -308,7 +321,9 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     },
     [request, name, toast],
   );
-  const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
+  const [dialog, setDialog] = useState<
+    "save" | "save-as" | "dashboard" | "sql" | "move" | "trash" | null
+  >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
   // A save's answer acts on what was sent: what changed since stays a change, on the new revision.
@@ -420,8 +435,12 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       ) : null}
       {question === null ? (
         canQuery && metadata ? (
-          <Button variant="primary" disabled={broken} onClick={() => setDialog("save")}>
-            {t("Save")}
+          <Button
+            variant="primary"
+            disabled={broken}
+            onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
+          >
+            {forDashboard ? (owned ? t("Apply to dashboard") : t("Add to dashboard")) : t("Save")}
           </Button>
         ) : null
       ) : changed ? (
@@ -582,19 +601,9 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
               : suggestedName
           }
           collectionId={question?.collectionId ?? null}
-          dashboardId={question === null ? forDashboard : undefined}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
-            if (created.dashboardId && question === null) {
-              void navigate({
-                to: "/dashboard/$id",
-                params: { id: created.dashboardId },
-                search: { add: created.id },
-                ignoreBlocker: true,
-              });
-              return;
-            }
             // The answer acts on what was sent: what changed since, by any path, stays a change of
             // the new question.
             const savedAs = savedDraft(created);
@@ -609,6 +618,42 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
                     : undefined,
               },
               replace: question === null,
+              ignoreBlocker: true,
+            });
+          }}
+        />
+      ) : null}
+      {forDashboard && metadata ? (
+        <DashboardQuestionDialog
+          open={dialog === "dashboard"}
+          onOpenChange={(open) => setDialog(open ? "dashboard" : null)}
+          title={owned ? t("Apply to dashboard") : t("Add to dashboard")}
+          confirm={owned ? t("Apply") : t("Add")}
+          initial={owned ?? { name: suggestedName, description: null }}
+          onConfirm={(named) => {
+            const sent = latestPresent.current;
+            const id = owned?.id ?? newId();
+            const kept = returnQuestion(keep, forDashboard, {
+              question: {
+                id,
+                ...named,
+                query: sent.query,
+                visualization: sent.visualization,
+              },
+              resultColumns: describeQuery(sent.query, metadata.provider),
+            });
+            if (!kept) {
+              toast({
+                title: t("This browser could not keep the question for the dashboard."),
+                tone: "error",
+              });
+              return;
+            }
+            setDialog(null);
+            void navigate({
+              to: "/dashboard/$id",
+              params: { id: forDashboard },
+              search: { add: id },
               ignoreBlocker: true,
             });
           }}

@@ -520,3 +520,81 @@ describe("someone else saved first", () => {
     expect(isDirty(discarded)).toBe(false);
   });
 });
+
+describe("the dashboard's own questions", () => {
+  const query = (limit?: number) => ({
+    type: "structured" as const,
+    version: 1 as const,
+    datasourceId: "0193b000-0000-7000-8000-0000000000d1",
+    source: { type: "table" as const, schema: null, table: "orders" },
+    stages: [limit === undefined ? {} : { limit }],
+  });
+  const owned = (questionId: string, revision?: number) => ({
+    id: questionId,
+    name: "Weekly",
+    description: null,
+    query: query(),
+    visualization: { type: "auto", settings: {} },
+    ...(revision === undefined ? {} : { revision }),
+  });
+
+  it("adds one with its card in one step, and saves it while a card shows it", () => {
+    const { state } = shop();
+    const questionId = id();
+    const cardId = id();
+    const added = run(state, {
+      type: "add-card",
+      id: cardId,
+      tabId: null,
+      card: {
+        kind: "question",
+        questionId,
+        question: shown("Weekly"),
+        owned: owned(questionId),
+      },
+      size: { w: 6, h: 4 },
+    });
+    expect(added.present.questions).toEqual([owned(questionId)]);
+    expect(documentOf(added.present, 1).questions).toEqual([owned(questionId)]);
+    expect(isDirty(added)).toBe(true);
+    const undone = run(added, { type: "undo" });
+    expect(undone.present.questions).toEqual([]);
+
+    // Its card removed, it is kept for Undo but not saved.
+    const removed = run(added, { type: "remove-card", id: cardId });
+    expect(removed.present.questions).toHaveLength(1);
+    expect(documentOf(removed.present, 1).questions).toEqual([]);
+    expect(isDirty(removed)).toBe(false);
+  });
+
+  it("changes one on every card that shows it, at the revision it was read, with the wiring given", () => {
+    const questionId = id();
+    const wired = questionCard(
+      shown("Weekly"),
+      { x: 0, y: 0, w: 6, h: 4 },
+      { questionId, wiring: [{ parameterId: "status", target: columnTarget("status") }] },
+    );
+    const again = questionCard(shown("Weekly"), { x: 6, y: 0, w: 6, h: 4 }, { questionId });
+    const board = dashboard({
+      parameters: [parameter("Status", "text", { id: "status" })],
+      cards: [wired, again],
+      questions: [owned(questionId, 4)],
+    });
+    const changed = run(initialEditor(board), {
+      type: "change-owned",
+      question: { ...owned(questionId), name: "Every week", query: query(10) },
+      shown: shown("Every week"),
+      wiring: new Map([
+        [wired.id, []],
+        [again.id, []],
+      ]),
+    });
+    expect(changed.present.questions).toEqual([
+      { ...owned(questionId, 4), name: "Every week", query: query(10) },
+    ]);
+    for (const card of changed.present.cards) {
+      expect(card).toMatchObject({ question: { name: "Every week" }, wiring: [] });
+    }
+    expect(run(changed, { type: "undo" }).present).toEqual(initialEditor(board).present);
+  });
+});

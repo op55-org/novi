@@ -131,7 +131,7 @@ export const questionRoutes = {
       }),
     response: questionSchema,
     summary:
-      "Saves a new question. Needs `edit` where it goes and `query` on the data it reads (`native` for SQL).",
+      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused.",
   }),
   get: defineRoute({
     method: "GET",

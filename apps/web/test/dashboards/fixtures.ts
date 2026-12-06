@@ -91,6 +91,7 @@ export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     parameters: [],
     tabs: [],
     cards: [],
+    questions: [],
     revision: 1,
     archived: false,
     createdBy: null,

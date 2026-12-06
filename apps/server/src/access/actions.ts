@@ -42,7 +42,7 @@ export type ContentFacts =
       kind: "question";
       /** Their level on its collection, or its dashboard's collection. */
       level: ContentLevel;
-      /** It belongs to a dashboard, and moves with it. */
+      /** It belongs to a dashboard: it moves with it and is changed only by its save. */
       owned: boolean;
       trash: TrashState;
     };
@@ -96,10 +96,12 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
     }
   }
 
-  if (facts.kind === "question" && facts.owned && action === "move") {
+  if (facts.kind === "question" && facts.owned && action !== "restore") {
     return new NoviError(
       "invalid-request",
-      "This question belongs to a dashboard and moves with it. Move the dashboard instead.",
+      action === "move"
+        ? "This question belongs to a dashboard and moves with it. Move the dashboard instead."
+        : "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
     );
   }
 

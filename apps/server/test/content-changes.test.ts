@@ -16,6 +16,7 @@ import {
 import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { revisions } from "../src/db/schema.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -67,8 +68,9 @@ describe("what is in the trash", () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Weekly board", collectionId: world.ids.shared },
     });
-    const own = await world.analyst.ok(questionRoutes.create, {
-      body: { name: "Weekly numbers", dashboardId: board.id, query: world.orders() },
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Weekly numbers",
+      query: world.orders(),
     });
     await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
     const found = await world.analyst.ok(searchRoutes.search, { query: { q: "Weekly numbers" } });
@@ -76,7 +78,7 @@ describe("what is in the trash", () => {
 
     await world.analyst.ok(dashboardRoutes.trash, {
       params: { id: board.id },
-      body: { revision: board.revision },
+      body: { revision: own.dashboard.revision },
     });
     const read = await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
     expect(read.archived).toBe(true);
@@ -91,12 +93,13 @@ describe("what is in the trash", () => {
     expect(after.items.map((item) => item.id)).not.toContain(own.id);
     const recents = await world.analyst.ok(searchRoutes.recents, {});
     expect(recents.items.map((item) => item.id)).not.toContain(own.id);
-    // Changed only once the dashboard is back.
-    await world.analyst.fails(
+    // Neither is it changed through the question's own route, which says where it is changed.
+    const refused = await world.analyst.fails(
       questionRoutes.update,
       { params: { id: own.id }, body: { revision: read.revision, name: "Renamed" } },
-      "conflict",
+      "invalid-request",
     );
+    expect(refused.message).toMatch(/on the dashboard/);
   });
 
   it("brings nothing back under something still in the trash, and says to restore that first", async () => {
@@ -109,10 +112,18 @@ describe("what is in the trash", () => {
     const question = await world.analyst.ok(questionRoutes.create, {
       body: { name: "Old question", collectionId: folder.id, query: world.orders() },
     });
-    const own = await world.analyst.ok(questionRoutes.create, {
-      body: { name: "Old card", dashboardId: board.id, query: world.orders() },
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Old card",
+      query: world.orders(),
     });
-    expect((await change(world, world.analyst, "question", "trash", own.id)).status).toBe(200);
+    // Its card taken off, the dashboard's save puts it in the trash.
+    await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: { ...documentOf(own.dashboard), cards: [], questions: [] },
+    });
+    expect((await world.analyst.ok(questionRoutes.get, { params: { id: own.id } })).archived).toBe(
+      true,
+    );
     expect((await change(world, world.analyst, "question", "trash", question.id)).status).toBe(200);
     expect((await change(world, world.analyst, "dashboard", "trash", board.id)).status).toBe(200);
     expect((await change(world, world.analyst, "collection", "trash", folder.id)).status).toBe(200);
@@ -636,6 +647,7 @@ describe("the history of revisions", () => {
       parameters: [],
       tabs: [],
       cards: [],
+      questions: [],
       archived: false,
     });
     expect(snapshots[1]).toEqual({
@@ -646,6 +658,7 @@ describe("the history of revisions", () => {
       parameters,
       tabs: [],
       cards: [card],
+      questions: [],
       archived: false,
     });
     expect(snapshots[2]?.collectionId).toBe(world.ids.salesTeam);

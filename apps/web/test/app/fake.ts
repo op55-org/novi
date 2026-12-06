@@ -331,6 +331,7 @@ export class FakeBrowserNovi {
       parameters: [],
       tabs: [],
       cards: [],
+      questions: [],
       revision: row.revision,
       archived: row.archived,
       createdBy: null,

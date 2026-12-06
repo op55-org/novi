@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
-import { parameterSchema, parameterTargetSchema } from "../query.ts";
+import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { contentActionsSchema } from "./collections.ts";
@@ -108,6 +108,24 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
 ]);
 export type CardQuestion = z.infer<typeof cardQuestionSchema>;
 
+/**
+ * A question that belongs to the dashboard, as the dashboard's document
+ * reads and saves it. It is made, changed, and put in the trash only by
+ * the dashboard's save, so discarding the dashboard's changes discards
+ * its changes too.
+ */
+export const ownedQuestionSchema = z.strictObject({
+  /** Made by the client (`newId()`) for a question this save makes, so cards can show it. */
+  id: idSchema,
+  name: entityNameSchema,
+  description: descriptionSchema,
+  query: querySchema,
+  visualization: visualizationSchema,
+  /** The revision read; absent for a question this save makes. */
+  revision: z.number().int().min(1).optional(),
+});
+export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
+
 /** A card as the dashboard document returns it. */
 export const cardSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -138,6 +156,8 @@ export const dashboardSchema = z.strictObject({
   parameters: z.array(parameterSchema),
   tabs: z.array(tabSchema),
   cards: z.array(cardSchema),
+  /** The questions that belong to it, shown by its cards, that the person may see. */
+  questions: z.array(ownedQuestionSchema),
   revision: z.number().int().min(1),
   archived: z.boolean(),
   createdBy: personSummarySchema.nullable(),
@@ -154,6 +174,13 @@ export type Dashboard = z.infer<typeof dashboardSchema>;
  * it are removed. A card whose question the person may not see keeps its
  * question, overrides, and wiring whatever the client sends; only its place
  * changes, or it is removed.
+ *
+ * `questions` are the questions that belong to the dashboard, each shown
+ * by a card: one without a revision is made; one whose document differs
+ * from what is stored is changed, refused with `conflict` when it changed
+ * since its revision; one left out is kept as it is. A question that
+ * belonged to the dashboard at the revision read and that no card shows
+ * any more goes to the trash.
  */
 export const dashboardDocumentSchema = z.strictObject({
   revision: z.number().int().min(1),
@@ -162,6 +189,7 @@ export const dashboardDocumentSchema = z.strictObject({
   parameters: z.array(parameterSchema).max(50),
   tabs: z.array(tabSchema).max(50),
   cards: z.array(cardInputSchema).max(500),
+  questions: z.array(ownedQuestionSchema).max(500).optional(),
 });
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
 
@@ -181,6 +209,8 @@ export const dashboardSnapshotSchema = z.strictObject({
   parameters: z.array(parameterSchema),
   tabs: z.array(tabSchema),
   cards: z.array(cardInputSchema),
+  /** The questions that belong to it, shown by its cards, each at the revision it then had. */
+  questions: z.array(ownedQuestionSchema.required({ revision: true })),
   archived: z.boolean(),
 });
 export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;

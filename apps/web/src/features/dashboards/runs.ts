@@ -5,6 +5,7 @@ import {
   NoviError,
   type Parameter,
   type ParameterValues,
+  type Query,
   type ResultSet,
   routeUrl,
   runRoutes,
@@ -43,8 +44,15 @@ import { currentValue } from "./filters.ts";
  *   which changes once per event about it.
  */
 
-/** Where a card's answer is asked for: the dashboard's run route, or its question alone (a card not saved yet). */
-export type CardRoute = { kind: "card" } | { kind: "question"; questionId: string };
+/**
+ * Where a card's answer is asked for: the dashboard's run route; its
+ * question alone (a card not saved yet); or, for a question of the
+ * dashboard's own that its draft made or changed, that question's query.
+ */
+export type CardRoute =
+  | { kind: "card" }
+  | { kind: "question"; questionId: string }
+  | { kind: "query"; query: Query };
 
 /** What the page plans for a card. */
 export interface PlannedCard {
@@ -409,7 +417,7 @@ export class DashboardRunner {
     if (!first) return;
     const fresh = this.#fresh(first);
     let chosen: Entry[];
-    if (first.route.kind === "question") chosen = [first];
+    if (first.route.kind !== "card") chosen = [first];
     else {
       const pool = (visible.length > 0 ? visible : waiting).filter(
         (entry) => entry.route.kind === "card" && this.#fresh(entry) === fresh,
@@ -448,16 +456,18 @@ export class DashboardRunner {
       });
     }
     const generation = this.#generation;
-    const single =
-      entries.length === 1 && entries[0]?.route.kind === "question" ? entries[0] : null;
+    const single = entries.length === 1 && entries[0]?.route.kind !== "card" ? entries[0] : null;
     const url =
-      single && single.route.kind === "question"
+      single?.route.kind === "question"
         ? routeUrl(runRoutes.question.path, { id: single.route.questionId })
-        : routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
+        : single?.route.kind === "query"
+          ? routeUrl(runRoutes.adHoc.path, {})
+          : routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
     const body = single
-      ? fresh
-        ? { fresh: true }
-        : {}
+      ? {
+          ...(single.route.kind === "query" ? { query: single.route.query } : {}),
+          ...(fresh ? { fresh: true } : {}),
+        }
       : {
           cardIds: entries.map((entry) => entry.id),
           parameters: this.#values,
@@ -580,6 +590,7 @@ export function cardKey(input: {
   } = input.card;
   const shown = questionDecides(question);
   if (input.route.kind === "question") return stableJson(["question", card, shown]);
+  if (input.route.kind === "query") return stableJson(["query", card, shown, input.route.query]);
   const wires = [...wiring]
     .sort((a, b) => a.parameterId.localeCompare(b.parameterId))
     .map((wire) => {

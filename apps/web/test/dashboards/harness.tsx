@@ -7,7 +7,9 @@ import {
   type DashboardDocument,
   type FieldOrigin,
   type FilterValues,
+  type OwnedQuestion,
   type ParameterValues,
+  type Query,
   type Question,
   type ResultColumn,
   type ResultSet,
@@ -166,8 +168,23 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
     datasourceId: saved.datasourceId,
     visualization: saved.visualization,
     resultColumns: saved.resultColumns,
-    ownedByDashboard: false,
-    canEdit: saved.actions.edit,
+    ownedByDashboard: saved.dashboardId !== null,
+    // The dashboard's own question may be changed by whoever may edit the dashboard.
+    canEdit: saved.dashboardId !== null || saved.actions.edit,
+  };
+}
+
+/** One of the dashboard's own questions as the fake stores it: a question with no collection. */
+export function ownedQuestion(owned: OwnedQuestion, revision = owned.revision ?? 1): Question {
+  return {
+    ...question(owned.id, owned.name, owned.query, owned.visualization.type),
+    description: owned.description,
+    visualization: owned.visualization,
+    collectionId: null,
+    dashboardId: DASHBOARD_ID,
+    revision,
+    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    canEditQuery: false,
   };
 }
 
@@ -247,6 +264,10 @@ export class FakeDashboardApi {
   savesGate = new Gate();
   runs: RunCall[] = [];
   questionRuns: string[] = [];
+  /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
+  queryRuns: Query[] = [];
+  /** What a composed query answers. */
+  answerQuery: (query: Query) => ResultSet = () => QUESTIONS.orders.answer(1);
   saves: DashboardDocument[] = [];
   calls: Call[] = [];
 
@@ -272,6 +293,15 @@ export class FakeDashboardApi {
       const id = questionRun[1];
       this.questionRuns.push(id);
       return stream(() => [this.event(id, undefined, {}), { type: "done" }], this.runsGate, signal);
+    }
+    if (route === "POST /api/v1/queries/run") {
+      const query = body?.query as Query;
+      this.queryRuns.push(query);
+      return stream(
+        () => [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
+        this.runsGate,
+        signal,
+      );
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
@@ -383,6 +413,46 @@ export class FakeDashboardApi {
     if (document.revision !== this.board.revision) {
       return refuse(409, "conflict", "Someone saved this dashboard after you opened it.");
     }
+    // The dashboard's own questions, as the server makes and changes them with the save.
+    const shownIds = new Set(
+      document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+    );
+    const owned = new Map<string, Question>();
+    for (const input of document.questions ?? []) {
+      if (!shownIds.has(input.id)) {
+        return refuse(422, "invalid-request", `No card shows the question “${input.name}”.`);
+      }
+      const stored = this.questions.get(input.id);
+      if (stored && stored.dashboardId !== DASHBOARD_ID) {
+        return refuse(422, "invalid-request", "That question is not the dashboard's own.");
+      }
+      if (!stored) {
+        if (input.revision !== undefined) {
+          return refuse(409, "conflict", `The question “${input.name}” is no longer here.`);
+        }
+        owned.set(input.id, ownedQuestion(input, 1));
+        continue;
+      }
+      const same =
+        stored.name === input.name &&
+        stored.description === input.description &&
+        JSON.stringify(stored.query) === JSON.stringify(input.query) &&
+        JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
+      if (same) continue;
+      if (input.revision !== stored.revision) {
+        return refuse(409, "conflict", `Someone changed the question “${input.name}”.`);
+      }
+      owned.set(input.id, ownedQuestion(input, stored.revision + 1));
+    }
+    for (const [id, changed] of owned) this.questions.set(id, changed);
+    // Its own questions no card shows any longer go to the trash.
+    for (const card of this.board.cards) {
+      if (card.kind !== "question" || shownIds.has(card.questionId)) continue;
+      const stored = this.questions.get(card.questionId);
+      if (stored?.dashboardId === DASHBOARD_ID) {
+        this.questions.set(stored.id, { ...stored, archived: true, revision: stored.revision + 1 });
+      }
+    }
     const cards = document.cards.map((card: CardInput): Card => {
       if (card.kind !== "question") return card;
       const known = this.questions.get(card.questionId);
@@ -400,6 +470,20 @@ export class FakeDashboardApi {
       parameters: document.parameters,
       tabs: document.tabs,
       cards,
+      questions: [...shownIds].flatMap((id) => {
+        const stored = this.questions.get(id);
+        if (stored?.dashboardId !== DASHBOARD_ID || stored.archived) return [];
+        return [
+          {
+            id: stored.id,
+            name: stored.name,
+            description: stored.description,
+            query: stored.query,
+            visualization: stored.visualization,
+            revision: stored.revision,
+          },
+        ];
+      }),
       revision: this.board.revision + 1,
     };
     return ok(this.board);
@@ -450,5 +534,5 @@ export function openDashboard(api: FakeDashboardApi, path = `/dashboard/${DASHBO
   const view = render(<NoviApp app={app} />);
   const router = app.router();
   const queryClient = app.queryClient();
-  return { ...view, router, queryClient };
+  return { ...view, router, queryClient, keep: app.keep() };
 }

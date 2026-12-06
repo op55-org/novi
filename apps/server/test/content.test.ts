@@ -16,6 +16,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, revisions } from "../src/db/schema.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { revisionOf } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -614,33 +615,52 @@ describe("dashboards", () => {
     );
   });
 
-  it("owns questions made on it, and trashes them when no card shows them", async () => {
+  it("owns questions made on it, changed only by its save, which trashes them when no card shows them", async () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Owned", collectionId: world.ids.shared },
     });
-    const own = await world.analyst.ok(questionRoutes.create, {
-      body: { name: "Only here", dashboardId: board.id, query: world.orders() },
-    });
-    expect(own).toMatchObject({
-      collectionId: null,
-      dashboardId: board.id,
-      actions: { edit: true, move: false },
-    });
-    await world.analyst.fails(
-      questionRoutes.move,
-      {
-        params: { id: own.id },
-        body: { revision: await rev("question", own.id), collectionId: world.ids.shared },
-      },
+    // Made only by the dashboard's save; the question route points there.
+    const refused = await world.analyst.fails(
+      questionRoutes.create,
+      { body: { name: "Only here", dashboardId: board.id, query: world.orders() } },
       "invalid-request",
     );
-    const withCard = await world.analyst.ok(dashboardRoutes.save, {
-      params: { id: board.id },
-      body: makeDocument({ revision: 1, name: "Owned", cards: [card(own.id)] }),
+    expect(refused.message).toMatch(/made on the dashboard/);
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Only here",
+      query: world.orders(),
     });
-    expect(withCard.cards[0]).toMatchObject({
+    const read = await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
+    expect(read).toMatchObject({
+      collectionId: null,
+      dashboardId: board.id,
+      revision: 1,
+      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    });
+    for (const [route, body] of [
+      [questionRoutes.update, { revision: 1, name: "Renamed" }],
+      [questionRoutes.move, { revision: 1, collectionId: world.ids.shared }],
+      [questionRoutes.trash, { revision: 1 }],
+    ] as const) {
+      await world.analyst.fails(
+        route as typeof questionRoutes.trash,
+        { params: { id: own.id }, body: body as { revision: number } },
+        "invalid-request",
+      );
+    }
+    expect(own.dashboard.cards[0]).toMatchObject({
       question: { available: true, ownedByDashboard: true },
     });
+    expect(own.dashboard.questions).toEqual([
+      {
+        id: own.id,
+        name: "Only here",
+        description: null,
+        query: world.orders(),
+        visualization: { type: "auto", settings: {} },
+        revision: 1,
+      },
+    ]);
     // Another dashboard cannot show it.
     const other = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Thief", collectionId: world.ids.shared },
@@ -654,7 +674,7 @@ describe("dashboards", () => {
     await world.viewer.ok(questionRoutes.get, { params: { id: own.id } });
     await world.analyst.ok(dashboardRoutes.save, {
       params: { id: board.id },
-      body: makeDocument({ revision: 2, name: "Owned", cards: [] }),
+      body: { ...documentOf(own.dashboard), cards: [], questions: [] },
     });
     expect((await world.analyst.ok(questionRoutes.get, { params: { id: own.id } })).archived).toBe(
       true,

@@ -1327,8 +1327,18 @@ scheduled reports use.
 - **Layout.** A 24-column grid of cards with drag, resize, and tabs,
   stored in Novi's own layout schema. A card is a question, text
   (Markdown), a heading, or a link. A card may override its question's
-  title and visualization settings. A question made on a dashboard belongs
-  to it and is shared with it.
+  title and visualization settings.
+- **The dashboard's own questions.** A question made on a dashboard
+  belongs to it, travels in its document (`questions`), and is made,
+  changed, and put in the trash only by the dashboard's save, in the save's
+  own transaction: one listed is made or changed (each authorized as a
+  query the saver composed, a change sent with the revision read), one
+  left out is kept as it is, and one that a card showed at the revision
+  read and no card shows now goes to the trash. Nothing else changes it:
+  creating a question on a dashboard, or renaming, moving, or trashing one
+  that belongs to a dashboard, is refused and says to do it on the
+  dashboard. The document read lists those the person may see. Discarding
+  the dashboard's draft discards its changes to them.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -1393,13 +1403,16 @@ scheduled reports use.
   is said when nothing is left to save. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
-  kept; the saved question belongs to the dashboard and is placed on
-  return. Coming back after someone else saved puts the draft on their
+  kept. "Add to dashboard" on the question page saves nothing: the
+  question goes into the draft on a new card, as the dashboard's own, and
+  "Edit question" on such a card brings it back the same way with "Apply
+  to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
-  its question alone, and a filter added or rewired since then filters
+  its question alone, one whose question the draft made or changed runs
+  that question's query, and a filter added or rewired since then filters
   once saved; its default is chosen from the values of the first column it
   is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's

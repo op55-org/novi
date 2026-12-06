@@ -22,6 +22,9 @@ import { withoutOverlaps } from "./layout.ts";
  * - Where we both changed one property to different things, mine is kept,
  *   and the thing is listed in `replaced`, so the person can be told.
  *
+ * The dashboard's own questions merge the same way, each property apart,
+ * at the revision theirs has: a save then changes the question as it now is.
+ *
  * Cards on a tab that is gone go to the first tab; cards that came to
  * overlap are moved down.
  */
@@ -73,6 +76,15 @@ export function mergeDrafts(
     order: null,
     report,
   });
+  const questions = mergeList(base.questions, mine.questions, theirs.questions, {
+    merge: (b, m, th, conflict) =>
+      mergeObject(b, m, th, { nested: { revision: (_b, _m, revision) => revision } }, conflict),
+    // A question one of us still shows stays: the save trashes only what no card shows.
+    keepRemoved: (id) => cards.some((card) => card.kind === "question" && card.questionId === id),
+    label: (question) => ({ kind: "card", label: question.name }),
+    order: null,
+    report,
+  });
 
   // Their wires to a filter I removed go with it, and they are told.
   const parameterIds = new Set(parameters.map((parameter) => parameter.id));
@@ -110,6 +122,7 @@ export function mergeDrafts(
       parameters,
       tabs,
       cards: withoutOverlapsByTab(placed),
+      questions,
     },
     replaced,
   };

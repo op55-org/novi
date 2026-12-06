@@ -3,7 +3,9 @@ import type {
   CardQuestion,
   Dashboard,
   DashboardDocument,
+  OwnedQuestion,
   Parameter,
+  Query,
   Tab,
 } from "@novi/core";
 import { sameExpr } from "@novi/query";
@@ -11,7 +13,9 @@ import { sameExpr } from "@novi/query";
 /**
  * The dashboard as the page edits it: the server's document, whose cards
  * also carry what the page knows of their questions (to draw them while
- * they are not saved yet). Saving sends the document without that.
+ * they are not saved yet), and the questions that belong to it, which its
+ * save makes and changes. Saving sends the document without what the cards
+ * carry.
  */
 
 type QuestionInput = Extract<CardInput, { kind: "question" }>;
@@ -30,6 +34,12 @@ export interface DashboardDraft {
   parameters: Parameter[];
   tabs: Tab[];
   cards: DraftCard[];
+  /**
+   * The dashboard's own questions the person may see, as this draft has
+   * them. One no card shows is kept for Undo, and not saved: the save then
+   * puts it in the trash.
+   */
+  questions: OwnedQuestion[];
 }
 
 /** The draft of a dashboard as the server sent it. */
@@ -40,6 +50,7 @@ export function draftOf(dashboard: Dashboard): DashboardDraft {
     parameters: dashboard.parameters,
     tabs: dashboard.tabs,
     cards: dashboard.cards.map(draftCard),
+    questions: dashboard.questions,
   };
 }
 
@@ -68,6 +79,9 @@ function draftCard(card: Dashboard["cards"][number]): DraftCard {
 
 /** The document to save: the draft without what the page keeps of each question. */
 export function documentOf(draft: DashboardDraft, revision: number): DashboardDocument {
+  const shown = new Set(
+    draft.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+  );
   return {
     revision,
     name: draft.name,
@@ -86,7 +100,26 @@ export function documentOf(draft: DashboardDraft, revision: number): DashboardDo
         ...(wiring.length > 0 ? { wiring } : {}),
       };
     }),
+    questions: draft.questions.filter((question) => shown.has(question.id)),
   };
+}
+
+/**
+ * The queries of the dashboard's own questions that this draft changed or
+ * made, by question id: their cards answer with the query itself until the
+ * dashboard is saved. `saved` is the dashboard's own questions as last read.
+ */
+export function unsavedQueries(
+  draft: Pick<DashboardDraft, "questions">,
+  saved: readonly OwnedQuestion[],
+): Map<string, Query> {
+  const before = new Map(saved.map((question) => [question.id, question]));
+  const changed = new Map<string, Query>();
+  for (const question of draft.questions) {
+    const was = before.get(question.id);
+    if (!was || !sameExpr(was.query, question.query)) changed.set(question.id, question.query);
+  }
+  return changed;
 }
 
 /** Whether two drafts would save the same document. */

@@ -1,6 +1,10 @@
 import type { Card, Dashboard } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { type DashboardDraft, documentOf } from "../../src/features/dashboards/document.ts";
+import {
+  type DashboardDraft,
+  documentOf,
+  draftOf,
+} from "../../src/features/dashboards/document.ts";
 import {
   type EditorAction,
   type EditorState,
@@ -8,6 +12,7 @@ import {
   initialEditor,
   isDirty,
 } from "../../src/features/dashboards/editor.ts";
+import { mergeDrafts } from "../../src/features/dashboards/merge.ts";
 import { columnTarget, dashboard, parameter, questionCard, shown, textCard } from "./fixtures.ts";
 
 /**
@@ -504,5 +509,69 @@ describe("merging, for any edits", () => {
         state = run(state, { type: "undo" });
       }
     }
+  });
+});
+
+describe("the dashboard's own questions, merged", () => {
+  const OWNED = "0193b000-0000-7000-8000-0000000f0101";
+  const query = (table: string) => ({
+    type: "structured" as const,
+    version: 1 as const,
+    datasourceId: "0193b000-0000-7000-8000-0000000000d1",
+    source: { type: "table" as const, schema: null, table },
+    stages: [{}],
+  });
+  const base = draftOf(
+    dashboard({
+      cards: [questionCard(shown("Weekly"), { x: 0, y: 0, w: 6, h: 4 }, { questionId: OWNED })],
+      questions: [
+        {
+          id: OWNED,
+          name: "Weekly",
+          description: null,
+          query: query("orders"),
+          visualization: { type: "auto", settings: {} },
+          revision: 2,
+        },
+      ],
+    }),
+  );
+  const withQuestion = (change: Partial<DashboardDraft["questions"][number]>): DashboardDraft => ({
+    ...base,
+    questions: base.questions.map((question) => ({ ...question, ...change })),
+  });
+
+  it("keeps each of our changes to one question, at the revision theirs has", () => {
+    const merged = mergeDrafts(
+      base,
+      withQuestion({ name: "Mine" }),
+      withQuestion({ query: query("customers"), revision: 3 }),
+    );
+    expect(merged.draft.questions).toEqual([
+      { ...base.questions[0], name: "Mine", query: query("customers"), revision: 3 },
+    ]);
+    expect(merged.replaced).toEqual([]);
+  });
+
+  it("keeps mine where we both changed one property, and says so", () => {
+    const merged = mergeDrafts(
+      base,
+      withQuestion({ name: "Mine" }),
+      withQuestion({ name: "Theirs", revision: 3 }),
+    );
+    expect(merged.draft.questions[0]).toMatchObject({ name: "Mine", revision: 3 });
+    expect(merged.replaced).toEqual([{ kind: "card", label: "Mine" }]);
+  });
+
+  it("drops one they took off the dashboard, unless my card still shows it", () => {
+    const theirs: DashboardDraft = { ...base, cards: [], questions: [] };
+    expect(mergeDrafts(base, base, theirs).draft.questions).toEqual([]);
+    const moved = {
+      ...base,
+      cards: base.cards.map((each) => ({ ...each, x: 6 })),
+    };
+    const kept = mergeDrafts(base, moved, theirs);
+    expect(kept.draft.cards).toHaveLength(1);
+    expect(kept.draft.questions.map((question) => question.id)).toEqual([OWNED]);
   });
 });

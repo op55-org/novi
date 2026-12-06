@@ -10,9 +10,9 @@ import {
   type QuestionSnapshot,
   questionSnapshotSchema,
 } from "@novi/core";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { dashboardCards, dashboards, dashboardTabs, revisions } from "../db/schema.ts";
+import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import type { QuestionRow } from "./items.ts";
 
@@ -66,6 +66,21 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
       .where(eq(dashboardCards.dashboardId, id))
       .orderBy(asc(dashboardCards.y), asc(dashboardCards.x), asc(dashboardCards.id)),
   ]);
+  const shown = [...new Set(cards.flatMap((card) => (card.questionId ? [card.questionId] : [])))];
+  const owned =
+    shown.length === 0
+      ? []
+      : await tx
+          .select()
+          .from(questions)
+          .where(
+            and(
+              eq(questions.dashboardId, id),
+              isNull(questions.archivedAt),
+              inArray(questions.id, shown),
+            ),
+          )
+          .orderBy(asc(questions.id));
   return dashboardSnapshotSchema.parse({
     version: DASHBOARD_SNAPSHOT_VERSION,
     name: row.name,
@@ -95,6 +110,14 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
         wiring: card.wiring,
       };
     }),
+    questions: owned.map((question) => ({
+      id: question.id,
+      name: question.name,
+      description: question.description,
+      query: question.query,
+      visualization: question.visualization,
+      revision: question.revision,
+    })),
     archived: row.archivedAt !== null,
   });
 }

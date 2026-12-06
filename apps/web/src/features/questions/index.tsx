@@ -3,7 +3,7 @@ import { isNoviError, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -18,6 +18,7 @@ import {
   Skeleton,
   SkeletonText,
 } from "../../ui/index.ts";
+import { stashedQuestion } from "../dashboards/stash.ts";
 import { DataPicker } from "./DataPicker.tsx";
 import { type DraftRead, type QuestionDraft, readDraftAddress, savedDraft } from "./draft.ts";
 import { QuestionEditor } from "./QuestionEditor.tsx";
@@ -64,8 +65,13 @@ function useAddressedDraft(q: string | undefined): {
 
 /** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
-  const { q, mode, dashboard } = newRoute.useSearch();
+  const { q, mode, dashboard, owned } = newRoute.useSearch();
   const { read, editing } = useAddressedDraft(q);
+  const keep = useKeptWork();
+  // The dashboard's own question being changed, as the dashboard's kept changes have it.
+  const [ownedQuestion] = useState(() =>
+    dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
+  );
   if (mode === "sql") {
     return (
       <Page title={t("New SQL query")}>
@@ -91,6 +97,7 @@ export function NewQuestionPage() {
       initial={editing}
       question={null}
       forDashboard={dashboard}
+      owned={ownedQuestion ?? undefined}
     />
   );
 }

@@ -10,6 +10,7 @@ import {
   Pencil,
   Replace,
   RotateCw,
+  SquarePen,
   Table2,
   Trash2,
 } from "lucide-react";
@@ -166,6 +167,18 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Paintbrush aria-hidden />,
         onSelect: () => actions.openVisualization(card.id),
       },
+      ...(card.question.available &&
+      card.question.ownedByDashboard &&
+      card.question.canEdit &&
+      card.question.queryType === "structured"
+        ? [
+            {
+              label: t("Edit question"),
+              icon: <SquarePen aria-hidden />,
+              onSelect: () => actions.editQuestion(card.id),
+            },
+          ]
+        : []),
       {
         label: t("Replace question"),
         icon: <Replace aria-hidden />,
