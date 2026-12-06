@@ -3,6 +3,7 @@ import {
   EVERYONE_GROUP_ID,
   type Me,
   NoviError,
+  nameSortKey,
   newId,
   type UserAttributes,
 } from "@novi/core";
@@ -90,6 +91,7 @@ export async function insertUser(
       id: userId,
       email: input.email,
       name: input.name,
+      sortKey: nameSortKey(input.name),
       passwordHash: input.passwordHash,
       attributes: input.attributes ?? {},
       createdAt: now,

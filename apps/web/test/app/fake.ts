@@ -2,9 +2,11 @@ import {
   type Collection,
   type CollectionNode,
   type ContentActions,
+  compareSortKeys,
   type Dashboard,
   type Item,
   type Me,
+  nameSortKey,
   type Question,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
@@ -459,7 +461,7 @@ export class FakeBrowserNovi {
           return owner === null || owner === who;
         })
         .filter((row) => this.level(who, row.id) !== "none")
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => byName(a.name, b.name))
         .map((row) => this.node(who, row));
       return ok({ collections });
     }
@@ -659,8 +661,8 @@ const SORTS = ["name", "type", "updated"] as const;
 const isSort = (value: string): value is (typeof SORTS)[number] =>
   (SORTS as readonly string[]).includes(value);
 const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
-const byName = (a: string, b: string) =>
-  a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+/** By name as the server orders names: `core`'s sort key, compared as bytes. */
+const byName = (a: string, b: string) => compareSortKeys(nameSortKey(a), nameSortKey(b));
 
 /**
  * The order the server gives a collection's items in: by name with

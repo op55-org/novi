@@ -3,12 +3,14 @@ import {
   type AttributeValue,
   type CollectionNode,
   type ContentGrant,
+  compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
   EVERYONE_GROUP_ID,
   explainTableAccess,
   type InstanceSettings,
   type Me,
+  nameSortKey,
   ROOT_COLLECTION_ID,
   resolveSourceAccess,
   type TableMetadata,
@@ -468,7 +470,7 @@ export class FakePeopleNovi {
     }
     if (route === "GET /api/v1/me") return ok(this.me());
     if (route === "GET /api/v1/users") {
-      // By name, then email, as the server orders them; `q` in a name, an email, or a group's name.
+      // By name as the server orders names (`core`'s sort key), then id; `q` in a name, an email, or a group's name.
       const q = query?.get("q")?.toLowerCase();
       const people = [...this.people.values()]
         .map((person) => this.detail(person))
@@ -479,7 +481,11 @@ export class FakePeopleNovi {
               text.toLowerCase().includes(q),
             ),
         )
-        .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email));
+        .sort(
+          (a, b) =>
+            compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
       const part = partOf(people, query);
       if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
       return ok({ users: part.items, nextCursor: part.nextCursor, total: people.length });

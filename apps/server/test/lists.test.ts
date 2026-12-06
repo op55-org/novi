@@ -8,6 +8,7 @@ import {
   MAX_DASHBOARD_BYTES,
   MAX_QUESTION_BYTES,
   metadataRoutes,
+  nameSortKey,
   newId,
   permissionRoutes,
   questionRoutes,
@@ -59,11 +60,10 @@ describe("lists read a part at a time", () => {
       .from(questions)
       .where(eq(questions.id, world.ids.financeQuestion));
     if (!template) throw new Error("No question to copy.");
-    const rows = Array.from({ length: 1100 }, (_, index) => ({
-      ...template,
-      id: newId(),
-      name: `Report ${String(index).padStart(4, "0")}`,
-    }));
+    const rows = Array.from({ length: 1100 }, (_, index) => {
+      const name = `Report ${String(index).padStart(4, "0")}`;
+      return { ...template, id: newId(), name, sortKey: nameSortKey(name) };
+    });
     for (let start = 0; start < rows.length; start += 200) {
       await world.server.services.db.insert(questions).values(rows.slice(start, start + 200));
     }

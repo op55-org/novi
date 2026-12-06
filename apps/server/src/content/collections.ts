@@ -5,6 +5,7 @@ import {
   type CollectionNode as CollectionTreeNode,
   type Item,
   NoviError,
+  nameSortKey,
   newId,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
@@ -12,7 +13,7 @@ import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
-import { collections, dashboards, questions } from "../db/schema.ts";
+import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -89,6 +90,21 @@ async function heightBelow(tx: Executor, id: string): Promise<number> {
     )
     select max(depth) as height from below`);
   return Number(rowsOf(result)[0]?.height ?? 0);
+}
+
+/**
+ * Records whose personal tree a collection and everything below it are in,
+ * after a move into or out of one. Run under the tree's exclusive lock.
+ */
+async function setPersonalOwner(tx: Executor, id: string, owner: string | null): Promise<void> {
+  await tx.execute(sql`
+    with recursive below as (
+      select id from collections where id = ${id}::uuid
+      union
+      select c.id from collections c join below b on c.parent_id = b.id
+    )
+    update collections set personal_owner_id = ${owner}::uuid
+    where id in (select id from below)`);
 }
 
 /** A collection as the API returns it. */
@@ -202,13 +218,15 @@ export async function collectionItems(
   const keyOf = (type: "collection" | "dashboard" | "question"): KeyPart[] => {
     const table =
       type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
-    const name = sql`lower(${table.name}) collate "C"`;
+    // Each order is served by an index of the kind's table on (place, key, id).
+    const name = byBytes(table.sortKey);
     const rowId = sql`${table.id}`;
     switch (sort) {
       case "name":
         return [
           {
-            expr: sql`${type === "collection" ? 0 : 1}::integer`,
+            expr: sql`0`,
+            constant: type === "collection" ? 0 : 1,
             kind: "number",
             direction: "asc",
           },
@@ -217,17 +235,13 @@ export async function collectionItems(
         ];
       case "type":
         return [
-          { expr: sql`${KIND_RANK[type]}::integer`, kind: "number", direction },
+          { expr: sql`0`, constant: KIND_RANK[type], kind: "number", direction },
           { expr: name, kind: "text", direction: "asc" },
           { expr: rowId, kind: "text", direction: "asc" },
         ];
       case "updated":
         return [
-          {
-            expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
-            kind: "number",
-            direction,
-          },
+          { expr: sql`${table.updatedAt}`, kind: "instant", direction },
           { expr: rowId, kind: "text", direction },
         ];
     }
@@ -286,14 +300,15 @@ export async function createCollection(
     const decide = accessFor({ db: tx }, checker.subject);
     await requireWritableCollection(decide, input.parentId);
     // The parent's path holds the top (depth 0) and the parent: its length is the new depth.
-    if ((await decide.collectionPath(input.parentId)).length > MAX_COLLECTION_DEPTH) {
-      throw tooDeep();
-    }
+    const path = await decide.collectionPath(input.parentId);
+    if (path.length > MAX_COLLECTION_DEPTH) throw tooDeep();
     await tx.insert(collections).values({
       id,
       parentId: input.parentId,
       ownerId: null,
+      personalOwnerId: path.at(-1)?.ownerId ?? null,
       name: input.name,
+      sortKey: nameSortKey(input.name),
       description: input.description ?? null,
       createdBy: actor.subject.userId,
       createdAt: now,
@@ -374,7 +389,9 @@ export function updateCollection(
       details: { changed: Object.keys(fields) },
     });
     return {
-      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.name !== undefined
+        ? { name: fields.name, sortKey: nameSortKey(fields.name) }
+        : {}),
       ...(fields.description !== undefined ? { description: fields.description } : {}),
       updatedAt: services.clock.now(),
     };
@@ -404,6 +421,11 @@ export function moveCollection(
       }
       if (destination.length + (await heightBelow(tx, id)) > MAX_COLLECTION_DEPTH) {
         throw tooDeep();
+      }
+      // What it holds goes with it into the tree it now is in.
+      const personalOwner = destination.at(-1)?.ownerId ?? null;
+      if (personalOwner !== ((await decide.collectionPath(id)).at(-1)?.ownerId ?? null)) {
+        await setPersonalOwner(tx, id, personalOwner);
       }
       await audit(services, tx, actor, {
         action: "collection.move",

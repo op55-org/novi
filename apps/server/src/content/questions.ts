@@ -3,6 +3,7 @@ import {
   type ChangedQuestion,
   MAX_QUESTION_BYTES,
   NoviError,
+  nameSortKey,
   newId,
   type PersonSummary,
   type Query,
@@ -204,6 +205,7 @@ export async function createQuestion(
         collectionId,
         dashboardId: null,
         name: input.name,
+        sortKey: nameSortKey(input.name),
         description: input.description ?? null,
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
@@ -349,7 +351,9 @@ export async function updateQuestion(
         details: { changed: Object.keys(fields), revision: current.revision + 1 },
       });
       return {
-        ...(fields.name !== undefined ? { name: fields.name } : {}),
+        ...(fields.name !== undefined
+          ? { name: fields.name, sortKey: nameSortKey(fields.name) }
+          : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
         ...(fields.query !== undefined
           ? {

@@ -8,7 +8,7 @@ import {
   likeLiteral as literal,
   type Part,
 } from "../db/pages.ts";
-import { collections, dashboards, questions } from "../db/schema.ts";
+import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts";
 
@@ -24,17 +24,15 @@ import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts
 
 type Table = typeof collections | typeof dashboards | typeof questions;
 
-/** The order of a search on a table: by how the name matches, then the name; or the newest first. */
+/**
+ * The order of a search on a table: by how the name matches, then by name
+ * as people read names (`core`'s `nameSortKey`); or the newest first.
+ */
 function searchKey(table: Table, q: string | undefined): KeyPart[] {
-  const id: KeyPart = { expr: sql`${table.id}`, kind: "text", direction: "asc" };
   if (q === undefined) {
     return [
-      {
-        expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
-        kind: "number",
-        direction: "desc",
-      },
-      id,
+      { expr: sql`${table.updatedAt}`, kind: "instant", direction: "desc" },
+      { expr: sql`${table.id}`, kind: "text", direction: "desc" },
     ];
   }
   const exact = q.toLowerCase();
@@ -44,8 +42,8 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
       kind: "number",
       direction: "asc",
     },
-    { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
-    id,
+    { expr: byBytes(table.sortKey), kind: "text", direction: "asc" },
+    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
   ];
 }
 

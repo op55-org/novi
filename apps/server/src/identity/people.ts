@@ -3,6 +3,7 @@ import {
   EVERYONE_GROUP_ID,
   type MembershipOrigin,
   NoviError,
+  nameSortKey,
   type OneTimeLink,
   type UserAttributes,
   type UserDetail,
@@ -20,6 +21,7 @@ import {
   readKeyed,
 } from "../db/pages.ts";
 import {
+  byBytes,
   collections,
   groups,
   MANUAL_ORIGIN,
@@ -151,9 +153,9 @@ export async function listUsers(
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {
   const seal = cursorSeal(services.secrets, reader, "people");
+  // By name as people read names (`core`'s `nameSortKey`), served by `users_name_idx`.
   const parts: KeyPart[] = [
-    { expr: sql`lower(${users.name}) collate "C"`, kind: "text", direction: "asc" },
-    { expr: sql`lower(${users.email}) collate "C"`, kind: "text", direction: "asc" },
+    { expr: byBytes(users.sortKey), kind: "text", direction: "asc" },
     { expr: sql`${users.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
@@ -375,7 +377,9 @@ export async function updateUser(
         .update(users)
         .set({
           ...(changes.email !== undefined ? { email: changes.email } : {}),
-          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(changes.name !== undefined
+            ? { name: changes.name, sortKey: nameSortKey(changes.name) }
+            : {}),
           ...(changes.attributes !== undefined ? { attributes: changes.attributes } : {}),
           ...(changes.active !== undefined
             ? { active: changes.active, deactivatedAt: changes.active ? null : now }

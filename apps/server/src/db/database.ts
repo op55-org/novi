@@ -11,6 +11,7 @@ import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
+import { fillSortKeys } from "./sort-keys.ts";
 
 /**
  * The application database in either mode, behind one Drizzle type, so every
@@ -163,7 +164,8 @@ async function schemaState(db: Database): Promise<{ ok: true } | { ok: false; re
 
 /**
  * Migrates through `run` unless a newer release has upgraded the database,
- * then records this release as the one the schema is at. `executor` is
+ * writes the sort keys of rows that have none, then records this release as
+ * the one the schema is at. `executor` is
  * where the check and the record are made: the connection holding the
  * migration lock, in PostgreSQL mode.
  */
@@ -171,6 +173,8 @@ async function migrateChecked(executor: Executor, run: () => Promise<void>): Pro
   const before = await inspectSchema(executor);
   if (before.state === "newer") throw new SchemaError(newerSchemaMessage(before.upgradedBy));
   await run();
+  // Rows the migrations gave a sort key column get their keys before anything reads them.
+  await fillSortKeys(executor);
   const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
   await executor.execute(
     sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())

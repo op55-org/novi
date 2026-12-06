@@ -339,13 +339,10 @@ export async function trashItems(
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<Part<Item>> {
+  // Served by each table's index on (archived_at, id), read backwards.
   const partsOf = (table: typeof collections | typeof dashboards | typeof questions): KeyPart[] => [
-    {
-      expr: sql`(extract(epoch from ${table.archivedAt}) * 1000000)::bigint`,
-      kind: "number",
-      direction: "desc",
-    },
-    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
+    { expr: sql`${table.archivedAt}`, kind: "instant", direction: "desc" },
+    { expr: sql`${table.id}`, kind: "text", direction: "desc" },
   ];
   return judgedPart({
     parts: partsOf(collections),

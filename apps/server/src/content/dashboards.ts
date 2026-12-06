@@ -7,6 +7,7 @@ import {
   type DashboardDocument,
   MAX_DASHBOARD_BYTES,
   NoviError,
+  nameSortKey,
   newId,
   type OwnedQuestion,
   type PersonSummary,
@@ -226,6 +227,7 @@ export async function createDashboard(
         id,
         collectionId: input.collectionId,
         name: input.name,
+        sortKey: nameSortKey(input.name),
         description: input.description ?? null,
         parameters: [],
         revision: 1,
@@ -597,6 +599,7 @@ export async function saveDashboard(
       .update(dashboards)
       .set({
         name: document.name,
+        sortKey: nameSortKey(document.name),
         description: document.description,
         parameters: document.parameters,
         revision: sql`${dashboards.revision} + 1`,
@@ -725,6 +728,7 @@ async function writeOwned(
           collectionId: null,
           dashboardId,
           name: input.name,
+          sortKey: nameSortKey(input.name),
           description: input.description,
           datasourceId: input.query.datasourceId,
           queryType: input.query.type,
@@ -763,6 +767,7 @@ async function writeOwned(
       .update(questions)
       .set({
         name: input.name,
+        sortKey: nameSortKey(input.name),
         description: input.description,
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { hasControlCharacters } from "../sort-key.ts";
 
 /**
  * Pieces every area of the API shares. Each area's contracts are in a file
@@ -48,12 +49,19 @@ export const personSummarySchema = z.strictObject({
 });
 export type PersonSummary = z.infer<typeof personSummarySchema>;
 
-/** A name people type for something they make: a collection, a question, a group. */
+/**
+ * A name people type for something they make: a collection, a question, a
+ * group. It holds no control characters (line breaks, tabs), which lists
+ * could not show or order.
+ */
 export const entityNameSchema = z
   .string()
   .trim()
   .min(1, "A name is needed.")
-  .max(255, "A name can be at most 255 characters.");
+  .max(255, "A name can be at most 255 characters.")
+  .refine((name) => !hasControlCharacters(name), {
+    message: "A name cannot hold line breaks, tabs, or other control characters.",
+  });
 
 /** A description people type; empty text is stored as none. */
 export const descriptionSchema = z
