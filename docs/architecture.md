@@ -1565,9 +1565,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   checks: permissions, people, settings, and a data source's connection.
   A data source's other properties carry no revision, so its form reads
   them again just before saving and compares. Each takes a save's answer
-  through one helper (`features/admin/people/drafts.ts`): what changed
-  since the save was sent, a field put back included, stays a change. A
-  save sends only what changed. A test and the save after it act on what
+  through one helper (`app/drafts.ts`), as the question page and the
+  dashboard's editor do: what changed since the save was sent, a field
+  put back included, stays a change. A save sends only what changed. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data

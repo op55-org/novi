@@ -30,7 +30,7 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
-import { keepFieldChangesSince } from "../people/drafts.ts";
+import { keepFieldChangesSince } from "../../../app/drafts.ts";
 
 /** The instance's settings: its name, the time zone reports are computed in, and the day weeks start. */
 export function SettingsPage() {

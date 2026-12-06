@@ -1,5 +1,6 @@
 import type { CardWiring, ParameterTarget } from "@novi/core";
 import { sameExpr } from "@novi/query";
+import { keptValue } from "../../app/drafts.ts";
 import { cardTitle, type DashboardDraft, type DraftCard } from "./document.ts";
 import { withoutOverlaps } from "./layout.ts";
 
@@ -114,12 +115,14 @@ export function mergeDrafts(
   };
 }
 
-/** One value: theirs where I left it as it was, mine where I changed it; a conflict when both changed it differently. */
+/**
+ * One value: theirs where I left it as it was, mine where I changed it, as
+ * a save's answer keeps a change (`keptValue`); a conflict when both of us
+ * changed it to different things.
+ */
 function three<T>(base: T, mine: T, theirs: T, conflict: () => void): T {
-  if (sameExpr(mine, base)) return theirs;
-  if (sameExpr(theirs, base) || sameExpr(mine, theirs)) return mine;
-  conflict();
-  return mine;
+  if (!sameExpr(mine, base) && !sameExpr(theirs, base) && !sameExpr(mine, theirs)) conflict();
+  return keptValue(base, mine, theirs, sameExpr);
 }
 
 /**

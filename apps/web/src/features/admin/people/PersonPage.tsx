@@ -45,7 +45,7 @@ import {
   personQuery,
   statusOf,
 } from "./data.ts";
-import { keepFieldChangesSince } from "./drafts.ts";
+import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { isAdministrator, membershipsOf } from "./memberships.ts";

@@ -1,11 +1,13 @@
 /**
- * What a form on the people, groups, permissions, and settings screens
- * holds once its save is answered. The answer is what was sent, saved; the
- * form may have changed since it was sent. Every part changed since then
- * stays changed, putting a part back to what it was included, and every
- * other part is as the answer has it. Each of these screens' forms takes
- * its answer through this module, so none applies an answer to the read it
- * started from instead of to what it sent.
+ * What a draft holds once its save is answered. The answer is what was
+ * sent, saved; the draft may have changed since it was sent, by any path.
+ * Every part changed since then stays changed, putting a part back to what
+ * it was included, and every other part is as the answer has it. Every
+ * screen that saves a draft takes its answer through this module (the
+ * people, groups, permissions, and settings forms, the question page, and
+ * the dashboard's editor, whose merge of someone else's save is the same
+ * rule), so none applies an answer to the read it started from instead of
+ * to what it sent.
  */
 
 /** A value as JSON with its objects' keys sorted, so equal values are equal text. */
@@ -22,6 +24,19 @@ function canonical(value: unknown): string {
 /** Whether two values say the same, whatever order their objects' properties were written in. */
 export function sameValue(a: unknown, b: unknown): boolean {
   return Object.is(a, b) || canonical(a) === canonical(b);
+}
+
+/**
+ * One part after a save is answered: what `held` has, when it changed
+ * since `sent`; otherwise what `saved` has.
+ */
+export function keptValue<V>(
+  sent: V,
+  held: V,
+  saved: V,
+  same: (a: V, b: V) => boolean = sameValue,
+): V {
+  return same(held, sent) ? saved : held;
 }
 
 /**
