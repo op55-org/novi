@@ -6,7 +6,6 @@ import {
   type UserDetail,
   userRoutes,
 } from "@novi/core";
-import { markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
@@ -21,6 +20,7 @@ import {
   ConfirmDialog,
   DialogError,
   EmptyState,
+  Entries,
   ErrorState,
   Field,
   IconButton,
@@ -410,53 +410,32 @@ function AttributesField({
                     }
                   }}
                 />
-                <div className="people-values">
-                  {row.entries.length > 0 ? (
-                    <ul
-                      className="people-values__list"
-                      aria-label={t("Values of {attribute}", { attribute: label })}
-                    >
-                      {row.entries.map((entry) => (
-                        <li key={entry.key} className="people-value">
-                          <span className="people-value__text">{markBlanks(entry.text)}</span>
-                          <IconButton
-                            size="compact"
-                            variant="quiet"
-                            label={t("Remove {value} from {attribute}", {
-                              value: entry.text,
-                              attribute: label,
-                            })}
-                            icon={<X />}
-                            onClick={() =>
-                              update(row.key, {
-                                entries: row.entries.filter((each) => each.key !== entry.key),
-                              })
-                            }
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  <TextField
-                    aria-label={t("Value of {attribute}", { attribute: label })}
-                    placeholder={row.entries.length > 0 ? t("Another value") : t("Value")}
-                    value={row.typing}
-                    onChange={(event) => update(row.key, { typing: event.target.value })}
-                    onKeyDown={(event) => {
-                      // Enter makes what is typed an entry; with nothing typed, it saves the form.
-                      if (event.key !== "Enter" || row.typing === "") return;
-                      event.preventDefault();
-                      update(row.key, {
-                        entries: [...row.entries, typedEntry(row.typing)],
-                        typing: "",
-                      });
-                    }}
-                    autoComplete="off"
-                    spellCheck={false}
-                    invalid={rowError !== undefined && row.name.trim() !== ""}
-                    aria-describedby={[rowError ? errorId : null, helpId].filter(Boolean).join(" ")}
-                  />
-                </div>
+                <Entries
+                  entries={row.entries}
+                  typing={row.typing}
+                  onTyping={(typing) => update(row.key, { typing })}
+                  onAdd={() =>
+                    update(row.key, {
+                      entries: [...row.entries, typedEntry(row.typing)],
+                      typing: "",
+                    })
+                  }
+                  onRemove={(key) =>
+                    update(row.key, { entries: row.entries.filter((each) => each.key !== key) })
+                  }
+                  listLabel={t("Values of {attribute}", { attribute: label })}
+                  removeLabel={(value) =>
+                    t("Remove {value} from {attribute}", { value, attribute: label })
+                  }
+                  field={{
+                    "aria-label": t("Value of {attribute}", { attribute: label }),
+                    placeholder: row.entries.length > 0 ? t("Another value") : t("Value"),
+                    invalid: rowError !== undefined && row.name.trim() !== "",
+                    "aria-describedby": [rowError ? errorId : null, helpId]
+                      .filter(Boolean)
+                      .join(" "),
+                  }}
+                />
                 <IconButton
                   label={t("Remove {attribute}", { attribute: label })}
                   icon={<X />}

@@ -1,5 +1,6 @@
 import {
   type DatasourceDetail,
+  datasourceRoutes,
   type Engine,
   FIELD_EDITS,
   type Field,
@@ -291,6 +292,19 @@ export class FakeNovi {
   private change(detail: DatasourceDetail, body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === detail.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.");
+    // Refused as the server refuses it: by the route's own contract.
+    const parsed = datasourceRoutes.update.body?.safeParse(body);
+    if (parsed && !parsed.success) {
+      const issue = parsed.error.issues[0];
+      return refuse(
+        400,
+        "invalid-request",
+        `The request is not valid: ${issue?.message ?? "see the contract"} (body.${issue?.path.join(".") ?? ""}).`,
+        {
+          issues: [{ path: `body.${issue?.path.join(".") ?? ""}`, message: issue?.message ?? "" }],
+        },
+      );
+    }
     const settings = body.settings as FormValue | undefined;
     const timeZoneChanged = body.timeZone !== undefined && body.timeZone !== detail.timeZone;
     const changesConnection = settings !== undefined || timeZoneChanged;

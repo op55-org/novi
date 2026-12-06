@@ -18,6 +18,7 @@ import {
   Button,
   Combobox,
   ConfirmDialog,
+  Entries,
   Field,
   Form,
   formValueToSubmit,
@@ -79,16 +80,15 @@ interface Draft {
   profiling: boolean;
   timeZone: string | null;
   syncIntervalMinutes: number;
-  /** The schemas to read, as typed: names separated by commas; empty for all of them. */
-  schemas: string;
+  /** The schemas to read, each name exactly as it is; none for all of them. */
+  schemas: string[];
+  /** A schema's name typed and not entered yet; it counts as one. */
+  schemaTyping: string;
 }
 
-/** The schemas typed, as the API takes them: null for every schema. */
-function schemasOf(text: string): string[] | null {
-  const names = text
-    .split(/[,\n]/)
-    .map((name) => name.trim())
-    .filter((name) => name !== "");
+/** The schemas a draft names, as the API takes them: null for every schema. */
+function schemasOf(draft: Pick<Draft, "schemas" | "schemaTyping">): string[] | null {
+  const names = draft.schemaTyping === "" ? draft.schemas : [...draft.schemas, draft.schemaTyping];
   return names.length === 0 ? null : names;
 }
 
@@ -109,7 +109,8 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
-    schemas: saved?.schemas?.join(", ") ?? "",
+    schemas: saved?.schemas ?? [],
+    schemaTyping: "",
   };
 }
 
@@ -129,7 +130,7 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
     out.syncIntervalMinutes = draft.syncIntervalMinutes;
   }
   if (draft.profiling !== base.profiling) out.profiling = draft.profiling;
-  const schemas = schemasOf(draft.schemas);
+  const schemas = schemasOf(draft);
   if (engine.capabilities.schemas && !same(schemas, base.schemas)) out.schemas = schemas;
   const settings = formValueToSubmit(engine.form, draft.settings);
   if (!same(settings, formValueToSubmit(engine.form, startDraft(engine, base).settings))) {
@@ -165,6 +166,7 @@ function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
     timeZone: pick("timeZone"),
     syncIntervalMinutes: pick("syncIntervalMinutes"),
     schemas: pick("schemas"),
+    schemaTyping: mine.schemaTyping,
   };
 }
 
@@ -502,8 +504,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
                   profiling: snapshot.draft.profiling,
                   access: snapshot.draft.access,
                   // Every schema unless some are chosen.
-                  ...(engine.capabilities.schemas && schemasOf(snapshot.draft.schemas)
-                    ? { schemas: schemasOf(snapshot.draft.schemas) }
+                  ...(engine.capabilities.schemas && schemasOf(snapshot.draft)
+                    ? { schemas: schemasOf(snapshot.draft) }
                     : {}),
                 },
               });
@@ -714,13 +716,23 @@ function AdvancedSettings({
         />
       </Field>
       {engine.capabilities.schemas ? (
-        <Field label={t("Schemas")} help={t("Separate names with commas.")} error={errors.schemas}>
-          <TextField
-            value={draft.schemas}
-            onChange={(event) => change({ schemas: event.target.value })}
-            placeholder={t("All schemas")}
-            autoComplete="off"
-            spellCheck={false}
+        <Field label={t("Schemas")} help={t("Enter adds another schema.")} error={errors.schemas}>
+          <Entries
+            // Names can repeat only until the server refuses them, so each is keyed by its place.
+            entries={draft.schemas.map((text, index) => ({ key: String(index), text }))}
+            typing={draft.schemaTyping}
+            onTyping={(schemaTyping) => change({ schemaTyping })}
+            onAdd={() =>
+              change({ schemas: [...draft.schemas, draft.schemaTyping], schemaTyping: "" })
+            }
+            onRemove={(key) =>
+              change({ schemas: draft.schemas.filter((_, index) => String(index) !== key) })
+            }
+            listLabel={t("Schemas Novi reads")}
+            removeLabel={(schema) => t("Remove {schema}", { schema })}
+            field={{
+              placeholder: draft.schemas.length > 0 ? t("Another schema") : t("All schemas"),
+            }}
           />
         </Field>
       ) : null}

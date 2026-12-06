@@ -109,7 +109,7 @@ describe("the schemas a source syncs", () => {
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
     const schemas = screen.getByRole("textbox", { name: "Schemas" });
     expect((schemas as HTMLInputElement).placeholder).toBe("All schemas");
-    await user.type(schemas, "sales, finance");
+    await user.type(schemas, "sales{Enter}finance");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.sources.get(source.id)?.schemas).toEqual(["sales", "finance"]));
     expect(api.callsTo("PATCH", /datasources\//).at(-1)?.body).toEqual({
@@ -117,6 +117,48 @@ describe("the schemas a source syncs", () => {
     });
     expect(await screen.findByText(/from 2 chosen schemas/, {}, { timeout: 8000 })).toBeTruthy();
   }, 15_000);
+
+  it("keep their names exactly, and are not sent when they were not changed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    // Names a database allows: blanks at the ends, and a comma.
+    const source = savedSource(engine("postgres"), {
+      settings: {
+        host: "db.internal",
+        port: 5432,
+        database: "shop",
+        user: "reader",
+        tls: "require",
+      },
+      secrets: { password: { set: true }, caCertificate: { set: false } },
+      schemas: [" finance ", "sales,west"],
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const list = screen.getByRole("list", { name: "Schemas Novi reads" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["\u2423finance\u2423", "sales,west"]);
+
+    // Another property changes: the schemas are not touched, and not sent.
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Ledger");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)).toHaveLength(1));
+    expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)[0]?.body).toEqual({ name: "Ledger" });
+    expect(api.sources.get(source.id)?.schemas).toEqual([" finance ", "sales,west"]);
+
+    // One more is added: the others go back as they were.
+    await user.type(screen.getByRole("textbox", { name: "Schemas" }), " ops ");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.sources.get(source.id)?.schemas).toEqual([" finance ", "sales,west", " ops "]),
+    );
+  });
 
   it("are not offered for an engine without schemas", async () => {
     const user = userEvent.setup();
