@@ -13,7 +13,13 @@ export { Checkbox } from "./Checkbox.tsx";
 export { Combobox, type ComboboxOption } from "./Combobox.tsx";
 export { type Command, CommandPalette, useCommandPaletteShortcut } from "./CommandPalette.tsx";
 export { cx } from "./cx.ts";
-export { ConfirmDialog, Dialog, DialogError, DialogFooter } from "./Dialog.tsx";
+export {
+  ConfirmDialog,
+  Dialog,
+  DialogError,
+  DialogFooter,
+  type DialogProps,
+} from "./Dialog.tsx";
 export { Entries, type EntriesProps, type Entry } from "./Entries.tsx";
 export { Field, FieldSet, useFieldControl } from "./Field.tsx";
 export { Form } from "./Form.tsx";

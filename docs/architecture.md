@@ -1832,7 +1832,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - Saves hold to one module (`app/saving.tsx`): one at a time for each
   thing they change, each with its own answer; their requests end when
   the screen goes away; and when someone else saved first, the person
-  chooses whose changes stay. A form or a set of grants being changed
+  chooses whose changes stay: in a dialog over the page, or, for what is
+  saved from a dialog, in that dialog's place (`SavingDialog`), so one
+  frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
   checks: permissions, people, settings, and a data source's connection.

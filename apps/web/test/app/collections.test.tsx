@@ -168,6 +168,13 @@ describe("a rename someone else got ahead of", () => {
     const conflict = await screen.findByRole("dialog", {
       name: "Someone else changed this collection",
     });
+    // The choice takes the rename's place: one frame, one close button, nothing of the form,
+    // drawn or hidden beneath it.
+    expect(screen.getAllByRole("dialog", { hidden: true })).toEqual([conflict]);
+    expect(screen.getAllByRole("button", { name: "Close", hidden: true })).toHaveLength(1);
+    expect(screen.queryByRole("textbox", { name: "Name", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
     expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
       "Description",
     );
