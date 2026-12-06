@@ -656,6 +656,33 @@ export function buildCartesian(
   const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
 
+  // Axes. The value axis (the left one, of a combo) spans what is drawn
+  // along it; an end a person set is kept, and rows drawn past it counted.
+  const left =
+    kind === "combo"
+      ? measures.filter(
+          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
+        )
+      : measures;
+  const extents = valueExtents(
+    kind,
+    settings,
+    data,
+    x.name,
+    seriesColumn?.name,
+    seriesKeys,
+    left.map((column) => column.name),
+  );
+  const span = extentOf(extents);
+  const valueFormat =
+    settings.stack === "normalized"
+      ? { style: "percent" as const, maximumFractionDigits: 0 }
+      : valueAxisFormat(
+          left,
+          settings.columns,
+          stats,
+          settings.stack === "stacked" ? span : undefined,
+        );
   const drawn: Drawn = { marks: [], info: {} };
   const markInfo = (table: HercegTable, names: readonly string[]): MarkInfo => ({
     table,
@@ -710,9 +737,11 @@ export function buildCartesian(
         : settings.stack === "stacked"
           ? true
           : undefined;
+    // Values on bars are written as their axis writes them ("1.5M" beside
+    // an axis of "1M", "2M"); tooltips and the table give them in full.
     const labels = settings.labels
-      ? stack === "fill"
-        ? { format: { style: "percent" as const, maximumFractionDigits: 0 } }
+      ? valueFormat !== undefined && typeof valueFormat !== "function"
+        ? { format: valueFormat }
         : true
       : undefined;
     if (kind === "bar") {
@@ -754,7 +783,13 @@ export function buildCartesian(
         text(data, {
           x: x.name,
           y: { field: name, offset: -10 },
-          label: { field: name, overlap: "hide" },
+          label: {
+            field: name,
+            overlap: "hide",
+            ...(valueFormat !== undefined && typeof valueFormat !== "function"
+              ? { format: valueFormat }
+              : {}),
+          },
           pick: false,
           inspect: false,
         }),
@@ -776,33 +811,6 @@ export function buildCartesian(
     );
   }
 
-  // Axes. The value axis (the left one, of a combo) spans what is drawn
-  // along it; an end a person set is kept, and rows drawn past it counted.
-  const left =
-    kind === "combo"
-      ? measures.filter(
-          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
-        )
-      : measures;
-  const extents = valueExtents(
-    kind,
-    settings,
-    data,
-    x.name,
-    seriesColumn?.name,
-    seriesKeys,
-    left.map((column) => column.name),
-  );
-  const span = extentOf(extents);
-  const valueFormat =
-    settings.stack === "normalized"
-      ? { style: "percent" as const, maximumFractionDigits: 0 }
-      : valueAxisFormat(
-          left,
-          settings.columns,
-          stats,
-          settings.stack === "stacked" ? span : undefined,
-        );
   let domain: [number, number] | undefined;
   if (settings.yMin !== null || settings.yMax !== null) {
     const set = valueDomain(settings, span);

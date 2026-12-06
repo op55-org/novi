@@ -55,3 +55,16 @@ describe("a stack's axis", () => {
     expect(drawn.drawing.issues).toEqual([]);
   });
 });
+
+describe("values written on bars", () => {
+  it("are written as their axis writes them, the full value left to tooltips and tables", async () => {
+    const result = fixtures.revenueByCategory();
+    const drawn = await draw("bar", result);
+    const texts = readDrawing(render(drawn.drawing, result)).texts;
+    expect(texts).toContain("400K");
+    expect(texts).toContain("412.9K");
+    expect(texts).not.toContain("412,870.40");
+    const table = await draw("table", result);
+    expect(render(table.drawing, result)).toContain("412,870.40");
+  });
+});
