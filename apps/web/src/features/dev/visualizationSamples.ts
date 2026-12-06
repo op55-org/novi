@@ -683,6 +683,19 @@ export const EXACT: readonly (Sample & { type: string; settings?: StoredSettings
     type: "bar",
     result: once("revenue-by-category-labels", fixtures.revenueByCategory),
   },
+  {
+    key: "line-sorted",
+    title: "A line of months whose rows are sorted by revenue",
+    type: "line",
+    result: once("revenue-by-month-sorted", fixtures.revenueByMonthSortedByRevenue),
+  },
+  {
+    key: "bars-single-times",
+    title: "Bars of orders at the times they were placed",
+    type: "bar",
+    settings: { x: "created_at", y: ["total"] },
+    result: once("raw-orders-times", () => fixtures.rawOrders(40)),
+  },
 ];
 
 /** A sample by key, among all the gallery's. */

@@ -769,3 +769,14 @@ export function averageByTeamAndRegion(): ResultSet {
     ],
   );
 }
+
+/** Revenue by month, the rows sorted by revenue, largest first, as a question may sort them. */
+export function revenueByMonthSortedByRevenue(): ResultSet {
+  const months = periods({ year: 2026, month: 1 }, 6, "month");
+  const revenue = [3_200, 5_400, 4_100, 6_800, 2_900, 5_900];
+  const rows = months.map((month, index) => [month, revenue[index] ?? 0]);
+  return makeResult(
+    [MONTH, REVENUE],
+    rows.sort((a, b) => Number(b[1]) - Number(a[1])),
+  );
+}
