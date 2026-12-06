@@ -1176,7 +1176,7 @@ worse than no chart.
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted. |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted. |
-| Rows past an end a person set for the value axis | Drawn to the edge and cut off, counted. |
+| Rows past an end a person set for a value axis (a chart's, a scatter's, a dial's) | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere. An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
 

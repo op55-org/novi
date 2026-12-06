@@ -1,4 +1,5 @@
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
+import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
   axisTitle,
   baseOptions,
@@ -184,6 +185,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       });
       axes.yScale = "linear";
     }
+    usableBounds(reader, axes);
     return {
       settings: {
         ...common,
@@ -277,6 +279,31 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         }),
       );
     }
+    // Ends a person set for the y axis: points past them are not drawn, and counted.
+    let yDomain: [number, number] | undefined;
+    if (settings.yMin !== null || settings.yMax !== null) {
+      const ys = rows.numbers(y.name);
+      let low = Number.POSITIVE_INFINITY;
+      let high = Number.NEGATIVE_INFINITY;
+      for (let row = 0; row < rows.length; row++) {
+        const value = ys[row] ?? Number.NaN;
+        if (!Number.isFinite(value)) continue;
+        low = Math.min(low, value);
+        high = Math.max(high, value);
+      }
+      yDomain = boundedDomain(
+        { min: settings.yMin, max: settings.yMax },
+        Number.isFinite(low) ? [low, high] : undefined,
+        settings.yScale,
+        false,
+      );
+      let cut = 0;
+      for (let row = 0; row < rows.length; row++) {
+        const value = ys[row] ?? Number.NaN;
+        if (passes(value, value, yDomain)) cut++;
+      }
+      issues.add("cut-off", y.name, cut);
+    }
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
@@ -298,9 +325,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...axisTitle(settings.yTitle, context),
         ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks(y, stats)),
         ...(yFormat ? { format: yFormat } : {}),
-        ...(settings.yMin !== null && settings.yMax !== null && settings.yMin < settings.yMax
-          ? { domain: [settings.yMin, settings.yMax] as [number, number] }
-          : {}),
+        ...(yDomain ? { domain: yDomain } : {}),
       },
     };
     const dimensions = [...names.map((column) => column.name)];

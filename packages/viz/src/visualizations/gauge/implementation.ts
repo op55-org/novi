@@ -1,4 +1,5 @@
 import { type ChartConfig, type ColumnInput, gauge, table } from "herceg";
+import { passes } from "../../charts/bounds.ts";
 import { baseOptions, niceCeil, requireColumn } from "../../charts/common.ts";
 import {
   numberAt,
@@ -85,6 +86,10 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     // A dial shows the first row: the others are counted.
     const issues = new IssueList(input);
     beyondFirst(issues, column.name, result.rowCount);
+    // A value past the dial's ends fills it to that end, written as it is: cut off.
+    if (value !== null && passes(value, value, [settings.min, settings.max])) {
+      issues.add("cut-off", column.name, 1);
+    }
     const options: ChartConfig = {
       ...baseOptions(input, settings, { issues }),
       fields,

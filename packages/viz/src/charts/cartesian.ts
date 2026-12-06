@@ -67,6 +67,7 @@ import {
 } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
+import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
   axisTitle,
   baseOptions,
@@ -224,6 +225,7 @@ export function resolveCartesian(
       axes.yScale = "linear";
     }
   }
+  usableBounds(reader, axes);
 
   const rowsPerSeries =
     series === null
@@ -848,7 +850,12 @@ export function buildCartesian(
 
   let domain: [number, number] | undefined;
   if (settings.yMin !== null || settings.yMax !== null) {
-    const set = valueDomain(settings, span);
+    const set = boundedDomain(
+      { min: settings.yMin, max: settings.yMax },
+      span,
+      settings.yScale,
+      true,
+    );
     domain = set;
     issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, data, source, set));
   }
@@ -1020,21 +1027,6 @@ function extentOf(extents: Extents): readonly [number, number] | undefined {
 }
 
 /**
- * The value axis' ends where a person set one or both: the ends set, and
- * an end left open at what is drawn there (never inside zero, which bars
- * and areas stand on).
- */
-function valueDomain(
-  settings: Pick<CartesianSettings, "yMin" | "yMax">,
-  span: readonly [number, number] | undefined,
-): [number, number] {
-  const [low, high] = span ?? [0, 1];
-  const from = settings.yMin ?? Math.min(0, low);
-  const to = settings.yMax ?? Math.max(0, high);
-  return from < to ? [from, to] : [from, from + 1];
-}
-
-/**
  * The rows drawn past the axis' ends. Rows of zero a chart filled in for
  * missing periods are not the result's, and are not counted.
  */
@@ -1044,14 +1036,13 @@ function rowsCut(
   source: HercegTable,
   [from, to]: readonly [number, number],
 ): number {
-  const slack = (to - from) * 1e-9;
   let count = 0;
   for (let row = 0; row < data.length; row++) {
     const low = extents.low[row] ?? Number.NaN;
     const high = extents.high[row] ?? Number.NaN;
     if (Number.isNaN(low) || Number.isNaN(high)) continue;
     if (data !== source && low === 0 && high === 0) continue;
-    if (low < from - slack || high > to + slack) count++;
+    if (passes(low, high, [from, to])) count++;
   }
   return count;
 }
