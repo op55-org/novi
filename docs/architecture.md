@@ -1533,22 +1533,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at home for a new one. Tabs of a browser tell each other on a
   `BroadcastChannel`, or through a storage event where there is none.
 - Server state is cached by TanStack Query. An unsaved question, and
-  unsaved changes to a saved one, live in the URL (`?q=`: the query and
-  its visualization as a versioned draft, base64url), so drills, reloads,
-  and the back button work; an address of an unknown version is refused.
-  A draft past 4,000 characters, which servers and proxies may refuse in
-  an address, is kept in the browser tab (in memory and session storage)
-  under an id made from it, and the address carries `~` and that id;
-  opened where it is not kept, the page says the unsaved question is not
-  here.
+  unsaved changes to a saved one, are the person's own: each draft (the
+  query, its visualization, and the revision of the saved question it was
+  started from, as one versioned document) is kept in the browser tab's
+  store (`app/keep.ts`, in memory and session storage), and the address
+  carries `?q=~`, the store's scope, and the draft's key, so drills,
+  reloads, and the back button work while nothing of a draft can be read
+  from an address. The store belongs to the session: it is forgotten when
+  the session ends or changes, claimed for whoever the page finds signed
+  in, and its scope is new each time, so a draft of another session's is
+  not opened (the page shows the saved question, or a new one, and says
+  nothing of it). One of this session's that the tab does not keep says
+  so in a line. A link shared on purpose is a saved question; a new
+  question on a table holds nothing of anyone's and has an address of its
+  own (`?q=start.`) that opens anywhere. An address that holds a whole
+  draft, as earlier releases wrote, is not opened.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
-- A draft of a saved question remembers the revision it was started from
-  (in the address too), and saving sends that one: a newer version read in
-  the background changes nothing on screen while there are unsaved
-  changes, and saving then meets the server's conflict. With nothing
-  unsaved, the page takes the newer version. A rename changes the name
-  alone and goes on top of the version last read.
+- A draft of a saved question carries the revision it was started from
+  wherever it is kept or restored (the tab's store, each history entry,
+  undo and redo), and saving sends that one: a newer version read in the
+  background changes nothing on screen while there are unsaved changes,
+  and saving then meets the server's conflict. With nothing unsaved, the
+  page takes the newer version. Only the person's own save or rename
+  moves a draft to a newer revision, carrying what changed since it was
+  sent (`app/drafts.ts`). A rename changes the name alone and goes on top
+  of the version last read.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.

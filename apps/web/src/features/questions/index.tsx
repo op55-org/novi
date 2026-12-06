@@ -1,9 +1,9 @@
 import "./questions.css";
 import { isNoviError, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { apiQuery } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -19,7 +19,7 @@ import {
   SkeletonText,
 } from "../../ui/index.ts";
 import { DataPicker } from "./DataPicker.tsx";
-import { type QuestionDraft, readDraftAddress } from "./draft.ts";
+import { type DraftRead, type QuestionDraft, readDraftAddress, savedDraft } from "./draft.ts";
 import { QuestionEditor } from "./QuestionEditor.tsx";
 
 /**
@@ -30,11 +30,42 @@ import { QuestionEditor } from "./QuestionEditor.tsx";
 
 const newRoute = getRouteApi("/app/question/new");
 
-/** `/question/new`: what data, then the question; or the draft the address holds. */
+/**
+ * The draft an address's `q` names, as the page shows it. Until a draft is
+ * being edited, the page follows the address: a draft this tab does not
+ * keep, or cannot read, says so, and its way on works. Once one is being
+ * edited, the editor owns the address, and an address that names nothing
+ * readable never takes that draft away. A draft that is not this
+ * session's is not opened, and its key is taken out of the address,
+ * saying nothing of it.
+ */
+function useAddressedDraft(q: string | undefined): {
+  read: DraftRead | undefined;
+  /** The draft being edited, kept while the address names nothing readable. */
+  editing: QuestionDraft | undefined;
+} {
+  const keep = useKeptWork();
+  const navigate = useNavigate();
+  const read = useMemo(() => (q === undefined ? undefined : readDraftAddress(keep, q)), [keep, q]);
+  const last = useRef<QuestionDraft | undefined>(undefined);
+  if (read?.kind === "draft") last.current = read.draft;
+  else if (read === undefined) last.current = undefined;
+  const foreign = read?.kind === "foreign" && last.current === undefined;
+  useEffect(() => {
+    if (!foreign) return;
+    void navigate({
+      to: ".",
+      search: (previous: Record<string, unknown>) => ({ ...previous, q: undefined }),
+      replace: true,
+    });
+  }, [foreign, navigate]);
+  return { read, editing: last.current };
+}
+
+/** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
   const { q, mode, dashboard } = newRoute.useSearch();
-  const keep = useKeptWork();
-  const draft = useMemo(() => (q === undefined ? undefined : readDraftAddress(keep, q)), [q]);
+  const { read, editing } = useAddressedDraft(q);
   if (mode === "sql") {
     return (
       <Page title={t("New SQL query")}>
@@ -43,7 +74,9 @@ export function NewQuestionPage() {
       </Page>
     );
   }
-  if (draft === undefined) {
+  if (editing === undefined) {
+    if (read?.kind === "missing") return <MissingDraft />;
+    if (read?.kind === "broken") return <BrokenLink message={read.error} />;
     return (
       <Page title={t("New question")}>
         <PageHeader title={t("New question")} />
@@ -51,14 +84,11 @@ export function NewQuestionPage() {
       </Page>
     );
   }
-  if ("error" in draft) {
-    return draft.missing ? <MissingDraft /> : <BrokenLink message={draft.error} />;
-  }
   // A drill or another table opens a new editor; back and forward within one change its draft.
   return (
     <QuestionEditor
-      key={draft.query.datasourceId}
-      initial={draft}
+      key={editing.query.datasourceId}
+      initial={editing}
       question={null}
       forDashboard={dashboard}
     />
@@ -67,24 +97,14 @@ export function NewQuestionPage() {
 
 const savedRoute = getRouteApi("/app/question/$id");
 
-/** `/question/:id`: a saved question with its answer, and the unsaved changes the address holds. */
+/** `/question/:id`: a saved question with its answer, and the unsaved changes the address names. */
 export function SavedQuestionPage() {
   const { id } = savedRoute.useParams();
   const { q } = savedRoute.useSearch();
-  const keep = useKeptWork();
+  const { read, editing } = useAddressedDraft(q);
   const question = useQuery(apiQuery(questionRoutes.get, { params: { id } }));
-  // The draft is read once per question: later changes of the address are the editor's.
-  const initial = useMemo<
-    | (QuestionDraft & { revision?: number | undefined })
-    | { error: string; missing?: true }
-    | undefined
-  >(() => {
-    const data = question.data;
-    if (data?.query.type !== "structured") return undefined;
-    return q === undefined
-      ? { query: data.query, visualization: data.visualization }
-      : readDraftAddress(keep, q);
-  }, [question.data?.id]);
+  // The question whose editor is open: from then on, the address is the editor's.
+  const opened = useRef<string | null>(null);
 
   if (question.isPending) {
     return (
@@ -123,7 +143,8 @@ export function SavedQuestionPage() {
     );
   }
   const data = question.data;
-  if (data.query.type !== "structured") {
+  const asSaved = savedDraft(data);
+  if (asSaved === null) {
     return (
       <Page title={data.name} width="full">
         <PageHeader title={data.name} description={data.description} />
@@ -135,28 +156,21 @@ export function SavedQuestionPage() {
       </Page>
     );
   }
-  if (initial === undefined) return null;
-  if ("error" in initial) {
-    return initial.missing ? (
-      <MissingDraft question={data.id} />
-    ) : (
-      <BrokenLink message={initial.error} />
-    );
+  if (opened.current !== data.id) {
+    if (read?.kind === "missing") return <MissingDraft question={data.id} />;
+    if (read?.kind === "broken") return <BrokenLink message={read.error} />;
   }
-  return (
-    <QuestionEditor
-      key={data.id}
-      initial={initial}
-      question={data}
-      baseRevision={initial.revision}
-    />
-  );
+  opened.current = data.id;
+  // A draft from an address that says no revision is taken as started from the first one: saving
+  // it then meets the conflict of anything saved since, never writing over it.
+  const initial = editing ? { ...editing, revision: editing.revision ?? 1 } : asSaved;
+  return <QuestionEditor key={data.id} initial={initial} question={data} />;
 }
 
 /**
- * The address names an unsaved question kept in another tab, or one this
- * tab no longer keeps: said in a line, with a way on. From a saved
- * question's address, the way on is the question as saved.
+ * The address names an unsaved question of this session's that this tab
+ * does not keep: said in a line, with a way on. From a saved question's
+ * address, the way on is the question as saved.
  */
 function MissingDraft({ question }: { question?: string }) {
   return (

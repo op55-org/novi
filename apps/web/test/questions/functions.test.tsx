@@ -3,11 +3,11 @@ import { builtinFunctions } from "@novi/query";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
+import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { datasource, ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion } from "./harness.tsx";
+import { FakeQuestionApi, openQuestion, withDraft } from "./harness.tsx";
 
 /**
  * The data source's description says which functions its engine runs:
@@ -37,7 +37,7 @@ describe("functions the data source's engine cannot run", () => {
   useBoxes(1200, 800);
 
   it("are not offered among the summaries", async () => {
-    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(ordersQuery()))}`);
+    openQuestion(shop(), withDraft("/question/new", draftOf(ordersQuery())));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Add a measure" }));
     const popover = await screen.findByRole("dialog");
@@ -52,7 +52,7 @@ describe("functions the data source's engine cannot run", () => {
       stages: [{ aggregations: [{ name: "median", expr: call("median", [col("total")]) }] }],
     };
     const api = shop();
-    openQuestion(api, `/question/new?q=${encodeDraft(draftOf(median))}`);
+    openQuestion(api, withDraft("/question/new", draftOf(median)));
     expect(await screen.findAllByText(/This data source cannot compute Median/)).not.toHaveLength(
       0,
     );

@@ -149,7 +149,10 @@ export function SaveDialog({
  * Saves changes to a saved question, sending the revision the draft was
  * started from: refused when someone saved it since.
  */
-export function useSaveChanges(question: Question | null, onSaved: (question: Question) => void) {
+export function useSaveChanges(
+  question: Question | null,
+  onSaved: (question: Question, sent: { draft: QuestionDraft; revision: number }) => void,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
@@ -164,10 +167,10 @@ export function useSaveChanges(question: Question | null, onSaved: (question: Qu
         },
       });
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, sent) => {
       queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
       await invalidateContent(queryClient);
-      onSaved(saved);
+      onSaved(saved, sent);
     },
   });
 }

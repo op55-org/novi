@@ -2,6 +2,7 @@ import type {
   CollectionNode,
   DatasourceSummary,
   FilterValues,
+  Me,
   Question,
   ResultSet,
   RunEvent,
@@ -13,6 +14,8 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { KeptWork } from "../../src/app/keep.ts";
+import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
 import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
@@ -74,6 +77,8 @@ function newQuestionId(): string {
 }
 
 export class FakeQuestionApi {
+  /** Who is signed in; null for no one. */
+  person: Me | null = me(false);
   questions = new Map<string, Question>();
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
@@ -221,9 +226,16 @@ export class FakeQuestionApi {
     const route = `${call.method} ${call.path}`;
     const body = call.body ?? {};
     if (route === "GET /api/v1/auth/status") {
-      return ok({ setupRequired: false, signedIn: true, siteName: "Novi", methods: [] });
+      return ok({
+        setupRequired: false,
+        signedIn: this.person !== null,
+        siteName: "Novi",
+        methods: [{ id: "password", name: "Email and password", shape: "credentials" }],
+      });
     }
-    if (route === "GET /api/v1/me") return ok(me(false));
+    if (route === "GET /api/v1/me") {
+      return this.person ? ok(this.person) : refuse(401, "unauthenticated", "Sign in first.");
+    }
     if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({
@@ -315,17 +327,39 @@ export class FakeQuestionApi {
   }
 }
 
-/** Opens the app at `path` over `api`. */
+/** Where to open the app: an address, or one made from the tab's store (to name a kept draft). */
+export type Opening = string | ((keep: KeptWork) => string);
+
+/** `path` with `draft` kept in the tab and named in its address, as the page names its drafts. */
+export const withDraft =
+  (path: string, draft: QuestionDraft): Opening =>
+  (keep) =>
+    `${path}?q=${draftAddress(keep, draft)}`;
+
+/**
+ * Opens the app at `path` over `api`. Given several, they are the tab's
+ * history, open at `index` (the last by default; the memory history
+ * reads 0 as the last too), as a browser keeps it across a reload. An address made from the tab's store is made as the
+ * person signed in, so it names a draft of their session.
+ */
 export function openQuestion(
   api: FakeQuestionApi,
-  path: string,
+  path: Opening | Opening[],
   /** `reload` keeps what the tab's session storage holds, as a reload of the page does. */
-  options: { reload?: boolean } = {},
+  options: { reload?: boolean; index?: number } = {},
 ) {
   vi.stubGlobal("fetch", api.fetch);
   if (!options.reload) sessionStorage.clear();
+  const keep = new KeptWork();
+  if (api.person) keep.claim(api.person.user.id);
+  const entries = (Array.isArray(path) ? path : [path]).map((each) =>
+    typeof each === "string" ? each : each(keep),
+  );
   const app = createNoviApp({
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history: createMemoryHistory({
+      initialEntries: entries,
+      initialIndex: options.index ?? entries.length - 1,
+    }),
     retry: false,
     visualizations: registry,
   });
@@ -333,5 +367,5 @@ export function openQuestion(
   const view = render(<NoviApp app={app} />);
   const router = app.router();
   const queryClient = app.queryClient();
-  return { ...view, router, queryClient };
+  return { ...view, app, router, queryClient };
 }

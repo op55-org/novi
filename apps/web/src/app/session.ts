@@ -41,6 +41,11 @@ export interface SessionOptions {
   endRequests: () => void;
   /** Forgets what the browser keeps for whoever was signed in: drafts, recent choices. */
   forget: () => void;
+  /**
+   * What the browser keeps is `person`'s from now on: kept for anyone else,
+   * it is forgotten (a tab restored after someone else signed in).
+   */
+  claim: (person: string) => void;
   tabs: TabChannel;
 }
 
@@ -184,7 +189,10 @@ export class Session {
     this.#options.forget();
 
     this.#person = change.person;
-    if (change.person !== null) this.#last = change.person;
+    if (change.person !== null) {
+      this.#last = change.person;
+      this.#options.claim(change.person);
+    }
     // Nothing that could block leaving is drawn now; the new router starts at `to`.
     this.#options.history.replace(change.to, undefined, { ignoreBlocker: true });
     const parts = this.#options.start(this);
@@ -212,6 +220,7 @@ export class Session {
     if (this.#person === undefined) {
       this.#person = person;
       this.#last = person;
+      this.#options.claim(person);
       return;
     }
     if (this.#person === person) return;

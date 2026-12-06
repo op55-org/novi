@@ -12,11 +12,14 @@ import {
   sortByColumns,
 } from "@novi/query";
 import { describe, expect, it } from "vitest";
+import { KeptWork } from "../../src/app/keep.ts";
 import {
-  decodeDraft,
+  draftAddress,
   draftOf,
-  encodeDraft,
   type QuestionDraft,
+  readDraftAddress,
+  readDraftDocument,
+  sameContent,
   sameDraft,
 } from "../../src/features/questions/draft.ts";
 import {
@@ -169,40 +172,74 @@ describe("the editor's reducer", () => {
   });
 });
 
-describe("an unsaved question in the address", () => {
-  it("comes back whole from its text", () => {
-    const draft = run(initialEditor(draftOf(ordersQuery())), sumOfTotal, byMonth, completed, {
-      type: "visualization",
-      visualization: { type: "line", settings: { title: "Revenue — “gross”" } },
-    }).present;
-    const text = encodeDraft(draft);
-    expect(text).toMatch(/^[A-Za-z0-9_-]+$/);
-    const read = decodeDraft(text);
-    expect("error" in read).toBe(false);
-    expect(sameDraft(read as QuestionDraft, draft)).toBe(true);
+describe("an unsaved question kept in the tab", () => {
+  const keep = () => {
+    sessionStorage.clear();
+    const store = new KeptWork();
+    store.claim("01a24000-0000-7000-8000-000000000001");
+    return store;
+  };
+
+  it("comes back whole, with the revision it was started from", () => {
+    const draft = {
+      ...run(initialEditor(draftOf(ordersQuery())), sumOfTotal, byMonth, completed, {
+        type: "visualization",
+        visualization: { type: "line", settings: { title: "Revenue — “gross”" } },
+      }).present,
+      revision: 3,
+    };
+    const store = keep();
+    const read = readDraftAddress(store, draftAddress(store, draft));
+    expect(read.kind === "draft" && sameDraft(read.draft, draft)).toBe(true);
   });
 
-  it("refuses text cut short, and a draft of a version it does not know", () => {
-    const text = encodeDraft(draftOf(ordersQuery()));
-    expect(decodeDraft(text.slice(0, text.length - 7))).toHaveProperty("error");
-    expect(decodeDraft("not a question")).toHaveProperty("error");
-    const future = btoa(JSON.stringify({ version: 2, ...draftOf(ordersQuery()) }))
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-    const refused = decodeDraft(future);
+  it("refuses a draft of a version it does not know, and one the schema does not accept", () => {
+    expect(readDraftDocument({ version: 2, ...draftOf(ordersQuery()) })).toHaveProperty("error");
+    const refused = readDraftDocument({ version: 2, ...draftOf(ordersQuery()) });
     expect("error" in refused && refused.error).toContain("another version of Novi");
-  });
-
-  it("refuses a query the schema does not accept", () => {
-    const bad = btoa(
-      JSON.stringify({
+    expect(
+      readDraftDocument({
         version: 1,
         query: { type: "structured" },
         visualization: { type: "auto", settings: {} },
       }),
+    ).toHaveProperty("error");
+    expect(readDraftDocument("not a question")).toHaveProperty("error");
+  });
+});
+
+describe("a draft and its revision", () => {
+  const at = (revision: number) => ({ ...draftOf(ordersQuery()), revision });
+
+  it("go together through edits, undo, redo, and back and forward", () => {
+    const other = { ...draftOf({ ...ordersQuery(), stages: [{ limit: 5 }] }), revision: 3 };
+    const state = run(initialEditor(at(2)), sumOfTotal, { type: "replace", draft: other });
+    expect(state.present.revision).toBe(3);
+    const undone = run(state, { type: "undo" });
+    expect(undone.present.revision).toBe(2);
+    expect(run(undone, { type: "redo" }).present).toEqual(other);
+    expect(run(state, completed).present.revision).toBe(3);
+  });
+
+  it("move to the person's own save, with what changed since it was sent, and no other", () => {
+    const sent = run(initialEditor(at(2)), sumOfTotal).present;
+    // Sent at 2; then a filter was added, and a draft of revision 1 came back and was undone.
+    const state = run(
+      initialEditor(at(2)),
+      sumOfTotal,
+      completed,
+      { type: "replace", draft: at(1) },
+      { type: "undo" },
     );
-    expect(decodeDraft(bad)).toHaveProperty("error");
+    const saved = { ...sent, revision: 3 };
+    const after = run(state, { type: "carried", from: 2, sent, saved });
+    expect(after.present.revision).toBe(3);
+    expect(sameExprOfQuery(after.present, sent)).toBe(false);
+    expect(after.present.query.stages[0]?.filters).toHaveLength(1);
+    // The draft started from 1 keeps its revision.
+    expect(after.past.some((draft) => draft.revision === 1)).toBe(false);
+    expect(after.future.some((draft) => draft.revision === 1)).toBe(true);
+    expect(after.past.every((draft) => draft.revision === 3)).toBe(true);
   });
 });
 
@@ -223,7 +260,7 @@ describe("unsaved changes to a saved question", () => {
     const reordered = reversed(saved) as QuestionDraft;
     expect(Object.keys(reordered.query)).not.toEqual(Object.keys(saved.query));
     expect(sameDraft(reordered, saved)).toBe(true);
-    expect(sameDraft(decodeDraft(encodeDraft(saved)) as QuestionDraft, saved)).toBe(true);
+    expect(sameContent(reordered, saved)).toBe(true);
   });
 
   it("are some after an edit, and none again after undoing it", () => {

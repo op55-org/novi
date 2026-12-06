@@ -1,5 +1,6 @@
 import type { StructuredQuery, Visualization } from "@novi/core";
 import type { DroppedPart, EditResult } from "@novi/query";
+import { keepFieldChangesSince } from "../../app/drafts.ts";
 import type { QuestionDraft } from "./draft.ts";
 
 /**
@@ -8,6 +9,11 @@ import type { QuestionDraft } from "./draft.ts";
  * the edit's result says what it dropped or why it was refused, which the
  * page shows. Changes of a visualization's settings made one after another
  * (typing a title, dragging a number) are one step.
+ *
+ * Each step is a whole draft, with the revision it was started from: an
+ * edit keeps the present's revision, and undo, redo, back, and forward
+ * bring back a draft with its own. Only the person's own save or rename
+ * moves a draft to a newer revision (`carried`).
  */
 export interface EditorState {
   /** Earlier drafts, oldest first. */
@@ -37,6 +43,13 @@ export type EditorAction =
   | { type: "replace"; draft: QuestionDraft }
   /** A newer version of the saved question, taken when nothing was unsaved: history starts again. */
   | { type: "reset"; draft: QuestionDraft }
+  /**
+   * The person's own save or rename, sent from revision `from`, made
+   * `saved` at its revision: every draft started from `from` is carried
+   * onto it, keeping what it changed since `sent` (`app/drafts.ts`). Drafts
+   * started from another revision keep theirs.
+   */
+  | { type: "carried"; from: number; sent: QuestionDraft; saved: QuestionDraft }
   /** Clears the notice. */
   | { type: "dismiss" };
 
@@ -102,7 +115,30 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return step(state, action.draft, null);
     case "reset":
       return initialEditor(action.draft);
+    case "carried": {
+      const onto = (draft: QuestionDraft): QuestionDraft =>
+        draft.revision === action.from ? carry(action.sent, draft, action.saved) : draft;
+      return {
+        ...state,
+        past: state.past.map(onto),
+        present: onto(state.present),
+        future: state.future.map(onto),
+        merging: null,
+      };
+    }
     case "dismiss":
       return state.notice === null ? state : { ...state, notice: null };
   }
+}
+
+/** A draft started from what was sent, on what was saved: its changes since, at the saved revision. */
+function carry(sent: QuestionDraft, held: QuestionDraft, saved: QuestionDraft): QuestionDraft {
+  const content = (draft: QuestionDraft) => ({
+    query: draft.query,
+    visualization: draft.visualization,
+  });
+  return {
+    ...keepFieldChangesSince(content(sent), content(held), content(saved)),
+    revision: saved.revision,
+  };
 }
