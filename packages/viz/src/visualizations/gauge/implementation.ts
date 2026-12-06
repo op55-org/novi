@@ -103,10 +103,10 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     beyondFirst(issues, column.name, result.rowCount);
     // A value past the dial's ends fills it to that end, written as it is: cut off.
     if (value !== null && passes(value, value, [settings.min, settings.max])) {
-      issues.add("cut-off", column.name, 1);
+      issues.add("cut-off", column.name, 1, { ends: "dial" });
     }
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       legend: false,
       marks: [

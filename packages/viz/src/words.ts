@@ -39,9 +39,9 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row has a {column} of zero or less and is not shown.",
     other: "{count} rows have a {column} of zero or less and are not shown.",
   },
-  "{count} rows repeat the place of a later row and are not shown.": {
-    one: "{count} row repeats the place of a later row and is not shown.",
-    other: "{count} rows repeat the place of a later row and are not shown.",
+  "{count} rows have the same {place} as a later row; the later one is shown.": {
+    one: "{count} row has the same {place} as a later row; the later one is shown.",
+    other: "{count} rows have the same {place} as a later row; the later one is shown.",
   },
   "{count} rows flow back to where they came from and are not shown.": {
     one: "{count} row flows back to where it came from and is not shown.",
@@ -67,9 +67,17 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row goes past the ends set for the axis and is cut off.",
     other: "{count} rows go past the ends set for the axis and are cut off.",
   },
-  "{count} rows share a cell, and their {column} does not add up: it is not shown.": {
-    one: "{count} row shares a cell, and its {column} does not add up: it is not shown.",
-    other: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
+  "{count} rows go past the ends set for the dial and are cut off.": {
+    one: "{count} row goes past the ends set for the dial and is cut off.",
+    other: "{count} rows go past the ends set for the dial and are cut off.",
+  },
+  "{count} rows share a cell, and values of {column} cannot be combined.": {
+    one: "{count} row shares a cell, and values of {column} cannot be combined.",
+    other: "{count} rows share a cell, and values of {column} cannot be combined.",
+  },
+  "{count} saved settings could not be used.": {
+    one: "{count} saved setting could not be used.",
+    other: "{count} saved settings could not be used.",
   },
   "{count} smaller slices are gathered as “{other}”.": {
     one: "{count} smaller slice is gathered as “{other}”.",

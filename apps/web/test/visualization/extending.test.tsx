@@ -129,7 +129,7 @@ const dotPlotImplementation: VisualizationImplementation<DotSettings> = {
     return {
       kind: "chart",
       options: {
-        ...baseOptions(input, settings, { issues }),
+        ...baseOptions(input, settings),
         marks: [point(table, { id: "dots", x, y, radius: settings.large ? 8 : 4 })],
       },
       series: [],

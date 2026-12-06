@@ -152,7 +152,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     leaveOutRepeated(input.table, place, kept, issues, spokes.name);
     const rows = keptRows(input.table, kept, [...place, value.name]);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       scales: { color: scale },
       legend: legendOption(settings.legend, keys.length, context),

@@ -32,7 +32,7 @@ describe("a combo's axes", () => {
       seriesSettings: { count: { display: "bar" } },
     });
     expect(drawn.changed.map((issue) => issue.message)).toEqual([
-      'Bars on both axes would cover each other; "Count" is drawn as a line.',
+      "Bars on both axes would cover each other; Count is drawn as a line.",
     ]);
     const marks = drawn.drawing.kind === "chart" ? drawn.drawing.options.marks : [];
     expect(marks.map((mark) => ("spec" in mark ? mark.spec.type : undefined))).toEqual([

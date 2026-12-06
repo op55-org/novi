@@ -111,7 +111,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const rows = keptRows(ends, kept, [source.name, target.name, value.name]);
     const fields = emptyTargetNamed(input.fields, target.name);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       legend: false,
       marks: [

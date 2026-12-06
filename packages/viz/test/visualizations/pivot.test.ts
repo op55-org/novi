@@ -44,8 +44,8 @@ describe("a pivot's cells of several rows", () => {
         rows: 2,
         column: "avg_total",
         reason: "shared",
-        message:
-          "2 rows share a cell, and their Average of Total does not add up: it is not shown.",
+        message: "2 rows share a cell, and values of Average of Total cannot be combined.",
+        source: "{count} rows share a cell, and values of {column} cannot be combined.",
       },
     ]);
   });

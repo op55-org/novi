@@ -150,7 +150,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     issues.add("outside-range", low.name, outside);
     const table = keptRows(input.table, kept, [x.name, open.name, high.name, low.name, close.name]);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       legend: false,
       marks: [
         candlestick(table, {

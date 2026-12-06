@@ -1358,7 +1358,23 @@ says how.
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
-  other setting drawn otherwise than set is said beside the drawing.
+  other setting drawn otherwise than set is said.
+- **What changes the reading is said wherever the drawing is read**: beside
+  it, in its accessible description (a chart's own, which ends with
+  them), and in its exports, in the same words, from one list
+  (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
+  drawn otherwise (cut off, shown as zero, gathered as "Other"), then the
+  settings not used as saved. A notice names a setting by its label in the
+  panel and says what is shown instead ("Order could not be used as saved;
+  “As in the results” is shown."; "Color of Books could not be used as
+  saved; the automatic color is shown."), a column by the name it was
+  saved under, a format refused in its own words ("The saved format
+  cannot be used for Count; its usual format is shown."), never a stored
+  key, a stored value, or a library's message; where the panel has no
+  control for a stored key, "A saved setting could not be used.". Several
+  settings of the wrong kind are one line with their count ("3 saved
+  settings could not be used.") that opens to each. The settings panel
+  lists them in the same words (`resolveSettings`).
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
   values of one measure combines nothing and is allowed for any measure:
@@ -1400,8 +1416,10 @@ says how.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 - **Words a drawing writes itself** ("(empty)", "Other", what it says of
-  rows left out) go through `VizContext.translate`, keyed by their English
-  text; the web app gives its own `t`. Definitions' names, groups, panel
+  rows left out and settings not used) go through `VizContext.translate`,
+  keyed by their English text; the web app gives its own `t`. Every
+  notice is in one table with a state that says it
+  (`packages/viz/test/notices.ts`). Definitions' names, groups, panel
   labels, and fit reasons are English too, and the app translates them
   where it shows them.
 
@@ -1417,9 +1435,9 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted. |
-| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted. |
-| Rows past an end a person set for a value axis (a chart's, a scatter's, a dial's) | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere. An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
 

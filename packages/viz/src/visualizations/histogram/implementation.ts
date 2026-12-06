@@ -176,7 +176,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     }
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       marks: [mark],
       legend: false,
       x: {

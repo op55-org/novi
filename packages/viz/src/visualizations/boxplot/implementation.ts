@@ -117,7 +117,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     const issues = new IssueList(input);
     rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       marks: [
         // One box a category, in the accent: the axis names each box, and
         // series would put the boxes side by side, each a slice of its band.

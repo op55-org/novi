@@ -205,7 +205,7 @@ export function buildHierarchy(
     });
   }
   const options: ChartConfig = {
-    ...baseOptions(input, settings, { issues }),
+    ...baseOptions(input, settings),
     fields,
     marks: [mark],
     ...(kind === "funnel" ? {} : { scales: { color: scale } }),

@@ -307,9 +307,9 @@ function rowsSharingCells(result: ResultSet, groupings: readonly string[]): numb
 
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
-  // Rows drawn as zero, or cut off at an end a person set, are drawn.
+  // Rows drawn as zero, cut off at an end a person set, or gathered into one part, are drawn.
   const issues = (drawing.issues ?? []).filter(
-    (issue) => issue.reason !== "shown-as-zero" && issue.reason !== "cut-off",
+    (issue) => !["shown-as-zero", "cut-off", "gathered"].includes(issue.reason),
   );
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;

@@ -42,6 +42,22 @@ describe("a visualization saved with a column that is gone", () => {
     expect(edit).toHaveBeenCalledTimes(1);
   });
 
+  it("is named in the settings panel as beside the drawing", async () => {
+    renderWithRegistry(
+      <VisualizationSettings
+        result={fixtures.ordersByStatus()}
+        type="bar"
+        settings={saved}
+        onChange={() => {}}
+      />,
+    );
+    const note = await screen.findByRole("note");
+    expect(within(note).getByRole("listitem").textContent).toBe(
+      "Y axis: “Revenue” is no longer in the results.",
+    );
+    expect(note.textContent).not.toContain("sum_total");
+  });
+
   it("says which where the page cannot edit, with nothing to press", async () => {
     shown(fixtures.ordersByStatus(), "bar", saved);
     await screen.findByText("Y axis: “Revenue” is no longer in the results.");

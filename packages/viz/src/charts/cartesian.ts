@@ -205,7 +205,10 @@ export function resolveCartesian(
     reader.issues.push({
       key: "stack",
       column: unstackable.name,
-      message: `Stacking adds values up, and "${unstackable.displayName}" does not add up; the values are drawn ${kind === "area" ? "overlapping" : "side by side"}.`,
+      message:
+        kind === "area"
+          ? "Stacking adds values up, and {column} does not add up; the values are drawn overlapping."
+          : "Stacking adds values up, and {column} does not add up; the values are drawn side by side.",
     });
     stack = "none";
   }
@@ -1142,7 +1145,7 @@ export function buildCartesian(
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
   const options: ChartConfig = {
-    ...baseOptions(input, settings, { issues }),
+    ...baseOptions(input, settings),
     fields,
     marks: drawn.marks,
     scales: { color: scale },

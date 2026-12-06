@@ -400,6 +400,7 @@ describe("a missing position", () => {
           column: "created_at_month",
           reason: "missing",
           message: "2 rows have no Created at: Month and are not shown.",
+          source: "{count} rows have no {column} and are not shown.",
         },
       ]);
     }

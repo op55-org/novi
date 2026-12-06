@@ -325,7 +325,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       marks,
       scales: { color: scale },

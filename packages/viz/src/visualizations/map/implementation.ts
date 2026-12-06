@@ -218,7 +218,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     rowsMeeting(table, needs, issues);
 
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       projection: projectionFor(stats, latitude.name, longitude.name),
       legend: legendOption(settings.legend, keys.length, context),

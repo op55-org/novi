@@ -121,7 +121,7 @@ export const implementation: VisualizationImplementation<DotSettings> = {
     return {
       kind: "chart",
       options: {
-        ...baseOptions(input, settings, { issues }),
+        ...baseOptions(input, settings),
         marks: [point(table, { id: "dots", x: settings.label, y: settings.value })],
       },
       series: [],
@@ -199,9 +199,10 @@ the input:
   each column must hold: a `value`, a `finite` number or none, `zero-or-more`,
   or `positive`), use `keptRows` where Herceg must not see a row (it
   refuses a negative rectangle of a treemap), and return
-  `issues: issues.issues` with the drawing. Give the list to
-  `baseOptions(input, settings, { issues })` so the description says it
-  too. The page shows the issues under the drawing.
+  `issues: issues.issues` with the drawing. `drawWith` says them, with
+  the settings it could not use as saved, beside the drawing, at the end
+  of a chart's description, and in its exports, from one list
+  (`Drawn.notices`).
 - The browser never combines rows of a measure that does not add up: no
   sum, share of a whole, stack, "Other", or total. Offer such a part only
   for measures that add up (`accepts: { additive: true }`,
@@ -341,6 +342,9 @@ toggles, and with each of its `variations`, a visualization:
   bar covers another, nothing passes the plot unsaid, a line follows its
   axis' order, every mark is declared, and each issue is in the chart's
   description in the notice's words;
+- says each of its notices in its export too, and nothing that the table
+  of notices (`test/notices.ts`) does not hold, each with a state that
+  says it: a new notice is read before it ships;
 - writes no key, such as the empty group's, as text;
 - is refused naming the column, or drawn without it in a list, when a
   column it was saved with is gone; never drawn with another, or under a
@@ -352,7 +356,7 @@ declares:
 | Declare | So the suite can |
 | --- | --- |
 | Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
-| Rows left out, in `issues` (`IssueList`), and `baseOptions(input, settings, { issues })` | Count them, and find them in the description |
+| Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description and the export |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Save each chosen column with a title and each series with a name, then take the column away |
 | `variations` covering every number of the panel | Draw each result with the settings that change it |

@@ -4,6 +4,7 @@ import * as fixtures from "../src/fixtures.ts";
 import {
   type Drawn,
   drawWith,
+  resolveSettings,
   resultStats,
   type StoredSettings,
   staleSettings,
@@ -101,15 +102,26 @@ export function describeVisualization(
       expect(resolved.settings).toMatchObject(testCase.resolvesTo);
     });
 
-    it("drops and reports a stored column the result no longer has", async () => {
+    it("drops and reports a stored column the result no longer has, named as the panel names it", async () => {
       const result = testCase.fits();
       const implementation = await definition.load();
-      const resolved = implementation.resolve(result.columns, resultStats(result), testCase.gone);
+      const resolved = resolveSettings(
+        implementation,
+        result.columns,
+        resultStats(result),
+        testCase.gone,
+      );
+      const labels = implementation.panel.sections.flatMap((section) =>
+        section.controls.map((control) => control.label),
+      );
       expect(resolved.issues).toContainEqual({
         key: expect.any(String),
         column: GONE,
         reason: expect.stringMatching(/^(gone|dropped)$/),
-        message: expect.stringContaining(`"${GONE}" is no longer in the results`),
+        message: expect.stringMatching(
+          new RegExp(`^(${labels.join("|")}): “${GONE}” is no longer in the results\\.$`),
+        ),
+        source: "{setting}: “{column}” is no longer in the results.",
       });
       expect(JSON.stringify(resolved.settings)).not.toContain(GONE);
     });

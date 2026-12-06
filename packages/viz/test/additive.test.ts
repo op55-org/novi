@@ -82,11 +82,13 @@ describe("what adds a measure up fits only measures that add up", () => {
         const result = asAverages(fixtures.revenueByMonthAndCategory());
         const drawn = await draw(type, result, { stack });
         expect(drawn.settings).toMatchObject({ stack: "none" });
-        expect(drawn.issues).toContainEqual({
-          key: "stack",
-          column: "sum_total",
-          message: `Stacking adds values up, and "Sum of Total" does not add up; the values are drawn ${place}.`,
-        });
+        expect(drawn.issues).toContainEqual(
+          expect.objectContaining({
+            key: "stack",
+            column: "sum_total",
+            message: `Stacking adds values up, and Sum of Total does not add up; the values are drawn ${place}.`,
+          }),
+        );
       });
     }
   }

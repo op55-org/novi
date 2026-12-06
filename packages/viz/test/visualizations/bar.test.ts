@@ -45,6 +45,7 @@ describe("a stack's axis", () => {
         column: "a",
         reason: "cut-off",
         message: "1 row goes past the ends set for the axis and is cut off.",
+        source: "{count} rows go past the ends set for the axis and are cut off.",
       },
     ]);
   });

@@ -97,6 +97,7 @@ describe("a chart whose saved column is gone", () => {
       {
         key: "yScale",
         message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+        source: "A logarithmic axis needs values above zero on lines; the axis is linear.",
       },
     ]);
   });

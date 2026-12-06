@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   type ColumnControl,
   type Drawn,
+  drawingToSVG,
+  drawsAsImage,
   drawWith,
+  noticeTexts,
   type ResultStats,
   resultStats,
   type SettingsPanel,
@@ -15,7 +18,15 @@ import {
 import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
+import { NOTICES } from "./notices.ts";
 import { drawingFaults, MARKS_READ } from "./read.ts";
+
+/** Said where a column a picker chose is gone, or cannot be used there. */
+const GONE = "{setting}: “{column}” is no longer in the results.";
+const UNFIT = "{setting}: {column} can no longer be used there.";
+
+/** Everything the drawings the suite made said, by its English text. */
+const said = new Set<string>();
 
 /**
  * The suite every visualization of a registry is held to, without a test
@@ -112,7 +123,20 @@ export function faultsOf(
     const shown = readText(render(drawn.drawing, result, drawn.settings));
     if (PRIVATE_KEY.test(shown)) failures.push("a key is written as text");
   } catch (error) {
+    for (const entry of staleSettings(error) ?? [])
+      said.add(entry.reason === "gone" ? GONE : UNFIT);
     return [error instanceof Error ? error.message : String(error)];
+  }
+  for (const notice of drawn.notices) {
+    for (const one of [notice, ...(notice.each ?? [])]) said.add(one.source);
+  }
+  for (const issue of drawn.issues) said.add(issue.source ?? issue.message);
+  // What changes the reading is said in the export, in the notices' words.
+  if (drawsAsImage(drawn.drawing)) {
+    const exported = readText(drawingToSVG(drawn, result, staticContext()));
+    for (const text of noticeTexts(drawn.notices)) {
+      if (!exported.includes(text)) failures.push(`its export does not say "${text}"`);
+    }
   }
   const { drawing } = drawn;
   if (drawing.truncated !== result.truncated) failures.push("cut short unsaid");
@@ -203,6 +227,13 @@ export function describeEveryVisualization(
     }
 
     if (only === undefined) {
+      it("says nothing the table of notices does not hold", () => {
+        // Each is read in `notices.ts` before it ships.
+        const known = new Set(NOTICES.map((entry) => entry.source));
+        expect([...said].filter((source) => !known.has(source))).toEqual([]);
+        expect(said.size).toBeGreaterThan(20);
+      });
+
       it("draws every result as its automatic choice", async () => {
         const failures: string[] = [];
         for (const { name, result } of results) {

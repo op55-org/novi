@@ -75,7 +75,7 @@ export function VisualizationSettings({
     () =>
       ready === null || result === undefined
         ? null
-        : resolveSettings(ready, result.columns, statsOf(result), settings),
+        : resolveSettings(ready, result.columns, statsOf(result), settings, t),
     [ready, result, settings],
   );
   const hasSeries =

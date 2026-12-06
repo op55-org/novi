@@ -1,12 +1,6 @@
 import "./visualization.css";
-import type { Json, ResultSet } from "@novi/core";
-import type {
-  DrawingIssue,
-  SettingIssue,
-  StoredSettings,
-  VisualizationDefinition,
-  VizContext,
-} from "@novi/viz";
+import type { Json } from "@novi/core";
+import type { Notice, StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
 import {
   memo,
   type ReactNode,
@@ -191,9 +185,7 @@ export const Visualization = memo(function Visualization({
   };
 
   let content: ReactNode;
-  let truncated = false;
-  let issues: readonly DrawingIssue[] = [];
-  let changed: readonly SettingIssue[] = [];
+  let notices: readonly Notice[] = [];
   switch (state.kind) {
     case "loading":
       content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
@@ -288,12 +280,10 @@ export const Visualization = memo(function Visualization({
         );
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
-        truncated = outcome.drawn.drawing.truncated;
-        issues = outcome.drawn.drawing.issues ?? [];
-        changed = outcome.drawn.changed;
+        notices = outcome.drawn.notices;
         content = (
           <DrawingView
-            describedBy={issues.length > 0 || changed.length > 0 ? noticeId : undefined}
+            describedBy={notices.length > 0 ? noticeId : undefined}
             drawn={outcome.drawn}
             result={state.result}
             label={label}
@@ -319,13 +309,7 @@ export const Visualization = memo(function Visualization({
       <div className="viz__body" ref={body}>
         {content}
       </div>
-      <Notices
-        id={noticeId}
-        truncated={truncated ? result : null}
-        onDownload={onDownload}
-        issues={issues}
-        changed={changed}
-      />
+      <Notices id={noticeId} notices={notices} onDownload={onDownload} />
     </div>
   );
 });
@@ -339,77 +323,55 @@ function tableSettings(settings: StoredSettings): StoredSettings {
   return columns === undefined ? {} : { columns };
 }
 
-/** One thing said beside a drawing, and what can be done about it. */
-interface NoticeLine {
-  key: string;
-  text: string;
-  action?: ReactNode;
-}
-
 /**
- * What the drawing does not show of the result, and why: rows cut short
- * ("Showing the first 2,000 rows", with a way to download them all where
- * the page has one), rows not drawn and rows drawn otherwise, in the
- * drawing's words ("3 rows have no Created at and are not shown."), then
- * the stored settings it could not draw as they were set. A chart never
- * leaves part of an answer out, or draws otherwise than it was set,
- * without saying so.
+ * What the drawing says of itself (`Drawn.notices`), in its words: rows
+ * cut short ("Showing the first 2,000 rows.", with a way to download them
+ * all where the page has one), rows not drawn and rows drawn otherwise
+ * ("3 rows have no Created at and are not shown."), then the stored
+ * settings it could not draw as they were set, several of the wrong kind
+ * as one line that opens to each. A chart never leaves part of an answer
+ * out, or draws otherwise than it was set, without saying so: here, in its
+ * description, and in its exports, from the one list.
  *
  * Beside the drawing it is one line, so a small card keeps its room: the
  * first notice, by what changes the reading most, and a button that opens
  * them all with their actions: a count where there are more, "More" where
- * the one notice is cut short, so that nothing is left to a pointer's
- * hover to read. The first's action stands in the line only where the
- * line opens nothing, so the button is never pushed out. Every drawing
- * but a chart is described by all of them (`id`); a chart's own
+ * the one notice is cut short or opens to several, so that nothing is left
+ * to a pointer's hover to read. The first's action stands in the line only
+ * where the line opens nothing, so the button is never pushed out. Every
+ * drawing but a chart is described by all of them (`id`); a chart's own
  * description says them.
  */
 function Notices({
   id,
-  truncated,
+  notices,
   onDownload,
-  issues,
-  changed,
 }: {
   id: string;
-  truncated: ResultSet | null;
+  notices: readonly Notice[];
   onDownload: (() => void) | undefined;
-  issues: readonly DrawingIssue[];
-  changed: readonly SettingIssue[];
 }) {
-  const download = onDownload ? (
-    <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton>
-  ) : undefined;
-  const lines: NoticeLine[] = [
-    ...(truncated
-      ? [
-          {
-            key: "truncated",
-            text: t("Showing the first {count} rows", { count: truncated.rowCount }),
-            action: download,
-          },
-        ]
-      : []),
-    ...issues.map((issue) => ({ key: `${issue.reason}-${issue.column}`, text: issue.message })),
-    ...changed.map((issue, index) => ({
-      key: `setting-${issue.key}-${issue.column ?? ""}-${index}`,
-      text: t(issue.message),
-    })),
-  ];
-  const [first, ...rest] = lines;
+  const actionOf = (notice: Notice) =>
+    notice.kind === "truncated" && onDownload ? (
+      <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton>
+    ) : undefined;
+  const [first, ...rest] = notices;
   const footer = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const cut = useCutShort(line, footer, first?.text ?? "");
   if (first === undefined) return null;
-  const described = [...issues.map((issue) => issue.message), ...changed.map((i) => t(i.message))];
-  const opens = rest.length > 0 || cut;
+  const described = notices.flatMap((notice) => [
+    notice.text,
+    ...(notice.each ?? []).map((each) => each.text),
+  ]);
+  const opens = rest.length > 0 || cut || first.each !== undefined;
   return (
     <>
       <div className="viz__footer" role="note" ref={footer}>
         <span className="viz__notice" ref={line}>
           {first.text}
         </span>
-        {opens ? null : first.action}
+        {opens ? null : actionOf(first)}
         {opens ? (
           <Popover>
             <PopoverTrigger asChild>
@@ -419,10 +381,17 @@ function Notices({
             </PopoverTrigger>
             <PopoverContent aria-label={t("What the drawing does not show")}>
               <ul className="viz__notices">
-                {lines.map((line) => (
-                  <li key={line.key}>
-                    {line.text}
-                    {line.action}
+                {notices.map((notice, index) => (
+                  <li key={`${notice.kind}-${index}`}>
+                    {notice.text}
+                    {actionOf(notice)}
+                    {notice.each ? (
+                      <ul>
+                        {notice.each.map((each, at) => (
+                          <li key={`${index}-${at}`}>{each.text}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </li>
                 ))}
               </ul>

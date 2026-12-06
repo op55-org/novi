@@ -12,7 +12,6 @@ import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, VizContext } from "../contracts.ts";
 import { formatOf, missingText, valueWriter } from "../fields.ts";
-import type { IssueList } from "../issues.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -75,21 +74,17 @@ export function numbersOf(table: HercegTable, field: string): ArrayLike<number> 
 }
 
 /**
- * What a chart's options start from: theme, time zone, locale, and the
- * description, which ends with `notes`, what `issues` say of rows left
- * out, and whether the result was cut short.
+ * What a chart's options start from: theme, time zone, locale, fields, and
+ * the person's description. `drawWith` ends the description with what the
+ * drawing says of itself (`Drawn.notices`): the rows it does not draw as
+ * they are, and the settings it could not use as saved.
  */
 export function baseOptions(
   input: Pick<BuildInput<unknown>, "context" | "result" | "fields">,
   settings: { title: string; description: string },
-  extra: { notes?: readonly string[]; issues?: IssueList } = {},
 ): Omit<ChartConfig, "marks"> {
   const { context, result } = input;
-  const notes = [...(extra.notes ?? []), ...(extra.issues?.messages ?? [])];
-  if (result.truncated) notes.push(truncationNote(result.rowCount, context));
-  const description = [settings.description.trim(), ...notes]
-    .filter((text) => text !== "")
-    .join(" ");
+  const description = settings.description.trim();
   const options: Omit<ChartConfig, "marks"> = {
     theme: themeFor(context.theme),
     timeZone: result.timeZone,
@@ -101,14 +96,6 @@ export function baseOptions(
   if (description !== "") options.description = description;
   if (context.mode === "static") options.animation = false;
   return options;
-}
-
-/** "Showing the first 2,000 rows." */
-export function truncationNote(
-  rowCount: number,
-  context: Pick<VizContext, "locale" | "translate">,
-): string {
-  return wordsOf(context)("Showing the first {count} rows.", { count: rowCount });
 }
 
 /**

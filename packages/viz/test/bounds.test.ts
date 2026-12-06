@@ -65,9 +65,11 @@ describe("a scatter's ends", () => {
 });
 
 describe("a dial's ends", () => {
-  it("count the value they cut off, in the same words", async () => {
+  it("count the value they cut off, as the dial's", async () => {
     const drawn = await draw("gauge", fixtures.totalRevenue(), { min: 0, max: 1000 });
-    expect(cutOff(drawn.drawing.issues)).toEqual([CUT]);
+    expect(cutOff(drawn.drawing.issues)).toEqual([
+      "1 row goes past the ends set for the dial and is cut off.",
+    ]);
   });
 });
 

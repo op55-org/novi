@@ -71,6 +71,7 @@ export type {
   IconElement,
   IconShape,
   MarkInfo,
+  Notice,
   NumberTile,
   PivotDrawing,
   ProgressTile,
@@ -122,7 +123,16 @@ export {
   pivotCellClick,
   pivotModelOptions,
 } from "./grid.ts";
-export { IssueList, keptRows, type Need, type Needed, rowsMeeting } from "./issues.ts";
+export {
+  ISSUE_MESSAGES,
+  type IssueDetail,
+  IssueList,
+  keptRows,
+  type Need,
+  type Needed,
+  rowsMeeting,
+} from "./issues.ts";
+export { noticesOf, noticeTexts } from "./notices.ts";
 export type {
   BandsControl,
   ColorControl,
