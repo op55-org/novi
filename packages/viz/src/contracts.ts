@@ -161,6 +161,7 @@ export interface BuildInput<S> {
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `beyond-first` | Come after the one row a tile or dial shows. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
+ * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -170,7 +171,8 @@ export type DrawingIssueReason =
   | "repeated"
   | "cycle"
   | "beyond-first"
-  | "shown-as-zero";
+  | "shown-as-zero"
+  | "cut-off";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the

@@ -732,28 +732,45 @@ export function buildCartesian(
     );
   }
 
-  // Axes.
+  // Axes. The value axis (the left one, of a combo) spans what is drawn
+  // along it; an end a person set is kept, and rows drawn past it counted.
+  const left =
+    kind === "combo"
+      ? measures.filter(
+          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
+        )
+      : measures;
+  const extents = valueExtents(
+    kind,
+    settings,
+    data,
+    x.name,
+    seriesColumn?.name,
+    seriesKeys,
+    left.map((column) => column.name),
+  );
+  const span = extentOf(extents);
   const valueFormat =
     settings.stack === "normalized"
       ? { style: "percent" as const, maximumFractionDigits: 0 }
       : valueAxisFormat(
-          kind === "combo"
-            ? measures.filter(
-                (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
-              )
-            : measures,
+          left,
           settings.columns,
           stats,
-          settings.stack === "stacked" ? stackedExtent(data, x.name, yNames) : undefined,
+          settings.stack === "stacked" ? span : undefined,
         );
+  let domain: [number, number] | undefined;
+  if (settings.yMin !== null || settings.yMax !== null) {
+    const set = valueDomain(settings, span);
+    domain = set;
+    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, data, source, set));
+  }
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
-    ...(settings.yMin !== null || settings.yMax !== null
-      ? { domain: valueDomain(settings, data, yNames) }
-      : {}),
+    ...(domain ? { domain } : {}),
   };
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
@@ -816,52 +833,140 @@ export function buildCartesian(
   };
 }
 
-/** The extent of stacked totals, for choosing the axis' format. */
-function stackedExtent(
-  source: HercegTable,
-  x: string,
-  measures: readonly string[],
-): readonly [number, number] {
-  const totals = new Map<string, number>();
-  const kind = source.kind(x);
-  for (let row = 0; row < source.length; row++) {
-    const at = String(kind === "category" ? source.value(x, row) : source.numbers(x)[row]);
-    let sum = totals.get(at) ?? 0;
-    for (const measure of measures) {
-      const value = source.numbers(measure)[row] ?? 0;
-      if (Number.isFinite(value) && value > 0) sum += value;
-    }
-    totals.set(at, sum);
-  }
-  let largest = 0;
-  for (const total of totals.values()) largest = Math.max(largest, total);
-  return [0, largest];
+/** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
+interface Extents {
+  low: Float64Array;
+  high: Float64Array;
 }
 
-/** The value axis' fixed ends, filling an end left open from the data. */
-function valueDomain(
+/**
+ * Where each row is drawn along the value axis, as the chart draws it: a
+ * bar or an area from zero to its value, a line's point at its value, and
+ * a stack's segment from the rows below it to its top (positive values up,
+ * negative down), layered as Herceg layers stacks (series in legend order,
+ * then measures in order), as a share of its position's whole where
+ * stacked to 100%. `measures` are those along the axis.
+ */
+function valueExtents(
+  kind: CartesianKind,
   settings: CartesianSettings,
-  source: HercegTable,
+  data: HercegTable,
+  x: string,
+  series: string | undefined,
+  seriesOrder: readonly string[],
   measures: readonly string[],
-): [number, number] {
-  let low = Number.POSITIVE_INFINITY;
-  let high = Number.NEGATIVE_INFINITY;
-  for (const measure of measures) {
-    const values = source.numbers(measure);
-    for (let row = 0; row < source.length; row++) {
-      const value = values[row] ?? Number.NaN;
-      if (Number.isNaN(value)) continue;
-      low = Math.min(low, value);
-      high = Math.max(high, value);
+): Extents {
+  const low = new Float64Array(data.length).fill(Number.NaN);
+  const high = new Float64Array(data.length).fill(Number.NaN);
+  const widen = (row: number, from: number, to: number) => {
+    low[row] = Number.isNaN(low[row] ?? Number.NaN) ? from : Math.min(low[row] ?? from, from);
+    high[row] = Number.isNaN(high[row] ?? Number.NaN) ? to : Math.max(high[row] ?? to, to);
+  };
+  const values = measures.map((name) => data.numbers(name));
+  const stacked =
+    settings.stack !== "none" && (kind === "bar" || kind === "row" || kind === "area");
+  if (!stacked) {
+    measures.forEach((name, index) => {
+      const own = values[index];
+      const display = settings.seriesSettings[name]?.display ?? (index === 0 ? "bar" : "line");
+      const point = kind === "line" || (kind === "combo" && display === "line");
+      for (let row = 0; own && row < data.length; row++) {
+        const value = own[row] ?? Number.NaN;
+        if (!Number.isFinite(value)) continue;
+        widen(row, point ? value : Math.min(0, value), point ? value : Math.max(0, value));
+      }
+    });
+    return { low, high };
+  }
+  const position = (row: number) => String(data.value(x, row));
+  const rank = new Map(seriesOrder.map((key, index) => [key, index]));
+  const layer = (row: number) =>
+    series === undefined ? 0 : (rank.get(String(data.value(series, row))) ?? seriesOrder.length);
+  const rows = Array.from({ length: data.length }, (_, row) => row).sort(
+    (a, b) => layer(a) - layer(b) || a - b,
+  );
+  const wholes = new Map<string, number>();
+  if (settings.stack === "normalized") {
+    for (const row of rows) {
+      for (const own of values) {
+        const value = own[row] ?? Number.NaN;
+        if (Number.isFinite(value) && value > 0) {
+          wholes.set(position(row), (wholes.get(position(row)) ?? 0) + value);
+        }
+      }
     }
   }
-  if (!Number.isFinite(low)) {
-    low = 0;
-    high = 1;
+  const up = new Map<string, number>();
+  const down = new Map<string, number>();
+  for (const row of rows) {
+    const at = position(row);
+    const whole = settings.stack === "normalized" ? wholes.get(at) || 1 : 1;
+    for (const own of values) {
+      const value = (own[row] ?? Number.NaN) / whole;
+      if (!Number.isFinite(value)) continue;
+      if (value >= 0) {
+        const base = up.get(at) ?? 0;
+        up.set(at, base + value);
+        widen(row, base, base + value);
+      } else {
+        const base = down.get(at) ?? 0;
+        down.set(at, base + value);
+        widen(row, base + value, base);
+      }
+    }
   }
+  return { low, high };
+}
+
+/** The lowest and highest point drawn, or none. */
+function extentOf(extents: Extents): readonly [number, number] | undefined {
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < extents.low.length; row++) {
+    const from = extents.low[row] ?? Number.NaN;
+    const to = extents.high[row] ?? Number.NaN;
+    if (Number.isNaN(from) || Number.isNaN(to)) continue;
+    low = Math.min(low, from);
+    high = Math.max(high, to);
+  }
+  return Number.isFinite(low) ? [low, high] : undefined;
+}
+
+/**
+ * The value axis' ends where a person set one or both: the ends set, and
+ * an end left open at what is drawn there (never inside zero, which bars
+ * and areas stand on).
+ */
+function valueDomain(
+  settings: Pick<CartesianSettings, "yMin" | "yMax">,
+  span: readonly [number, number] | undefined,
+): [number, number] {
+  const [low, high] = span ?? [0, 1];
   const from = settings.yMin ?? Math.min(0, low);
-  const to = settings.yMax ?? high;
+  const to = settings.yMax ?? Math.max(0, high);
   return from < to ? [from, to] : [from, from + 1];
+}
+
+/**
+ * The rows drawn past the axis' ends. Rows of zero a chart filled in for
+ * missing periods are not the result's, and are not counted.
+ */
+function rowsCut(
+  extents: Extents,
+  data: HercegTable,
+  source: HercegTable,
+  [from, to]: readonly [number, number],
+): number {
+  const slack = (to - from) * 1e-9;
+  let count = 0;
+  for (let row = 0; row < data.length; row++) {
+    const low = extents.low[row] ?? Number.NaN;
+    const high = extents.high[row] ?? Number.NaN;
+    if (Number.isNaN(low) || Number.isNaN(high)) continue;
+    if (data !== source && low === 0 && high === 0) continue;
+    if (low < from - slack || high > to + slack) count++;
+  }
+  return count;
 }
 
 function drawCombo(

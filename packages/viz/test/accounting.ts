@@ -283,7 +283,10 @@ export function rowsShown(spec: Spec, table: HercegTable, options: ChartConfig):
 
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
-  const issues = (drawing.issues ?? []).filter((issue) => issue.reason !== "shown-as-zero");
+  // Rows drawn as zero, or cut off at an end a person set, are drawn.
+  const issues = (drawing.issues ?? []).filter(
+    (issue) => issue.reason !== "shown-as-zero" && issue.reason !== "cut-off",
+  );
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;
   switch (drawing.kind) {

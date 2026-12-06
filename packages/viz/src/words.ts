@@ -55,6 +55,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} cell has no {column} and shows 0.",
     other: "{count} cells have no {column} and show 0.",
   },
+  "{count} rows go past the ends set for the axis and are cut off.": {
+    one: "{count} row goes past the ends set for the axis and is cut off.",
+    other: "{count} rows go past the ends set for the axis and are cut off.",
+  },
   "{count} smaller slices are gathered as “{other}”.": {
     one: "{count} smaller slice is gathered as “{other}”.",
     other: "{count} smaller slices are gathered as “{other}”.",
