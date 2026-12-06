@@ -1,5 +1,8 @@
 import { type ResultSet, resultRows } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
+import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
   type ClusterOptions,
@@ -209,6 +212,47 @@ for (const { kind, title } of ON) {
         console.info(
           `A runner that died: its waiters were answered by a second execution ${after} ms after it died (lease 2,000 ms).`,
         );
+      });
+    });
+
+    describe("a server that stops with a run in flight", () => {
+      it("cancels it, gives back its claim, places, and row, and another server runs the statement", {
+        timeout: 30_000,
+      }, async () => {
+        cluster = await start({ servers: 2, statementLimit: 2, delayMs: 20, signals: "bus" });
+        const on = cluster;
+        const query = on.native("select 'in flight' as n");
+        const first = opening();
+        let held = false;
+        on.source.hold = () => {
+          if (held) return null;
+          held = true;
+          return first.promise;
+        };
+        const starter = run(on, 0, "analyst", query);
+        await waitFor(() => on.source.running === 1);
+        const waiter = run(on, 1, "admin", query);
+        await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
+        const id = on.servers[0]?.novi.services.membership?.id as string;
+        const began = performance.now();
+        await on.retire(0);
+        const tookMs = performance.now() - began;
+        expect(tookMs).toBeLessThan(STOP_DRAIN_MS + 2_000);
+        expect((await starter).error?.code).toBe("query-cancelled");
+        // The other server's run claimed the statement and ran it.
+        const answer = await waiter;
+        expect(answer.error).toBeNull();
+        expect(on.source.received).toHaveLength(2);
+        expect(on.source.cancelled).toBe(1);
+        const left = rowsOf(
+          await on.db.execute(sql`
+            select (select count(*)::int from servers where id = ${id}) as servers,
+                   (select count(*)::int from source_shares where server_id = ${id}) as shares,
+                   (select count(*)::int from shared_executions where server_id = ${id}
+                      and status in ('waiting', 'running')) as claims`),
+        )[0];
+        expect(left).toEqual({ servers: 0, shares: 0, claims: 0 });
+        first.open();
       });
     });
 

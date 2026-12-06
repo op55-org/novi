@@ -82,8 +82,16 @@ export interface NoviApp {
    */
   start(): Promise<void>;
   /**
-   * Stops background work, gives back what it holds for other servers, and
-   * closes data source pools; the database is the caller's.
+   * Cancels every run and download, so that their streams end, and refuses
+   * new ones. Stopping calls it first, before closing the listener, which
+   * waits for open streams.
+   */
+  cancel(): void;
+  /**
+   * Cancels (if not done yet), stops background work, gives back what it
+   * holds for other servers (its claims, its places once its statements
+   * ended, its row), and closes data source pools; the database is the
+   * caller's.
    */
   close(): Promise<void>;
 }
@@ -224,7 +232,11 @@ export function createApp(deps: AppDependencies): NoviApp {
     async start() {
       await membership?.start();
     },
+    cancel() {
+      services.pipeline.cancel();
+    },
     async close() {
+      services.pipeline.cancel();
       await services.jobs.stop();
       await services.pipeline.stop();
       await membership?.stop();

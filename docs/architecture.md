@@ -1163,6 +1163,20 @@ the rows of servers that died) runs on the pool, on its own.
   counts as current; the rebalance after the heartbeat writes what it
   holds.
 
+**Stopping.** On `SIGTERM` or `SIGINT` a server, in this order:
+
+1. Cancels every run and download, so their streams end (`query-cancelled`);
+   runs that arrive later are refused (`unavailable`).
+2. Closes its listener: each connection closes as its stream ends, and any
+   still open after 2 seconds is closed.
+3. Gives up its claims (a waiter on another server claims the statement and
+   runs it), gives back its places once its statements have ended (at most
+   3 seconds), and deletes its row.
+
+It ends within 8 seconds of the signal. When a statement it stopped has not
+ended in its engine (SQLite cannot be stopped mid-step from outside its
+thread), it ends by the signal itself rather than wait for that thread.
+
 **Limits.** A server takes places at a source only where the parts the
 servers that are up hold together stay within the limit: each server
 writes only its own part, inside a transaction (read committed, whatever

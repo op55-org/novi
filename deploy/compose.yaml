@@ -14,7 +14,7 @@ services:
       dockerfile: deploy/Dockerfile
     image: novi
     restart: unless-stopped
-    # Novi gives runs in flight 15 seconds to end when it is told to stop.
+    # Told to stop, Novi cancels runs in flight and ends within 8 seconds.
     stop_grace_period: 30s
     logging: &logging
       driver: json-file

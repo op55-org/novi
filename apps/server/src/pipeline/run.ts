@@ -428,7 +428,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
   const stopper = new AbortController();
-  const signal = AbortSignal.any([env.signal, stopper.signal]);
+  // The server stopping cancels it too, which ends its file.
+  const signal = AbortSignal.any([env.signal, stopper.signal, services.pipeline.lifetime]);
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
@@ -528,9 +529,12 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 // Phases
 // ---------------------------------------------------------------------------
 
-/** Stops a run that was cancelled or whose time is up. */
+/** Stops a run that was cancelled or whose time is up, or that its stopping server refuses. */
 function checkTime(context: RunContext): void {
   if (context.env.signal.aborted) throw cancelled();
+  if (context.env.services.pipeline.lifetime.aborted && context.spec.kind !== "refresh") {
+    throw stopping();
+  }
   if (Date.now() >= context.deadline) throw timedOut();
 }
 
@@ -1569,6 +1573,10 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
 }
 
 const cancelled = (): NoviError => stoppedError("cancelled");
+const stopping = (): NoviError =>
+  new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
+    details: { retryAfterSeconds: 2 },
+  });
 const timedOut = (): NoviError => stoppedError("timeout");
 
 /** A phase's product, which must exist once that phase has run. */

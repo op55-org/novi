@@ -1,4 +1,4 @@
-import { serve } from "@hono/node-server";
+import { type ServerType, serve } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { NoviError } from "@novi/core";
 import { createApp } from "./app.ts";
@@ -112,23 +112,77 @@ async function runServer(
   );
 
   let stopping = false;
-  const stop = async (signal: string) => {
+  const stop = async (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
+    const began = performance.now();
     logger.info("Novi is stopping.", { signal });
     setTimeout(() => {
-      logger.error("Stopping took too long; exiting.");
-      process.exit(1);
-    }, 15_000).unref();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+      logger.error("Stopping took too long; Novi ends now.");
+      end(signal);
+    }, STOP_MS).unref();
+    // 1. Runs and downloads are cancelled, so their streams end; new ones are refused.
+    novi.cancel();
+    // 2. No new connections; open ones close as their streams end, idle ones at once.
+    await closeListener(server, CLOSE_LISTENER_MS);
+    // 3. What it holds for the other servers: its claims, its places once its statements
+    // have ended, and its row.
     await novi.close();
     await signals?.close();
     await runtime.close();
-    logger.info("Novi stopped.");
+    logger.info("Novi stopped.", { durationMs: Math.round(performance.now() - began) });
+    if (novi.services.pipeline.stops.open > 0) {
+      logger.warn(
+        "A statement Novi stopped had not ended in its data source's engine; Novi ends without waiting for it.",
+        { statements: novi.services.pipeline.stops.open },
+      );
+      end(signal);
+    }
     process.exit(0);
   };
   process.on("SIGINT", () => void stop("SIGINT"));
   process.on("SIGTERM", () => void stop("SIGTERM"));
+}
+
+/** The longest stopping takes, from the signal: past it the process ends whatever is left. */
+export const STOP_MS = 8_000;
+/** How long open connections have to end once their runs are cancelled, before they are closed. */
+const CLOSE_LISTENER_MS = 2_000;
+
+/**
+ * Stops accepting connections, closes each one as soon as it is idle (its
+ * stream ended), and closes those still open after `waitMs`.
+ */
+async function closeListener(server: ServerType, waitMs: number): Promise<void> {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  const closeIdle = () => {
+    if ("closeIdleConnections" in server) server.closeIdleConnections();
+  };
+  closeIdle();
+  const idle = setInterval(closeIdle, 20);
+  const late = await Promise.race([
+    closed.then(() => false),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(true), waitMs).unref()),
+  ]);
+  clearInterval(idle);
+  if (late && "closeAllConnections" in server) {
+    server.closeAllConnections();
+    await closed;
+  }
+}
+
+/**
+ * Ends the process as the signal that stopped it would have. Exiting
+ * normally waits for every thread to finish its step, and a driver's
+ * thread inside a long native step (SQLite has no way to be interrupted
+ * from outside) would keep the process alive; the signal ends it with
+ * every thread.
+ */
+function end(signal: NodeJS.Signals): never {
+  process.removeAllListeners(signal);
+  process.kill(process.pid, signal);
+  // The signal is delivered at once; this is not reached.
+  process.exit(1);
 }
 
 async function runMigrations(config: Config, logger: Logger): Promise<void> {

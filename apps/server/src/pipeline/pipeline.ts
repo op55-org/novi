@@ -83,9 +83,16 @@ export interface Pipeline {
   /** The functions a dialect can run, worked out once per dialect. */
   supported(dialect: Dialect): ReadonlySet<string>;
   /**
-   * Cancels what it executes, ends background work, and gives back what this
-   * server holds for others: its claims, then its places once its
-   * statements have ended.
+   * Cancels everything this server runs, at once: runs (and their waits for
+   * a place, for memory, or for another server's statement), downloads,
+   * and background work, so every stream of theirs ends. Runs that arrive
+   * later are refused. Safe to call more than once.
+   */
+  cancel(): void;
+  /**
+   * Cancels (if not done yet), then gives back what this server holds for
+   * others: its claims, then its places once its statements have ended (at
+   * most `STOP_DRAIN_MS`).
    */
   stop(): Promise<void>;
 }
@@ -104,6 +111,9 @@ export interface SharedDeps {
 
 /** A hook of any point, as stored: each is only ever called with its own point's view. */
 type AnyHook = (view: unknown) => unknown;
+
+/** How long a stopping server waits for its cancelled statements to end before it gives back their places, in milliseconds. */
+export const STOP_DRAIN_MS = 3_000;
 
 /** Results in memory are at most this share of the memory tier when a shared store is behind it. */
 const SMALL_SHARE = 16;
@@ -132,6 +142,10 @@ export function createPipeline(
     );
   }
   const executions = new Executions(resolved.maxWaiters);
+  const cancel = () => {
+    lifetime.abort();
+    executions.cancelAll();
+  };
   return {
     limits: resolved,
     gate: new RunGate(resolved, places),
@@ -162,12 +176,12 @@ export function createPipeline(
       }
       return set;
     },
+    cancel,
     async stop() {
-      lifetime.abort();
+      cancel();
       // Its statements are cancelled; their places are given back once they have ended.
-      executions.cancelAll();
       await claims?.stop();
-      await places.stop();
+      await places.stop(STOP_DRAIN_MS);
     },
   };
 }
