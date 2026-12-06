@@ -11,6 +11,7 @@ import { Button, TextField } from "../../../ui/index.ts";
 import {
   type ChosenValue,
   DateRange,
+  type DayRange,
   pickPeriods,
   samePeriod,
   ValuesEditor,
@@ -29,6 +30,8 @@ export interface FilterControlProps {
   onApply: (value: ParameterValue) => void;
   /** Names the action that takes the value: "Apply" in the bar, "Use as default" in the settings. */
   applyLabel?: string;
+  /** The report's zone, the one its answers are in: the calendar's days are its days. */
+  timeZone: string;
 }
 
 /**
@@ -241,14 +244,16 @@ function BooleanControl({ value, onApply }: FilterControlProps) {
   );
 }
 
-/** A range of dates: quick ranges first, taken at once, then two days on the calendar. */
-function RangeControl({ value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
+/**
+ * A range of dates: quick ranges first, taken at once, then two days on
+ * the calendar. A range of instants (brushed on a chart) is kept as it is
+ * until a day is changed.
+ */
+function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: FilterControlProps) {
   const parsed = dateRangeSchema.safeParse(value);
   const range: RangeValue | undefined = parsed.success ? parsed.data : undefined;
-  const [days, setDays] = useState<{ from: string | null; to: string | null }>(
-    range?.type === "absolute"
-      ? { from: range.from?.slice(0, 10) ?? null, to: range.to?.slice(0, 10) ?? null }
-      : { from: null, to: null },
+  const [days, setDays] = useState<DayRange>(
+    range?.type === "absolute" ? { from: range.from, to: range.to } : { from: null, to: null },
   );
   const [error, setError] = useState<string | null>(null);
   const quick = pickPeriods(QUICK_RANGES);
@@ -290,7 +295,7 @@ function RangeControl({ value, onApply, applyLabel = t("Apply") }: FilterControl
         }}
         noValidate
       >
-        <DateRange input={days} onChange={(next) => setDays({ from: next.from, to: next.to })} />
+        <DateRange input={days} onChange={setDays} timeZone={timeZone} />
         {error ? (
           <p className="dash-filter__error" role="alert">
             {error}

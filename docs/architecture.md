@@ -455,6 +455,13 @@ such tables for both directions.
   and the start of a bucket are the first moment of that day or bucket in
   the report zone. The result carries the zone, and charts and tables write
   times in it, so two people in different places see the same bars.
+- Filters of time in the web app (a dashboard's date range, the question
+  builder's calendar) are shown in the zone the answers are in (before
+  one has come, the query's zone or the instance's). A range of instants,
+  brushed on a chart or made by a drill, shows as its days there, an end
+  at midnight as the last day it includes; it is kept as it is until a
+  day is changed, and then becomes those whole days, which the server
+  reads in the report zone.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric

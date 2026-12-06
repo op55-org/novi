@@ -63,7 +63,7 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { type ClickAction, DrillMenu } from "../drills/index.ts";
-import { fieldValuesSource, type ValuesSource } from "../filters/index.ts";
+import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { encodeDraft, draftOf as questionDraft } from "../questions/draft.ts";
 import {
   preloadDrawing,
@@ -398,6 +398,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       ),
     [draft.cards],
   );
+  // Dates and times in the filters are the report's, the zone its answers are in.
+  const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
     const targets = targetsByCard(type);
@@ -652,7 +654,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       columns,
       wired,
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
-      (from, to) => rangeWords(from, to),
+      // A range is written in the zone of the answer it was brushed on.
+      (from, to) =>
+        rangeWords(
+          from,
+          to,
+          (snapshot && snapshot.status !== "failed" ? snapshot.result?.timeZone : undefined) ??
+            timeZone,
+        ),
     );
     // Brushing a time axis sets the date range at once.
     const brushed =
@@ -793,7 +802,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       .flatMap((wire) => {
         const parameter = parametersById.get(wire.parameterId);
         if (!parameter) return [];
-        const words = valueWords(parameter, currentValue(parameter, values));
+        const words = valueWords(parameter, currentValue(parameter, values), timeZone);
         return words ? [`${parameter.name}: ${words}`] : [];
       })
       .join(" · ");
@@ -1056,6 +1065,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           ) : null}
           <FilterBar
             parameters={draft.parameters}
+            timeZone={timeZone}
             values={values}
             onChange={setValue}
             onReset={resetFilters}
@@ -1097,6 +1107,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         {panelFilter ? (
           <FilterSettings
             parameter={panelFilter}
+            timeZone={timeZone}
             parameters={draft.parameters}
             saved={savedIds.has(panelFilter.id)}
             cards={questionCards}
@@ -1330,4 +1341,32 @@ function replacedWords(things: readonly ReplacedThing[]): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("Something went wrong. Try again.");
+}
+
+/**
+ * The zone the dashboard's answers are in: that of the first card, in
+ * reading order, with an answer; undefined before any has come.
+ */
+function useAnswerZone(
+  runner: DashboardRunner,
+  cards: readonly { id: string }[],
+): string | undefined {
+  const ids = cards.map((card) => card.id).join(",");
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = ids.split(",").map((id) => runner.subscribe(id, listener));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
+    [runner, ids],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    for (const id of ids.split(",")) {
+      const run = runner.snapshot(id).run;
+      const zone = run && run.status !== "failed" ? run.result?.timeZone : undefined;
+      if (zone) return zone;
+    }
+    return undefined;
+  });
 }

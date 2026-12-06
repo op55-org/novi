@@ -13,6 +13,8 @@ export interface SentenceEnvironment {
   context: EditContext;
   /** Applies one of the library's edits to the question. */
   apply: (edit: (query: StructuredQuery) => EditResult) => void;
+  /** The report's zone, the one its answers are in: the calendar's days are its days. */
+  timeZone: string;
 }
 
 const Environment = createContext<SentenceEnvironment | null>(null);

@@ -40,6 +40,8 @@ export interface FilterSettingsProps {
   source: ValuesSource | null;
   dispatch: (action: EditorAction) => void;
   onClose: () => void;
+  /** The report's zone, the one its answers are in: dates and times are written in it. */
+  timeZone: string;
 }
 
 /** The choice of no column; never a target's key. */
@@ -60,6 +62,7 @@ export function FilterSettings({
   source,
   dispatch,
   onClose,
+  timeZone,
 }: FilterSettingsProps) {
   const [defaultOpen, setDefaultOpen] = useState(false);
   const index = parameters.findIndex((each) => each.id === parameter.id);
@@ -73,7 +76,7 @@ export function FilterSettings({
   const operators = operatorsOf(parameter.type);
   const operator = parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
   const listed = operator === "equals" || operator === "not-equals";
-  const defaultWords = valueWords(parameter, parameter.default ?? null);
+  const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 
   return (
     <Drawer
@@ -175,6 +178,7 @@ export function FilterSettings({
             <FilterControl
               parameter={parameter}
               value={parameter.default ?? null}
+              timeZone={timeZone}
               source={source}
               applyLabel={t("Use as default")}
               onApply={(value) => {

@@ -270,7 +270,15 @@ function OperatorForm({
       />
     );
   } else if (input?.editor === "date-range") {
-    editor = <DateRange input={input} onChange={setInput} />;
+    // "Is within" stops at an instant it names; "is between" includes it.
+    editor = (
+      <DateRange
+        input={input}
+        onChange={setInput}
+        timeZone={env.timeZone}
+        inclusiveEnd={operator !== "time-range"}
+      />
+    );
   } else if (input?.editor === "relative") {
     editor = (
       <RelativePeriod
@@ -383,6 +391,7 @@ type TimeMode = "quick" | "more";
  */
 function TimeFilter(props: ColumnFilterProps) {
   const { column, reading, onApply, applyLabel } = props;
+  const env = useSentenceEnvironment();
   const ref = column.ref.type === "output" ? null : column.ref;
   const operators = operatorsFor(column.baseType);
   const relative = operators.find((choice) => choice.editor === "relative");
@@ -411,6 +420,8 @@ function TimeFilter(props: ColumnFilterProps) {
   const [range, setRange] = useState<Extract<FilterInput, { editor: "date-range" }>>(
     readRange ?? { editor: "date-range", from: null, to: null },
   );
+  // A range is kept as it was read (a drill's instants, say) until a day is changed.
+  const [changedDays, setChangedDays] = useState(false);
   const [period, setPeriod] = useState<RelativeOptions>(
     readPeriod ?? { direction: "last", amount: 3, unit: "month", includeCurrent: false },
   );
@@ -425,6 +436,10 @@ function TimeFilter(props: ColumnFilterProps) {
     else onApply(built);
   };
   const applyRange = () => {
+    if (!changedDays && reading && readRange) {
+      apply(buildFilter(typed, reading.operator, reading.input));
+      return;
+    }
     const from = range.from?.trim() || null;
     const to = range.to?.trim() || null;
     if (from && to && between)
@@ -468,7 +483,15 @@ function TimeFilter(props: ColumnFilterProps) {
           }}
         >
           <h3 className="question-filter__heading">{t("Between days")}</h3>
-          <DateRange input={range} onChange={setRange} />
+          <DateRange
+            input={range}
+            onChange={(next) => {
+              setRange(next);
+              setChangedDays(true);
+            }}
+            timeZone={env.timeZone}
+            inclusiveEnd={reading?.operator !== within?.fn}
+          />
           <Button type="submit" size="compact" variant="secondary">
             {applyLabel}
           </Button>

@@ -1,5 +1,8 @@
 import "./filters.css";
+import { formatDay, isDateOnly, parseTime, settingsRoutes } from "@novi/core";
 import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
+import { useQuery } from "@tanstack/react-query";
+import { apiQuery } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Checkbox, NumberField, Select } from "../../ui/index.ts";
 
@@ -59,14 +62,62 @@ export interface DayRange {
   to: string | null;
 }
 
-/** Two days on the calendar, either of which may be left open. */
+/**
+ * A range's ends as the calendar shows them, in the report's zone: the
+ * day it starts on, and the last day it includes. An end is a day
+ * (`YYYY-MM-DD`) or an instant. An instant that ends the range is where
+ * it stops, so one at midnight shows the day before; with `inclusiveEnd`
+ * ("is between"), it is the last instant included. An end that names no
+ * time shows as open.
+ */
+export function rangeDays(range: DayRange, timeZone: string, inclusiveEnd = false): DayRange {
+  const day = (text: string | null, end: boolean): string | null => {
+    if (text === null) return null;
+    const trimmed = text.trim();
+    if (isDateOnly(trimmed)) return trimmed;
+    const instant = parseTime(trimmed, timeZone);
+    if (instant === null) return null;
+    // The last instant a range that stops at `instant` includes is the millisecond before.
+    return formatDay(end && !inclusiveEnd ? instant - 1 : instant, timeZone);
+  };
+  return { from: day(range.from, false), to: day(range.to, true) };
+}
+
+/**
+ * The zone a report's days are in, for the calendar and the words of its
+ * time filters: the zone its answers are in once one has come, else the
+ * zone its query names, else the instance's report zone; UTC until that is
+ * known.
+ */
+export function useReportZone(answered: string | undefined, named?: string | undefined): string {
+  const settings = useQuery({
+    ...apiQuery(settingsRoutes.get),
+    enabled: answered === undefined && named === undefined,
+  });
+  return answered ?? named ?? settings.data?.reportTimeZone ?? "UTC";
+}
+
+/**
+ * Two days on the calendar, either of which may be left open. A range
+ * given with instants (a bucket drilled into, a range brushed on a chart)
+ * shows as its days in `timeZone` and stays as it is until a day is
+ * changed; then the range becomes those whole days. `inclusiveEnd` says
+ * how an instant that ends it reads (see `rangeDays`).
+ */
 export function DateRange<R extends DayRange>({
   input,
   onChange,
+  timeZone,
+  inclusiveEnd = false,
 }: {
   input: R;
   onChange: (input: R) => void;
+  timeZone: string;
+  inclusiveEnd?: boolean;
 }) {
+  const shown = rangeDays(input, timeZone, inclusiveEnd);
+  const change = (end: "from" | "to", day: string) =>
+    onChange({ ...input, ...shown, [end]: day || null });
   return (
     <div className="filter-pair">
       <input
@@ -74,8 +125,8 @@ export function DateRange<R extends DayRange>({
         className="ui-input"
         data-size="compact"
         aria-label={t("First day")}
-        value={input.from ?? ""}
-        onChange={(event) => onChange({ ...input, from: event.target.value || null })}
+        value={shown.from ?? ""}
+        onChange={(event) => change("from", event.target.value)}
       />
       <span aria-hidden>–</span>
       <input
@@ -83,8 +134,8 @@ export function DateRange<R extends DayRange>({
         className="ui-input"
         data-size="compact"
         aria-label={t("Last day")}
-        value={input.to ?? ""}
-        onChange={(event) => onChange({ ...input, to: event.target.value || null })}
+        value={shown.to ?? ""}
+        onChange={(event) => change("to", event.target.value)}
       />
     </div>
   );

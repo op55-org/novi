@@ -37,6 +37,8 @@ export interface QuestionSentenceProps {
   /** The sentence names the page: a heading. */
   as?: "h1" | "p";
   className?: string;
+  /** The report's zone, the one its answers are in: dates and times are edited in it. */
+  timeZone: string;
 }
 
 type Kind = Exclude<SentencePart["kind"], "text">;
@@ -92,6 +94,7 @@ export function QuestionSentence({
   onEdit,
   as = "p",
   className,
+  timeZone,
 }: QuestionSentenceProps) {
   const parts = useMemo(() => sentence(query, metadata.provider), [query, metadata]);
   const root = useRef<HTMLDivElement>(null);
@@ -111,8 +114,9 @@ export function QuestionSentence({
         focusAfter.current ??= "any";
         onEdit(edit);
       },
+      timeZone,
     };
-  }, [query, metadata, onEdit]);
+  }, [query, metadata, onEdit, timeZone]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the

@@ -47,6 +47,7 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { collectionName, collectionParam } from "../collections/items.tsx";
+import { useReportZone } from "../filters/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
 import {
@@ -236,6 +237,11 @@ export function QuestionEditor({
     return { kind: "query", query };
   }, [question, base, asSaved, metadata, broken, canQuery, query]);
   const { runner, snapshot } = useQuestionRun(request);
+  // Dates and times in filters are the report's, the zone its answers are in.
+  const timeZone = useReportZone(
+    snapshot.result?.timeZone,
+    query?.type === "structured" ? query.options?.timeZone : undefined,
+  );
 
   // -- Names and saving --
   const parts = useMemo(
@@ -401,6 +407,7 @@ export function QuestionEditor({
     <QuestionSentence
       query={query}
       metadata={metadata}
+      timeZone={timeZone}
       onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
     />
