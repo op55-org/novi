@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -35,7 +36,6 @@ import {
   membersOf,
 } from "../people/memberships.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
-import { isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 import { AddPeopleDialog, GroupNameDialog, RemoveGroupDialog } from "./dialogs.tsx";
 
 /** One group: its members, adding and removing them, renaming the group, and removing it. */

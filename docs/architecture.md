@@ -1500,8 +1500,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
-- Saves on the people, groups, permissions, and settings screens hold to
-  one module (`features/admin/people/saving.tsx`): one at a time for each
+- Saves hold to one module (`app/saving.tsx`): one at a time for each
   thing they change, each with its own answer; their requests end when
   the screen goes away; and when someone else saved first, the person
   chooses whose changes stay. A form or a set of grants being changed

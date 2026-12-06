@@ -11,6 +11,7 @@ import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
+import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -57,7 +58,6 @@ import {
   type PersonDraft,
   rebaseDraft,
 } from "./personDraft.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** One person: what is known of them in the title row, their details as a form, and what can be done to them. */
 export function PersonPage() {

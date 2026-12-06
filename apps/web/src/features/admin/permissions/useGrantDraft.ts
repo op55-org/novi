@@ -1,6 +1,6 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { useLeaveSignal } from "../people/saving.tsx";
+import { useLeaveSignal } from "../../../app/saving.tsx";
 import { changesBetween, type GrantChange, type GrantMap, grantMap, rebase } from "./draft.ts";
 
 /** Grants as the server holds them, with the revision a replace must name. */

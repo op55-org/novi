@@ -2,6 +2,7 @@ import { type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { call } from "../../../api/index.ts";
+import { useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatDateTime } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -15,7 +16,6 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
-import { useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /**
  * One-time links an administrator passes on: an invitation, or a password

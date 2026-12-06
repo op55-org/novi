@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
+import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -23,7 +24,6 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 
 /** The instance's settings: its name, the time zone reports are computed in, and the day weeks start. */
 export function SettingsPage() {

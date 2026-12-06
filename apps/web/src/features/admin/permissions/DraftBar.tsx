@@ -1,9 +1,9 @@
 import { isNoviError } from "@novi/core";
 import { useBlocker } from "@tanstack/react-router";
 import { useState } from "react";
+import { ConflictDialog, isAbort, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
-import { ConflictDialog, isAbort, useOneAtATime } from "../people/saving.tsx";
 
 export interface DraftBarProps {
   /** Each change, as a sentence: "Analysts can now build questions on Sales." */

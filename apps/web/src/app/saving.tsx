@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { t } from "../../../i18n/index.ts";
-import { Button, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { t } from "../i18n/index.ts";
+import { Button, Dialog, DialogError, DialogFooter } from "../ui/index.ts";
 
 /**
- * What every save on the people, groups, permissions, and settings screens
- * holds to. A save runs once at a time for each thing it changes: pressing
- * again, or Enter held down, while it is on its way does nothing. Its
- * requests end when the screen goes away, so nothing is sent after someone
- * chose to leave. And when someone else saved first, the person chooses
- * between their changes and the other ones.
+ * What every save in the app holds to. A save runs once at a time for each
+ * thing it changes: pressing again, or Enter held down, while it is on its
+ * way does nothing. Its requests end when the screen goes away, so nothing
+ * is sent after someone chose to leave. And when someone else saved first,
+ * the person chooses between their changes and the other ones.
  */
 
 /** The reason requests are aborted with when their screen goes away. */

@@ -4,11 +4,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { KeyRound, LogOut, ShieldCheck, UserCheck, UserX } from "lucide-react";
 import { useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
+import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { ConfirmDialog, type MenuEntry, useToast } from "../../../ui/index.ts";
 import { invalidatePeople } from "./data.ts";
 import { LinkDialog, linkActionLabel, linkKindFor } from "./links.tsx";
-import { isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /**
  * What can be done to a person from their row and their page: a link to
