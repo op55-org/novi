@@ -82,12 +82,16 @@ interface SubqueryColumn extends Carried {
  * the select or stage after: its type, how it reads as a time, and what a
  * dialect knows of its width.
  */
-type Carried = Pick<Compiled, "type" | "time" | "databaseType" | "digits" | "widthUnknown">;
+type Carried = Pick<
+  Compiled,
+  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown"
+>;
 
 /** The facts of `value` that a column holding it keeps (`Carried`). */
 const carried = (value: Carried): Carried => ({
   type: value.type,
   time: value.time,
+  reading: value.reading,
   databaseType: value.databaseType,
   digits: value.digits,
   widthUnknown: value.widthUnknown,
@@ -576,13 +580,36 @@ export class QueryCompiler {
     });
 
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
-    const keys: { value: Sql; direction: "asc" | "desc"; output?: number }[] =
+    // Each key, with the output it is when it sorts as that output does, or
+    // whether it is computed from outputs alone (`derived`).
+    type Key = { value: Sql; direction: "asc" | "desc"; output?: number; derived?: boolean };
+    const keys: Key[] =
       stage.grouped || stage.orderBy.length > 0
-        ? stage.orderBy.map((order) => ({
-            value: compiler.compile(order.expr).sql,
-            direction: order.direction,
-            output: order.expr.kind === "output" ? order.expr.index : undefined,
-          }))
+        ? stage.orderBy.map((order): Key => {
+            const direction = order.direction;
+            const output = order.expr.kind === "output" ? order.expr.index : undefined;
+            const written = output === undefined ? undefined : compiled[output];
+            // Times sort in time order, which readings near a skipped hour are not in;
+            // an output sorted another way is sorted by its expression, not its alias.
+            // Of a grouping, that expression is the same for the whole group, and is
+            // taken as an aggregate (`MIN`), which every engine accepts after grouping.
+            if (output !== undefined && written !== undefined) {
+              const sorted = this.statement.time.sortable(written);
+              if (sorted === written) {
+                return { value: compiler.compile(order.expr).sql, direction, output };
+              }
+              const grouping = stage.grouped && output < stage.breakouts.length;
+              return {
+                value: grouping ? sql`MIN(${sorted.sql})` : sorted.sql,
+                direction,
+                derived: true,
+              };
+            }
+            return {
+              value: this.statement.time.sortable(compiler.compile(order.expr)).sql,
+              direction,
+            };
+          })
         : how.inherited.map((key) => ({
             value: sql`${raw(carrier)}.${raw(key.alias)}`,
             direction: key.direction,
@@ -593,7 +620,7 @@ export class QueryCompiler {
       keys.forEach((key, index) => {
         if (key.output !== undefined) {
           order.push({ alias: outputAliases[key.output] as string, direction: key.direction });
-        } else if (!stage.grouped) {
+        } else if (!stage.grouped || key.derived) {
           const alias = `s${index}`;
           select.push(sql`${key.value} AS ${raw(alias)}`);
           order.push({ alias, direction: key.direction });

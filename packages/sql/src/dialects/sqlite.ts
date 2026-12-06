@@ -237,10 +237,7 @@ export const sqlite: Dialect = {
     addLocal: (local, amount, unit) =>
       unit === "month"
         ? clock(local, sql`(CAST(${amount} AS TEXT) || ' months')`, raw("'floor'"))
-        : clock(
-            local,
-            sql`(CAST(${amount} AS TEXT) || ${raw(unit === "day" ? "' days'" : "' hours'")})`,
-          ),
+        : clock(local, sql`(CAST(${amount} AS TEXT) || ' days')`),
     addMinutes: (instant, minutes) => sql`(${instant} + ${minutes} * 60000)`,
     epochSeconds: (value, kind) =>
       kind === "instant" ? sql`(${value} / 1000.0)` : sql`UNIXEPOCH(${value}, 'subsec')`,

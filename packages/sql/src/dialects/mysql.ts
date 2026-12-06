@@ -93,6 +93,20 @@ function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql }
 }
 
 /**
+ * `TimeDialect.shownLocal`, with conversions from UTC alone, as
+ * `fromLocal`. A reading `later` shows is one the zone shows (its second
+ * instant when it shows it twice). Any other is one it skips, or one in
+ * the day before a change, where `later` has the offset after the change;
+ * `earlier` has the offset before, so it shows the reading in the second
+ * case and the reading past the change in the first.
+ */
+function shownLocal(local: Sql, name: string): Sql {
+  const { earlier, later } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN CONVERT_TZ(${later}, '+00:00', ${at}) = ${local} THEN ${local} ELSE CONVERT_TZ(${earlier}, '+00:00', ${at}) END)`;
+}
+
+/**
  * Unicode simple case folding (see `FOLD_FROM`): `LOWER` with the letters it
  * does not fold replaced around it. MySQL has no `TRANSLATE`.
  */
@@ -240,6 +254,7 @@ export const mysql: Dialect = {
     toLocal: (instant, name) =>
       name === "UTC" ? instant : sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => datetime(date),
     localToDate: (local) => sql`DATE(${local})`,
     truncate(local, unit, weekStart) {
@@ -265,7 +280,7 @@ export const mysql: Dialect = {
     part: (local, part) =>
       part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
     addLocal: (local, amount, unit) =>
-      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "hour" ? "HOUR" : unit === "day" ? "DAY" : "MONTH")})`,
+      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
     addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
     epochSeconds: (value) => sql`(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) / 1000000)`,
     now: () => raw("UTC_TIMESTAMP(6)"),

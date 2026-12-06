@@ -104,12 +104,34 @@ const reading = (instant: Sql, at: Sql): Sql => sql`CONVERT_TIMEZONE('UTC', ${at
  */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
+  const { first, second } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
+}
+
+/** `local` read with the offset a day before (`first`) and a day after (`second`), as `fromLocal` says. */
+function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql } {
   const at = zone(name);
   const offset = (instant: Sql) => sql`DATEDIFF('second', ${instant}, ${reading(instant, at)})`;
   const back = (seconds: Sql) => sql`DATEADD('second', CAST(- ${seconds} AS INTEGER), ${local})`;
-  const first = back(offset(sql`DATEADD('day', -1, ${local})`));
-  const second = back(offset(sql`DATEADD('day', 1, ${local})`));
-  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
+  return {
+    first: back(offset(sql`DATEADD('day', -1, ${local})`)),
+    second: back(offset(sql`DATEADD('day', 1, ${local})`)),
+  };
+}
+
+/**
+ * `TimeDialect.shownLocal`, with conversions from UTC alone, as
+ * `fromLocal`. A reading `second` shows is one the zone shows (its second
+ * instant when it shows it twice). Any other is one it skips, or one in
+ * the day before a change, where `second` has the offset after the change;
+ * `first` has the offset before, so it shows the reading in the second
+ * case and the reading past the change in the first.
+ */
+function shownLocal(local: Sql, name: string): Sql {
+  const { first, second } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN ${reading(second, at)} = ${local} THEN ${local} ELSE ${reading(first, at)} END)`;
 }
 
 const EPOCH = raw("TIMESTAMP '1970-01-01 00:00:00'");
@@ -477,6 +499,7 @@ export const redshift: Dialect = {
     toLocal: (instant, name) =>
       name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {

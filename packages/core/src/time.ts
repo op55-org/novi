@@ -184,12 +184,14 @@ const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>
   a.year === b.year && a.month === b.month && a.day === b.day && (a.hour ?? 0) === (b.hour ?? 0);
 
 /**
- * `epochMs` moved by `amount` units on `timeZone`'s clock. Minutes are exact
- * spans; hours and longer move the wall-clock reading and keep the rest of
- * it (a day later is the same time of day; a day of the month the target
- * month lacks becomes its last day), and the reading is then an instant as
- * `zonedToEpoch` reads it. A bucket's start moved by whole units lands in
- * the bucket that many later; `shiftBucket` gives that bucket's start.
+ * `epochMs` moved by `amount` units. Minutes and hours are exact spans of
+ * the instant; days and longer move the wall-clock reading on `timeZone`'s
+ * clock and keep the rest of it (a day later is the same time of day; a
+ * day of the month the target month lacks becomes its last day), and the
+ * reading is then an instant as `zonedToEpoch` reads it, so a reading the
+ * clock skips is never kept. A bucket's start moved by whole days or longer
+ * lands in the bucket that many later; `shiftBucket` gives that bucket's
+ * start.
  */
 export function addUnits(
   epochMs: number,
@@ -198,6 +200,7 @@ export function addUnits(
   timeZone: string,
 ): number {
   if (unit === "minute") return epochMs + amount * MINUTE;
+  if (unit === "hour") return epochMs + amount * 60 * MINUTE;
   const parts = zonedParts(epochMs, timeZone);
   const reading: WallClockReading = {
     year: parts.year,

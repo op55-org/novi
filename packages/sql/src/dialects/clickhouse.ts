@@ -137,7 +137,7 @@ const INTERVALS = {
   year: "INTERVAL 1 YEAR",
 } as const;
 
-const ADD = { hour: "addHours", day: "addDays", month: "addMonths" } as const;
+const ADD = { day: "addDays", month: "addMonths" } as const;
 
 /** Whether text matches a pattern (RE2, which reads `ISO_LOCAL` and the like as every engine does). */
 const matches = (text: Sql, pattern: string): Sql => sql`match(${text}, ${quoted(pattern)})`;
@@ -186,15 +186,20 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
 
 const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
 
-/** An aggregate that is missing over no rows, as on other engines. */
+/**
+ * An aggregate that is missing over no rows, as on other engines. With
+ * `keepTime` (the smallest and largest) the time is picked in time order.
+ */
 const orNull =
   (name: string, keepTime = false): FunctionWriter =>
   (context) => {
-    const value = first(context);
+    const given = first(context);
+    const value = keepTime && given.time !== undefined ? context.time.sortable(given) : given;
     return {
       sql: sql`${raw(name)}OrNull(${value.sql})`,
       type: context.call.type,
       time: keepTime ? value.time : undefined,
+      reading: keepTime ? value.reading : undefined,
     };
   };
 

@@ -45,6 +45,14 @@ function fromLocal(local: Sql, name: string): Sql {
 }
 
 /**
+ * `TimeDialect.shownLocal`: PostgreSQL's own reading moves a skipped reading
+ * past the change, as `fromLocal` does, and either of two instants shows a
+ * reading shown twice.
+ */
+const shownLocal = (local: Sql, name: string): Sql =>
+  sql`((${local} AT TIME ZONE ${zone(name)}) AT TIME ZONE ${zone(name)})`;
+
+/**
  * A whole number as a `bigint`. PostgreSQL keeps arithmetic on `smallint`s
  * and `integer`s in their own type and fails past it; as a `bigint`, a
  * result fails only past 64 bits.
@@ -217,6 +225,7 @@ export const postgres: Dialect = {
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) => sql`(${instant} AT TIME ZONE ${zone(name)})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS timestamp)`,
     localToDate: (local) => sql`CAST(${local} AS date)`,
     truncate(local, unit, weekStart) {
@@ -226,7 +235,7 @@ export const postgres: Dialect = {
     },
     part: extractPart,
     addLocal: (local, amount, unit) =>
-      sql`(${local} + MAKE_INTERVAL(${raw(unit === "hour" ? "hours" : unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
+      sql`(${local} + MAKE_INTERVAL(${raw(unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
     addMinutes: (instant, minutes) =>
       sql`(${instant} + MAKE_INTERVAL(mins => CAST(${minutes} AS integer)))`,
     epochSeconds: (value) => sql`EXTRACT(EPOCH FROM ${value})`,

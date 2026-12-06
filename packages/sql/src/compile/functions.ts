@@ -371,14 +371,20 @@ const infix =
   (context) =>
     typed(sql`(${join(args(context), ` ${operator} `)})`, context.call.type);
 
+/**
+ * An aggregate of one value. With `keepTime` (the smallest and largest) the
+ * result is the time it picks, picked in time order (`TimeOps.sortable`).
+ */
 const aggregate =
   (name: string, keepTime = false): FunctionWriter =>
   (context) => {
-    const [value] = context.args as [Compiled];
+    const [first] = context.args as [Compiled];
+    const value = keepTime && first.time !== undefined ? context.time.sortable(first) : first;
     return {
       sql: sql`${raw(name)}(${value.sql})`,
       type: context.call.type,
       time: keepTime ? value.time : undefined,
+      reading: keepTime ? value.reading : undefined,
     };
   };
 

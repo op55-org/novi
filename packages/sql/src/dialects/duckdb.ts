@@ -108,6 +108,14 @@ function fromLocal(local: Sql, name: string): Sql {
   return sql`(CASE WHEN TIMEZONE(${at}, ${earlier}) = ${local} THEN ${earlier} ELSE TIMEZONE(${at}, ${local}) END)`;
 }
 
+/**
+ * `TimeDialect.shownLocal`: ICU's own reading moves a skipped reading past
+ * the change, as `fromLocal` does, and either of two instants shows a
+ * reading shown twice.
+ */
+const shownLocal = (local: Sql, name: string): Sql =>
+  sql`TIMEZONE(${zone(name)}, TIMEZONE(${zone(name)}, ${local}))`;
+
 const matches = (text: Sql, pattern: string): Sql =>
   sql`REGEXP_FULL_MATCH(${text}, ${quoted(pattern)})`;
 
@@ -344,6 +352,7 @@ export const duckdb: Dialect = {
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
@@ -353,7 +362,7 @@ export const duckdb: Dialect = {
     },
     part: (local, part) => sql`CAST(${word(PARTS, part)}(${local}) AS INTEGER)`,
     addLocal: (local, amount, unit) =>
-      sql`(${local} + ${raw(unit === "hour" ? "TO_HOURS" : unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
+      sql`(${local} + ${raw(unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
     addMinutes: (instant, minutes) => sql`(${instant} + TO_MINUTES(CAST(${minutes} AS INTEGER)))`,
     epochSeconds: (value) => sql`EPOCH(${value})`,
     now: () => raw("GET_CURRENT_TIMESTAMP()"),

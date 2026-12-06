@@ -64,6 +64,16 @@ export interface Compiled {
   /** For dates and times: what the SQL value is. */
   time?: TimeRep | undefined;
   /**
+   * For a wall-clock reading Novi computed, what is known of it on a zone
+   * that skips readings. `shown`: a reading the zone shows, never one it
+   * skips, so it is read as it is, and its order is its instants' order.
+   * `ordered`: perhaps one it skips, but in its instants' order: the start
+   * of a bucket (`time-bucket`), since every reading in a bucket follows
+   * its start and precedes the next bucket's, and a start the zone skips is
+   * read (R2) as the bucket's first instant.
+   */
+  reading?: "shown" | "ordered" | undefined;
+  /**
    * For a table's column read as it is stored: how it stores times and the
    * column itself, so a comparison with a constant can compare the column
    * directly (and use an index) instead of converting every row.
@@ -146,8 +156,10 @@ export type Comparison = "=" | "<" | "<=" | ">" | ">=";
 export interface TimeOps {
   /** The value as an instant. */
   toInstant(value: Compiled): Sql;
-  /** The value as wall-clock time in the report zone. */
+  /** The value as wall-clock time in the report zone, a reading the zone shows. */
   toReportLocal(value: Compiled): Sql;
+  /** A reading of the report zone's clock as the one its instant shows (R2). */
+  shown(local: Sql): Sql;
   /**
    * Two times compared: a date and time with a date by its day in the
    * report zone, a bucket by the range of times it holds. A stored column
@@ -155,6 +167,12 @@ export interface TimeOps {
    * is ordered (`TimeDialect.ordered`). Missing when either is missing.
    */
   compare(operator: Comparison, left: Compiled, right: Compiled): Sql;
+  /**
+   * The value as one whose order is its time order, for sorting and for the
+   * smallest and largest: itself, or, for wall-clock readings on a zone
+   * that skips some, its instant.
+   */
+  sortable(value: Compiled): Compiled;
 }
 
 /** Parts of a wall-clock time a dialect can extract, as whole numbers. */
@@ -216,6 +234,14 @@ export interface TimeDialect {
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
   fromLocal(local: Sql, zone: string): Sql;
+  /**
+   * The reading `zone`'s clock shows at the instant `local` stands for
+   * (`fromLocal`): a reading the zone skips moves past the change, and any
+   * other stays as it is. `toLocal(fromLocal(local))` where absent; a
+   * dialect gives it when it can write it with `local` once, so that times
+   * computed from times grow by a step, not a multiple, a calculation.
+   */
+  shownLocal?: ((local: Sql, zone: string) => Sql) | undefined;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
   /** The calendar day of a wall-clock time. */
@@ -225,11 +251,11 @@ export interface TimeDialect {
   /** A part of a wall-clock time as a whole number; `dow` counts from 0 for Sunday. */
   part(local: Sql, part: ClockPart): Sql;
   /**
-   * Wall-clock time moved by whole hours, days, or months: the reading moves
-   * and the rest of it is kept (a month on, the day is clamped to the
-   * month's last). Missing when `amount` is missing.
+   * Wall-clock time moved by whole days or months: the reading moves and
+   * the rest of it is kept (a month on, the day is clamped to the month's
+   * last). Missing when `amount` is missing.
    */
-  addLocal(local: Sql, amount: Sql, unit: "hour" | "day" | "month"): Sql;
+  addLocal(local: Sql, amount: Sql, unit: "day" | "month"): Sql;
   /** An instant moved by whole minutes. Missing when `minutes` is missing. */
   addMinutes(instant: Sql, minutes: Sql): Sql;
   /** Seconds since 1970: of an instant, or of a wall-clock time read as if on UTC. */

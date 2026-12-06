@@ -506,14 +506,18 @@ engines are held to it by tests over instants around clock changes.
 | Rule | Says |
 | --- | --- |
 | R1. An instant stays that instant | ISO text with `Z` or an offset names that instant, value by value, on every engine, in a column that mixes offsets and forms too. Text without one is a reading of the data source's clock. Text outside the grammar below, or naming a day the calendar does not have, is missing. |
-| R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. |
+| R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
 | R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it. It is named by its first moment and covers everything up to the next bucket's first moment, so the two 01:00 hours of the night clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. Minutes are exact spans of sixty seconds. Truncation in SQL, `startOf`, `shiftBucket`, `bucketEnd`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
 
-`addUnits` and `time-add` move the reading on the report zone's clock and
-keep the rest of it: a day after 01:30 is 01:30, which on the night clocks
-change is 23 or 25 hours later; a month after January 31 is the last day of
-February. Minutes move exact spans. `time-diff` in minutes and hours counts
+`addUnits` and `time-add` move minutes and hours as exact spans of the
+instant: an hour after 01:30 on the night New York springs forward is 03:30.
+Days, weeks, months, quarters, and years move the reading on the report
+zone's clock and keep the rest of it: a day after 01:30 is 01:30, which on
+the night clocks change is 23 or 25 hours later; a month after January 31
+is the last day of February. The reading a move lands on is then read by
+R2, so one the clock skips is the reading after the change, and a chain of
+moves is each move in turn. `time-diff` in minutes and hours counts
 exact spans. Relative periods read "today", "this month", "the previous 7
 days", "the previous 7 days and today", "the next 3 months": the whole units
 before (or after) the current one, and the current one when it says so.

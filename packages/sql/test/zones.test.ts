@@ -1,16 +1,18 @@
-import type { ColumnInfo, Expr, RelationInfo, StructuredQuery } from "@novi/core";
-import { call, col, lit, metadataFrom, parseTime } from "@novi/core";
+import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TimeUnit } from "@novi/core";
+import { addUnits, call, col, lit, metadataFrom, parseTime } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
+import { between, mulberry32, pick } from "./random.ts";
 
 /**
- * Wall-clock readings in zones whose changes are not an hour: Troll's two
- * hours, Lord Howe's half hour, and Apia's move across the date line, which
- * skipped December 30th 2011. `packages/core/src/time.ts` is the oracle: a
- * reading means what `parseTime` reads it as (R2).
+ * Wall-clock readings and time arithmetic in zones whose changes are not an
+ * hour: Troll's two hours, Lord Howe's half hour, and Apia's move across the
+ * date line, which skipped December 30th 2011. `packages/core/src/time.ts`
+ * is the oracle: a reading means what `parseTime` reads it as (R2), and a
+ * time moved by units lands where `addUnits` moves it.
  */
 
 const NY = "America/New_York";
@@ -62,16 +64,29 @@ const WALLS: Record<string, string[]> = {
 };
 const ZONES = Object.keys(WALLS);
 const READINGS = Object.values(WALLS).flat();
+const UNITS: TimeUnit[] = ["minute", "hour", "day", "week", "month", "quarter", "year"];
+
+/** Instants near each zone's changes: the instants of its readings, and a minute either side. */
+const MOMENTS = [
+  ...new Set(
+    ZONES.flatMap((zone) =>
+      (WALLS[zone] as string[]).flatMap((wall) => {
+        const at = parseTime(wall, zone) as number;
+        return [at - 60_000, at, at + 60_000];
+      }),
+    ),
+  ),
+].sort((a, b) => a - b);
 
 const iso = (epoch: number) => new Date(epoch).toISOString();
 const instant = (epoch: number) => lit(iso(epoch), "datetime");
 
-const TYPES: Record<EngineId, { id: string; wall: string }> = {
-  postgres: { id: "integer", wall: "timestamp" },
-  duckdb: { id: "INTEGER", wall: "TIMESTAMP" },
-  sqlite: { id: "INTEGER", wall: "TEXT" },
-  clickhouse: { id: "Int32", wall: "DateTime64(3, 'UTC')" },
-  redshift: { id: "integer", wall: "timestamp" },
+const TYPES: Record<EngineId, { id: string; at: string; wall: string }> = {
+  postgres: { id: "integer", at: "timestamptz", wall: "timestamp" },
+  duckdb: { id: "INTEGER", at: "TIMESTAMPTZ", wall: "TIMESTAMP" },
+  sqlite: { id: "INTEGER", at: "TEXT", wall: "TEXT" },
+  clickhouse: { id: "Int32", at: "DateTime64(3, 'UTC')", wall: "DateTime64(3, 'UTC')" },
+  redshift: { id: "integer", at: "timestamptz", wall: "timestamp" },
 };
 
 function relation(engine: EngineId, name: string, column: string): RelationInfo {
@@ -115,6 +130,14 @@ beforeAll(async () => {
         ["wall", types.wall],
       ],
       READINGS.map((wall, index) => [index + 1, wall]),
+    );
+    await engine.create(
+      "moments",
+      [
+        ["id", types.id],
+        ["at", types.at],
+      ],
+      MOMENTS.map((at, index) => [index + 1, iso(at)]),
     );
   }
 });
@@ -227,6 +250,121 @@ describe("wall-clock readings in zones whose changes are not an hour (R2)", () =
             stored: expected,
             computed: expected,
           });
+        }
+      }
+    }
+  }, 120_000);
+
+  it("order, and take the least and greatest of, readings by their instants", async () => {
+    // In New York 02:30 on March 8th is skipped and stands for 03:30 EDT, after 03:15.
+    const rows = READINGS.map((wall, index) => ({
+      id: index + 1,
+      at: parseTime(wall, NY) as number,
+    }));
+    const ordered = [...rows].sort((a, b) => a.at - b.at || a.id - b.id).map((row) => [row.id]);
+    expect(
+      await everywhere(
+        "walls",
+        {
+          fields: [col("id")],
+          orderBy: [
+            { by: col("wall"), direction: "asc" },
+            { by: col("id"), direction: "asc" },
+          ],
+        },
+        NY,
+        NY,
+      ),
+    ).toEqual(ordered);
+    // Grouped by the reading, the groups come in the order of their instants too.
+    const groups = [...new Set(rows.map((row) => row.at))].sort((a, b) => a - b);
+    expect(
+      await everywhere(
+        "walls",
+        {
+          breakouts: [{ name: "wall", expr: col("wall") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+          orderBy: [{ by: { type: "output", name: "wall" }, direction: "asc" }],
+        },
+        NY,
+        NY,
+      ),
+    ).toEqual(groups.map((at) => [at, rows.filter((row) => row.at === at).length]));
+    const ats = rows.map((row) => row.at);
+    expect(
+      await everywhere(
+        "walls",
+        {
+          aggregations: [
+            { name: "least", expr: call("min", [col("wall")]) },
+            { name: "greatest", expr: call("max", [col("wall")]) },
+          ],
+        },
+        NY,
+        NY,
+      ),
+    ).toEqual([[Math.min(...ats), Math.max(...ats)]]);
+    // The skipped 02:30 is after 03:15, so "between 03:00 and 03:20" leaves it out.
+    const from = parseTime("2026-03-08 03:00:00", NY) as number;
+    const to = parseTime("2026-03-08 03:20:00", NY) as number;
+    expect(
+      await everywhere(
+        "walls",
+        { ...byId, filters: [call("between", [col("wall"), instant(from), instant(to)])] },
+        NY,
+        NY,
+      ),
+    ).toEqual(rows.filter((row) => row.at >= from && row.at <= to).map((row) => [row.id]));
+  });
+});
+
+describe("time arithmetic in zones whose changes are not an hour", () => {
+  it("moves times as core does, one unit and chains of them", async () => {
+    const random = mulberry32(20261206);
+    for (const zone of ZONES) {
+      const chains: { name: string; steps: [number, TimeUnit][] }[] = [];
+      for (const unit of UNITS) {
+        for (const amount of [1, -1, 2])
+          chains.push({ name: `c${chains.length}`, steps: [[amount, unit]] });
+      }
+      for (let index = 0; index < 12; index++) {
+        const steps: [number, TimeUnit][] = [];
+        const length = between(random, 2, 4);
+        for (let step = 0; step < length; step++) {
+          steps.push([between(random, -3, 3), pick(random, UNITS)]);
+        }
+        chains.push({ name: `c${chains.length}`, steps });
+      }
+      const expr = (steps: [number, TimeUnit][]): Expr =>
+        steps.reduce<Expr>(
+          (moved, [amount, unit]) => call("time-add", [moved, lit(amount)], { unit }),
+          col("at"),
+        );
+      // A chain a statement: on Redshift and MySQL, where a reading is checked with
+      // conversions from UTC alone, each move by days binds the zone a dozen times.
+      for (const chain of chains) {
+        const some = [chain];
+        const rows = await everywhere(
+          "moments",
+          {
+            custom: some.map((chain) => ({ name: chain.name, expr: expr(chain.steps) })),
+            fields: [col("id")],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+          zone,
+          zone,
+        );
+        for (const [index, row] of rows.entries()) {
+          const at = MOMENTS[index] as number;
+          const differ = some.flatMap((chain, column) => {
+            const core = chain.steps.reduce(
+              (moved, [amount, unit]) => addUnits(moved, amount, unit, zone),
+              at,
+            );
+            const got = row[column + 1] as number;
+            return got === core ? [] : [{ steps: chain.steps, got: iso(got), core: iso(core) }];
+          });
+          expect({ zone, at: iso(at), differ }).toEqual({ zone, at: iso(at), differ: [] });
         }
       }
     }
