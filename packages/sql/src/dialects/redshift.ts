@@ -1,5 +1,11 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
+import {
+  binWriter,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+  widenedArithmetic,
+  without,
+} from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
@@ -53,8 +59,9 @@ import {
  *
  * - `timezone`: `TIMESTAMP` and `TIMESTAMPTZ` convert without moving an
  *   instant.
- * - `extra_float_digits`: a double written as text has its 15 significant
- *   digits, as Redshift shows it; `round` rounds that text.
+ * - `extra_float_digits`: a double arrives as it is stored (17 significant
+ *   digits; a `REAL`'s 8 nearly always read back as it). How a number
+ *   shows and what `round` means do not depend on it.
  * - `enable_numeric_rounding`: a decimal cast to an integer or a smaller
  *   scale is rounded, as on other engines, not truncated.
  * - `enable_case_sensitive_identifier`: a quoted name is the name exactly as
@@ -62,7 +69,7 @@ import {
  */
 const SETTINGS = {
   timezone: "UTC",
-  extra_float_digits: 0,
+  extra_float_digits: 2,
   enable_numeric_rounding: "on",
   enable_case_sensitive_identifier: "true",
 } as const;
@@ -153,6 +160,11 @@ function asText(value: Compiled): Sql {
   if (value.type === "boolean") {
     return sql`(CASE WHEN ${value.sql} THEN 'true' WHEN NOT ${value.sql} THEN 'false' END)`;
   }
+  if (value.type === "float") {
+    // As Redshift shows a double, its 15 significant digits, not the 17 it is sent with.
+    const shown = sql`RTRIM(RTRIM(CAST(${fifteenDigits(value.sql)} AS VARCHAR(64)), '0'), '.')`;
+    return sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN ${shown} ELSE CAST(${value.sql} AS VARCHAR(65535)) END)`;
+  }
   return sql`CAST(${value.sql} AS VARCHAR(65535))`;
 }
 
@@ -205,32 +217,30 @@ function percentile(fraction: number): FunctionWriter {
 const wide = (value: Compiled): Sql =>
   value.type === "integer" ? sql`CAST(${value.sql} AS BIGINT)` : value.sql;
 
-/** Arithmetic with whole numbers widened first (`wide`). */
-const widened =
-  (operator: string): FunctionWriter =>
-  (context) => ({
-    sql: sql`(${join(
-      context.args.map((arg) => wide(arg as Compiled)),
-      ` ${operator} `,
-    )})`,
-    type: context.call.type,
-  });
+/**
+ * A double from 0.0001 up to 10^15 as a decimal of its 15 significant
+ * digits, as Redshift shows it: rounded to as many places as leave 15
+ * digits, by its magnitude, whatever `extra_float_digits` says.
+ */
+function fifteenDigits(value: Sql): Sql {
+  const exact = sql`CAST(${value} AS DECIMAL(38, 18))`;
+  const branches: Sql[] = [];
+  for (let power = 14; power >= -4; power--) {
+    const places = 14 - power;
+    branches.push(
+      sql`WHEN ABS(${value}) >= ${raw(`1e${power}`)} THEN ROUND(${exact}, ${raw(String(places))})`,
+    );
+  }
+  return sql`(CASE ${join(branches, " ")} END)`;
+}
 
 const functions: Record<string, FunctionWriter> = {
   // Redshift's VAR_SAMP and STDDEV_SAMP make no promise of a numerically
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
-  "+": widened("+"),
-  "*": widened("*"),
-  "-": (context) => {
-    const [value, other] = context.args as [Compiled, Compiled | undefined];
-    return {
-      sql: other === undefined ? sql`(- ${wide(value)})` : sql`(${wide(value)} - ${wide(other)})`,
-      type: context.call.type,
-    };
-  },
-  abs: (context) => ({ sql: sql`ABS(${wide(first(context))})`, type: context.call.type }),
+  ...widenedArithmetic(wide),
+  bin: binWriter(undefined, wide),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
   length: (context) => ({ sql: sql`CHAR_LENGTH(${first(context).sql})`, type: "integer" }),
@@ -271,7 +281,7 @@ const functions: Record<string, FunctionWriter> = {
     const type = context.call.type;
     let rounded: Sql;
     if (value.type === "float") {
-      const written = sql`CAST(CAST(${value.sql} AS VARCHAR(64)) AS DECIMAL(38, 18))`;
+      const written = fifteenDigits(value.sql);
       rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) ELSE ROUND(${value.sql}, ${digits}) END)`;
     } else if (value.type === "integer") {
       rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;

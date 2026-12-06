@@ -207,6 +207,98 @@ const coalesce: FunctionWriter = (context) => {
   };
 };
 
+/**
+ * Whole-number arithmetic with each whole-number operand first made `wide`
+ * (as a dialect writes it: cast to its widest whole-number type that fails
+ * rather than wraps, or to one that holds every result): an engine that
+ * computes in the operands' own type would fail on two small numbers whose
+ * sum it could hold, or wrap. Other numbers are written as they are.
+ */
+export function widenedArithmetic(
+  wide: (value: Compiled, context: CallContext) => Sql,
+): Record<"+" | "-" | "*" | "abs", FunctionWriter> {
+  const operand = (value: Compiled, context: CallContext): Sql =>
+    value.type === "integer" ? wide(value, context) : value.sql;
+  const infixWide =
+    (operator: string): FunctionWriter =>
+    (context) =>
+      typed(
+        sql`(${join(
+          context.args.map((arg) => operand(arg, context)),
+          ` ${operator} `,
+        )})`,
+        context.call.type,
+      );
+  return {
+    "+": infixWide("+"),
+    "*": infixWide("*"),
+    "-": (context) => {
+      const [value, other] = context.args as [Compiled, Compiled | undefined];
+      return typed(
+        other === undefined
+          ? sql`(- ${operand(value, context)})`
+          : sql`(${operand(value, context)} - ${operand(other, context)})`,
+        context.call.type,
+      );
+    },
+    abs: (context) =>
+      typed(sql`ABS(${operand(context.args[0] as Compiled, context)})`, context.call.type),
+  };
+}
+
+/**
+ * `bin` of a whole or exact number in bins of a whole-number width from a
+ * whole-number origin, computed exactly: the value less how far it lies
+ * past the start of its bin (a remainder made positive), so no division
+ * through a double loses digits. `minus` writes a subtraction as the
+ * dialect computes it exactly; `value` is the number as the dialect wants
+ * it computed with; `exact` the kinds of number the engine's `%` keeps
+ * exact. Other bins (a fractional width, a double) are the floor of a
+ * division.
+ */
+export function binWriter(
+  minus: (left: Sql, right: Sql, context: CallContext) => Sql = (left, right) =>
+    sql`(${left} - ${right})`,
+  value: (number: Compiled, context: CallContext) => Sql = (number) => number.sql,
+  exact: readonly BaseType[] = ["integer", "decimal"],
+): FunctionWriter {
+  return (context) => {
+    const [number] = context.args as [Compiled];
+    const binning = context.call.binning;
+    if (!binning) return context.unsupported("A bin needs a width.");
+    const binned = { width: binning.width, origin: binning.origin, of: number };
+    const whole =
+      exact.includes(number.type) &&
+      Number.isSafeInteger(binning.width) &&
+      Number.isSafeInteger(binning.origin);
+    if (whole) {
+      const x = value(number, context);
+      const width = param(binning.width, "integer");
+      const past = minus(x, param(binning.origin, "integer"), context);
+      const remainder = sql`(((${past} % ${width}) + ${width}) % ${width})`;
+      return { sql: minus(x, remainder, context), type: context.call.type, binned };
+    }
+    const toNumber = (amount: number) =>
+      param(amount, Number.isSafeInteger(amount) ? "integer" : "number");
+    const width = toNumber(binning.width);
+    const origin = toNumber(binning.origin);
+    const steps = sql`FLOOR(${context.dialect.divide(sql`(${number.sql} - ${origin})`, width)})`;
+    return { sql: sql`(${steps} * ${width} + ${origin})`, type: context.call.type, binned };
+  };
+}
+
+/** `floor` or `ceil`: a whole number is its own; other numbers through the engine's function. */
+const wholeOr =
+  (name: string): FunctionWriter =>
+  (context) => {
+    const value = context.args[0] as Compiled;
+    if (value.type === "integer") {
+      const { sql: same, databaseType, digits } = value;
+      return { sql: same, type: context.call.type, databaseType, digits };
+    }
+    return typed(sql`${raw(name)}(${value.sql})`, context.call.type);
+  };
+
 const simple =
   (name: string): FunctionWriter =>
   (context) =>
@@ -274,8 +366,8 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
     return typed(context.dialect.divide(dividend.sql, divisor.sql), "float");
   },
   abs: simple("ABS"),
-  floor: simple("FLOOR"),
-  ceil: simple("CEIL"),
+  floor: wholeOr("FLOOR"),
+  ceil: wholeOr("CEIL"),
   // Out-of-domain arguments become missing before the function sees them, so
   // no engine raises an error (PostgreSQL would, even inside a CASE branch it
   // folds while planning).
@@ -299,21 +391,7 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   case: caseWriter,
   coalesce,
 
-  bin: (context) => {
-    const [value] = context.args as [Compiled];
-    const binning = context.call.binning;
-    if (!binning) return context.unsupported("A bin needs a width.");
-    const number = (value: number) =>
-      param(value, Number.isSafeInteger(value) ? "integer" : "number");
-    const width = number(binning.width);
-    const origin = number(binning.origin);
-    const steps = sql`FLOOR(${context.dialect.divide(sql`(${value.sql} - ${origin})`, width)})`;
-    return {
-      sql: sql`(${steps} * ${width} + ${origin})`,
-      type: context.call.type,
-      binned: { width: binning.width, origin: binning.origin, of: value },
-    };
-  },
+  bin: binWriter(),
 
   count: (context) => {
     const [value] = context.args as [Compiled | undefined];

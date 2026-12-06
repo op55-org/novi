@@ -200,6 +200,31 @@ describe("SQLite specifics", () => {
     });
   });
 
+  it("binds whole numbers as integers, so arithmetic with them stays whole", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const result = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT 9223372036854775806 + ? AS whole, typeof(?) AS kind",
+            params: [1, 2],
+            kinds: ["integer", "integer"],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+      // As a double, the sum would be 9223372036854775808.
+      expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([
+        "9223372036854775807",
+        "integer",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("binds booleans as 1 and 0", async () => {
     const result = await run("SELECT ? AS yes, ? AS no", [true, false]);
     expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([1, 0]);

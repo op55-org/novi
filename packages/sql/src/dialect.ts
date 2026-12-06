@@ -45,6 +45,18 @@ export interface Compiled {
    * directly (and use an index) instead of converting every row.
    */
   stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  /**
+   * The type as the database names it, where known: a table's column read
+   * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result
+   * that names its type. Only the dialect reads it.
+   */
+  databaseType?: string | undefined;
+  /**
+   * For an exact number a dialect computed: the most digits it may have,
+   * and how many of them follow the point, so arithmetic on it can be done
+   * in a type that holds every result. Only the dialect reads it.
+   */
+  digits?: { precision: number; scale: number } | undefined;
   /** For a constant: its value, so writers can work on it before binding (a `LIKE` pattern). */
   literal?:
     | {

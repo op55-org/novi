@@ -359,6 +359,11 @@ if (server.url === null) {
       ).toBe("0");
     });
 
+    it("reads a Float32 as the double that is exactly its value", async () => {
+      expect(await value("SELECT toFloat32(0.1)")).toBe(Math.fround(0.1));
+      expect(await value("SELECT toFloat64(0.1)")).toBe(0.1);
+    });
+
     it("names the run in the server, and says what it read", async () => {
       const id = runId();
       const reads: RunRead[] = [];

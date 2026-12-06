@@ -1,4 +1,9 @@
-import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import {
+  binWriter,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+  widenedArithmetic,
+} from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
@@ -31,8 +36,17 @@ function fromLocal(local: Sql, name: string): Sql {
   return sql`LEAST((${local} AT TIME ZONE ${zone(name)}), ((${local} - INTERVAL '1 hour') AT TIME ZONE ${zone(name)}) + INTERVAL '1 hour')`;
 }
 
+/**
+ * A whole number as a `bigint`. PostgreSQL keeps arithmetic on `smallint`s
+ * and `integer`s in their own type and fails past it; as a `bigint`, a
+ * result fails only past 64 bits.
+ */
+const wide = (value: Compiled): Sql => sql`CAST(${value.sql} AS bigint)`;
+
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
+  ...widenedArithmetic(wide),
+  bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
   concat: (context) => ({
     sql: sql`CONCAT(${join(
       context.args.map((arg) => arg.sql),

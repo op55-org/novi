@@ -48,6 +48,7 @@ export function toRelationInfo(table: TableWithFields): RelationInfo {
         name: field.name,
         displayName: field.displayName,
         baseType: field.baseType,
+        databaseType: field.databaseType,
         semanticType: field.semanticType,
         temporalStorage: field.temporalStorage,
         primaryKey: field.primaryKey,

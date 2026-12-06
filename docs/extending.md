@@ -495,10 +495,17 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
-- **Whole numbers**: an engine that keeps arithmetic in the operands' type
-  overflows, or wraps, where others give the number. Test with columns of
-  each of the engine's number types at their smallest and largest values,
-  not only with literals, which engines type wider.
+- **Exact numbers never wrap or narrow silently.** An engine that keeps
+  arithmetic in the operands' type fails where others give the number, or
+  wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,
+  `FLOOR` of a `bigint` in PostgreSQL) loses digits. Compute in a type
+  that holds the result, or in one whose arithmetic fails past its range;
+  where neither exists, refuse with `context.unsupported`. A column's
+  database type (`Compiled.databaseType`) says its width; record what you
+  worked out on your own results (`Compiled.digits`). Add the engine's
+  number types to `packages/sql/test/typed-vectors.test.ts`, which runs
+  every number function over real columns at each type's smallest and
+  largest values, around zero, and at halves.
 
 ### Differences to look for
 
@@ -509,7 +516,7 @@ with ClickHouse's answer and what Novi does about it.
 | --- | --- | --- |
 | What fills the missing side of an outer join? | The type's default (0, empty text) | `join_use_nulls = 1` |
 | What does an aggregate give over no rows? | 0 for a sum | The `-OrNull` forms, and `aggregate_functions_null_for_empty = 0` so the profile cannot change it |
-| Do integers wrap? | `Int64` wraps | Sums and differences in `Int128`, products in `Int256` |
+| Do integers wrap? | Every whole-number and decimal type wraps, `Decimal` too (`decimal_check_overflow` does not help); `%` is wrong for decimals | Each result is computed in the narrowest of `Int64`, `Int128`, `Int256` or `Decimal64` to `Decimal256` that holds every value it can have, worked out from the operands' digits (`clickhouse-exact.ts`); past 76 digits it is refused |
 | How are halves rounded? | Floats half to even | Floats rounded through `Decimal128`, half away from zero |
 | What does dividing by zero give? | Infinity or an error | `divide` returns missing |
 | Does `NULL` match in `IN`? | Depends on `transform_null_in` | Set to 0 |
@@ -546,7 +553,7 @@ What Redshift taught, beside ClickHouse's answers:
 | Are backslashes escapes? | In every string | The dialect writes no backslash; the lexer reads them as escapes |
 | What does a time zone conversion give at a clock change? | Not documented from a zone; from UTC it is a reading | Conversions from UTC only, checked a day before and after |
 | What is `TEXT`? | `VARCHAR(256)`, lengths in bytes | Bound values are `VARCHAR(65535)` |
-| How are doubles written as text? | 15 significant digits (`extra_float_digits = 0`) | Kept, so text and rounding agree with what Redshift shows |
+| How are doubles written as text? | 15 significant digits (`extra_float_digits = 0`), which do not read back as the stored double | `extra_float_digits = 2`, so a double arrives as stored; `round` rounds its 15 significant digits, worked out by magnitude, as Redshift shows it |
 | Is a decimal cast to an integer rounded? | Truncated unless `enable_numeric_rounding` | Set on |
 | Are keys enforced? | Primary, unique, and foreign keys are declared only | `declaredPrimaryKey`, foreign keys `enforced: false` |
 | Is variance stable? | No promise; results vary between clusters | Not offered |
@@ -580,6 +587,7 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 | --- | --- | --- |
 | Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
+| Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
 | Text | `packages/sql/test/text.test.ts` | Case, matching that ignores case, and variance, alike everywhere. |
 | Time | `packages/sql/test/time.test.ts`, `clock.test.ts` | Buckets on the report zone's calendar, every way of storing time, week starts, and clock changes against `time.ts`. |

@@ -211,6 +211,13 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     });
   });
 
+  it("reads a real as the double that is exactly its value", async () => {
+    // Its shortest text, 0.1, would be another number, which a filter by it would not find.
+    expect(await value("SELECT CAST(0.1 AS real)")).toBe(Math.fround(0.1));
+    expect(await value("SELECT CAST('3.4028234663852886e38' AS real)")).toBe(3.4028234663852886e38);
+    expect(await value("SELECT CAST(0.1 AS double precision)")).toBe(0.1);
+  });
+
   it("takes errors from the protocol only, never from the data", async () => {
     const text = "ERROR:  Query (150) canceled on user's request (SQLSTATE 57014)";
     expect(await value(`SELECT '${text.replaceAll("'", "''")}' AS message`)).toBe(text);

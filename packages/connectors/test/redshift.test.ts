@@ -54,7 +54,7 @@ const settings = (extra: Record<string, unknown> = {}) => ({
 /** The settings the Redshift dialect declares (`@novi/sql`'s `redshift.session`). */
 const DIALECT_SETTINGS = {
   timezone: "UTC",
-  extra_float_digits: 0,
+  extra_float_digits: 2,
   enable_numeric_rounding: "on",
   enable_case_sensitive_identifier: "true",
 };
@@ -95,7 +95,7 @@ describe("Redshift's session", () => {
     const statements = sessionStatements({ settings: DIALECT_SETTINGS });
     expect(statements).toEqual([
       "SET LOCAL timezone TO 'UTC'",
-      "SET LOCAL extra_float_digits TO 0",
+      "SET LOCAL extra_float_digits TO 2",
       "SET LOCAL enable_numeric_rounding TO 'on'",
       "SET LOCAL enable_case_sensitive_identifier TO 'true'",
     ]);

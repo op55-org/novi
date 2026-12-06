@@ -3,6 +3,7 @@ import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
+import { exactWriters } from "./clickhouse-exact.ts";
 import {
   engineError,
   errorField,
@@ -37,9 +38,9 @@ import {
  * wall-clock time (see "Connecting ClickHouse" in docs/running.md).
  *
  * Text is compared byte for byte; ignoring case is Unicode simple case
- * folding, as on every engine. Whole numbers are added, subtracted, and
- * summed as 128-bit integers and multiplied as 256-bit ones, so they do not
- * wrap around as ClickHouse's 64-bit arithmetic does.
+ * folding, as on every engine. Exact numbers are computed in a type that
+ * holds every result (`clickhouse-exact.ts`), so they never wrap around as
+ * ClickHouse's own arithmetic does.
  */
 
 /**
@@ -176,18 +177,6 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
   }
 }
 
-const integers = (args: readonly Compiled[]): boolean =>
-  args.every((arg) => arg.type === "integer");
-
-/**
- * Whole numbers as `type`, so arithmetic on them cannot wrap around; other
- * numbers as they are.
- */
-function widened(args: readonly Compiled[], type: "Int128" | "Int256"): Sql[] {
-  if (!integers(args)) return args.map((arg) => arg.sql);
-  return args.map((arg) => sql`${raw(`to${type}`)}(${arg.sql})`);
-}
-
 const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
 
 /** An aggregate that is missing over no rows, as on other engines. */
@@ -249,31 +238,26 @@ const functions: Record<string, FunctionWriter> = {
     )})`,
     type: "string",
   }),
-  "+": (context) => ({
-    sql: sql`(${join(widened(context.args, "Int128"), " + ")})`,
-    type: context.call.type,
-  }),
-  "-": (context) => {
-    const parts = widened(context.args, "Int128");
-    return {
-      sql: parts.length === 1 ? sql`(- ${parts[0] as Sql})` : sql`(${join(parts, " - ")})`,
-      type: context.call.type,
-    };
-  },
-  "*": (context) => ({
-    sql: sql`(${join(widened(context.args, "Int256"), " * ")})`,
-    type: context.call.type,
-  }),
   "count-distinct": (context) => ({ sql: sql`uniqExact(${first(context).sql})`, type: "integer" }),
   "approx-distinct": (context) => ({ sql: sql`uniq(${first(context).sql})`, type: "integer" }),
-  sum: (context) => {
-    const value = first(context);
-    const summed = value.type === "integer" ? sql`toInt128(${value.sql})` : value.sql;
-    return { sql: sql`sumOrNull(${summed})`, type: context.call.type };
-  },
-  avg: orNull("avg"),
-  min: orNull("min", true),
-  max: orNull("max", true),
+  ...exactWriters({
+    sum: (value) => sql`sumOrNull(${value})`,
+    min: orNull("min", true),
+    max: orNull("max", true),
+    roundDouble: (context) => {
+      // Doubles are rounded as written: ClickHouse rounds a double's halves
+      // to even, and a decimal's away from zero. A double is first written
+      // as the shortest decimal that reads back as it, which is how it
+      // shows, and rounded as that decimal.
+      const value = first(context);
+      const digits = raw(String(roundDigits(context)));
+      const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
+      return {
+        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
+        type: context.call.type,
+      };
+    },
+  }),
   variance: variance(false),
   stddev: variance(true),
   median: quantile(raw("0.5")),
@@ -286,21 +270,6 @@ const functions: Record<string, FunctionWriter> = {
     return {
       sql: sql`if(${matches(value.sql, NUMBER_GRAMMAR)} AND isFinite(${number}), ${number}, NULL)`,
       type: "float",
-    };
-  },
-  round: (context) => {
-    // Decimals round halves away from zero; doubles round them to even. A
-    // double is first written as the shortest decimal that reads back as
-    // it, which is how it shows, and rounded as that decimal.
-    const value = first(context);
-    const digits = raw(String(roundDigits(context)));
-    if (value.type !== "float") {
-      return { sql: sql`round(${value.sql}, ${digits})`, type: context.call.type };
-    }
-    const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
-    return {
-      sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
-      type: context.call.type,
     };
   },
   "to-text": (context) => {

@@ -140,9 +140,23 @@ function translate(error: unknown): unknown {
   return queryFailed(error instanceof Error ? error.message : String(error));
 }
 
-/** Parameters as SQLite binds them: booleans as 1 and 0. */
-function bindable(params: readonly SqlParam[]): (string | number | null)[] {
-  return params.map((param) => (typeof param === "boolean" ? (param ? 1 : 0) : param));
+/**
+ * Parameters as SQLite binds them: booleans as 1 and 0, and whole numbers
+ * (`kinds[i]` of `integer`) as BigInts, which SQLite holds as integers; a
+ * JavaScript number is bound as a double, and arithmetic with a double
+ * leaves whole numbers.
+ */
+export function bindable(
+  params: readonly SqlParam[],
+  kinds: readonly unknown[] = [],
+): (string | number | bigint | null)[] {
+  return params.map((param, index) => {
+    if (typeof param === "boolean") return param ? 1 : 0;
+    if (kinds[index] === "integer" && typeof param === "number" && Number.isSafeInteger(param)) {
+      return BigInt(param);
+    }
+    return param;
+  });
 }
 
 class SqliteConnection implements Connection {
@@ -227,7 +241,10 @@ class SqliteConnection implements Connection {
       throw new NoviError("unsupported", "SQLite runs SQL statements only.");
     }
     const text = request.text;
-    const params = bindable(request.params as SqlParam[]);
+    const params = bindable(
+      request.params as SqlParam[],
+      Array.isArray(request.kinds) ? request.kinds : [],
+    );
     checkSqliteStatement(text);
     const control = new RunControl(options);
     let worker: SqliteWorker;

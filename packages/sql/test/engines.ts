@@ -9,6 +9,7 @@ import {
   clickhouse,
   type Dialect,
   duckdb,
+  type ParamKind,
   postgres,
   redshift,
   type SqlParam,
@@ -42,8 +43,15 @@ export interface Engine {
    * planner or limits.
    */
   standIn: boolean;
-  /** Runs a statement and gives its rows as the engine's driver would hand them over. */
-  raw(text: string, params: readonly SqlParam[]): Promise<unknown[][]>;
+  /**
+   * Runs a statement and gives its rows as the engine's driver would hand
+   * them over; `kinds` are the parameters' kinds, which a driver may bind by.
+   */
+  raw(
+    text: string,
+    params: readonly SqlParam[],
+    kinds?: readonly ParamKind[],
+  ): Promise<unknown[][]>;
   /**
    * Creates a table in the fixture's schema with `columns` (name and the
    * engine's type, which may hold missing values), and inserts `rows`.
@@ -89,10 +97,17 @@ async function openSqlite(): Promise<Engine> {
     id: "sqlite",
     dialect: sqlite,
     standIn: false,
-    async raw(text, params) {
+    async raw(text, params, kinds) {
       const statement = db.prepare(text);
       statement.setReturnArrays(true);
-      return statement.all(...(params as never[])) as unknown as unknown[][];
+      // Whole numbers as BigInts, as the driver reads and binds them.
+      statement.setReadBigInts(true);
+      const bound = params.map((value, index) =>
+        kinds?.[index] === "integer" && typeof value === "number" && Number.isSafeInteger(value)
+          ? BigInt(value)
+          : value,
+      );
+      return statement.all(...(bound as never[])) as unknown as unknown[][];
     },
     async create(table, columns, rows) {
       const name = tableName("sqlite", table);
@@ -337,6 +352,8 @@ const parsers: Record<number, (value: string) => unknown> = {
   [types.DATE]: asText,
   [types.NUMERIC]: asText,
   [types.INT8]: asText,
+  // A real as the double that is exactly its value, as the drivers read it.
+  [types.FLOAT4]: (value: string) => Math.fround(Number(value)),
 };
 
 /** Runs `text` with `values`, and gives the rows as arrays read by `parsers`. */
@@ -507,11 +524,11 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
 /** Runs a compiled statement and decodes its rows. */
 export async function run(
   engine: Engine,
-  request: { text: string; params: readonly SqlParam[] },
+  request: { text: string; params: readonly SqlParam[]; kinds?: readonly ParamKind[] },
   decoding: readonly ColumnDecoding[],
   zones: Zones,
 ): Promise<Value[][]> {
-  const rows = await engine.raw(request.text, request.params);
+  const rows = await engine.raw(request.text, request.params, request.kinds);
   return rows.map((row) =>
     row.map((value, index) => decode(value, decoding[index] ?? { baseType: "unknown" }, zones)),
   );

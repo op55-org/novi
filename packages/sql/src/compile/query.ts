@@ -1,5 +1,4 @@
 import type {
-  BaseType,
   ColumnInfo,
   Expr,
   Join,
@@ -67,12 +66,25 @@ export const MAX_QUESTION_READS = 64;
 export const MAX_TABLE_READS = 256;
 
 /** What is known of each column a subquery returns, by position. */
-interface SubqueryColumn {
+interface SubqueryColumn extends Carried {
   /** Its generated alias in the subquery (`c3`). */
   alias: string;
-  type: BaseType;
-  time?: TimeRep | undefined;
 }
+
+/**
+ * What a value keeps when it is selected as a column and read from there in
+ * the select or stage after: its type, how it reads as a time, and what a
+ * dialect knows of its width.
+ */
+type Carried = Pick<Compiled, "type" | "time" | "databaseType" | "digits">;
+
+/** The facts of `value` that a column holding it keeps (`Carried`). */
+const carried = (value: Carried): Carried => ({
+  type: value.type,
+  time: value.time,
+  databaseType: value.databaseType,
+  digits: value.digits,
+});
 
 /** Something a stage reads from: a table, a subquery, or a common table expression. */
 interface FromItem {
@@ -339,7 +351,9 @@ export class QueryCompiler {
   private storedColumn(reference: Sql, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
     const info = column.read.info;
-    if (!isTemporal(column.baseType)) return { sql: reference, type: column.baseType };
+    const databaseType = info.databaseType ?? undefined;
+    if (!isTemporal(column.baseType))
+      return { sql: reference, type: column.baseType, databaseType };
     const storage =
       info.temporalStorage ??
       (column.baseType === "date" ? "date" : this.statement.dialect.defaultTemporalStorage);
@@ -352,6 +366,7 @@ export class QueryCompiler {
       type: column.baseType,
       time: read.time,
       stored: { storage, column: reference },
+      databaseType,
     };
   }
 
@@ -386,11 +401,7 @@ export class QueryCompiler {
       if (column.read.type === "table") return this.tableColumn(item.alias, column);
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
-      return {
-        sql: sql`${raw(item.alias)}.${raw(found.alias)}`,
-        type: found.type,
-        time: found.time,
-      };
+      return { sql: sql`${raw(item.alias)}.${raw(found.alias)}`, ...carried(found) };
     };
 
     const inputReader: ColumnReader = {
@@ -462,11 +473,13 @@ export class QueryCompiler {
     const compiled: Compiled[] = [];
     const compiler = new ExprCompiler(this.statement, {
       ...reader,
-      output: (index) => ({
-        sql: raw(outputAliases[index] ?? "NULL"),
-        type: compiled[index]?.type ?? "unknown",
-        time: compiled[index]?.time,
-      }),
+      output: (index) => {
+        const value = compiled[index];
+        const name = raw(outputAliases[index] ?? "NULL");
+        return value === undefined
+          ? { sql: name, type: "unknown" }
+          : { sql: name, ...carried(value) };
+      },
     });
 
     for (const output of stage.outputs) compiled.push(compiler.compile(output.expr));
@@ -538,8 +551,8 @@ export class QueryCompiler {
       ),
       columns: compiled.map((value, index) => ({
         alias: outputAliases[index] as string,
+        ...carried(value),
         type: stage.outputs[index]?.column.baseType ?? value.type,
-        time: value.time,
       })),
       order,
     };
@@ -626,11 +639,7 @@ export class QueryCompiler {
       const kinds = new Map<number, Compiled>(known);
       known.clear();
       for (const [index, value] of kinds) {
-        known.set(index, {
-          sql: sql`${raw(alias)}.${raw(customAlias(index))}`,
-          type: value.type,
-          time: value.time,
-        });
+        known.set(index, { sql: sql`${raw(alias)}.${raw(customAlias(index))}`, ...carried(value) });
       }
       reader = {
         column: (column) => {
@@ -638,8 +647,7 @@ export class QueryCompiler {
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
           const reference = sql`${raw(alias)}.${raw(passed)}`;
           if (column.read.type === "table") return this.storedColumn(reference, column);
-          const value = inputReader.column(column);
-          return { sql: reference, type: value.type, time: value.time };
+          return { sql: reference, ...carried(inputReader.column(column)) };
         },
         output: () => ({ sql: raw("NULL"), type: "unknown" }),
       };

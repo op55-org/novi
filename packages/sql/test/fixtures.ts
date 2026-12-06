@@ -338,6 +338,7 @@ export function relations(engine: EngineId): RelationInfo[] {
         name: spec.name,
         displayName: spec.name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
         baseType: spec.type,
+        databaseType: spec.sql[engine],
         semanticType: null,
         temporalStorage: spec.storage?.[engine] ?? null,
         primaryKey: false,

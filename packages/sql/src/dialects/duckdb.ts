@@ -1,6 +1,11 @@
 import type { TimeUnit } from "@novi/core";
-import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import {
+  binWriter,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+  widenedArithmetic,
+} from "../compile/functions.ts";
+import type { CallContext, ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
@@ -20,6 +25,40 @@ import {
 } from "./common.ts";
 
 /** DuckDB, with its ICU time zones. */
+
+/** DuckDB's whole-number types a `HUGEINT` holds and a `BIGINT` does not. */
+const HUGE = new Set(["UBIGINT", "HUGEINT"]);
+
+const UNSIGNED_HUGE =
+  "DuckDB cannot compute with UHUGEINT numbers exactly, so Novi does not offer this calculation on them.";
+
+/**
+ * A whole number as the type DuckDB computes it in without cutting it to
+ * its own: `BIGINT`, or `HUGEINT` for the types a `BIGINT` cannot hold.
+ * DuckDB keeps arithmetic on a type in that type and fails past it (two
+ * `TINYINT`s cannot add up to 128); in the wider type a result fails only
+ * past it. A value whose type is not known is taken as at most a `BIGINT`,
+ * and fails, not wraps, where it is not. `UHUGEINT` is refused.
+ */
+function wide(value: Compiled, context: CallContext): Sql {
+  const type = value.databaseType?.toUpperCase();
+  if (type === "UHUGEINT") return context.unsupported(UNSIGNED_HUGE).sql;
+  if (type !== undefined && HUGE.has(type)) return sql`CAST(${value.sql} AS HUGEINT)`;
+  return sql`CAST(${value.sql} AS BIGINT)`;
+}
+
+/** Whole numbers widened (`wide`); the result says it is a `HUGEINT` where an operand became one. */
+const wideTagged =
+  (writer: FunctionWriter): FunctionWriter =>
+  (context) => {
+    const written = writer(context);
+    const huge = context.args.some(
+      (arg) => arg.type === "integer" && HUGE.has(arg.databaseType?.toUpperCase() ?? ""),
+    );
+    return huge && written.type === "integer" ? { ...written, databaseType: "HUGEINT" } : written;
+  };
+
+const arithmetic = widenedArithmetic(wide);
 
 const zone = (name: string): Sql => param(name, "zone");
 
@@ -58,6 +97,24 @@ const matches = (text: Sql, pattern: string): Sql =>
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
+  "+": wideTagged(arithmetic["+"]),
+  "-": wideTagged(arithmetic["-"]),
+  "*": wideTagged(arithmetic["*"]),
+  abs: wideTagged(arithmetic.abs),
+  bin: wideTagged(
+    binWriter(undefined, (value, context) =>
+      value.type === "integer" ? wide(value, context) : value.sql,
+    ),
+  ),
+  sum: (context) => {
+    const value = context.args[0] as Compiled;
+    if (value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT") {
+      return context.unsupported(UNSIGNED_HUGE);
+    }
+    // DuckDB sums whole numbers as HUGEINTs.
+    const summed: Compiled = { sql: sql`SUM(${value.sql})`, type: context.call.type };
+    return value.type === "integer" ? { ...summed, databaseType: "HUGEINT" } : summed;
+  },
   concat: (context) => ({
     sql: sql`CONCAT(${join(
       context.args.map((arg) => arg.sql),
@@ -85,6 +142,13 @@ const functions: Record<string, FunctionWriter> = {
     // and rounded as that decimal (as long as it fits DECIMAL(38, 18)).
     const [value] = context.args as [Compiled];
     const digits = raw(String(roundDigits(context)));
+    if (value.type === "integer") {
+      // In the wider type: a narrow column rounded up past its largest value.
+      return wideTagged(() => ({
+        sql: sql`ROUND(${wide(value, context)}, ${digits})`,
+        type: context.call.type,
+      }))(context);
+    }
     if (value.type !== "float") {
       return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
     }

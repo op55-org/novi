@@ -234,7 +234,7 @@ describe("Redshift statements", () => {
   it("declare the settings their meaning depends on", () => {
     expect(redshift.session?.settings).toEqual({
       timezone: "UTC",
-      extra_float_digits: 0,
+      extra_float_digits: 2,
       enable_numeric_rounding: "on",
       enable_case_sensitive_identifier: "true",
     });
@@ -317,6 +317,7 @@ describe("Redshift's whole numbers, on the engine", () => {
     name,
     displayName: name,
     baseType,
+    databaseType: null,
     semanticType: null,
     temporalStorage: null,
     primaryKey: name === "id",
