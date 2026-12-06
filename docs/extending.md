@@ -338,7 +338,8 @@ declares:
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, and gauges, and tiles, tables, and pivots.
+funnels, treemaps, sunbursts, gauges, and candles, and tiles, tables, and
+pivots.
 A visualization drawn with other marks is named, with why, in the
 `unread` list the suite is given (`UNREAD` for the built-in ones: a
 heatmap's cells are one raster image, a box plot's quartiles need

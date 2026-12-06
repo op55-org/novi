@@ -174,6 +174,7 @@ export interface BuildInput<S> {
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
+ * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
  * | `beyond-first` | Come after the one row a tile or dial shows. |
  * | `earlier` | Come before the two periods a trend compares, where its line of every period is off. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
@@ -187,6 +188,7 @@ export type DrawingIssueReason =
   | "not-positive"
   | "repeated"
   | "cycle"
+  | "outside-range"
   | "beyond-first"
   | "earlier"
   | "shown-as-zero"

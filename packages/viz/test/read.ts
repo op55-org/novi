@@ -8,9 +8,7 @@ import {
   chartToSVG,
   columnNamed,
   type Drawing,
-  EMPTY,
   gridModelOptions,
-  type HercegTable,
   isAdditive,
   type MarkInfo,
   pivotModelOptions,
@@ -49,6 +47,7 @@ import {
  * | Treemaps | Each rectangle's area as its amount's share of the whole |
  * | Sunbursts | Each ring's slices as their groups' shares of the whole |
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
+ * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
@@ -65,6 +64,7 @@ export const MARKS_READ: ReadonlySet<string> = new Set([
   "treemap",
   "sunburst",
   "gauge",
+  "candlestick",
 ]);
 
 /** The size drawings are read at. */
@@ -122,7 +122,6 @@ const logAxis = (options: ChartConfig, axis: "x" | "y") => {
 function placedRows(
   { spec, info }: DataMark,
   result: ResultSet,
-  options: ChartConfig,
   positions: readonly { field: string; log?: boolean }[],
 ): boolean[] {
   const placed = Array.from({ length: result.rowCount }, () => true);
@@ -136,7 +135,6 @@ function placedRows(
       if (!Number.isFinite(value) || (log && value <= 0)) placed[row] = false;
     }
   }
-  void options;
   return placed;
 }
 
@@ -250,7 +248,7 @@ function chartFaults(drawing: Extract<Drawing, { kind: "chart" }>, result: Resul
   const of = (...types: string[]) => marks.filter(({ spec }) => types.includes(String(spec.type)));
   const options = drawing.options;
   const bars = of("bar", "histogram");
-  if (bars.length > 0) faults.push(...barFaults(read, bars, options, result, cutOff, drawing));
+  if (bars.length > 0) faults.push(...barFaults(read, bars, options, result, cutOff));
   const lines = of("line");
   if (lines.length > 0) faults.push(...lineFaults(read, lines, options, result, cutOff));
   const areas = of("area");
@@ -269,6 +267,8 @@ function chartFaults(drawing: Extract<Drawing, { kind: "chart" }>, result: Resul
   if (sunbursts.length > 0) faults.push(...sunburstFaults(read, sunbursts, result));
   const gauges = of("gauge");
   if (gauges.length > 0) faults.push(...gaugeFaults(read, gauges, result, cutOff));
+  const candles = of("candlestick");
+  if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   return faults;
 }
 
@@ -301,7 +301,6 @@ function barFaults(
   options: ChartConfig,
   result: ResultSet,
   cutOff: boolean,
-  drawing: Extract<Drawing, { kind: "chart" }>,
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
@@ -336,7 +335,7 @@ function barFaults(
     const colors = new Set(own.flatMap((mark) => [...colorsOf(mark, options)]));
     const mine =
       sides.size === 1 ? boxes : boxes.filter((box) => colors.has(box.fill.toLowerCase()));
-    faults.push(...barValues(read, mine, own, side, result, cutOff, options, drawing));
+    faults.push(...barValues(read, mine, own, side, result, cutOff));
   }
   return faults;
 }
@@ -349,7 +348,6 @@ function barFaults(
 function barLengths(
   marks: readonly DataMark[],
   result: ResultSet,
-  options: ChartConfig,
 ): { lengths: number[]; summed: boolean } {
   const lengths: number[] = [];
   let summed = false;
@@ -382,7 +380,7 @@ function barLengths(
       continue;
     }
     const { position, values } = alongOf(spec);
-    const placed = placedRows(mark, result, options, position ? [{ field: position }] : []);
+    const placed = placedRows(mark, result, position ? [{ field: position }] : []);
     const columns = values.map((name) => numbersOf(result, name));
     const filled = spec.stack === "fill";
     // Stacked to 100%: each value is its share of its position's whole.
@@ -419,11 +417,9 @@ function barValues(
   side: AxisSide,
   result: ResultSet,
   cutOff: boolean,
-  options: ChartConfig,
-  drawing: Extract<Drawing, { kind: "chart" }>,
 ): string[] {
   const map = axisMap(read, side);
-  const { lengths: expected, summed } = barLengths(marks, result, options);
+  const { lengths: expected, summed } = barLengths(marks, result);
   if (map === undefined) {
     // No ticks to read lengths by: the count alone.
     return boxes.length === 0 && expected.length > 0
@@ -466,7 +462,6 @@ function barValues(
     (value) => unit * 2 + Math.abs(value) * 0.005,
   );
   const faults: string[] = [];
-  const tooSmall = missing.filter((value) => value < unit);
   const lost = missing.filter((value) => value >= unit);
   if (lost.length > 0) {
     faults.push(
@@ -474,8 +469,6 @@ function barValues(
         `bars stand for ${extra.slice(0, 3).map(short).join(", ") || "nothing else"}`,
     );
   }
-  void tooSmall;
-  void drawing;
   return faults;
 }
 
@@ -534,7 +527,7 @@ function lineFaults(
       faults.push(`${past} points pass the plot's edge, and no issue says so`);
     }
     const { position, values } = alongOf(spec);
-    const placed = placedRows(mark, result, options, position ? [{ field: position }] : []);
+    const placed = placedRows(mark, result, position ? [{ field: position }] : []);
     const expected: number[] = [];
     for (const name of values) {
       const column = numbersOf(result, name);
@@ -577,7 +570,7 @@ function lineFaults(
     }
     // Along a number or time axis, each line's values follow the axis' order.
     if (position !== undefined && !categorical(info, position) && filled === 0) {
-      const order = lineOrder(mark, result, options);
+      const order = lineOrder(mark, result);
       const series = fieldOf(spec, "series");
       if (order && series === undefined && values.length === 1 && !stepped && !reduced) {
         const sequence = [...points].sort((a, b) => a[0] - b[0]).map(([, y]) => map(y));
@@ -594,11 +587,11 @@ function lineFaults(
 }
 
 /** A single line's values in its axis' order, from the result. */
-function lineOrder(mark: DataMark, result: ResultSet, options: ChartConfig): number[] | undefined {
+function lineOrder(mark: DataMark, result: ResultSet): number[] | undefined {
   const { position, values } = alongOf(mark.spec);
   const name = values[0];
   if (position === undefined || name === undefined) return undefined;
-  const placed = placedRows(mark, result, options, [{ field: position }]);
+  const placed = placedRows(mark, result, [{ field: position }]);
   const at = numbersOf(result, position);
   const own = numbersOf(result, name);
   const rows: number[] = [];
@@ -642,7 +635,7 @@ function areaFaults(
     );
     const map = axisMap(read, sideOf(mark, false));
     const { position, values } = alongOf(spec);
-    const placed = placedRows(mark, result, options, position ? [{ field: position }] : []);
+    const placed = placedRows(mark, result, position ? [{ field: position }] : []);
     const normalized =
       spec.stack === "fill" ||
       (typeof spec.stack === "object" &&
@@ -785,6 +778,100 @@ function edgesOf(points: readonly [number, number][]): [number, number, number][
   return out;
 }
 
+// Candles.
+
+/**
+ * Candles and price bars. Each candle has an upright line at its middle (a
+ * wick, in pieces above and below a hollow body, or a bar's stem); its
+ * level edges are a filled body's top and bottom, a hollow body's level
+ * sides, or a bar's ticks, left at the open and right at the close.
+ */
+function candleFaults(read: DrawingRead, marks: readonly DataMark[], result: ResultSet): string[] {
+  const map = axisMap(read, "left");
+  if (map === undefined) return [];
+  const faults: string[] = [];
+  for (const mark of marks) {
+    const { spec } = mark;
+    const [x, open, high, low, close] = ["x", "open", "high", "low", "close"].map((key) =>
+      fieldOf(spec, key),
+    );
+    if (!x || !open || !high || !low || !close) continue;
+    const prices = [open, high, low, close].map((name) => numbersOf(result, name));
+    const times = numbersOf(result, x);
+    const placed = placedRows(mark, result, [{ field: x }]);
+    // A candle stands for a row of four prices, its open and close between
+    // its low and its high; any other row is one the issues must count.
+    const expected: { at: number; prices: number[] }[] = [];
+    for (let row = 0; row < result.rowCount; row++) {
+      const own = prices.map((column) => column[row] ?? Number.NaN);
+      const [o = 0, h = 0, l = 0, c = 0] = own;
+      const ordered = l <= Math.min(o, c) && Math.max(o, c) <= h;
+      if (placed[row] && own.every(Number.isFinite) && ordered) {
+        expected.push({ at: times[row] ?? 0, prices: own });
+      }
+    }
+    expected.sort((a, b) => a.at - b.at);
+    // Upright lines and level ones, from the runs; filled bodies, from the boxes.
+    const segments = read.runs.flatMap((run) =>
+      run.points.slice(1).map((point, index) => [run.points[index] ?? point, point] as const),
+    );
+    const upright = segments.filter(([a, b]) => Math.abs(a[0] - b[0]) < 0.05);
+    const level = segments.filter(([a, b]) => Math.abs(a[1] - b[1]) < 0.05 && a[0] !== b[0]);
+    const middles = [...new Set(upright.map(([a]) => Math.round(a[0] * 10) / 10))].sort(
+      (a, b) => a - b,
+    );
+    // A hollow body's sides are upright too: a candle's middle has a level
+    // edge or a filled body on each side of it.
+    const centers = middles.filter((at) => {
+      const left = level.some(
+        ([a, b]) => Math.min(a[0], b[0]) < at - 0.5 && Math.max(a[0], b[0]) >= at - 0.05,
+      );
+      const right = level.some(
+        ([a, b]) => Math.max(a[0], b[0]) > at + 0.5 && Math.min(a[0], b[0]) <= at + 0.05,
+      );
+      const body = read.boxes.some((box) => box.x0 < at && box.x1 > at);
+      return (left && right) || body;
+    });
+    if (centers.length !== expected.length) {
+      faults.push(`${centers.length} candles are drawn for ${expected.length} rows`);
+      continue;
+    }
+    const unit = Math.abs(map(ROUNDING) - map(0)) * 2;
+    let wrong = 0;
+    centers.forEach((at, index) => {
+      const own = expected[index]?.prices ?? [];
+      const [o, h, l, c] = own;
+      const reach = upright
+        .filter(([a]) => Math.abs(a[0] - at) < 0.1)
+        .flatMap(([a, b]) => [map(a[1]), map(b[1])]);
+      const edges = [
+        ...level
+          .filter(
+            ([a, b]) => Math.min(a[0], b[0]) <= at + 0.05 && Math.max(a[0], b[0]) >= at - 0.05,
+          )
+          .map(([a]) => map(a[1])),
+        ...read.boxes
+          .filter((box) => box.x0 < at && box.x1 > at)
+          .flatMap((box) => [map(box.y0), map(box.y1)]),
+      ];
+      const near = (value: number | undefined, drawn: readonly number[]) =>
+        value !== undefined &&
+        drawn.some((each) => Math.abs(each - value) <= unit + Math.abs(value) * 0.005);
+      // It reaches from its low to its high.
+      const drawnAt = (value: number | undefined, drawn: number) =>
+        value !== undefined && Math.abs(drawn - value) <= unit + Math.abs(value) * 0.005;
+      const fits =
+        drawnAt(h, Math.max(...reach, ...edges)) &&
+        drawnAt(l, Math.min(...reach, ...edges)) &&
+        near(o, edges) &&
+        near(c, edges);
+      if (!fits) wrong++;
+    });
+    if (wrong > 0) faults.push(`${wrong} candles are not drawn at their four prices`);
+  }
+  return faults;
+}
+
 // Points.
 
 function pointFaults(
@@ -820,7 +907,7 @@ function pointFaults(
     const y = fieldOf(spec, "y");
     const size = fieldOf(spec, "size");
     if (x === undefined || y === undefined) continue;
-    const placed = placedRows(mark, result, options, [
+    const placed = placedRows(mark, result, [
       { field: x, log: logX },
       { field: y, log: logY },
     ]);
@@ -1128,11 +1215,6 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
       const read = readDrawing(renderToSVG({ ...sparkline, width: 200, height: 60 }));
-      const marks = sparkline.marks.flatMap((mark) => {
-        const spec = specOf(mark);
-        const table = "table" in mark ? (mark.table as HercegTable) : undefined;
-        return spec && table ? [{ spec, info: { table, dimensions: [], measures: [] } }] : [];
-      });
       // A line without axes: its points against the periods' values, in their order.
       const points = runPoints(read, undefined).flatMap((run) => run.points);
       const order = rows.map((row) => at(row)).filter((value): value is number => value !== null);
@@ -1154,7 +1236,6 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
           faults.push("the trend's line runs back along its axis");
         }
       }
-      void marks;
     }
     return faults;
   }
@@ -1256,6 +1337,5 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
       faults.push(`the pivot's cells of ${measure} say ${sorted(shown)} for ${sorted(expected)}`);
     }
   }
-  void EMPTY;
   return faults;
 }

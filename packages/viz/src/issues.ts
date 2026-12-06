@@ -48,6 +48,8 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
   repeated: "{count} rows repeat the place of a later row and are not shown.",
   cycle: "{count} rows flow back to where they came from and are not shown.",
+  "outside-range":
+    "{count} rows have an open or close outside their low and high and are not shown.",
   "beyond-first": "Only the first of {count} rows is shown.",
   earlier: "{count} earlier periods are not shown.",
   "shown-as-zero": "{count} cells have no {column} and show 0.",

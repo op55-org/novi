@@ -60,8 +60,6 @@ export const UNREAD: Readonly<Record<string, string>> = {
   heatmap: "Herceg draws a heatmap's cells as one raster image in its SVG.",
   boxplot:
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
-  candlestick:
-    "A candle is a body and a wick of four prices, which the reader does not yet tell apart.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
   radar: "A radar's points lie on spokes about a center the reader does not yet find.",
   map: "Points stand on a projection of the earth the reader does not invert.",

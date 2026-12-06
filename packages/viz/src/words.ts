@@ -47,6 +47,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row flows back to where it came from and is not shown.",
     other: "{count} rows flow back to where they came from and are not shown.",
   },
+  "{count} rows have an open or close outside their low and high and are not shown.": {
+    one: "{count} row has an open or close outside its low and high and is not shown.",
+    other: "{count} rows have an open or close outside their low and high and are not shown.",
+  },
   "Only the first of {count} rows is shown.": {
     one: "Only the first of {count} rows is shown.",
     other: "Only the first of {count} rows is shown.",
