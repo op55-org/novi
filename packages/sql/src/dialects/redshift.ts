@@ -438,6 +438,9 @@ export const redshift: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // A TIMESTAMP holding UTC readings is compared with readings, not converted to TIMESTAMPTZ.
+    instantAs: (type) =>
+      /^timestamp(?:\(\d+\))?(?: without time zone)?$/i.test(type) ? "local" : "instant",
     toLocal: (instant, name) =>
       name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
     fromLocal,

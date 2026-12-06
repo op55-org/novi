@@ -134,6 +134,44 @@ describe("Redshift statements", () => {
     }
   });
 
+  it("compare a TIMESTAMP holding UTC readings with readings, so it is compared as stored", () => {
+    const metadata = relations("redshift").map((table) =>
+      table.name !== "events"
+        ? table
+        : {
+            ...table,
+            columns: table.columns.map((column) =>
+              column.name === "at_local"
+                ? {
+                    ...column,
+                    databaseType: "timestamp without time zone",
+                    temporalStorage: "instant" as const,
+                  }
+                : column,
+            ),
+          },
+    );
+    const request = compile(
+      resolve(
+        tableQuery("redshift", "events", {
+          filters: [
+            call("time-range", [
+              col("at_local"),
+              lit("2026-01-01", "date"),
+              lit("2026-01-31", "date"),
+            ]),
+          ],
+          fields: [col("id")],
+        }),
+        metadataFrom(metadata),
+      ),
+      redshift,
+      { reportTimeZone: NY, sourceTimeZone: NY, weekStart: 1 },
+    ).request;
+    expect(request.text).toContain(range("at_local", "TIMESTAMP"));
+    expect(request.params).toEqual(["2026-01-01 05:00:00.000", "2026-01-31 05:00:00.000"]);
+  });
+
   it("read ISO text value by value, converting from UTC only", () => {
     const { where } = whereOf("events", call("=", [col("at_text"), lit("2026-01-15", "date")]));
     expect(where).toContain("CONVERT_TIMEZONE('UTC', CAST($");

@@ -537,9 +537,11 @@ covers. What most often needs care:
   cannot write that way is left out.
 - **Time** (`time`): how each way of storing time reads (`time.read`),
   which of them sort as their times do (`time.ordered`, so filters stay
-  ranges of the stored column), truncation and arithmetic in a zone, and
+  ranges of the stored column), truncation and arithmetic in a zone,
   `nativeTime` when the engine's type names do not say which hold
-  instants.
+  instants, and `instantAs` when a column of a type without a zone holds
+  instants and an instant must be bound as its reading to compare with it
+  as stored.
 - **Settings the meaning depends on** (`session.settings`): the driver
   sends them with every statement or sets them on every connection, so a
   user's profile cannot change what an answer means. The driver knows the

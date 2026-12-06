@@ -159,13 +159,17 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     operator: Comparison,
     stored: NonNullable<Compiled["stored"]>,
     at: number,
+    databaseType: string | undefined,
   ): Sql | undefined => {
     if (!t.ordered.has(stored.storage)) return undefined;
     const column = stored.column;
     const op = raw(operator);
     switch (stored.storage) {
-      case "instant":
-        return sql`(${column} ${op} ${param(at, "instant")})`;
+      case "instant": {
+        const local = databaseType !== undefined && t.instantAs?.(databaseType) === "local";
+        const bound = local ? param(formatLocal(at, "UTC"), "local") : param(at, "instant");
+        return sql`(${column} ${op} ${bound})`;
+      }
       case "epoch-seconds": {
         const seconds = at / 1000;
         return sql`(${column} ${op} ${param(seconds, Number.isInteger(seconds) ? "integer" : "number")})`;
@@ -218,7 +222,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   /** A value compared with an instant: as stored where it can be, else converted. */
   const compareInstant = (operator: Comparison, value: Compiled, at: number): Sql => {
     if (value.stored) {
-      const fast = compareStored(operator, value.stored, at);
+      const fast = compareStored(operator, value.stored, at, value.databaseType);
       if (fast) return fast;
     }
     if (value.time === "date") return compareDate(operator, value.sql, at, report);

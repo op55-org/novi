@@ -199,6 +199,13 @@ export interface TimeDialect {
    * before they are compared.
    */
   ordered: ReadonlySet<TemporalStorage>;
+  /**
+   * How an instant is bound to compare with a column of `databaseType`
+   * stored as instants: `local` binds its UTC reading, for a type without
+   * a zone, so the engine compares the column as it is stored rather than
+   * convert it. `instant` where absent.
+   */
+  instantAs?: ((databaseType: string) => "instant" | "local") | undefined;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
