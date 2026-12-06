@@ -1610,7 +1610,13 @@ scheduled reports use.
   else changes it: creating a question on a dashboard, or renaming,
   moving, trashing, or restoring one that belongs to a dashboard, is
   refused and says to do it on the dashboard, and its `actions` offer
-  none of these. It exists through its dashboard alone: search, recent
+  none of these. One the saver may not see stays exactly as it is
+  through their saves, as cards they cannot see do; a document that lists
+  it, or lists with a revision a question that does not exist, is refused
+  as a question that does not exist. Whose a card, a tab, or an own
+  question is, is part of its write: a save that meets an id another
+  dashboard holds writes nothing and answers `conflict`.
+  It exists through its dashboard alone: search, recent
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their
   own data access. The document read lists those the person may see.

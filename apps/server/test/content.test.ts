@@ -517,13 +517,16 @@ describe("dashboards", () => {
         ],
       }),
     ).toBe("invalid-request");
-    // A card id from another dashboard.
+    // A card id another dashboard holds: the write finds it is not this dashboard's.
     const other = await world.admin.ok(dashboardRoutes.get, {
       params: { id: world.ids.dashboard },
     });
     expect(
       await code({ cards: [{ ...card(world.ids.ordersQuestion), id: other.cards[0]!.id }] }),
-    ).toBe("invalid-request");
+    ).toBe("conflict");
+    expect(
+      (await world.admin.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } })).cards,
+    ).toEqual(other.cards);
     // A question the saver may not see: one in someone else's personal collection.
     const private_ = await world.admin.ok(questionRoutes.create, {
       body: { name: "Private", collectionId: world.ids.viewerPersonal, query: world.orders() },

@@ -411,6 +411,104 @@ describe("a question of a dashboard, apart from it", () => {
   });
 });
 
+describe("a dashboard's own question its saver may not see", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("stays as it is through their saves, and listing it answers as a question that does not exist", async () => {
+    // In Sales team, which the seller may edit: an own question on hr.salaries, which they may not read.
+    const board = await world.admin.ok(dashboardRoutes.create, {
+      body: { name: "Sales board", collectionId: world.ids.salesTeam },
+    });
+    const own = await addOwnedQuestion(world.admin, board.id, {
+      name: "Pay of the sales team",
+      query: world.table("salaries"),
+    });
+    const read = await world.seller.ok(dashboardRoutes.get, { params: { id: board.id } });
+    expect(read.questions).toEqual([]);
+    expect(read.cards[0]).toMatchObject({ question: { available: false } });
+    const document = documentOf(read);
+    const listing = (question: Partial<OwnedQuestion>) =>
+      world.seller.call(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          ...document,
+          questions: [
+            {
+              id: own.id,
+              name: "Pay of the sales team",
+              description: null,
+              query: world.table("salaries"),
+              visualization: AUTO_VISUALIZATION,
+              revision: 1,
+              ...question,
+            },
+          ],
+        },
+      });
+    const nowhere = newId();
+    const missing = await world.seller.call(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...document,
+        cards: [
+          ...document.cards,
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: nowhere,
+            x: 0,
+            y: 20,
+            w: 4,
+            h: 4,
+          },
+        ],
+        questions: [
+          {
+            id: nowhere,
+            name: "x",
+            description: null,
+            query: world.orders(),
+            visualization: AUTO_VISUALIZATION,
+            revision: 1,
+          },
+        ],
+      },
+    });
+    const answers = [
+      await listing({ query: world.table("customers") }),
+      await listing({ query: { ...world.table("salaries"), stages: [{ limit: 5 }] } }),
+      await listing({ name: "Renamed by the seller" }),
+      await listing({ name: "Orders now", query: world.orders(), revision: 2 }),
+    ];
+    for (const answer of answers) {
+      expect({ status: answer.status, body: answer.body }).toEqual({
+        status: 404,
+        body: {
+          error: {
+            code: "not-found",
+            message: "There is no such question, or you do not have access to it.",
+          },
+        },
+      });
+    }
+    expect(missing.body).toEqual(answers[0]?.body);
+    // Their save of the rest keeps it, and its card, as they are.
+    const saved = await world.seller.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: { ...document, name: "Sales board, renamed" },
+    });
+    expect(saved.name).toBe("Sales board, renamed");
+    const after = await world.admin.ok(dashboardRoutes.get, { params: { id: board.id } });
+    expect(after.questions).toEqual(own.dashboard.questions);
+    expect(after.cards).toEqual(own.dashboard.cards);
+  });
+});
+
 describe("the dashboard's runs and value lists", () => {
   let world: SampleWorld;
   beforeAll(async () => {

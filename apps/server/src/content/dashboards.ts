@@ -44,6 +44,9 @@ import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
  * question in it.
  */
 
+const PART_TAKEN =
+  "Another dashboard has a card, tab, or question with an id this save uses. Reload the dashboard, then make your change again.";
+
 const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
@@ -413,17 +416,15 @@ async function ownedChanges(
   const changes: OwnedChange[] = [];
   for (const input of listed) {
     const row = stored.get(input.id);
+    // A question the saver may not see is, to them, one that does not exist: wherever it
+    // lives, listing it tells nothing of it and changes nothing of it.
+    if (row && !(await canSeeQuestion(services, checker, row))) throw unseen("question");
+    if (!row && input.revision !== undefined) throw unseen("question");
     if (row && row.dashboardId !== dashboardId) {
       throw invalid(
         row.dashboardId === null
           ? "A question in a collection cannot be made the dashboard's own. Show it on a card instead."
           : "A card shows a question that belongs to another dashboard.",
-      );
-    }
-    if (!row && input.revision !== undefined) {
-      throw new NoviError(
-        "conflict",
-        `The question “${input.name}” is no longer on this dashboard. Reload it to see what changed.`,
       );
     }
     checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
@@ -509,24 +510,6 @@ export async function saveDashboard(
     .from(dashboardCards)
     .where(eq(dashboardCards.dashboardId, id));
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
-  const ids = [...document.tabs.map((tab) => tab.id), ...document.cards.map((card) => card.id)];
-  const elsewhere = await services.db
-    .select({ id: dashboardCards.id })
-    .from(dashboardCards)
-    .where(and(inIds(dashboardCards.id, ids), sql`${dashboardCards.dashboardId} <> ${id}`))
-    .union(
-      services.db
-        .select({ id: dashboardTabs.id })
-        .from(dashboardTabs)
-        .where(and(inIds(dashboardTabs.id, ids), sql`${dashboardTabs.dashboardId} <> ${id}`)),
-    );
-  if (elsewhere.length > 0) {
-    throw new NoviError(
-      "invalid-request",
-      "A card or tab id belongs to another dashboard. Make new ids for new parts.",
-    );
-  }
-
   const owned = await ownedChanges(services, checker, id, document);
   const now = services.clock.now();
   const questionIds = [
@@ -639,18 +622,26 @@ export async function saveDashboard(
           ? eq(dashboardTabs.dashboardId, id)
           : and(eq(dashboardTabs.dashboardId, id), notInIds(dashboardTabs.id, keepTabs)),
       );
+    // A tab or card is written only as this dashboard's: one another dashboard holds is not.
     for (const [position, tab] of document.tabs.entries()) {
-      await tx
+      const written = await tx
         .insert(dashboardTabs)
         .values({ id: tab.id, dashboardId: id, name: tab.name, position })
-        .onConflictDoUpdate({ target: dashboardTabs.id, set: { name: tab.name, position } });
+        .onConflictDoUpdate({
+          target: dashboardTabs.id,
+          set: { name: tab.name, position },
+          setWhere: eq(dashboardTabs.dashboardId, id),
+        })
+        .returning({ id: dashboardTabs.id });
+      if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
     }
     for (const card of rows) {
-      await tx
+      const written = await tx
         .insert(dashboardCards)
         .values(card)
         .onConflictDoUpdate({
           target: dashboardCards.id,
+          setWhere: eq(dashboardCards.dashboardId, id),
           set: {
             tabId: card.tabId,
             kind: card.kind,
@@ -663,7 +654,9 @@ export async function saveDashboard(
             overrides: card.overrides,
             wiring: card.wiring,
           },
-        });
+        })
+        .returning({ id: dashboardCards.id });
+      if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
     }
 
     // Its questions that the cards read at the revision read showed, and that no card shows now.
@@ -757,8 +750,10 @@ async function writeOwned(
           createdAt: now,
           updatedAt: now,
         })
+        .onConflictDoNothing({ target: questions.id })
         .returning();
-      await writeQuestionRevision(services, tx, made!, userId);
+      if (!made) throw new NoviError("conflict", PART_TAKEN);
+      await writeQuestionRevision(services, tx, made, userId);
       await audit(services, tx, actor, {
         action: "question.create",
         entityType: "question",
@@ -770,7 +765,7 @@ async function writeOwned(
     const [locked] = await tx
       .select()
       .from(questions)
-      .where(eq(questions.id, input.id))
+      .where(and(eq(questions.id, input.id), eq(questions.dashboardId, dashboardId)))
       .for("update");
     // Nothing changes a question in the trash, so one coming back takes what is sent.
     if (!locked || (locked.archivedAt === null && locked.revision !== input.revision)) {
@@ -796,7 +791,7 @@ async function writeOwned(
         updatedBy: userId,
         updatedAt: now,
       })
-      .where(eq(questions.id, input.id))
+      .where(and(eq(questions.id, input.id), eq(questions.dashboardId, dashboardId)))
       .returning();
     await writeQuestionRevision(services, tx, changed!, userId);
     await audit(services, tx, actor, {
