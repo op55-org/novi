@@ -96,7 +96,10 @@ export function QuestionSentence({
   className,
   timeZone,
 }: QuestionSentenceProps) {
-  const parts = useMemo(() => sentence(query, metadata.provider), [query, metadata]);
+  const parts = useMemo(
+    () => sentence(query, metadata.provider, { supports: metadata.supports }),
+    [query, metadata],
+  );
   const root = useRef<HTMLDivElement>(null);
   // The kind of phrase to focus once an edit has been drawn, when the one that had focus is gone.
   const focusAfter = useRef<string | null>(null);
@@ -105,7 +108,12 @@ export function QuestionSentence({
     if (!onEdit) return null;
     // What is offered and accepted is what the person may build on, so a choice never makes a
     // draft they may not run.
-    const context: EditContext = { metadata: metadata.provider, buildableOnly: true };
+    // What is offered and accepted is what the data source can run, too.
+    const context: EditContext = {
+      metadata: metadata.provider,
+      buildableOnly: true,
+      supports: metadata.supports,
+    };
     return {
       query,
       metadata,

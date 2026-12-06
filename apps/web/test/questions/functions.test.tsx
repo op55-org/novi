@@ -1,0 +1,59 @@
+import { call, col, type StructuredQuery } from "@novi/core";
+import { builtinFunctions } from "@novi/query";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { datasource, ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion } from "./harness.tsx";
+
+/**
+ * The data source's description says which functions its engine runs:
+ * the builder offers only those, and a question that uses another says
+ * which one this data source cannot run.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** A source whose engine has no median and no approximate distinct count. */
+function shop() {
+  const api = new FakeQuestionApi();
+  api.datasource = {
+    ...datasource,
+    functions: builtinFunctions()
+      .list()
+      .map((def) => def.name)
+      .filter((name) => name !== "median" && name !== "approx-distinct"),
+  };
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
+  return api;
+}
+
+describe("functions the data source's engine cannot run", () => {
+  useBoxes(1200, 800);
+
+  it("are not offered among the summaries", async () => {
+    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(ordersQuery()))}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    const popover = await screen.findByRole("dialog");
+    expect(within(popover).getByRole("option", { name: /^Average/ })).toBeDefined();
+    expect(within(popover).queryByRole("option", { name: /Median/ })).toBeNull();
+    expect(within(popover).queryByRole("option", { name: /^Approximate/ })).toBeNull();
+  });
+
+  it("are named in a question that uses one", async () => {
+    const median: StructuredQuery = {
+      ...ordersQuery(),
+      stages: [{ aggregations: [{ name: "median", expr: call("median", [col("total")]) }] }],
+    };
+    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(median))}`);
+    expect(await screen.findAllByText(/This data source cannot compute Median/)).not.toHaveLength(
+      0,
+    );
+  });
+});

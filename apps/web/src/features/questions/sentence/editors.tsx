@@ -106,7 +106,8 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentCall = current?.expr.type === "call" ? current.expr : undefined;
   const [summary, setSummary] = useState<MeasureChoice | null>(null);
-  const measures = useMemo(() => measuresFor(), []);
+  const supports = env.metadata.supports;
+  const measures = useMemo(() => measuresFor(undefined, { supports }), [supports]);
 
   const commit = (expr: Expr) => {
     env.apply((query) =>
@@ -142,7 +143,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   }
 
   const fits = (entry: ScopeEntry) =>
-    measuresFor(entry.baseType).some((measure) => measure.fn === summary.fn);
+    measuresFor(entry.baseType, { supports }).some((measure) => measure.fn === summary.fn);
   const choices = columnChoices(groups, {
     include: (entry) => entry.ref.type !== "output" && fits(entry),
     selected: (entry) => currentCall?.fn === summary.fn && sameExpr(currentCall.args[0], entry.ref),
@@ -185,9 +186,8 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentColumn = useMemo(() => {
     if (!at) return undefined;
-    const resolved = resolve(env.query, env.metadata.provider).stages[at.stage]?.breakouts[
-      at.index
-    ];
+    const resolved = resolve(env.query, env.metadata.provider, env.context).stages[at.stage]
+      ?.breakouts[at.index];
     const column = resolved ? underlyingColumn(resolved.expr) : undefined;
     if (!column) return undefined;
     for (const group of groups) {
@@ -201,12 +201,15 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
     const ref = asExpr(entry.ref);
     if (!ref) return [];
     const field = entry.field ? env.metadata.field(entry.field) : undefined;
-    return groupingsFor({
-      ref,
-      baseType: entry.baseType,
-      semanticType: entry.semanticType,
-      fingerprint: field?.fingerprint,
-    });
+    return groupingsFor(
+      {
+        ref,
+        baseType: entry.baseType,
+        semanticType: entry.semanticType,
+        fingerprint: field?.fingerprint,
+      },
+      { supports: env.metadata.supports },
+    );
   };
   const [column, setColumn] = useState<ScopeEntry | null>(() =>
     currentColumn && choicesFor(currentColumn).length > 1 ? currentColumn : null,

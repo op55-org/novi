@@ -221,7 +221,10 @@ export function QuestionEditor({
 
   // -- Running --
   const problems = useMemo(
-    () => (metadata ? resolve(query, metadata.provider).diagnostics : []),
+    () =>
+      metadata
+        ? resolve(query, metadata.provider, { supports: metadata.supports }).diagnostics
+        : [],
     [query, metadata],
   );
   const broken = hasErrors(problems);
@@ -247,7 +250,7 @@ export function QuestionEditor({
 
   // -- Names and saving --
   const parts = useMemo(
-    () => (metadata ? sentence(query, metadata.provider) : []),
+    () => (metadata ? sentence(query, metadata.provider, { supports: metadata.supports }) : []),
     [query, metadata],
   );
   const suggestedName = sentenceText(parts);

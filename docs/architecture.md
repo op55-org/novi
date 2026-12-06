@@ -413,7 +413,9 @@ as saved, and once changed says which table and keeps what repairs it.
 A dialect covers: identifier quoting and escaping; placeholder style and
 parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
-builder reads); how it reads each way of storing time (R1), which of them
+builder reads: a data source's description carries it as `functions`, and
+the builder offers and accepts only those, while a question that uses
+another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where

@@ -89,12 +89,13 @@ async function tableCounts(
 }
 
 async function summarize(
-  services: Pick<Services, "engines">,
+  services: Pick<Services, "engines" | "pipeline">,
   checker: AccessChecker,
   row: SourceRow,
   counts: ReadonlyMap<string, number>,
 ): Promise<DatasourceSummary> {
-  const driver = services.engines.get(row.engine)?.driver;
+  const engine = services.engines.get(row.engine);
+  const driver = engine?.driver;
   const source = await checker.sourceAccess(row.id);
   const grants = checker.isAdmin ? [] : await checker.dataGrants(row.id);
   return {
@@ -111,6 +112,9 @@ async function summarize(
     },
     sync: syncState(row),
     capabilities: driver?.capabilities ?? null,
+    ...(engine?.dialect
+      ? { functions: [...services.pipeline.supported(engine.dialect)].sort() }
+      : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }
@@ -142,7 +146,7 @@ function detail(
 }
 
 export async function describeDatasource(
-  services: Pick<Services, "engines" | "db">,
+  services: Pick<Services, "engines" | "db" | "pipeline">,
   checker: AccessChecker,
   id: string,
 ): Promise<DatasourceDetail> {
@@ -153,7 +157,7 @@ export async function describeDatasource(
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
 export async function listDatasources(
-  services: Pick<Services, "engines" | "db">,
+  services: Pick<Services, "engines" | "db" | "pipeline">,
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));

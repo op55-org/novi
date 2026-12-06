@@ -810,7 +810,37 @@ function settle(
   }
   const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
   if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
+  const unsupported = context.supports
+    ? newlyUnsupported(
+        resolvedBefore.diagnostics,
+        resolve(query, context.metadata, context).diagnostics,
+      )
+    : undefined;
+  if (unsupported) return refuse(before, unsupported);
   return { query, dropped };
+}
+
+/**
+ * Why `after` uses a function the data source cannot run more often than
+ * `before` did (`supports` leaves it out); undefined when it does not. A
+ * question that used one already can still be changed in other ways.
+ */
+function newlyUnsupported(
+  before: readonly Diagnostic[],
+  after: readonly Diagnostic[],
+): string | undefined {
+  const counts = new Map<string, number>();
+  for (const diagnostic of before) {
+    if (diagnostic.code !== "unsupported-function") continue;
+    counts.set(diagnostic.message, (counts.get(diagnostic.message) ?? 0) + 1);
+  }
+  for (const diagnostic of after) {
+    if (diagnostic.code !== "unsupported-function") continue;
+    const left = counts.get(diagnostic.message) ?? 0;
+    if (left === 0) return diagnostic.message;
+    counts.set(diagnostic.message, left - 1);
+  }
+  return undefined;
 }
 
 /**

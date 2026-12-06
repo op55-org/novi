@@ -104,11 +104,16 @@ const BIN_COUNTS = [10, 50, 100] as const;
  * grouped by a unit of time (day, week, month, quarter, year; and hour for
  * a time), the one giving a chart-sized number of points over the field's
  * range preferred; a number by its values or in 10, 50, or 100 bins; a key
- * and any other column by its values.
+ * and any other column by its values. Units and bins are offered only
+ * where the data source can compute them (`supports`).
  */
-export function groupingsFor(column: GroupingColumn): GroupingChoice[] {
+export function groupingsFor(
+  column: GroupingColumn,
+  options: ListingOptions = {},
+): GroupingChoice[] {
   const family = familyOf(column.baseType);
-  if (family === "temporal") {
+  const supported = (name: string) => !options.supports || options.supports.has(name);
+  if (family === "temporal" && supported("time-bucket")) {
     const units: TimeUnit[] =
       column.baseType === "date" ? [...DATE_UNITS] : ["hour", ...DATE_UNITS];
     const preferred = defaultTimeUnit(column.fingerprint, column.baseType === "date");
@@ -120,7 +125,7 @@ export function groupingsFor(column: GroupingColumn): GroupingChoice[] {
     }));
   }
   const key = column.semanticType === "key" || column.semanticType === "foreign-key";
-  if (family === "number" && !key) {
+  if (family === "number" && !key && supported("bin")) {
     return [
       { kind: "value", label: "Not binned", expr: column.ref, preferred: true },
       ...BIN_COUNTS.map((count) => ({
