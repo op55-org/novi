@@ -1544,7 +1544,8 @@ scheduled reports use.
   is said when nothing is left to save. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
-  kept. "Add to dashboard" on the question page saves nothing: the
+  kept; held in memory alone, the question page says so, and asks before
+  the tab unloads. "Add to dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
@@ -1802,7 +1803,15 @@ Every response carries one (`apps/server/src/http/security.ts`).
   store (`app/keep.ts`, in memory and session storage), and the address
   carries `?q=~`, the store's scope, and the draft's key, so drills,
   reloads, and the back button work while nothing of a draft can be read
-  from an address. The store belongs to the session: it is forgotten when
+  from an address. The store says where it kept each thing: in storage,
+  where a reload finds it, or in memory alone (storage full or refused).
+  While a page's unsaved work, or the dashboard draft a question is built
+  for, is held in memory alone, the page asks before the tab unloads and
+  says so in one line where its save buttons are. The store is bounded
+  (`KEPT_LIMITS`): what no page shows is forgotten oldest first, by count
+  and by size, before storage is full, and a write storage refuses is
+  tried once more after the oldest stored are forgotten; what a page
+  shows is never forgotten to make room. The store belongs to the session: it is forgotten when
   the session ends or changes, claimed for whoever the page finds signed
   in, and its scope is new each time, so a draft of another session's is
   not opened (the page shows the saved question, or a new one, and says

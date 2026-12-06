@@ -5,7 +5,7 @@ import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery } from "../../api/index.ts";
-import { useKeptWork } from "../../app/keep.ts";
+import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -18,10 +18,10 @@ import {
   Skeleton,
   SkeletonText,
 } from "../../ui/index.ts";
-import { stashedQuestion } from "../dashboards/stash.ts";
+import { stashedEditKey, stashedQuestion } from "../dashboards/stash.ts";
 import { DataPicker } from "./DataPicker.tsx";
 import { type DraftRead, type QuestionDraft, readDraftAddress, savedDraft } from "./draft.ts";
-import { QuestionEditor } from "./QuestionEditor.tsx";
+import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
 
 /**
  * The question pages: a new question (`/question/new`), which first asks
@@ -68,6 +68,11 @@ export function NewQuestionPage() {
   const { q, mode, dashboard, owned } = newRoute.useSearch();
   const { read, editing } = useAddressedDraft(q);
   const keep = useKeptWork();
+  // The dashboard's draft, kept while a question is built for it: while it is held in memory
+  // alone, choosing the data says so too, and asks before the tab unloads.
+  const unkept = useUnkeptWork([
+    dashboard && editing === undefined ? stashedEditKey(dashboard) : null,
+  ]);
   // The dashboard's own question being changed, as the dashboard's kept changes have it.
   const [ownedQuestion] = useState(() =>
     dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
@@ -85,7 +90,7 @@ export function NewQuestionPage() {
     if (read?.kind === "broken") return <BrokenLink message={read.error} />;
     return (
       <Page title={t("New question")}>
-        <PageHeader title={t("New question")} />
+        <PageHeader title={t("New question")} actions={unkept ? <UnkeptLine /> : undefined} />
         <DataPicker forDashboard={dashboard} />
       </Page>
     );

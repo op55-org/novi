@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeptWork } from "../../src/app/keep.ts";
+import { refusingStorage } from "../storage.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard, textCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
@@ -39,6 +40,11 @@ async function editing(api: FakeDashboardApi) {
 }
 
 const nameField = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("a save that answers late", () => {
   useBoxes(1200, 800);
@@ -97,10 +103,8 @@ describe("a save that answers late", () => {
 describe("building a new question from the editor", () => {
   useBoxes(1200, 800);
 
-  it("keeps the draft in memory when the browser's storage refuses it, and brings it back whole", async () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-    });
+  it("keeps the draft in memory when the browser's storage refuses it, says so, and brings it back whole", async () => {
+    const storage = refusingStorage();
     const api = shop();
     const { router } = openDashboard(api);
     await screen.findByRole("region", { name: "Orders" });
@@ -119,6 +123,16 @@ describe("building a new question from the editor", () => {
     // The dashboard's page is gone: the question page is drawn in its place.
     await screen.findByRole("heading", { level: 1, name: "New question" }, { timeout: 5000 });
     expect(screen.queryByRole("region", { name: "Orders" })).toBeNull();
+    // Held in memory alone, the dashboard's draft is lost by a reload: the page says so, and asks.
+    expect(storage.refused).toBeGreaterThan(0);
+    expect(
+      await screen.findByText(
+        "This browser is not keeping your changes. Save before you close or reload this tab.",
+      ),
+    ).toBeDefined();
+    expect(
+      router.history._getBlockers().some((blocker) => blocker.enableBeforeUnload !== false),
+    ).toBe(true);
 
     // Back on the dashboard: the draft is there, whole, and still being edited.
     router.history.back();
@@ -129,7 +143,7 @@ describe("building a new question from the editor", () => {
   });
 
   it("stays, and says why, when the draft cannot be kept anywhere", async () => {
-    vi.spyOn(KeptWork.prototype, "put").mockReturnValue(false);
+    vi.spyOn(KeptWork.prototype, "put").mockReturnValue(null);
     const api = shop();
     const { router } = openDashboard(api);
     await screen.findByRole("region", { name: "Orders" });

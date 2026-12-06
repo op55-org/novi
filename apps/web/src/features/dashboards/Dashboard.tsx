@@ -689,7 +689,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       draft: state.present,
       tabId,
     });
-    if (!kept) {
+    if (kept === null) {
       toast({
         title: t(
           "This browser could not keep your changes while you build a question. Save them first.",
@@ -697,7 +697,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tone: "error",
       });
     }
-    return kept;
+    return kept !== null;
   };
   const newQuestion = () => {
     if (!keepForQuestion()) return;
