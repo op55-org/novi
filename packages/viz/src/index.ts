@@ -154,6 +154,9 @@ export {
 } from "./settings.ts";
 export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from "./stats.ts";
 export {
+  type AxisChart,
+  axisGrouping,
+  covering,
   distinct,
   fit,
   isAdditiveMeasure,
