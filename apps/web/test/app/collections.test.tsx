@@ -145,6 +145,88 @@ describe("a dialog the person walked away from", () => {
   });
 });
 
+describe("a rename someone else got ahead of", () => {
+  it("is met as a conflict, and keeps the person's change on top of theirs when they choose", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Revenue");
+
+    // Someone else saves a new description while the dialog is open.
+    const stored = api.collections.get(sales);
+    if (!stored) throw new Error("No Sales collection.");
+    stored.description = "Changed by someone else";
+    stored.revision++;
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else changed this collection",
+    });
+    expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
+      "Description",
+    );
+    // Nothing of theirs was overwritten, and only the name was sent, over the revision read.
+    const sent = api.callsTo("PATCH", /^\/api\/v1\/collections\//);
+    expect(sent.map((call) => call.body)).toEqual([{ revision: 1, name: "Revenue" }]);
+    expect(stored).toMatchObject({ name: "Sales", description: "Changed by someone else" });
+
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Someone else changed this collection" })).toBe(
+        null,
+      ),
+    );
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Revenue",
+    );
+    expect(
+      (within(dialog).getByRole("textbox", { name: /Description/ }) as HTMLTextAreaElement).value,
+    ).toBe("Changed by someone else");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await tab.page().findByRole("heading", { name: "Revenue" });
+    expect(api.callsTo("PATCH", /^\/api\/v1\/collections\//).at(-1)?.body).toEqual({
+      revision: 2,
+      name: "Revenue",
+    });
+    expect(stored).toMatchObject({ name: "Revenue", description: "Changed by someone else" });
+  });
+
+  it("takes theirs and closes when the person discards their change", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Revenue");
+    const stored = api.collections.get(sales);
+    if (!stored) throw new Error("No Sales collection.");
+    stored.name = "Sales and marketing";
+    stored.revision++;
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else changed this collection",
+    });
+    await user.click(within(conflict).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Rename collection" })).toBe(null),
+    );
+    await tab.page().findByRole("heading", { name: "Sales and marketing" });
+    expect(stored.name).toBe("Sales and marketing");
+  });
+});
+
 describe("a background read", () => {
   it("leaves what is typed in the rename dialog alone", async () => {
     const user = userEvent.setup();

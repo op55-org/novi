@@ -95,7 +95,7 @@ export async function describeCollection(
   const node = path[0];
   if (!node) throw new NoviError("not-found", NOT_FOUND);
   const [row] = await services.db
-    .select({ description: collections.description })
+    .select({ description: collections.description, revision: collections.revision })
     .from(collections)
     .where(eq(collections.id, id));
   const levels = await checker.collectionLevels(path.map((step) => step.id));
@@ -112,6 +112,7 @@ export async function describeCollection(
       .reverse()
       .map((step) => ({ id: step.id, name: step.name })),
     archived: path.some((step) => step.archivedAt !== null),
+    revision: row?.revision ?? 1,
     canEdit: level === "edit",
     canManage: !isTop(node) && level === "edit" && parentLevel === "edit",
   };
@@ -255,23 +256,47 @@ export async function createCollection(
   return describeCollection(services, accessFor(services, checker.subject), id);
 }
 
+const STALE =
+  "Someone changed this collection since you opened it. Look at their changes, then make yours again.";
+
+/**
+ * Reads a collection's row under a lock for the rest of the transaction and
+ * refuses when it changed since `revision`.
+ */
+async function lockCurrent(tx: Executor, id: string, revision: number) {
+  const [row] = await tx
+    .select({ revision: collections.revision })
+    .from(collections)
+    .where(eq(collections.id, id))
+    .for("update");
+  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  if (row.revision !== revision) throw new NoviError("conflict", STALE);
+}
+
+/**
+ * Renames a collection or changes its description: only what is sent is
+ * written, over the revision the client read.
+ */
 export async function updateCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor,
   id: string,
-  changes: { name?: string; description?: string | null },
+  changes: { revision: number; name?: string | undefined; description?: string | null | undefined },
 ): Promise<Collection> {
-  const [node] = await require(checker, id, "edit");
-  if (node && node.ownerId !== null && changes.name !== undefined) {
-    throw new NoviError("forbidden", "A personal collection is named after its owner.");
-  }
+  const { revision, ...fields } = changes;
   await services.db.transaction(async (tx) => {
+    await lockCurrent(tx, id, revision);
+    const [node] = await require(accessFor({ db: tx }, checker.subject), id, "edit");
+    if (node && node.ownerId !== null && fields.name !== undefined) {
+      throw new NoviError("forbidden", "A personal collection is named after its owner.");
+    }
     await tx
       .update(collections)
       .set({
-        ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.description !== undefined ? { description: changes.description } : {}),
+        ...(fields.name !== undefined ? { name: fields.name } : {}),
+        ...(fields.description !== undefined ? { description: fields.description } : {}),
+        revision: sql`${collections.revision} + 1`,
         updatedAt: services.clock.now(),
       })
       .where(eq(collections.id, id));
@@ -279,7 +304,7 @@ export async function updateCollection(
       action: "collection.update",
       entityType: "collection",
       entityId: id,
-      details: { changed: Object.keys(changes) },
+      details: { changed: Object.keys(fields) },
     });
   });
   return describeCollection(services, accessFor(services, checker.subject), id);
@@ -325,7 +350,11 @@ export async function moveCollection(
     }
     await tx
       .update(collections)
-      .set({ parentId, updatedAt: services.clock.now() })
+      .set({
+        parentId,
+        revision: sql`${collections.revision} + 1`,
+        updatedAt: services.clock.now(),
+      })
       .where(eq(collections.id, id));
     await audit(services, tx, actor, {
       action: "collection.move",
@@ -348,7 +377,11 @@ export async function trashCollection(
   await services.db.transaction(async (tx) => {
     await tx
       .update(collections)
-      .set({ archivedAt: services.clock.now(), archivedBy: actor.subject.userId })
+      .set({
+        archivedAt: services.clock.now(),
+        archivedBy: actor.subject.userId,
+        revision: sql`${collections.revision} + 1`,
+      })
       .where(eq(collections.id, id));
     await audit(services, tx, actor, {
       action: "collection.trash",
@@ -377,7 +410,12 @@ export async function restoreCollection(
   await services.db.transaction(async (tx) => {
     await tx
       .update(collections)
-      .set({ archivedAt: null, archivedBy: null, updatedAt: services.clock.now() })
+      .set({
+        archivedAt: null,
+        archivedBy: null,
+        revision: sql`${collections.revision} + 1`,
+        updatedAt: services.clock.now(),
+      })
       .where(eq(collections.id, id));
     await audit(services, tx, actor, {
       action: "collection.restore",

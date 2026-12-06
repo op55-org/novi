@@ -42,9 +42,9 @@ describe("collections", () => {
     });
     const renamed = await world.analyst.ok(collectionRoutes.update, {
       params: { id: child.id },
-      body: { name: "Paid media", description: "" },
+      body: { revision: child.revision, name: "Paid media", description: "" },
     });
-    expect(renamed).toMatchObject({ name: "Paid media", description: null });
+    expect(renamed).toMatchObject({ name: "Paid media", description: null, revision: 2 });
     const tree = await world.analyst.ok(collectionRoutes.tree, {});
     expect(tree.collections.map((node) => node.name)).toEqual(
       expect.arrayContaining([
@@ -57,6 +57,48 @@ describe("collections", () => {
     );
     expect(tree.collections.map((node) => node.name)).not.toContain(
       "Vic Viewer's personal collection",
+    );
+  });
+
+  it("refuses a change over one its author did not read, and writes only what is sent", async () => {
+    const made = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Forecasts", description: "Next quarter", parentId: world.ids.shared },
+    });
+    // Someone else changes the description first.
+    const theirs = await world.admin.ok(collectionRoutes.update, {
+      params: { id: made.id },
+      body: { revision: made.revision, description: "Next two quarters" },
+    });
+    expect(theirs.revision).toBe(made.revision + 1);
+    const late = await world.analyst.fails(
+      collectionRoutes.update,
+      { params: { id: made.id }, body: { revision: made.revision, name: "Projections" } },
+      "conflict",
+    );
+    expect(late.message).toMatch(/since you opened it/);
+    expect(await world.analyst.ok(collectionRoutes.get, { params: { id: made.id } })).toMatchObject(
+      { name: "Forecasts", description: "Next two quarters" },
+    );
+    // Sent again over their revision, the name is written and their description kept.
+    const renamed = await world.analyst.ok(collectionRoutes.update, {
+      params: { id: made.id },
+      body: { revision: theirs.revision, name: "Projections" },
+    });
+    expect(renamed).toMatchObject({
+      name: "Projections",
+      description: "Next two quarters",
+      revision: theirs.revision + 1,
+    });
+    // Moving it raises the revision too, so a rename read before the move is refused.
+    const moved = await world.analyst.ok(collectionRoutes.move, {
+      params: { id: made.id },
+      body: { parentId: world.ids.salesTeam },
+    });
+    expect(moved.revision).toBe(renamed.revision + 1);
+    await world.analyst.fails(
+      collectionRoutes.update,
+      { params: { id: made.id }, body: { revision: renamed.revision, name: "Late" } },
+      "conflict",
     );
   });
 
@@ -114,7 +156,7 @@ describe("collections", () => {
     );
     await world.viewer.fails(
       collectionRoutes.update,
-      { params: { id: world.ids.viewerPersonal }, body: { name: "Mine" } },
+      { params: { id: world.ids.viewerPersonal }, body: { revision: 1, name: "Mine" } },
       "forbidden",
     );
     const personal = await world.viewer.ok(collectionRoutes.get, {

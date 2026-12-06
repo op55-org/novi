@@ -126,7 +126,8 @@ The application database holds:
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
-  person, to the instance settings (a counter kept with them), or to grants,
+  collection, a person, the instance settings (a counter kept with them), or
+  grants,
   each of which writes only the properties it names; and a change to a
   data source's connection (its `settingsVersion`); any other change to a
   data source writes only the fields it names.

@@ -48,6 +48,7 @@ interface StoredCollection {
   ownerId: string | null;
   archived: boolean;
   updatedAt: string;
+  revision: number;
 }
 
 interface StoredThing {
@@ -71,6 +72,7 @@ export class FakeBrowserNovi {
         ownerId: null,
         archived: false,
         updatedAt: NOW,
+        revision: 1,
       },
     ],
   ]);
@@ -96,6 +98,7 @@ export class FakeBrowserNovi {
       ownerId: id,
       archived: false,
       updatedAt: NOW,
+      revision: 1,
     });
     const person: Person = {
       id,
@@ -120,6 +123,7 @@ export class FakeBrowserNovi {
       ownerId: null,
       archived: false,
       updatedAt: NOW,
+      revision: 1,
     });
     return id;
   }
@@ -228,6 +232,7 @@ export class FakeBrowserNovi {
         .reverse()
         .map((step) => ({ id: step.id, name: step.name })),
       archived: path.some((step) => step.archived),
+      revision: node.revision,
       canEdit: level === "edit",
       canManage: !this.isTop(node) && level === "edit" && parentLevel === "edit",
     };
@@ -254,6 +259,7 @@ export class FakeBrowserNovi {
       display: null,
       archived: this.inTrash(row.id),
       updatedAt: row.updatedAt,
+      revision: row.revision,
       canEdit: this.level(personId, row.id) === "edit",
     };
   }
@@ -269,6 +275,7 @@ export class FakeBrowserNovi {
       display: row.type === "question" ? "table" : null,
       archived: row.archived || this.inTrash(row.collectionId),
       updatedAt: NOW,
+      revision: 1,
       canEdit: this.level(personId, row.collectionId) === "edit",
     };
   }
@@ -477,12 +484,20 @@ export class FakeBrowserNovi {
       return ok({ items: [...children, ...things] });
     }
     if (method === "PATCH") {
+      if (body.revision !== row.revision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed this collection since you opened it. Look at their changes, then make yours again.",
+        );
+      }
       if (level !== "edit") return this.refusal(level, "collection");
       if (row.ownerId !== null && body.name !== undefined) {
         return refuse(403, "forbidden", "A personal collection is named after its owner.");
       }
       if (typeof body.name === "string") row.name = body.name;
       if (body.description !== undefined) row.description = body.description as string | null;
+      row.revision++;
       return ok(this.describe(who, id));
     }
     const refused = this.manageable(who, row);
@@ -495,14 +510,17 @@ export class FakeBrowserNovi {
         return refuse(400, "invalid-request", "A collection cannot go inside itself.");
       }
       row.parentId = to;
+      row.revision++;
       return ok(this.describe(who, id));
     }
     if (action === "trash") {
       row.archived = true;
+      row.revision++;
       return ok({ ok: true });
     }
     if (action === "restore") {
       row.archived = false;
+      row.revision++;
       return ok(this.describe(who, id));
     }
     return refuse(404, "not-found", "No such action.");

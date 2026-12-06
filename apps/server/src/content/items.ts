@@ -20,6 +20,7 @@ export interface CollectionRow {
   ownerId: string | null;
   name: string;
   description: string | null;
+  revision: number;
   archivedAt: Date | null;
   updatedAt: Date;
 }
@@ -29,6 +30,7 @@ export interface DashboardRow {
   collectionId: string;
   name: string;
   description: string | null;
+  revision: number;
   archivedAt: Date | null;
   updatedAt: Date;
 }
@@ -103,6 +105,7 @@ export async function visibleItems(
       display: null,
       archived: await archivedAbove(row.id),
       updatedAt: row.updatedAt.toISOString(),
+      revision: row.revision,
       canEdit: level === "edit",
     });
   }
@@ -119,6 +122,7 @@ export async function visibleItems(
       display: null,
       archived: row.archivedAt !== null || (await archivedAbove(row.collectionId)),
       updatedAt: row.updatedAt.toISOString(),
+      revision: row.revision,
       canEdit: level === "edit",
     });
   }
@@ -137,6 +141,7 @@ export async function visibleItems(
       display: row.visualization.type,
       archived: row.archivedAt !== null || (place !== undefined && (await archivedAbove(place))),
       updatedAt: row.updatedAt.toISOString(),
+      revision: row.revision,
       canEdit: level === "edit",
     });
   }

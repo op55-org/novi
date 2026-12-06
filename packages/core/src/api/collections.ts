@@ -37,6 +37,8 @@ export const collectionSchema = z.strictObject({
   path: z.array(collectionCrumbSchema),
   /** Whether it, or a collection it is in, is in the trash. */
   archived: z.boolean(),
+  /** Raised by every change to it; a rename sends the one it read. */
+  revision: z.number().int().min(1),
   /** May add, rename, move, and trash what it holds. */
   canEdit: z.boolean(),
   /** May rename, move, or trash the collection itself (not the root or a personal collection). */
@@ -71,6 +73,8 @@ export const itemSchema = z.strictObject({
   display: z.string().nullable(),
   archived: z.boolean(),
   updatedAt: instantSchema,
+  /** Raised by every change to it; a change made from a list sends the one listed. */
+  revision: z.number().int().min(1),
   canEdit: z.boolean(),
 });
 export type Item = z.infer<typeof itemSchema>;
@@ -114,11 +118,14 @@ export const collectionRoutes = {
     path: "/api/v1/collections/:id",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The revision the client read; a change since is refused with `conflict`. */
+      revision: z.number().int().min(1),
       name: entityNameSchema.optional(),
       description: descriptionSchema.optional(),
     }),
     response: collectionSchema,
-    summary: "Renames a collection or changes its description.",
+    summary:
+      "Renames a collection or changes its description, writing only what is sent. Refused with `conflict` when it changed since `revision`.",
   }),
   move: defineRoute({
     method: "POST",
