@@ -1,0 +1,545 @@
+import { formatLocal } from "@novi/core";
+import {
+  binWriter,
+  likePattern,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+  widenedArithmetic,
+  without,
+} from "../compile/functions.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredText,
+  TextMatch,
+} from "../dialect.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import {
+  engineError,
+  errorField,
+  FOLD_FROM,
+  FOLD_KEEP,
+  FOLD_TO,
+  guardedDivide,
+  ISO_LOCAL,
+  ISO_ZONED,
+  limitClause,
+  NUMBER_GRAMMAR,
+  numberOverflow,
+  plainOutput,
+  quoted,
+  quoteWith,
+  scaleOf,
+  spaced,
+} from "./common.ts";
+
+/**
+ * What MySQL and MariaDB share: the SQL both products run with the same
+ * meaning, built into a dialect from what each product does its own way
+ * (`MysqlProduct`). Each product is an engine of its own
+ * (`dialects/mysql.ts`, `dialects/mariadb.ts`), since a dialect cannot ask
+ * which one it writes for.
+ *
+ * Sessions run in UTC (`SESSION`), so instants are `DATETIME`s holding
+ * their UTC reading, and a `TIMESTAMP` column reads as one. Named zones
+ * need the server's time zone tables (`CONVERT_TZ` gives missing values
+ * without them, which the driver's connection test checks), and the server
+ * converts with them only within a range of instants (`MysqlProduct`): a
+ * time that needs a zone outside it is missing, never read on another
+ * clock. Instants reach the driver as ISO text with `Z`.
+ *
+ * Text is compared, grouped, and sorted by its code points, whatever a
+ * column's collation (`storedText`): each text column is read as `utf8mb4`
+ * under the product's binary collation without padding, and the session's
+ * own collation is that one, so constants compare the same way. A filter
+ * for one value still compares the stored column first, so its index
+ * serves it, then the text exactly. Case is mapped with the case tables of
+ * a collation fixed by name (`MysqlProduct.caseCollation`), so it does not
+ * depend on a column's collation or on the server's version.
+ */
+
+/** What differs between the products this module writes for. */
+export interface MysqlProduct {
+  id: string;
+  displayName: string;
+  /** Whether text matches a regular expression (as `regex` writes it), with case. */
+  matches(text: Sql, pattern: string): Sql;
+  /** The first match of a regular expression (as `regex` writes it) in text, with case. */
+  firstMatch(text: Sql, pattern: string): Sql;
+  /** The most digits after the point a `DECIMAL` holds. */
+  decimalScale: number;
+  /**
+   * An instant (a UTC reading) where `CONVERT_TZ` converts it with a named
+   * zone, and missing where it would return it unchanged (outside the
+   * `TIMESTAMP` range), written with `instant` once, so a time computed from
+   * times grows the statement by a step, not a multiple.
+   */
+  convertible(instant: Sql): Sql;
+  /** A `utf8mb4` collation that orders by code point and keeps trailing spaces. */
+  binaryCollation: string;
+  /** A `utf8mb4` collation whose `LOWER` and `UPPER` map case by fixed tables. */
+  caseCollation: string;
+  /** Its error numbers for a statement stopped by its time limit, and by `KILL QUERY`. */
+  errors: { timeout: readonly number[]; cancelled: readonly number[] };
+}
+
+/** The SQL mode every statement runs in (the driver's statement gate relies on it too). */
+export const MYSQL_FAMILY_SQL_MODE =
+  "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
+
+/**
+ * A regular expression of Novi's (`ISO_LOCAL`, `NUMBER_GRAMMAR`) as both
+ * products read it. Each reads `$` as the end of the text or the place
+ * before a line break that ends it, so "2024-01-15\n" would match a
+ * pattern that ends there; the end is written as "no character follows"
+ * instead.
+ */
+export function regex(pattern: string): string {
+  return pattern.endsWith("$") ? `${pattern.slice(0, -1)}(?!(?s:.))` : pattern;
+}
+
+const zone = (name: string): Sql => param(name, "zone");
+const datetime = (value: Sql): Sql => sql`CAST(${value} AS DATETIME(6))`;
+const EPOCH = raw("CAST('1970-01-01 00:00:00' AS DATETIME(6))");
+
+const PARTS: Record<Exclude<ClockPart, "dow">, string> = {
+  year: "YEAR",
+  quarter: "QUARTER",
+  month: "MONTH",
+  day: "DAY",
+  hour: "HOUR",
+  minute: "MINUTE",
+  second: "SECOND",
+  doy: "DAYOFYEAR",
+};
+
+const TRUNC_FORMATS: Record<"minute" | "hour" | "month", string> = {
+  minute: "'%Y-%m-%d %H:%i:00'",
+  hour: "'%Y-%m-%d %H:00:00'",
+  month: "'%Y-%m-01'",
+};
+
+/** The largest double, as text, and the largest double's digits without the point. */
+const DOUBLE_MAX = "1.7976931348623157e308";
+const DOUBLE_MAX_DIGITS = "17976931348623157";
+
+/** The offset at the end of ISO text, as `firstMatch` finds it. */
+const OFFSET = "(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$";
+
+/**
+ * Builds the dialect of one product. Everything here runs with the same
+ * meaning on MySQL 8.0.28 and later and on MariaDB 10.6 and later; what
+ * does not is asked of `product`.
+ */
+export function mysqlFamily(product: MysqlProduct): Dialect {
+  const matches = (text: Sql, pattern: string): Sql => product.matches(text, regex(pattern));
+  const binary = raw(product.binaryCollation);
+  const caseCollation = raw(product.caseCollation);
+
+  /** Text as `utf8mb4`, compared by code point, whatever its own character set and collation. */
+  const asText = (text: Sql): Sql => sql`(CONVERT(${text} USING utf8mb4) COLLATE ${binary})`;
+  /** Text under the collation whose case tables `LOWER` and `UPPER` use. */
+  const forCase = (text: Sql): Sql =>
+    sql`(CONVERT(${text} USING utf8mb4) COLLATE ${caseCollation})`;
+
+  /** An instant's reading in `name`; missing outside the range the server converts. */
+  const toLocal = (instant: Sql, name: string): Sql =>
+    name === "UTC"
+      ? instant
+      : sql`CONVERT_TZ(${product.convertible(instant)}, '+00:00', ${zone(name)})`;
+
+  /**
+   * `local` read with the offset a day before (`earlier`) and a day after
+   * (`later`): each found with a conversion from UTC, the direction both
+   * products document, so neither relies on what a conversion from a zone
+   * gives at a clock change. Offsets are whole seconds in the time zone
+   * tables. Both are missing where an offset is outside the range the
+   * server converts, rather than read on UTC's clock.
+   */
+  function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
+    const at = zone(name);
+    const read = (day: Sql) => {
+      const probe = product.convertible(sql`(${local} ${day} INTERVAL 1 DAY)`);
+      const offset = sql`TIMESTAMPDIFF(SECOND, ${probe}, CONVERT_TZ(${probe}, '+00:00', ${at}))`;
+      return sql`(${local} - INTERVAL ${offset} SECOND)`;
+    };
+    return { earlier: read(raw("-")), later: read(raw("+")) };
+  }
+
+  /**
+   * A wall-clock time in `name` as an instant, by the rule of
+   * `TimeDialect.fromLocal`, for a change of any size: the reading read
+   * with the offset a day after is the instant only when it shows the
+   * reading again and the offset a day before does not (the reading is
+   * after a change that day); otherwise the offset before stands, which
+   * is the first instant of a reading shown twice and reads a skipped
+   * reading with the offset before the change.
+   */
+  function fromLocal(local: Sql, name: string): Sql {
+    if (name === "UTC") return local;
+    const { earlier, later } = readWithOffsets(local, name);
+    const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
+    return sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`;
+  }
+
+  /**
+   * `TimeDialect.shownLocal`, with conversions from UTC alone, as
+   * `fromLocal`. A reading `later` shows is one the zone shows (its second
+   * instant when it shows it twice). Any other is one it skips, or one in
+   * the day before a change, where `later` has the offset after the
+   * change; `earlier` has the offset before, so it shows the reading in
+   * the second case and the reading past the change in the first.
+   */
+  function shownLocal(local: Sql, name: string): Sql {
+    const { earlier, later } = readWithOffsets(local, name);
+    const at = zone(name);
+    return sql`(CASE WHEN CONVERT_TZ(${later}, '+00:00', ${at}) = ${local} THEN ${local} ELSE CONVERT_TZ(${earlier}, '+00:00', ${at}) END)`;
+  }
+
+  /**
+   * Unicode simple case folding (see `FOLD_FROM`): `LOWER` by the fixed
+   * case tables, with the letters it does not fold replaced around it,
+   * compared by code point.
+   */
+  function fold(text: Sql): Sql {
+    let folded = sql`LOWER(REPLACE(${forCase(text)}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)}))`;
+    const to = [...FOLD_TO];
+    [...FOLD_FROM].forEach((char, index) => {
+      folded = sql`REPLACE(${folded}, ${quoted(char)}, ${quoted(to[index] as string)})`;
+    });
+    return sql`(${folded} COLLATE ${binary})`;
+  }
+
+  /** Whether `text` holds `needle` where asked: both by code point, folded first unless with case. */
+  function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
+    const side = caseSensitive ? asText : fold;
+    return sql`(${side(text)} LIKE ${side(likePattern(needle, where, dialect))} ESCAPE '!')`;
+  }
+
+  /** The offset at the end of ISO text as minutes east of UTC; `Z` is 0. */
+  function offsetMinutes(offset: Sql): Sql {
+    const digits = sql`REPLACE(SUBSTRING(${offset}, 2), ':', '')`;
+    const minutes = sql`(CAST(LEFT(${digits}, 2) AS SIGNED) * 60 + (CASE WHEN CHAR_LENGTH(${digits}) = 4 THEN CAST(RIGHT(${digits}, 2) AS SIGNED) ELSE 0 END))`;
+    return sql`(CASE WHEN UPPER(${offset}) = 'Z' THEN 0 WHEN LEFT(${offset}, 1) = '-' THEN - ${minutes} ELSE ${minutes} END)`;
+  }
+
+  /**
+   * ISO text without its offset as a `DATETIME`: a space for `T`, and the
+   * fraction cut to milliseconds, the precision Novi carries, so the cast
+   * never rounds it up into the next millisecond (or day).
+   */
+  const isoReading = (text: Sql): Sql => datetime(sql`LEFT(REPLACE(${text}, 'T', ' '), 23)`);
+
+  /**
+   * Text read as a double by the grammar of `to-number`. Both products
+   * read text past a double's range as the largest double, so a number
+   * read as that is checked against its digits: one past the largest
+   * double is missing, as on other engines. One below the smallest is
+   * read as zero.
+   */
+  function toNumber(text: Sql): Sql {
+    const number = sql`CAST(${text} AS DOUBLE)`;
+    // The number without its sign or the space around it.
+    const written = product.firstMatch(text, regex("[0-9.]+([eE][-+]?[0-9]+)?"));
+    const lowered = sql`LOWER(${written})`;
+    const mantissa = sql`SUBSTRING_INDEX(${lowered}, 'e', 1)`;
+    const exponent = sql`(CASE WHEN LOCATE('e', ${lowered}) > 0 THEN CAST(SUBSTRING_INDEX(${lowered}, 'e', -1) AS SIGNED) ELSE 0 END)`;
+    const digits = sql`REPLACE(${mantissa}, '.', '')`;
+    const significant = sql`TRIM(LEADING '0' FROM ${digits})`;
+    const whole = sql`(CASE WHEN LOCATE('.', ${mantissa}) > 0 THEN LOCATE('.', ${mantissa}) - 1 ELSE CHAR_LENGTH(${mantissa}) END)`;
+    // The number lies in [10^(m-1), 10^m).
+    const magnitude = sql`(${whole} - (CHAR_LENGTH(${digits}) - CHAR_LENGTH(${significant})) + ${exponent})`;
+    const past = sql`(${magnitude} > 309 OR (${magnitude} = 309 AND TRIM(TRAILING '0' FROM ${significant}) > ${quoted(DOUBLE_MAX_DIGITS)}))`;
+    return sql`(CASE WHEN ${matches(text, NUMBER_GRAMMAR)} THEN (CASE WHEN ABS(${number}) = ${raw(DOUBLE_MAX)} AND ${past} THEN NULL ELSE ${number} END) END)`;
+  }
+
+  /**
+   * A whole number as the dialect computes with it. Arithmetic on an
+   * unsigned column fails where its result is below zero, so an unsigned
+   * column is computed with as a signed one or, for `BIGINT UNSIGNED`, as
+   * a `DECIMAL(20, 0)`, which holds every value of both.
+   */
+  const wide = (value: Compiled): Sql => {
+    const type = value.databaseType?.toLowerCase() ?? "";
+    if (!/\bunsigned\b/.test(type)) return value.sql;
+    return type.startsWith("bigint")
+      ? sql`CAST(${value.sql} AS DECIMAL(20, 0))`
+      : sql`CAST(${value.sql} AS SIGNED)`;
+  };
+
+  const functions: Record<string, FunctionWriter> = {
+    ...without(STANDARD_FUNCTIONS),
+    ...widenedArithmetic(wide),
+    bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
+    concat: (context) => ({
+      sql: sql`CONCAT(${join(
+        context.args.map((arg) => sql`COALESCE(${arg.sql}, '')`),
+        ", ",
+      )})`,
+      type: "string",
+    }),
+    length: (context) => ({
+      sql: sql`CHAR_LENGTH(${(context.args[0] as Compiled).sql})`,
+      type: "integer",
+    }),
+    lower: (context) => ({
+      sql: sql`(LOWER(${forCase((context.args[0] as Compiled).sql)}) COLLATE ${binary})`,
+      type: "string",
+    }),
+    upper: (context) => ({
+      // ß has no simple uppercase in Unicode's tables; ẞ, as PostgreSQL and DuckDB make it.
+      sql: sql`(REPLACE(UPPER(${forCase((context.args[0] as Compiled).sql)}), 'ß', 'ẞ') COLLATE ${binary})`,
+      type: "string",
+    }),
+    // A whole number's average is a decimal with four more places (`div_precision_increment`).
+    avg: (context) => ({
+      sql: sql`AVG(CAST(${(context.args[0] as Compiled).sql} AS DOUBLE))`,
+      type: "float",
+    }),
+    "to-number": (context) => {
+      const value = context.args[0] as Compiled;
+      if (value.type !== "string") return { sql: sql`CAST(${value.sql} AS DOUBLE)`, type: "float" };
+      return { sql: toNumber(value.sql), type: "float" };
+    },
+    round: (context) => {
+      // Exact values round halves away from zero; doubles round as the C
+      // library does (to even), so a double is written as the shortest
+      // text that reads back as it and rounded as that decimal. Its 17
+      // significant digits end within 30 places for every double from
+      // 1e-13, and below that a number rounds to zero; from 1e35 they end
+      // before the tens of billions, so rounding leaves it as it is.
+      const [value] = context.args as [Compiled];
+      const digits = raw(String(roundDigits(context)));
+      // A constant past 2^53 is bound as the double it is, whatever its type.
+      const constant = value.literal?.value;
+      const double =
+        value.type === "float" || (typeof constant === "number" && !Number.isSafeInteger(constant));
+      if (!double) {
+        return { sql: sql`ROUND(${wide(value)}, ${digits})`, type: context.call.type };
+      }
+      const decimal = sql`CAST(CAST(${value.sql} AS CHAR) AS DECIMAL(65, 30))`;
+      return {
+        sql: sql`(CASE WHEN ABS(${value.sql}) < 1e35 THEN CAST(ROUND(${decimal}, ${digits}) AS DOUBLE) ELSE ${value.sql} END)`,
+        type: context.call.type,
+      };
+    },
+    "to-text": (context) => ({
+      sql: sql`CAST(${(context.args[0] as Compiled).sql} AS CHAR)`,
+      type: "string",
+    }),
+  };
+
+  /** A text type's character set and collation, as the driver writes them into its database type. */
+  const textType =
+    /^(?:(?:var)?char|(?:tiny|medium|long)?text|enum|set)\b(?:.*\bcharacter set (\w+))?(?:.*\bcollate (\w+))?/i;
+
+  /**
+   * Every text column (`CHAR`, `VARCHAR`, the `TEXT`s, `ENUM`, `SET`) read
+   * as `utf8mb4` by code point (`asText`): compared, grouped, sorted, and
+   * passed to text functions as other engines do, whatever its collation
+   * (which may ignore case, accents, or trailing spaces) and whatever an
+   * `ENUM` or `SET` sorts by. A filter for one value compares the stored
+   * column first, so its index serves it, then the text exactly; the
+   * column's character set and collation (from its database type) make
+   * the value comparable with it, so text it cannot hold is unequal,
+   * never an error.
+   */
+  function storedText(column: Sql, databaseType: string): StoredText | undefined {
+    const found = textType.exec(databaseType);
+    if (found === null) return undefined;
+    const text = asText(column);
+    const [, charset, collation] = found;
+    if (charset === undefined || collation === undefined) return { sql: text, column };
+    const stored = (value: Sql) =>
+      charset.toLowerCase() === "utf8mb4"
+        ? value
+        : sql`(CONVERT(${value} USING ${raw(charset)}) COLLATE ${raw(collation)})`;
+    return {
+      sql: text,
+      column,
+      equals: (value) => sql`(${column} = ${stored(value)} AND ${text} = ${value})`,
+    };
+  }
+
+  const dialect: Dialect = {
+    id: product.id,
+    displayName: product.displayName,
+    maxParams: 65_535,
+    // A derived table with a LIMIT is never merged into the query around it.
+    fence: "LIMIT 18446744073709551615",
+    maxInList: 65_535,
+    joinStrategies: new Set(["left", "inner", "right"]),
+    functions,
+    quoteIdentifier: quoteWith("`"),
+    bind(_index, value, type) {
+      switch (type) {
+        case "boolean":
+          return {
+            text: "CAST(? AS SIGNED)",
+            value: value === true ? 1 : value === false ? 0 : value,
+          };
+        case "integer":
+          // The client sends every number as a double, which arithmetic would then be done in.
+          return { text: "CAST(? AS SIGNED)", value };
+        case "date":
+          return { text: "CAST(? AS DATE)", value };
+        case "exact": {
+          const scale = scaleOf(value);
+          if (scale > product.decimalScale) {
+            throw numberOutOfRange(
+              product.displayName,
+              String(value),
+              `at most ${product.decimalScale} digits after the point`,
+            );
+          }
+          return { text: `CAST(? AS DECIMAL(65, ${scale}))`, value };
+        }
+        case "local":
+          return { text: "CAST(? AS DATETIME(6))", value: spaced(String(value)) };
+        case "instant":
+          return {
+            text: "CAST(? AS DATETIME(6))",
+            value: spaced(formatLocal(value as number, "UTC")),
+          };
+        default:
+          return { text: "?", value };
+      }
+    },
+    time: {
+      read(column, storage, context) {
+        switch (storage) {
+          case "instant":
+            return { sql: column, time: "instant" };
+          case "local":
+            return { sql: column, time: "source-local" };
+          case "date":
+            return { sql: column, time: "date" };
+          case "iso-text": {
+            const local = matches(column, ISO_LOCAL);
+            const zoned = matches(column, ISO_ZONED);
+            if (context.type === "date") {
+              return {
+                sql: sql`(CASE WHEN ${local} OR ${zoned} THEN CAST(LEFT(${column}, 10) AS DATE) END)`,
+                time: "date",
+              };
+            }
+            // An offset is arithmetic, which holds every date; only a named zone needs the server's range.
+            const offset = product.firstMatch(column, regex(OFFSET));
+            const written = sql`LEFT(${column}, CHAR_LENGTH(${column}) - CHAR_LENGTH(${offset}))`;
+            const instant = sql`(${isoReading(written)} - INTERVAL ${offsetMinutes(offset)} MINUTE)`;
+            const reading = fromLocal(isoReading(column), context.sourceZone);
+            return {
+              sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
+              time: "instant",
+            };
+          }
+          case "epoch-seconds":
+            return {
+              sql: sql`TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000000), ${EPOCH})`,
+              time: "instant",
+            };
+          case "epoch-ms":
+            return {
+              sql: sql`TIMESTAMPADD(MICROSECOND, ROUND(${column} * 1000), ${EPOCH})`,
+              time: "instant",
+            };
+        }
+      },
+      ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+      toLocal,
+      fromLocal,
+      shownLocal,
+      dateToLocal: (date) => datetime(date),
+      localToDate: (local) => sql`DATE(${local})`,
+      truncate(local, unit, weekStart) {
+        switch (unit) {
+          case "day":
+            return datetime(sql`DATE(${local})`);
+          case "week":
+            return datetime(
+              sql`DATE_SUB(DATE(${local}), INTERVAL MOD(DAYOFWEEK(${local}) - 1 + 7 - ${weekStart}, 7) DAY)`,
+            );
+          case "quarter":
+            return datetime(
+              sql`MAKEDATE(YEAR(${local}), 1) + INTERVAL (QUARTER(${local}) - 1) QUARTER`,
+            );
+          case "year":
+            return datetime(sql`MAKEDATE(YEAR(${local}), 1)`);
+          default:
+            return datetime(
+              sql`DATE_FORMAT(${local}, ${word(TRUNC_FORMATS, unit as keyof typeof TRUNC_FORMATS)})`,
+            );
+        }
+      },
+      part: (local, part) =>
+        part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
+      addLocal: (local, amount, unit) =>
+        sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
+      addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
+      // Microseconds as an exact decimal: a division would keep four places (`div_precision_increment`).
+      epochSeconds: (value) => sql`(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) * 0.000001)`,
+      now: () => raw("UTC_TIMESTAMP(6)"),
+      output: (value, time) =>
+        time === "instant" ? sql`DATE_FORMAT(${value}, '%Y-%m-%dT%H:%i:%s.%fZ')` : value,
+    },
+    // Both sort missing values first ascending and last descending, so a
+    // descending key needs no other term (an aggregate is then computed
+    // once more, not twice).
+    orderKey: (value, direction) =>
+      direction === "desc" ? sql`${value} DESC` : sql`(${value} IS NULL), ${value} ASC`,
+    // `(c0 IS NULL)` reads an input's column c0 before the select's alias, and
+    // MariaDB refuses an aggregate's alias there.
+    orderByOutputs: "expression",
+    storedText,
+    // Exact operands would divide with a limited scale (`div_precision_increment`).
+    divide: (a, b) => guardedDivide(sql`CAST(${a} AS DOUBLE)`, sql`CAST(${b} AS DOUBLE)`),
+    intDivide: (a, b) => sql`(${a} DIV ${b})`,
+    truncate: (value) => sql`TRUNCATE(${value}, 0)`,
+    toInteger: (value) => sql`CAST(${value} AS SIGNED)`,
+    textMatch,
+    joinText: (parts) => sql`CONCAT(${join(parts, ", ")})`,
+    output: (value) => plainOutput(dialect, value),
+    limit: limitClause,
+    mapError(error) {
+      const errno = Number(errorField(error, "errno") ?? Number.NaN);
+      const details = Number.isNaN(errno) ? undefined : { errno: String(errno) };
+      if (product.errors.timeout.includes(errno))
+        return engineError("query-timeout", error, details);
+      if (product.errors.cancelled.includes(errno)) {
+        return engineError("query-cancelled", error, details);
+      }
+      // ER_DATA_OUT_OF_RANGE: a BIGINT or DOUBLE value past its range.
+      if (errno === 1690) return numberOverflow(error, details);
+      if ([1040, 1045, 1049, 2002, 2003, 2005, 2006, 2013].includes(errno)) {
+        return engineError("datasource-unavailable", error, details);
+      }
+      return engineError("query-failed", error, details);
+    },
+    syntax: {
+      strings: [
+        { quote: "'", backslash: true },
+        { quote: '"', backslash: true },
+      ],
+      escapeStrings: false,
+      dollarQuotes: false,
+      identifiers: ["`"],
+      dashCommentNeedsSpace: true,
+      hashComments: true,
+      nestedBlockComments: false,
+      placeholders: { question: true, dollarNumber: false, named: [] },
+    },
+    defaultTemporalStorage: "local",
+    // A TIMESTAMP holds instants and reads as its UTC reading; a DATETIME holds wall-clock times.
+    nativeTime: (type) => (/^timestamp\b/i.test(type) ? "instant" : "source-local"),
+    session: {
+      settings: {
+        time_zone: "+00:00",
+        sql_mode: MYSQL_FAMILY_SQL_MODE,
+        collation_connection: product.binaryCollation,
+      },
+    },
+  };
+  return dialect;
+}

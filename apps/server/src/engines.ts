@@ -2,13 +2,23 @@ import {
   clickhouseDriver,
   type Driver,
   duckdbDriver,
+  mariadbDriver,
   mysqlDriver,
   postgresDriver,
   redshiftDriver,
   sqliteDriver,
 } from "@novi/connectors";
 import type { SessionNeeds } from "@novi/core";
-import { clickhouse, type Dialect, duckdb, mysql, postgres, redshift, sqlite } from "@novi/sql";
+import {
+  clickhouse,
+  type Dialect,
+  duckdb,
+  mariadb,
+  mysql,
+  postgres,
+  redshift,
+  sqlite,
+} from "@novi/sql";
 
 /**
  * Engines: what the server can connect to. An engine is a driver (from
@@ -75,6 +85,7 @@ export function builtinEngines(): EngineDefinition[] {
   return [
     { driver: postgresDriver(), dialect: postgres },
     { driver: mysqlDriver(), dialect: mysql },
+    { driver: mariadbDriver(), dialect: mariadb },
     { driver: sqliteDriver(), dialect: sqlite },
     { driver: duckdbDriver(), dialect: duckdb },
     { driver: clickhouseDriver(), dialect: clickhouse },

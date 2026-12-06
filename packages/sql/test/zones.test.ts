@@ -12,7 +12,7 @@ import {
 } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, STATEMENT_TOO_LARGE } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
@@ -97,6 +97,8 @@ const TYPES: Record<EngineId, { id: string; at: string; wall: string }> = {
   sqlite: { id: "INTEGER", at: "TEXT", wall: "TEXT" },
   clickhouse: { id: "Int32", at: "DateTime64(3, 'UTC')", wall: "DateTime64(3, 'UTC')" },
   redshift: { id: "integer", at: "timestamptz", wall: "timestamp" },
+  mariadb: { id: "int", at: "timestamp(3)", wall: "datetime(3)" },
+  mysql: { id: "int", at: "timestamp(3)", wall: "datetime(3)" },
 };
 
 function relation(engine: EngineId, name: string, column: string): RelationInfo {
@@ -182,16 +184,26 @@ async function rowsOn(
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
-/** The same rows from every engine, numbers as numbers. */
+/**
+ * The same rows from every engine, numbers as numbers. With `refusable`, an
+ * engine may refuse the question as too large to run, and is left out.
+ */
 async function everywhere(
   table: "walls" | "moments",
   stage: StructuredQuery["stages"][number],
   zone: string,
   report = "UTC",
+  refusable = false,
 ): Promise<number[][]> {
   const found: { engine: EngineId; rows: number[][] }[] = [];
   for (const engine of engines) {
-    const rows = await rowsOn(engine, table, stage, zone, report);
+    let rows: Value[][];
+    try {
+      rows = await rowsOn(engine, table, stage, zone, report);
+    } catch (error) {
+      if (refusable && (error as Error).message === STATEMENT_TOO_LARGE) continue;
+      throw error;
+    }
     found.push({ engine: engine.id, rows: rows.map((row) => row.map(Number)) });
   }
   const first = found[0]?.rows ?? [];
@@ -350,8 +362,10 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
           (moved, [amount, unit]) => call("time-add", [moved, lit(amount)], { unit }),
           col("at"),
         );
-      // A chain a statement: on Redshift and MySQL, where a reading is checked with
-      // conversions from UTC alone, each move by days binds the zone a dozen times.
+      // A chain a statement: on Redshift, MySQL, and MariaDB, where a reading is
+      // checked with conversions from UTC alone, each move by days binds the zone
+      // a dozen times and multiplies the statement by eight or nine, so a chain
+      // of four moves may be refused as too large to run there (R7).
       for (const chain of chains) {
         const some = [chain];
         const rows = await everywhere(
@@ -363,6 +377,7 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
           },
           zone,
           zone,
+          chain.steps.length >= 4,
         );
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
@@ -450,4 +465,65 @@ describe("time buckets in zones whose changes are not an hour", () => {
       }
     }
   }, 300_000);
+});
+
+describe("times outside the range a server converts", () => {
+  /** UTC readings far from today, each early on a day, so New York's day is the one before. */
+  const FAR = ["1960-06-15 02:00:00", "2000-06-15 02:00:00", "2050-06-15 02:00:00"];
+  /**
+   * The readings each engine converts with a named zone. MariaDB 10.6's
+   * `CONVERT_TZ` covers its `TIMESTAMP` range (1970 to 2038); MySQL's, from
+   * 8.0.28 on a 64-bit server, 1970 to 3000. Outside it, a time read in a
+   * zone is missing, never read by UTC's clock.
+   */
+  const CONVERTED: Partial<Record<EngineId, boolean[]>> = {
+    mariadb: [false, true, false],
+    mysql: [false, true, true],
+  };
+
+  it("read in a named zone as missing, never by UTC's clock", async () => {
+    for (const engine of engines) {
+      const types = TYPES[engine.id];
+      await engine.create(
+        "far",
+        [
+          ["id", types.id],
+          ["wall", types.wall],
+        ],
+        FAR.map((wall, index) => [index + 1, wall]),
+      );
+      const metadata = metadataFrom([relation(engine.id, "far", "wall")]);
+      const resolved = resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table: "far" },
+          stages: [
+            {
+              ...byId,
+              custom: [{ name: "day", expr: call("time-bucket", [col("wall")], { unit: "day" }) }],
+              fields: [col("id"), { type: "custom", name: "day" }],
+            },
+          ],
+        },
+        metadata,
+      );
+      expect(resolved.diagnostics).toEqual([]);
+      const settings = { reportTimeZone: NY, sourceTimeZone: "UTC", weekStart: 1 as const };
+      const compiled = compile(resolved, engine.dialect, settings);
+      const rows = await run(engine, compiled.request, compiled.decoding, settings);
+      const converted = CONVERTED[engine.id] ?? [true, true, true];
+      expect({
+        engine: engine.id,
+        rows: rows.map((row) => row.map((v) => (v === null ? null : Number(v)))),
+      }).toEqual({
+        engine: engine.id,
+        rows: FAR.map((wall, index) => [
+          index + 1,
+          converted[index] ? startOf(parseTime(wall, "UTC") as number, "day", NY, 1) : null,
+        ]),
+      });
+    }
+  });
 });

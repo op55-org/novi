@@ -1,0 +1,184 @@
+import { NoviError } from "@novi/core";
+import type { IntrospectedTable } from "../../types.ts";
+import { mysqlColumnType, mysqlDatabaseType } from "./types.ts";
+
+/** Tables read and handed over together. */
+const PAGE_SIZE = 100;
+const SYSTEM_SCHEMAS = ["mysql", "information_schema", "performance_schema", "sys"];
+
+/**
+ * Runs one statement of the catalog's with its values bound, and returns
+ * its rows; cancelling the listing stops it.
+ */
+export type CatalogAsk = (sql: string, values: readonly string[]) => Promise<unknown[][]>;
+
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * One `SELECT` a table, joined by `UNION ALL`: each names its schema and
+ * table by equality, so the server opens only that table's definition
+ * (MariaDB scans the whole schema for a list of names, and opens each
+ * table for some columns: `TABLE_ROWS` and the keys).
+ */
+function perTable(
+  select: string,
+  schema: string,
+  names: readonly string[],
+  where = "",
+): { sql: string; values: string[] } {
+  return {
+    sql: names
+      .map(() => `${select} WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?${where}`)
+      .join(" UNION ALL "),
+    values: names.flatMap((name) => [schema, name]),
+  };
+}
+
+const text = (value: unknown): string | null =>
+  value === null || value === undefined ? null : String(value);
+
+/**
+ * The tables and views of `schemas` (the source's own database when none is
+ * named), a page at a time, each schema's together and in order of schema
+ * and then name. A schema's names are read once; each page then reads its
+ * own tables' columns and keys, so a listing that stops early has asked for
+ * nothing past its page, and cancelling (`signal`) stops before the next
+ * statement (the driver's `ask` stops the one under way). Row estimates are
+ * not read: neither product keeps them where reading them is free.
+ */
+export async function* readCatalog(
+  ask: CatalogAsk,
+  schemas: readonly string[] | undefined,
+  signal: AbortSignal | undefined,
+  pageSize = PAGE_SIZE,
+): AsyncGenerator<IntrospectedTable[]> {
+  const cancelled = () => {
+    if (signal?.aborted) {
+      throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+    }
+  };
+  let wanted: string[];
+  if (schemas === undefined || schemas.length === 0) {
+    // The database the source names: its schemas are its databases.
+    const current = (await ask("SELECT DATABASE()", []))[0]?.[0];
+    wanted = typeof current === "string" ? [current] : [];
+  } else {
+    wanted = [
+      ...new Set(schemas.filter((schema) => !SYSTEM_SCHEMAS.includes(schema.toLowerCase()))),
+    ].sort(byCodePoint);
+  }
+  for (const schema of wanted) {
+    cancelled();
+    const listed = await ask(
+      "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
+      [schema],
+    );
+    const relations = listed
+      .map(([name, type, comment]) => ({
+        name: String(name),
+        view: type === "VIEW" || type === "SYSTEM VIEW",
+        comment: text(comment),
+      }))
+      .sort((a, b) => byCodePoint(a.name, b.name));
+    for (let start = 0; start < relations.length; start += pageSize) {
+      cancelled();
+      yield await readPage(ask, schema, relations.slice(start, start + pageSize));
+    }
+  }
+}
+
+/** One page of a schema's tables, with their columns and keys. */
+async function readPage(
+  ask: CatalogAsk,
+  schema: string,
+  relations: readonly { name: string; view: boolean; comment: string | null }[],
+): Promise<IntrospectedTable[]> {
+  const tables = new Map<string, IntrospectedTable>();
+  const folded = new Map<string, IntrospectedTable>();
+  for (const relation of relations) {
+    const table: IntrospectedTable = {
+      schema,
+      name: relation.name,
+      kind: relation.view ? "view" : "table",
+      // A view's comment is the word VIEW, or why its definition fails.
+      description: !relation.view && relation.comment ? relation.comment : null,
+      rowEstimate: null,
+      columns: [],
+      foreignKeys: [],
+      partitionKey: [],
+      sortKey: [],
+    };
+    tables.set(relation.name, table);
+    folded.set(relation.name.toLowerCase(), table);
+  }
+  // The catalog may give a name in another case where names ignore case.
+  const tableOf = (name: unknown) =>
+    tables.get(String(name)) ?? folded.get(String(name).toLowerCase());
+
+  const columns = perTable(
+    `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, CHARACTER_SET_NAME, COLLATION_NAME,
+            IS_NULLABLE, COLUMN_KEY, COLUMN_COMMENT, ORDINAL_POSITION
+     FROM information_schema.COLUMNS`,
+    schema,
+    relations.map((relation) => relation.name),
+  );
+  const read = await ask(columns.sql, columns.values);
+  read.sort((a, b) => Number(a[9]) - Number(b[9]));
+  for (const [
+    table,
+    name,
+    dataType,
+    columnType,
+    charset,
+    collation,
+    nullable,
+    key,
+    comment,
+  ] of read) {
+    const target = tableOf(table);
+    if (target === undefined) continue;
+    const type = mysqlColumnType(String(dataType), String(columnType));
+    target.columns.push({
+      name: String(name),
+      databaseType: mysqlDatabaseType(String(columnType), text(charset), text(collation)),
+      baseType: type.baseType,
+      temporalStorage: type.temporalStorage,
+      nullable: nullable === "YES",
+      // A primary key, or the first unique key of columns that cannot be
+      // missing where there is none; the server enforces either.
+      primaryKey: key === "PRI",
+      declaredPrimaryKey: false,
+      position: target.columns.length,
+      description: typeof comment === "string" && comment !== "" ? comment : null,
+    });
+  }
+
+  // Views have no keys; asking for them would open each view's definition.
+  const keyed = relations.filter((relation) => !relation.view).map((relation) => relation.name);
+  if (keyed.length === 0) return [...tables.values()];
+  const keys = perTable(
+    `SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME,
+            REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+     FROM information_schema.KEY_COLUMN_USAGE`,
+    schema,
+    keyed,
+    " AND REFERENCED_TABLE_NAME IS NOT NULL",
+  );
+  const perConstraint = new Map<string, unknown[][]>();
+  for (const row of await ask(keys.sql, keys.values)) {
+    const constraint = `${String(row[0])}\u0000${String(row[1])}`;
+    perConstraint.set(constraint, [...(perConstraint.get(constraint) ?? []), row]);
+  }
+  for (const rows of perConstraint.values()) {
+    const [row] = rows;
+    // A key over several columns does not fit the one-column shape; leave it out.
+    if (rows.length !== 1 || row === undefined) continue;
+    tableOf(row[0])?.foreignKeys.push({
+      column: String(row[2]),
+      references: { schema: String(row[3]), table: String(row[4]), column: String(row[5]) },
+      // InnoDB checks the keys it lists; engines that ignore keys list none.
+      enforced: true,
+    });
+  }
+  return [...tables.values()];
+}

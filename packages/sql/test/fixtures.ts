@@ -14,7 +14,14 @@ import { metadataFrom } from "@novi/core";
  * types differ only where engines differ (SQLite keeps times as text).
  */
 
-export type EngineId = "sqlite" | "duckdb" | "postgres" | "clickhouse" | "redshift";
+export type EngineId =
+  | "sqlite"
+  | "duckdb"
+  | "postgres"
+  | "clickhouse"
+  | "redshift"
+  | "mariadb"
+  | "mysql";
 
 export const DATASOURCE = "0193a000-0000-7000-8000-000000000001";
 
@@ -27,6 +34,9 @@ export const SCHEMAS: Record<EngineId, string | null> = {
   clickhouse: `novi_test_${process.pid}`,
   // A schema of this test process's own, on PostgreSQL with stand-ins or on a real cluster.
   redshift: `novi_test_${process.pid}`,
+  // Databases of this test process's own, on the servers the tests were given.
+  mariadb: `novi_test_${process.pid}`,
+  mysql: `novi_test_${process.pid}`,
 };
 
 type ColumnSpec = {
@@ -45,6 +55,8 @@ export const INTEGER = {
   sqlite: "INTEGER",
   clickhouse: "Int32",
   redshift: "integer",
+  mariadb: "int",
+  mysql: "int",
 };
 const INT = INTEGER;
 const BIG = {
@@ -53,6 +65,8 @@ const BIG = {
   sqlite: "INTEGER",
   clickhouse: "Int64",
   redshift: "bigint",
+  mariadb: "bigint",
+  mysql: "bigint",
 };
 /** Text, in each engine. Redshift's TEXT is VARCHAR(256), counted in bytes. */
 export const TEXT = {
@@ -61,6 +75,8 @@ export const TEXT = {
   sqlite: "TEXT",
   clickhouse: "String",
   redshift: "varchar(1024)",
+  mariadb: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
+  mysql: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
 };
 const MONEY = {
   postgres: "numeric(10,2)",
@@ -68,6 +84,8 @@ const MONEY = {
   sqlite: "REAL",
   clickhouse: "Decimal(10, 2)",
   redshift: "numeric(10,2)",
+  mariadb: "decimal(10,2)",
+  mysql: "decimal(10,2)",
 };
 const FLOAT = {
   postgres: "double precision",
@@ -75,6 +93,8 @@ const FLOAT = {
   sqlite: "REAL",
   clickhouse: "Float64",
   redshift: "double precision",
+  mariadb: "double",
+  mysql: "double",
 };
 const BOOL = {
   postgres: "boolean",
@@ -82,6 +102,8 @@ const BOOL = {
   sqlite: "INTEGER",
   clickhouse: "Bool",
   redshift: "boolean",
+  mariadb: "tinyint(1)",
+  mysql: "tinyint(1)",
 };
 const DATE = {
   postgres: "date",
@@ -89,6 +111,8 @@ const DATE = {
   sqlite: "TEXT",
   clickhouse: "Date",
   redshift: "date",
+  mariadb: "date",
+  mysql: "date",
 };
 const DATE32 = { ...DATE, clickhouse: "Date32" };
 // ClickHouse: a zone-less column, which the server's own zone (not UTC) would read.
@@ -98,6 +122,8 @@ const INSTANT = {
   sqlite: "TEXT",
   clickhouse: "DateTime",
   redshift: "timestamptz",
+  mariadb: "timestamp(3)",
+  mysql: "timestamp(3)",
 };
 const LOCAL = {
   postgres: "timestamp",
@@ -105,6 +131,8 @@ const LOCAL = {
   sqlite: "TEXT",
   clickhouse: "DateTime64(3, 'UTC')",
   redshift: "timestamp",
+  mariadb: "datetime(3)",
+  mysql: "datetime(3)",
 };
 
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
@@ -163,6 +191,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "date",
           clickhouse: "date",
           redshift: "date",
+          mariadb: "date",
+          mysql: "date",
         },
       },
       { name: "active", type: "boolean", sql: BOOL },
@@ -193,6 +223,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "instant",
           clickhouse: "instant",
           redshift: "instant",
+          mariadb: "instant",
+          mysql: "instant",
         },
       },
     ],
@@ -222,6 +254,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "local",
           clickhouse: "local",
           redshift: "local",
+          mariadb: "local",
+          mysql: "local",
         },
       },
       {
@@ -234,6 +268,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "iso-text",
           clickhouse: "iso-text",
           redshift: "iso-text",
+          mariadb: "iso-text",
+          mysql: "iso-text",
         },
       },
       {
@@ -246,6 +282,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "epoch-seconds",
           clickhouse: "epoch-seconds",
           redshift: "epoch-seconds",
+          mariadb: "epoch-seconds",
+          mysql: "epoch-seconds",
         },
       },
       {
@@ -258,6 +296,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "epoch-ms",
           clickhouse: "epoch-ms",
           redshift: "epoch-ms",
+          mariadb: "epoch-ms",
+          mysql: "epoch-ms",
         },
       },
       {
@@ -270,6 +310,8 @@ export const TABLES: TableSpec[] = [
           sqlite: "date",
           clickhouse: "date",
           redshift: "date",
+          mariadb: "date",
+          mysql: "date",
         },
       },
       { name: "label", type: "string", sql: TEXT },
@@ -364,6 +406,16 @@ export function relations(engine: EngineId): RelationInfo[] {
 }
 
 export const metadataFor = (engine: EngineId): MetadataProvider => metadataFrom(relations(engine));
+
+/** A test table's name as native SQL on an engine writes it: in its schema, quoted as its dialect quotes names. */
+export function nativeTable(
+  engine: { id: EngineId; dialect: { quoteIdentifier(name: string): string } },
+  name: string,
+): string {
+  const schema = SCHEMAS[engine.id];
+  const quote = (part: string) => engine.dialect.quoteIdentifier(part);
+  return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
+}
 
 /** A structured query over one of the test tables, in one engine's schema. */
 export function tableQuery(engine: EngineId, table: string, ...stages: Stage[]): StructuredQuery {

@@ -22,6 +22,8 @@ const TYPES: Record<EngineId, { id: string; x: string; at: string }> = {
   sqlite: { id: "INTEGER", x: "REAL", at: "TEXT" },
   clickhouse: { id: "Int32", x: "Float64", at: "DateTime64(3, 'UTC')" },
   redshift: { id: "integer", x: "double precision", at: "timestamptz" },
+  mariadb: { id: "int", x: "double", at: "timestamp(3)" },
+  mysql: { id: "int", x: "double", at: "timestamp(3)" },
 };
 
 const ROWS: [number, number | null, string | null][] = [

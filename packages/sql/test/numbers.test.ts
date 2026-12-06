@@ -6,7 +6,7 @@ import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
 import { compile, type Dialect, type SqlParam, tryCompile } from "../src/index.ts";
 import { DIALECTS } from "./dialects.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 import { mulberry32 } from "./random.ts";
 
 /**
@@ -30,6 +30,18 @@ const TYPES: Record<EngineId, Record<Kind, string>> = {
   postgres: { int: "integer", bigint: "bigint", double: "double precision", text: "text" },
   clickhouse: { int: "Int32", bigint: "Int64", double: "Float64", text: "String" },
   redshift: { int: "integer", bigint: "bigint", double: "double precision", text: "varchar(1024)" },
+  mariadb: {
+    int: "int",
+    bigint: "bigint",
+    double: "double",
+    text: "varchar(1024) character set utf8mb4 collate utf8mb4_unicode_ci",
+  },
+  mysql: {
+    int: "int",
+    bigint: "bigint",
+    double: "double",
+    text: "varchar(1024) character set utf8mb4 collate utf8mb4_unicode_ci",
+  },
 };
 
 const BASE: Record<Kind, BaseType> = {
@@ -203,6 +215,8 @@ describe("exact numbers are bound as written, or refused", () => {
       ["sqlite", "0.12345678901234567891", "significant digits"],
       ["mysql", `0.${"1".repeat(30)}`, "bound"],
       ["mysql", `0.${"1".repeat(31)}`, "30 digits after the point"],
+      ["mariadb", `0.${"1".repeat(38)}`, "bound"],
+      ["mariadb", `0.${"1".repeat(39)}`, "38 digits after the point"],
       ["redshift", "99999999999999999999999999999999999999", "bound"],
       ["redshift", `0.${"1".repeat(37)}`, "bound"],
       ["postgres", "99999999999999999999999999999999999999", "bound"],
@@ -332,6 +346,23 @@ describe("rounding", () => {
           engine: engine.id,
           outcome: { rows: [[0, false, false]] },
         });
+      }
+    }
+  });
+
+  it("keeps a double too large to have digits after the point as it is", async () => {
+    // Where it was asked: the other engines are held to it once their dialects are.
+    for (const engine of engines.filter((each) => each.id === "mariadb" || each.id === "mysql")) {
+      for (const value of [1e100, -1.5e300, 1.7976931348623157e308, 123456789e30]) {
+        for (const digits of [2, 0, -2]) {
+          const outcome = await answer(engine, held(call("round", [lit(value), lit(digits)])));
+          expect({ engine: engine.id, value, digits, outcome }).toEqual({
+            engine: engine.id,
+            value,
+            digits,
+            outcome: { rows: [[value, false, value > 0]] },
+          });
+        }
       }
     }
   });
@@ -520,12 +551,11 @@ describe("DuckDB's widest unsigned whole numbers", () => {
 describe("a native question's numbers", () => {
   it("are computed with as the driver typed them, and not at all where their width is unknown", async () => {
     for (const engine of engines) {
-      const schema = SCHEMAS[engine.id];
       const native = {
         type: "native" as const,
         version: 1 as const,
         datasourceId: DATASOURCE,
-        text: `select i32 from ${schema === null ? "" : `"${schema}".`}"${TABLE}"`,
+        text: `select i32 from ${nativeTable(engine, TABLE)}`,
         tags: [],
       };
       const sum = async (databaseType: string | undefined) => {

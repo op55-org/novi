@@ -1,0 +1,31 @@
+import { sql } from "../sql.ts";
+import { quoted } from "./common.ts";
+import { mysqlFamily } from "./mysql-family.ts";
+
+/**
+ * MariaDB 10.6 and later: the shared SQL of `mysql-family.ts` with
+ * MariaDB's own regular expressions (PCRE's, through `REGEXP` with `(?-i)`
+ * for case, and `REGEXP_SUBSTR` of two arguments) and limits.
+ *
+ * The suites run it on a MariaDB server (`scripts/mariadb-test-server.mjs`).
+ */
+export const mariadb = mysqlFamily({
+  id: "mariadb",
+  displayName: "MariaDB",
+  matches: (text, pattern) => sql`(${text} REGEXP ${quoted(`(?-i)${pattern}`)})`,
+  firstMatch: (text, pattern) => sql`REGEXP_SUBSTR(${text}, ${quoted(`(?-i)${pattern}`)})`,
+  // DECIMAL holds 65 digits, at most 38 of them after the point.
+  decimalScale: 38,
+  // CONVERT_TZ converts within the TIMESTAMP range (1970-01-01 00:00:01 to
+  // 2038-01-19 03:14:07.999999 UTC; to 2106 from 11.5 on 64-bit servers), as
+  // UNIX_TIMESTAMP does, which gives missing outside it: shifted by a second,
+  // so the first second of 1970 is outside too.
+  convertible: (instant) =>
+    sql`FROM_UNIXTIME(UNIX_TIMESTAMP(FROM_UNIXTIME(UNIX_TIMESTAMP(${instant} - INTERVAL 1 SECOND)) + INTERVAL 1 SECOND))`,
+  // NO PAD, by code point.
+  binaryCollation: "utf8mb4_nopad_bin",
+  // Unicode 5.2's case tables: the newest every supported version has.
+  caseCollation: "utf8mb4_unicode_520_ci",
+  // ER_STATEMENT_TIMEOUT (max_statement_time), ER_QUERY_INTERRUPTED (KILL QUERY).
+  errors: { timeout: [1969], cancelled: [1317] },
+});

@@ -2,24 +2,29 @@ import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
+import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
+import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
 import {
-  type Ask,
   checkServer,
-  MYSQL_SQL_MODE,
-  RowQueue,
-  readRows,
-  sessionSettings,
-  stopThread,
-} from "../src/drivers/mysql/driver.ts";
-import { mysqlColumnType, mysqlFieldType, mysqlValue } from "../src/drivers/mysql/types.ts";
-import { createConnectContext, mysqlDriver } from "../src/index.ts";
+  GATE_SQL_MODE,
+  sessionStatement,
+} from "../src/drivers/mysql-family/driver.ts";
+import { READ_AHEAD_ROWS, RowQueue, readRows } from "../src/drivers/mysql-family/rows.ts";
+import { type Ask, stopThread } from "../src/drivers/mysql-family/stop.ts";
+import {
+  incompleteDate,
+  mysqlColumnType,
+  mysqlDatabaseType,
+  mysqlFieldType,
+  mysqlValue,
+} from "../src/drivers/mysql-family/types.ts";
+import { createConnectContext, mariadbDriver, mysqlDriver } from "../src/index.ts";
 import { RunControl } from "../src/run-control.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
- * The MySQL driver without a server: this machine has none, so what needs a
- * server (signing in, reading rows, KILL QUERY, the reset on release) is
- * not exercised here.
+ * The MySQL and MariaDB drivers without a server: what they share, checked
+ * on its own. What needs a server is in `mariadb.test.ts`.
  */
 
 function closedPort(): Promise<number> {
@@ -42,15 +47,18 @@ const config = (port: number) => ({
   tls: "disable",
 });
 
-describe("the MySQL driver", () => {
-  it("says it is experimental in its name", () => {
-    const driver = mysqlDriver();
-    expect(driver.displayName).toMatch(/experimental/);
+describe.each([
+  { name: "MySQL", driver: mysqlDriver },
+  { name: "MariaDB", driver: mariadbDriver },
+])("the $name driver", ({ driver: makeDriver }) => {
+  it("says it is experimental in its name only where it has not run against a server", () => {
+    const driver = makeDriver();
+    expect(driver.displayName.includes("experimental")).toBe(driver.id === "mysql");
     expect(driver.capabilities.readOnly).toBe("transaction");
   });
 
   it("refuses statements that do not only read, before connecting", async () => {
-    const source = await mysqlDriver().connect(config(await closedPort()), createConnectContext());
+    const source = await makeDriver().connect(config(await closedPort()), createConnectContext());
     try {
       for (const text of [
         "SELECT 1; SELECT 2",
@@ -75,7 +83,7 @@ describe("the MySQL driver", () => {
 
   it("explains a port nothing listens on", async () => {
     const port = await closedPort();
-    const source = await mysqlDriver().connect(config(port), createConnectContext());
+    const source = await makeDriver().connect(config(port), createConnectContext());
     try {
       const error = await source
         .test()
@@ -89,7 +97,7 @@ describe("the MySQL driver", () => {
   });
 
   it("refuses cloud metadata addresses", async () => {
-    const source = await mysqlDriver().connect(
+    const source = await makeDriver().connect(
       { ...config(3306), host: "169.254.169.254" },
       createConnectContext(),
     );
@@ -101,7 +109,7 @@ describe("the MySQL driver", () => {
   });
 
   it("stops waiting for a connection when the run is cancelled", async () => {
-    const source = await mysqlDriver().connect(
+    const source = await makeDriver().connect(
       { ...config(3306), host: "169.254.169.254" },
       createConnectContext(),
     );
@@ -120,47 +128,80 @@ describe("the MySQL driver", () => {
   });
 });
 
-describe("the MySQL session", () => {
-  it("fixes the SQL mode the statement gate's lexer assumes, on every run", () => {
-    for (const mode of ["NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "PIPES_AS_CONCAT", "ANSI"]) {
-      expect(MYSQL_SQL_MODE.split(",")).not.toContain(mode);
-    }
-    expect(sessionSettings(false, 1500)).toBe(
-      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_execution_time = 1500`,
+/** The dialects' settings, as the server hands them to the driver. */
+const DIALECT_SESSION = {
+  settings: {
+    time_zone: "+00:00",
+    sql_mode: GATE_SQL_MODE,
+    collation_connection: "utf8mb4_nopad_bin",
+  },
+};
+
+describe("the session", () => {
+  it("sends the dialect's settings, the character set, and the time limit, on every run", () => {
+    const base =
+      "SET character_set_client = 'utf8mb4', character_set_results = 'utf8mb4', " +
+      `sql_mode = '${GATE_SQL_MODE}', time_zone = '+00:00', collation_connection = 'utf8mb4_nopad_bin'`;
+    expect(sessionStatement(DIALECT_SESSION, MYSQL_SERVER.timeLimit(1500))).toBe(
+      `${base}, max_execution_time = 1500`,
     );
-    expect(sessionSettings(true, 1500)).toBe(
-      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_statement_time = 1.500`,
+    expect(sessionStatement(DIALECT_SESSION, MARIADB_SERVER.timeLimit(1500))).toBe(
+      `${base}, max_statement_time = 1.5`,
+    );
+    // The SQL mode the statement gate's lexer assumes, where the dialect asks for none.
+    expect(sessionStatement({}, null)).toBe(
+      `SET character_set_client = 'utf8mb4', character_set_results = 'utf8mb4', sql_mode = '${GATE_SQL_MODE}'`,
     );
   });
 
-  it("refuses servers older than the dialect needs, or without named time zones", () => {
+  it("refuses what it cannot send, and modes that change how text is read", () => {
+    const refused = (session: Parameters<typeof sessionStatement>[0]) =>
+      expect(() => sessionStatement(session, null)).toThrow(
+        expect.objectContaining({ code: "unsupported" }),
+      );
+    for (const mode of ["NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "ANSI", "ORACLE", "MSSQL"]) {
+      refused({ settings: { sql_mode: `ONLY_FULL_GROUP_BY,${mode}` } });
+    }
+    refused({ settings: { autocommit: 1 } });
+    refused({ settings: { time_zone: "'+00:00'; DROP TABLE t" } });
+    refused({ functions: ["regexp_like"] });
+  });
+
+  it("refuses the other product's servers, older servers, and servers without named time zones", () => {
     const zone = "2025-12-31 19:00:00";
-    expect(checkServer("8.0.17", zone)).toBe("MySQL 8.0.17");
-    expect(checkServer("8.4.3-log", zone)).toBe("MySQL 8.4.3-log");
-    expect(checkServer("10.11.6-MariaDB", zone)).toBe("MariaDB 10.11.6-MariaDB");
-    for (const old of ["8.0.16", "5.7.44", "8.0.4-rc"]) {
-      expect(() => checkServer(old, zone)).toThrow(
-        expect.objectContaining({
-          code: "unsupported",
-          message: expect.stringContaining("8.0.17"),
-        }),
-      );
+    expect(checkServer(MYSQL_SERVER, "8.0.28", zone)).toBe("MySQL 8.0.28");
+    expect(checkServer(MYSQL_SERVER, "8.4.3-log", zone)).toBe("MySQL 8.4.3-log");
+    expect(checkServer(MARIADB_SERVER, "10.6.28-MariaDB", zone)).toBe("MariaDB 10.6.28-MariaDB");
+    expect(checkServer(MARIADB_SERVER, "11.8.2-MariaDB-log", zone)).toBe(
+      "MariaDB 11.8.2-MariaDB-log",
+    );
+    const refusal = (words: string) =>
+      expect.objectContaining({ code: "unsupported", message: expect.stringContaining(words) });
+    expect(() => checkServer(MYSQL_SERVER, "10.11.6-MariaDB", zone)).toThrow(
+      refusal("Choose MariaDB"),
+    );
+    expect(() => checkServer(MARIADB_SERVER, "8.0.36", zone)).toThrow(refusal("Choose MySQL"));
+    for (const old of ["8.0.27", "5.7.44", "8.0.4-rc"]) {
+      expect(() => checkServer(MYSQL_SERVER, old, zone)).toThrow(refusal("8.0.28"));
     }
-    for (const version of ["8.0.36", "10.11.6-MariaDB"]) {
-      expect(() => checkServer(version, null)).toThrow(
-        expect.objectContaining({
-          code: "unsupported",
-          message: expect.stringContaining("mysql_tzinfo_to_sql"),
-        }),
-      );
+    for (const old of ["10.5.27-MariaDB", "5.5.5-10.4.1-MariaDB"]) {
+      expect(() => checkServer(MARIADB_SERVER, old, zone)).toThrow(refusal("10.6.0"));
     }
+    expect(() => checkServer(MYSQL_SERVER, "8.0.36", null)).toThrow(refusal("mysql_tzinfo_to_sql"));
+    expect(() => checkServer(MARIADB_SERVER, "10.11.6-MariaDB", null)).toThrow(
+      refusal("mariadb-tzinfo-to-sql"),
+    );
   });
 });
 
-describe("MySQL types", () => {
+describe("types", () => {
   it.each([
     [{ columnType: 0x01, columnLength: 1 }, "boolean"],
     [{ columnType: 0x01, columnLength: 4 }, "integer"],
+    [{ columnType: 0x10, columnLength: 1 }, "boolean"],
+    [{ columnType: 0x10, columnLength: 12 }, "integer"],
+    [{ columnType: 0xff, characterSet: 63 }, "binary"],
+    [{ columnType: 0xfe, characterSet: 45, flags: 0x100 }, "string"],
     [{ columnType: 0x08 }, "integer"],
     [{ columnType: 0xf6 }, "decimal"],
     [{ columnType: 0x05 }, "float"],
@@ -173,14 +214,30 @@ describe("MySQL types", () => {
     [{ columnType: 0xfd, characterSet: 63 }, "binary"],
     [{ columnType: 0xfc, characterSet: 63 }, "binary"],
     [{ columnType: 0xf7 }, "string"],
-    [{ columnType: 0xff }, "unknown"],
+    [{ columnType: 0x06 }, "unknown"],
   ])("reads result field %j as %s", (field, baseType) => {
     expect(mysqlFieldType(field).baseType).toBe(baseType);
   });
 
-  it("knows a TIMESTAMP is an instant and a DATETIME is not", () => {
-    expect(mysqlFieldType({ columnType: 0x07 }).instant).toBe(true);
-    expect(mysqlFieldType({ columnType: 0x0c }).instant).toBe(false);
+  it("knows a TIMESTAMP is an instant and a DATETIME is not, by their names too", () => {
+    expect(mysqlFieldType({ columnType: 0x07 })).toEqual({
+      baseType: "datetime",
+      reading: "instant",
+      name: "timestamp",
+    });
+    expect(mysqlFieldType({ columnType: 0x0c })).toEqual({
+      baseType: "datetime",
+      reading: "local",
+      name: "datetime",
+    });
+  });
+
+  it("names a result's whole numbers with their width and sign", () => {
+    expect(mysqlFieldType({ columnType: 0x08, flags: 0x20 }).name).toBe("bigint unsigned");
+    expect(mysqlFieldType({ columnType: 0x03 }).name).toBe("int");
+    expect(mysqlFieldType({ columnType: 0x01, columnLength: 4, flags: 0x20 }).name).toBe(
+      "tinyint unsigned",
+    );
   });
 
   it.each([
@@ -196,19 +253,54 @@ describe("MySQL types", () => {
     ["enum", "enum('a','b')", "string", null],
     ["json", "json", "json", null],
     ["blob", "blob", "binary", null],
-    ["geometry", "geometry", "unknown", null],
+    ["geometry", "geometry", "binary", null],
+    ["point", "point", "binary", null],
+    ["bit", "bit(1)", "boolean", null],
+    ["bit", "bit(12)", "integer", null],
   ])("reads column %s (%s) as %s", (dataType, columnType, baseType, storage) => {
     expect(mysqlColumnType(dataType, columnType)).toEqual({ baseType, temporalStorage: storage });
   });
 
-  it("hands over values as collect takes them", () => {
-    expect(mysqlValue("2024-03-10 12:30:00", true)).toBe("2024-03-10 12:30:00Z");
-    expect(mysqlValue("2024-03-10 12:30:00", false)).toBe("2024-03-10 12:30:00");
-    expect(mysqlValue("0000-00-00 00:00:00", false)).toBeNull();
-    expect(mysqlValue("9007199254740993", false)).toBe("9007199254740993");
+  it("names a text column's character set and collation", () => {
+    expect(mysqlDatabaseType("varchar(20)", "latin1", "latin1_swedish_ci")).toBe(
+      "varchar(20) character set latin1 collate latin1_swedish_ci",
+    );
+    expect(mysqlDatabaseType("int unsigned", null, null)).toBe("int unsigned");
+  });
+
+  it("hands over values as collect takes them, read by their column's type", () => {
+    expect(mysqlValue("2024-03-10 12:30:00", "instant")).toBe("2024-03-10 12:30:00Z");
+    expect(mysqlValue("2024-03-10 12:30:00", "local")).toBe("2024-03-10 12:30:00");
+    expect(mysqlValue("9007199254740993", "as-is")).toBe("9007199254740993");
     // Binary goes on as its length, never its content.
-    expect(mysqlValue(Buffer.from([1, 2]), false)).toEqual({ byteLength: 2 });
-    expect(mysqlValue(undefined, false)).toBeNull();
+    expect(mysqlValue(Buffer.from([1, 2]), "binary")).toEqual({ byteLength: 2 });
+    expect(mysqlValue(undefined, "as-is")).toBeNull();
+    expect(mysqlValue(Buffer.from([1]), "flag")).toBe(true);
+    expect(mysqlValue(Buffer.from([0]), "flag")).toBe(false);
+    expect(mysqlValue(Buffer.from([0x0f, 0xff]), "bits")).toBe(4095);
+    expect(mysqlValue(Buffer.alloc(8, 0xff), "bits")).toBe("18446744073709551615");
+  });
+
+  it("reads a date that names no day as missing, and leaves text that looks like one", () => {
+    for (const reading of ["date", "local", "instant"] as const) {
+      for (const empty of [
+        "0000-00-00",
+        "0000-00-00 00:00:00",
+        "2024-00-10",
+        "2024-05-00 10:00:00",
+      ]) {
+        expect({ reading, empty, value: mysqlValue(empty, reading) }).toEqual({
+          reading,
+          empty,
+          value: null,
+        });
+      }
+    }
+    expect(incompleteDate("0000-01-01")).toBe(false);
+    // Text is text, whatever it holds.
+    for (const text of ["0000-00-00", "0000-00-00 is not a date", "2024-00-10"]) {
+      expect(mysqlValue(text, "as-is")).toBe(text);
+    }
   });
 });
 
@@ -219,13 +311,17 @@ describe("reading MySQL's rows in batches", () => {
    * A statement's rows as `mysql2` emits them, over a connection that sends
    * the next row only while it is not paused, as a socket does.
    */
-  function statement(count: number, width: number) {
+  function statement(
+    count: number,
+    width: number,
+    row = (n: number): unknown[] => [n, "x".repeat(width)],
+  ) {
     const command = new EventEmitter();
     const connection = { paused: false, pauses: 0, sent: 0 };
     const send = () => {
       while (!connection.paused && connection.sent < count) {
         connection.sent++;
-        command.emit("result", [connection.sent, "x".repeat(width)]);
+        command.emit("result", row(connection.sent));
       }
       if (connection.sent >= count) command.emit("end");
     };
@@ -263,6 +359,25 @@ describe("reading MySQL's rows in batches", () => {
     expect(connection.pauses).toBeGreaterThan(10);
   });
 
+  it("reads ahead at most READ_AHEAD_ROWS rows however small, and takes each at once", async () => {
+    // One digit a row, as a column of zeros and ones arrives: four bytes to Novi.
+    const { queue, connection } = statement(200_000, 0, (n) => [String(n % 2)]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connection.sent).toBe(READ_AHEAD_ROWS + 1);
+    const started = Date.now();
+    const meter = new ByteMeter(undefined);
+    let read = 0;
+    for (;;) {
+      const batch = await readRows(queue, 2000, meter);
+      read += batch.rows.length;
+      expect(queue.length).toBeLessThanOrEqual(READ_AHEAD_ROWS + 1);
+      if (batch.done) break;
+    }
+    expect(read).toBe(200_000);
+    // Taking a row does not move the rows behind it.
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
     const rows = stream(3000, 4000);
     const meter = new ByteMeter(undefined);
@@ -291,12 +406,9 @@ describe("the engine's own time limit", () => {
     expect(limit).toBeGreaterThan(10_000);
     expect(limit).toBeLessThanOrEqual(12_000);
     expect(RunControl.engineLimit({ ...options, timeoutMs: 600_000 }, Date.now())).toBe(630_000);
-    expect(sessionSettings(false, 12_000)).toBe(
-      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_execution_time = 12000`,
-    );
-    expect(sessionSettings(true, 12_000)).toBe(
-      `SET time_zone = '+00:00', sql_mode = '${MYSQL_SQL_MODE}', max_statement_time = 12.000`,
-    );
+    expect(MYSQL_SERVER.timeLimit(12_000)).toEqual(["max_execution_time", 12_000]);
+    expect(MARIADB_SERVER.timeLimit(12_000)).toEqual(["max_statement_time", 12]);
+    expect(MARIADB_SERVER.timeLimit(1234.5)).toEqual(["max_statement_time", 1.234]);
   });
 });
 

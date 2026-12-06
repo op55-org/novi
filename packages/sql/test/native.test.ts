@@ -3,7 +3,7 @@ import { isNoviError } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { lex, mysql, postgres, renderNative, sqlite, templateTags } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 
 /** Native queries: the lexer, template tags, optional clauses, and field filters. */
 
@@ -179,14 +179,11 @@ describe("native queries on the engines", () => {
     for (const engine of engines) await engine.close();
   });
 
-  const table = (engine: EngineId, name: string) =>
-    SCHEMAS[engine] === null ? `"${name}"` : `"${SCHEMAS[engine]}"."${name}"`;
-
   it("run with every kind of tag, the same on every engine", async () => {
     const results = [];
     for (const engine of engines) {
       const query = native(
-        `select id, '{{not a tag}}' as text from ${table(engine.id, "orders")} o
+        `select id, '{{not a tag}}' as text from ${nativeTable(engine, "orders")} o
          where {{created}} [[ and status = {{status}} ]] and quantity in ({{quantities}}) -- {{ignored}}
          order by id`,
         [
@@ -238,8 +235,6 @@ describe("tag values on the engines", () => {
     for (const engine of engines) await engine.close();
   });
 
-  const table = (engine: EngineId, name: string) =>
-    SCHEMAS[engine] === null ? `"${name}"` : `"${SCHEMAS[engine]}"."${name}"`;
   const ids = async (engine: Engine, query: NativeQuery, values: ParameterValues) => {
     const rendered = renderNative(query, values, engine.dialect, options);
     const rows = await engine.raw(rendered.text, rendered.params);
@@ -259,7 +254,7 @@ describe("tag values on the engines", () => {
         },
       ];
       const query = native(
-        `select id from ${table(engine.id, "orders")} o where 1 = 1 [[ and status = {{status}} ]] and {{qty}} order by id`,
+        `select id from ${nativeTable(engine, "orders")} o where 1 = 1 [[ and status = {{status}} ]] and {{qty}} order by id`,
         tags(false),
       );
       const found = {

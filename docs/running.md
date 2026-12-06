@@ -140,7 +140,7 @@ are under the form's "Advanced options".
 
 ### Encryption
 
-PostgreSQL, MySQL, ClickHouse, and Redshift offer the same choices, and
+PostgreSQL, MySQL, MariaDB, ClickHouse, and Redshift offer the same choices, and
 a new data source starts at "Encrypted and verified". A data source keeps
 the choice it was saved with.
 
@@ -235,20 +235,84 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
 
 ### MySQL and MariaDB
 
-Experimental: this connection has not yet been tested against a MySQL or
-MariaDB server. Its form is PostgreSQL's, with port 3306.
+Two engines: choose MySQL for a MySQL server, MariaDB for a MariaDB
+server. Testing the connection with the other one says which to choose.
+The form is PostgreSQL's, with port 3306.
 
-- MySQL 8.0.17 or later, or MariaDB.
-- The server's time zone tables must be loaded (`mysql_tzinfo_to_sql`).
-  Testing the connection says so when they are not.
-- An account that can only read:
+| | MySQL | MariaDB |
+| --- | --- | --- |
+| Versions | 8.0.28 or later, on a 64-bit server | 10.6 or later |
+| Status | Experimental: not yet run against a MySQL server | Tested against MariaDB 10.6 |
+| Times converted to a report's zone | 1970-01-01 to 3001-01-18 (UTC) | 1970-01-01 to 2038-01-19 (UTC) on 10.6; later releases may cover more |
+| Exact numbers in a question | Up to 30 digits after the point | Up to 38 digits after the point |
+| Case of letters | Unicode 9.0's tables | Unicode 5.2's tables |
 
-  ```sql
-  CREATE USER 'novi_reader'@'%' IDENTIFIED BY 'a long random password';
-  GRANT SELECT ON analytics.* TO 'novi_reader'@'%';
-  ```
+**An account that can only read.** It needs nothing more to
+[stop its own statements](#stopping-queries):
 
-  It needs nothing more to [stop its own statements](#stopping-queries).
+```sql
+CREATE USER 'novi_reader'@'%' IDENTIFIED BY 'a long random password';
+GRANT SELECT ON analytics.* TO 'novi_reader'@'%';
+```
+
+**Time zone tables.** Novi needs the server's named time zones; testing
+the connection says so when they are not loaded. An administrator loads
+them once, then restarts the server:
+
+```sh
+mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql        # MySQL
+mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql    # MariaDB
+```
+
+**Encryption.** [The usual choices](#encryption). "Encrypted and
+verified" needs the server's host name as its certificate names it: an IP
+address is refused, since the client library cannot check a certificate
+against one.
+
+**What Novi reads differently from the server.**
+
+- `TIMESTAMP` is an instant; `DATETIME` is a wall-clock time, read in the
+  data source's zone for times stored without one.
+- The server converts times to a named zone only within the range above.
+  Outside it, a time shown in a report's zone (grouped by day, or shown
+  as a wall-clock time) is missing, and charts count it as missing; a
+  report in UTC needs no conversion.
+- A zero date (`0000-00-00`), and a date with a zero month or day
+  (`2024-00-10`), which a server stores where its SQL mode allows, are
+  missing. Text is never read as a date, whatever it holds.
+- Text is compared, grouped, and sorted by its characters, with trailing
+  spaces, whatever the column's collation; `ENUM` and `SET` values sort as
+  text. A filter for one value still uses the column's index.
+- `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
+  true; a filter for true finds only 1.
+- Median and percentiles are not offered: neither server has them as an
+  aggregate.
+- Row counts are not shown in the data model: reading them makes the
+  server open every table.
+
+**Running Novi's tests against a server.** MariaDB's tests start a server
+of their own from an unpacked installation, in `tmp/engines/mariadb` of
+the main checkout or at the path in `NOVI_TEST_MARIADB`: a binary tarball
+from <https://mariadb.org/download/>, or on macOS a Homebrew bottle,
+unpacked and pointed at Homebrew's libraries without installing it:
+
+```sh
+brew fetch --force-bottle mariadb@10.6        # into Homebrew's cache; installs nothing
+mkdir -p tmp/engines/mariadb
+tar -xzf "$(brew --cache --force-bottle mariadb@10.6)" -C tmp/engines/mariadb --strip-components 2
+cd tmp/engines/mariadb
+for f in bin/* lib/*.dylib lib/plugin/*.so; do
+  file "$f" | grep -q Mach-O || continue
+  otool -L "$f" | awk '/@@HOMEBREW_PREFIX@@/ { print $1 }' | while read -r old; do
+    install_name_tool -change "$old" "${old/@@HOMEBREW_PREFIX@@/$(brew --prefix)}" "$f"
+  done
+  codesign --force -s - "$f"
+done
+```
+
+MySQL's tests run against a server named by `NOVI_TEST_MYSQL_URL`
+(`mysql://user:password@host:3306`), an account that may create
+databases and users. Without either, their tests are skipped and say so.
 
 ### ClickHouse
 

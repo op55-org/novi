@@ -260,8 +260,13 @@ describe("support", () => {
     // Computed by a function Novi registers on every SQLite connection.
     expect(supports(sqlite, "stddev")).toBe(true);
     expect(supports(sqlite, "approx-distinct")).toBe(false);
-    for (const engine of engines.filter((e) => e.id !== "sqlite")) {
-      expect(supports(engine, "median")).toBe(true);
+    // MySQL has no aggregate for a median or a percentile, and MariaDB's are window functions only.
+    const without = new Set(["sqlite", "mariadb", "mysql"]);
+    for (const engine of engines) {
+      expect({ engine: engine.id, median: supports(engine, "median") }).toEqual({
+        engine: engine.id,
+        median: !without.has(engine.id),
+      });
     }
   });
 });
