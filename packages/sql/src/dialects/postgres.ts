@@ -28,13 +28,20 @@ import {
 
 const zone = (name: string): Sql => param(name, "zone");
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size. PostgreSQL reads a
+ * reading the zone skips with the offset before the change, as the rule
+ * does, but one it shows twice as the second instant. The reading read
+ * with the offset of a day before (`earlier`: the reading a day earlier,
+ * read, and 24 hours on) is the first instant whenever it shows the
+ * reading again; otherwise PostgreSQL's reading stands.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return sql`(${local} AT TIME ZONE 'UTC')`;
-  // PostgreSQL reads a reading the zone shows twice (when clocks go back) as
-  // the second instant; an hour earlier is unambiguous, and an hour after
-  // that is the first.
-  return sql`LEAST((${local} AT TIME ZONE ${zone(name)}), ((${local} - INTERVAL '1 hour') AT TIME ZONE ${zone(name)}) + INTERVAL '1 hour')`;
+  const at = zone(name);
+  const earlier = sql`(((${local} - INTERVAL '1 day') AT TIME ZONE ${at}) + INTERVAL '24 hours')`;
+  return sql`(CASE WHEN (${earlier} AT TIME ZONE ${at}) = ${local} THEN ${earlier} ELSE (${local} AT TIME ZONE ${at}) END)`;
 }
 
 /**

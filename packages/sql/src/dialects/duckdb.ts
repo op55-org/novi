@@ -92,13 +92,20 @@ const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
   year: "'year'",
 };
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size. ICU reads a reading
+ * the zone skips with the offset before the change, as the rule does, but
+ * one it shows twice as the second instant. The reading read with the
+ * offset of a day before (`earlier`: the reading a day earlier, read, and
+ * 24 hours on) is the first instant whenever it shows the reading again;
+ * otherwise ICU's reading stands.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return sql`TIMEZONE('UTC', ${local})`;
-  // ICU reads a reading the zone shows twice (when clocks go back) as the
-  // second instant; an hour earlier is unambiguous, and an hour after that
-  // is the first.
-  return sql`LEAST(TIMEZONE(${zone(name)}, ${local}), TIMEZONE(${zone(name)}, ${local} - INTERVAL 1 HOUR) + INTERVAL 1 HOUR)`;
+  const at = zone(name);
+  const earlier = sql`(TIMEZONE(${at}, ${local} - INTERVAL 1 DAY) + INTERVAL 24 HOUR)`;
+  return sql`(CASE WHEN TIMEZONE(${at}, ${earlier}) = ${local} THEN ${earlier} ELSE TIMEZONE(${at}, ${local}) END)`;
 }
 
 const matches = (text: Sql, pattern: string): Sql =>

@@ -63,12 +63,33 @@ const TRUNC_FORMATS: Record<"minute" | "hour" | "month", string> = {
 const matches = (text: Sql, pattern: string): Sql =>
   sql`REGEXP_LIKE(${text}, ${quoted(pattern)}, 'c')`;
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size, found with
+ * conversions from UTC alone (MySQL does not document what `CONVERT_TZ`
+ * from a zone gives at a change): the reading read with the offset a day
+ * before (`earlier`) and a day after (`later`). The first of them that
+ * shows the reading again is the instant; a reading neither shows is one
+ * the zone skips, read with the offset before.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
-  // A reading the zone shows twice is the first of the two instants (see the
-  // PostgreSQL dialect).
-  return sql`LEAST(CONVERT_TZ(${local}, ${zone(name)}, '+00:00'), CONVERT_TZ(${local} - INTERVAL 1 HOUR, ${zone(name)}, '+00:00') + INTERVAL 1 HOUR)`;
+  const { earlier, later } = readWithOffsets(local, name);
+  const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
+  return sql`(CASE WHEN ${shows(earlier)} THEN ${earlier} WHEN ${shows(later)} THEN ${later} ELSE ${earlier} END)`;
+}
+
+/** `local` read with the offset a day before (`earlier`) and a day after (`later`), as `fromLocal` says. */
+function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
+  const at = zone(name);
+  const read = (offsetAt: Sql) => {
+    const seconds = sql`TIMESTAMPDIFF(MICROSECOND, ${offsetAt}, CONVERT_TZ(${offsetAt}, '+00:00', ${at}))`;
+    return sql`(${local} - INTERVAL ${seconds} MICROSECOND)`;
+  };
+  return {
+    earlier: read(sql`(${local} - INTERVAL 1 DAY)`),
+    later: read(sql`(${local} + INTERVAL 1 DAY)`),
+  };
 }
 
 /**
