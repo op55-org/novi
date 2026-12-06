@@ -1,21 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { RunGate } from "../src/pipeline/limits.ts";
+import { type Admission, RunGate } from "../src/pipeline/limits.ts";
+import {
+  allocate,
+  classCaps,
+  type Demand,
+  LocalPlaces,
+  noneByClass,
+  reservedFor,
+  settle,
+  type WorkClass,
+} from "../src/pipeline/shares.ts";
 
 /**
  * Places for runs at data sources: each run waits only on the limit that is
- * full, and one person's waiting runs never cost anyone else a place.
+ * full, one person's waiting runs never cost anyone else a place, classes
+ * of work keep to their parts of a source's limit, and the division of a
+ * limit among servers is fair and never more than the limit.
  */
 
 const limits = {
   perUser: 1,
-  perSource: 4,
-  backgroundPerSource: 1,
+  maintenancePerSource: 1,
   queueWaitMs: 5_000,
   queueLength: 3,
   userQueueLength: 5,
 };
 
 const signal = () => new AbortController().signal;
+
+/** A gate alone, as in embedded mode. */
+const gateOf = (overrides: Partial<typeof limits> = {}) => {
+  const resolved = { ...limits, ...overrides };
+  return new RunGate(resolved, new LocalPlaces(resolved.maintenancePerSource));
+};
+
+/** A run of `user` (null: the system's) at source `shop`, limited to `limit`. */
+const run = (
+  user: string | null,
+  limit = 4,
+  workClass: WorkClass = user === null ? "maintenance" : "question",
+): Admission => ({ userId: user, source: { id: "shop", limit }, workClass });
 
 /** Whether a promise has settled after the event loop has turned. */
 async function settled(promise: Promise<unknown>): Promise<boolean> {
@@ -34,20 +58,18 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
 
 describe("the run gate", () => {
   it("lets someone else in while one person's runs wait for that person's place", async () => {
-    const gate = new RunGate(limits);
-    const first = await gate.enter("ana", "shop", { signal: signal() });
+    const gate = gateOf();
+    const first = await gate.enter(run("ana"), { signal: signal() });
     // Ana fills her own queue, more than the source's queue could hold.
-    const waiting = Array.from({ length: 5 }, () =>
-      gate.enter("ana", "shop", { signal: signal() }),
-    );
-    for (const run of waiting) expect(await settled(run)).toBe(false);
+    const waiting = Array.from({ length: 5 }, () => gate.enter(run("ana"), { signal: signal() }));
+    for (const entry of waiting) expect(await settled(entry)).toBe(false);
     expect(gate.waiting("user:ana")).toBe(5);
     expect(gate.waiting("source:shop")).toBe(0);
     // Ben has his own place and the source has room: he is not held up.
-    const ben = await gate.enter("ben", "shop", { signal: signal() });
+    const ben = await gate.enter(run("ben"), { signal: signal() });
     expect(gate.running("source:shop")).toBe(2);
     // One more of Ana's is refused for her own limit, not the source's.
-    await expect(gate.enter("ana", "shop", { signal: signal() })).rejects.toMatchObject({
+    await expect(gate.enter(run("ana"), { signal: signal() })).rejects.toMatchObject({
       code: "rate-limited",
       message: expect.stringMatching(/already have 1 queries running/),
     });
@@ -58,24 +80,24 @@ describe("the run gate", () => {
     const release = await (second as Promise<() => void>);
     expect(gate.running("user:ana")).toBe(1);
     release();
-    for (const run of waiting.slice(1)) (await run)();
+    for (const entry of waiting.slice(1)) (await entry)();
     expect(gate.running("user:ana")).toBe(0);
     expect(gate.running("source:shop")).toBe(0);
   });
 
   it("queues at a full source only runs that hold their person's place", async () => {
-    const gate = new RunGate({ ...limits, perUser: 2, perSource: 1, queueLength: 2 });
-    const held = await gate.enter("ana", "shop", { signal: signal() });
+    const gate = gateOf({ perUser: 2, queueLength: 2 });
+    const held = await gate.enter(run("ana", 1), { signal: signal() });
     let waited = 0;
     const onWait = () => {
       waited++;
     };
-    const ben = gate.enter("ben", "shop", { signal: signal(), onWait });
-    const cy = gate.enter("cy", "shop", { signal: signal(), onWait });
+    const ben = gate.enter(run("ben", 1), { signal: signal(), onWait });
+    const cy = gate.enter(run("cy", 1), { signal: signal(), onWait });
     expect(waited).toBe(2);
     expect(gate.waiting("source:shop")).toBe(2);
-    // The source's queue is full: a third person is refused for the source.
-    await expect(gate.enter("dee", "shop", { signal: signal() })).rejects.toMatchObject({
+    // The source's queue is full: a third person is refused for the source, in words that blame no one.
+    await expect(gate.enter(run("dee", 1), { signal: signal() })).rejects.toMatchObject({
       code: "rate-limited",
       message: expect.stringMatching(/data source is busy/),
     });
@@ -86,10 +108,10 @@ describe("the run gate", () => {
   });
 
   it("gives back the person's place of a run that stops waiting", async () => {
-    const gate = new RunGate({ ...limits, perUser: 2, perSource: 1 });
-    const held = await gate.enter("ana", "shop", { signal: signal() });
+    const gate = gateOf({ perUser: 2 });
+    const held = await gate.enter(run("ana", 1), { signal: signal() });
     const controller = new AbortController();
-    const waiting = gate.enter("ana", "shop", { signal: controller.signal });
+    const waiting = gate.enter(run("ana", 1), { signal: controller.signal });
     expect(gate.running("user:ana")).toBe(2);
     controller.abort();
     await expect(waiting).rejects.toMatchObject({ code: "query-cancelled" });
@@ -99,9 +121,9 @@ describe("the run gate", () => {
   });
 
   it("refuses a run that waited too long with the limit it waited on", async () => {
-    const gate = new RunGate({ ...limits, queueWaitMs: 30 });
-    const held = await gate.enter("ana", "shop", { signal: signal() });
-    await expect(gate.enter("ana", "shop", { signal: signal() })).rejects.toMatchObject({
+    const gate = gateOf({ queueWaitMs: 30 });
+    const held = await gate.enter(run("ana"), { signal: signal() });
+    await expect(gate.enter(run("ana"), { signal: signal() })).rejects.toMatchObject({
       code: "rate-limited",
       message: expect.stringMatching(/already have 1 queries running/),
     });
@@ -110,20 +132,116 @@ describe("the run gate", () => {
   });
 });
 
-describe("runs of the system", () => {
-  it("have places of their own, and never take one a person's run needs", async () => {
-    const gate = new RunGate({ ...limits, perSource: 1, queueWaitMs: 50 });
-    const profiling = await gate.enter(null, "shop", { signal: signal() });
-    expect(gate.running("background:shop")).toBe(1);
-    expect(gate.running("source:shop")).toBe(0);
-    // A person's run goes ahead though the system is working on the source.
-    const person = await gate.enter("ana", "shop", { signal: signal() });
-    // A second run of the system waits for the system's one place.
-    await expect(gate.enter(null, "shop", { signal: signal() })).rejects.toMatchObject({
+describe("classes of work at one source", () => {
+  it("keep a quarter of the limit for people's questions", async () => {
+    // A limit of 4 keeps 1 place for questions: downloads take 3 at most.
+    const gate = gateOf({ perUser: 10, queueWaitMs: 50 });
+    const downloads = [];
+    for (let i = 0; i < 3; i++) {
+      downloads.push(await gate.enter(run(`d${i}`, 4, "download"), { signal: signal() }));
+    }
+    await expect(gate.enter(run("d3", 4, "download"), { signal: signal() })).rejects.toMatchObject({
       code: "rate-limited",
     });
+    // A question still finds its place.
+    const question = await gate.enter(run("ana", 4), { signal: signal() });
+    expect(gate.running("source:shop")).toBe(4);
+    question();
+    for (const release of downloads) release();
+  });
+
+  it("let a question behind a waiting download go first when only questions have room", async () => {
+    const gate = gateOf({ perUser: 10 });
+    const held = [];
+    for (let i = 0; i < 3; i++) {
+      held.push(await gate.enter(run(`d${i}`, 4, "download"), { signal: signal() }));
+    }
+    const download = gate.enter(run("d3", 4, "download"), { signal: signal() });
+    expect(await settled(download)).toBe(false);
+    const question = await gate.enter(run("ana", 4), { signal: signal() });
+    question();
+    (held.shift() as () => void)();
+    (await download)();
+    for (const release of held) release();
+    expect(gate.running("source:shop")).toBe(0);
+  });
+
+  it("never let maintenance take the last place", async () => {
+    const gate = gateOf({ perUser: 10, queueWaitMs: 50 });
+    const profiling = await gate.enter(run(null, 2), { signal: signal() });
+    expect(gate.running("source:shop:maintenance")).toBe(1);
+    // A second statement of upkeep waits for the one place maintenance may have.
+    await expect(gate.enter(run(null, 2), { signal: signal() })).rejects.toMatchObject({
+      code: "rate-limited",
+    });
+    const person = await gate.enter(run("ana", 2), { signal: signal() });
     person();
     profiling();
-    expect(gate.running("background:shop")).toBe(0);
+    // A source that runs one statement at a time does no upkeep at all, and says so at once.
+    await expect(gate.enter(run(null, 1), { signal: signal() })).rejects.toMatchObject({
+      code: "unsupported",
+      message: expect.stringMatching(/one statement at a time/),
+    });
+  });
+});
+
+describe("dividing a source's limit", () => {
+  const demand = (
+    server: string,
+    wanted: number,
+    waitingSince: number | null = null,
+    workClass: WorkClass = "question",
+  ): Demand => ({ server, workClass, wanted, waitingSince });
+
+  it.each([
+    // limit, demands (server: wanted), expected division
+    { limit: 5, wants: [10, 10, 10], expected: [2, 2, 1] },
+    { limit: 5, wants: [10, 0, 0], expected: [5, 0, 0] },
+    { limit: 5, wants: [1, 10, 10], expected: [1, 2, 2] },
+    { limit: 2, wants: [3, 3, 3], expected: [1, 1, 0] },
+    { limit: 16, wants: [4, 4, 4], expected: [4, 4, 4] },
+  ])("of $limit among servers wanting $wants gives $expected", ({ limit, wants, expected }) => {
+    const demands = wants.map((wanted, index) => demand(`s${index}`, wanted));
+    expect(allocate(limit, classCaps(limit, 1), demands)).toEqual(expected);
+  });
+
+  it("gives a place it cannot split to the server whose run has waited longest", () => {
+    const demands = [demand("a", 3, 2_000), demand("b", 3, 1_000), demand("c", 3, 3_000)];
+    expect(allocate(2, classCaps(2, 1), demands)).toEqual([1, 1, 0]);
+    expect(allocate(1, classCaps(1, 1), demands)).toEqual([0, 1, 0]);
+  });
+
+  it("keeps classes within their caps, all servers together", () => {
+    const caps = classCaps(8, 1);
+    expect(reservedFor(8)).toBe(2);
+    // Upkeep has waited longest, yet takes one place; downloads take the rest they may have.
+    const demands = [
+      demand("a", 5, 1, "maintenance"),
+      demand("b", 5, 2, "maintenance"),
+      demand("a", 10, 3, "download"),
+      demand("b", 10, 4, "download"),
+      demand("c", 10, 5),
+    ];
+    const [ma, mb, da, db, questions] = allocate(8, caps, demands) as [
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
+    expect(ma + mb).toBe(1);
+    expect(ma + mb + da + db).toBe(caps.others);
+    expect(questions).toBe(8 - caps.others);
+  });
+
+  it("never holds more than the limit with the others, and never less than what runs", () => {
+    const caps = classCaps(5, 1);
+    const target = { ...noneByClass(), question: 3 };
+    const others = { ...noneByClass(), question: 4 };
+    // Only one place is free: the target of 3 waits for the others to give theirs back.
+    expect(settle(5, caps, noneByClass(), target, others).question).toBe(1);
+    // Statements running are held whatever the others hold.
+    const running = { ...noneByClass(), question: 2 };
+    expect(settle(5, caps, running, target, others).question).toBe(2);
   });
 });

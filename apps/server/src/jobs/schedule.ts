@@ -1,9 +1,10 @@
-import { lt } from "drizzle-orm";
+import { and, inArray, lt, sql } from "drizzle-orm";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
-import { recentViews, signInTransactions } from "../db/schema.ts";
+import { recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
+import { pruneStoredResults } from "../pipeline/store.ts";
 import type { Services } from "../services.ts";
 import { pruneJobs } from "./queue.ts";
 
@@ -16,7 +17,7 @@ import { pruneJobs } from "./queue.ts";
  * | --- | --- | --- |
  * | `sync` | Introspects one data source | After it is added or its connection changes; then every `syncIntervalMinutes` |
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
- * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs and recent items | Hourly |
+ * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, and claims of statements ended an hour ago | Hourly |
  */
 export function registerJobs(services: Services): void {
   services.jobs.register(
@@ -41,6 +42,19 @@ export function registerJobs(services: Services): void {
       await services.db
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
+      await pruneStoredResults(services.db, services.pipeline.limits.sharedCacheBytes, now);
+      await services.db
+        .delete(sharedExecutions)
+        .where(
+          and(
+            inArray(sharedExecutions.status, ["done", "failed"]),
+            lt(sharedExecutions.finishedAt, sql`now() - interval '1 hour'`),
+          ),
+        );
+      // Claims whose server is long gone and that nobody took over.
+      await services.db
+        .delete(sharedExecutions)
+        .where(lt(sharedExecutions.leaseExpiresAt, sql`now() - interval '1 hour'`));
     },
     { timeoutMs: 5 * 60_000 },
   );

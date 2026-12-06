@@ -15,6 +15,7 @@ import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, tables } from "../db/schema.ts";
+import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
@@ -140,6 +141,9 @@ function detail(
     syncIntervalMinutes: row.syncIntervalMinutes,
     profiling: row.profiling,
     schemas: row.schemas,
+    statementLimit: row.statementLimit,
+    defaultStatementLimit: driver?.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
+    cacheTtlSeconds: row.cacheTtlSeconds,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -219,6 +223,8 @@ export async function createDatasource(
     syncIntervalMinutes?: number;
     profiling?: boolean;
     schemas?: string[] | null;
+    statementLimit?: number | null;
+    cacheTtlSeconds?: number | null;
     access: "query" | "view" | "none";
   },
 ): Promise<DatasourceDetail> {
@@ -242,6 +248,8 @@ export async function createDatasource(
         // Profiling reads every table; where the engine bills by data read, it is asked for.
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
         schemas: input.schemas ?? null,
+        statementLimit: input.statementLimit ?? null,
+        cacheTtlSeconds: input.cacheTtlSeconds ?? null,
         createdBy: actor.subject.type === "user" ? actor.subject.userId : null,
         createdAt: now,
         updatedAt: now,
@@ -283,6 +291,8 @@ export async function updateDatasource(
     syncIntervalMinutes?: number;
     profiling?: boolean;
     schemas?: string[] | null;
+    statementLimit?: number | null;
+    cacheTtlSeconds?: number | null;
   },
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, ...fields } = changes;
@@ -337,6 +347,10 @@ export async function updateDatasource(
             ? { syncIntervalMinutes: fields.syncIntervalMinutes }
             : {}),
           ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
+          ...(fields.statementLimit !== undefined ? { statementLimit: fields.statementLimit } : {}),
+          ...(fields.cacheTtlSeconds !== undefined
+            ? { cacheTtlSeconds: fields.cacheTtlSeconds }
+            : {}),
           ...(schemasChanged ? { schemas: fields.schemas ?? null } : {}),
           // A round reads one database through one choice of schemas: a change to either ends
           // the round under way, whose pass then records nothing more (`sync.ts`), and the
@@ -390,6 +404,8 @@ export async function deleteDatasource(
     });
   });
   await services.connections.forget(id);
+  // Its kept results went with it in the database; this server's copies go too.
+  await services.pipeline.cache.forget(id);
 }
 
 /** How long a connection test may take, and what is done with the connection afterwards. */

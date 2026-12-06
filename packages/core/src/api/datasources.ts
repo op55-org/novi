@@ -186,6 +186,15 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   profiling: z.boolean(),
   /** The only schemas Novi reads; null for every schema. */
   schemas: z.array(z.string()).nullable(),
+  /**
+   * How many statements Novi runs on it at once, every server together;
+   * null for its engine's default (`defaultStatementLimit`).
+   */
+  statementLimit: z.number().int().min(1).nullable(),
+  /** Its engine's default for `statementLimit`. */
+  defaultStatementLimit: z.number().int().min(1),
+  /** Seconds a result is kept and served again; null when its results are not kept. */
+  cacheTtlSeconds: z.number().int().min(1).nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });
@@ -196,6 +205,22 @@ const syncIntervalSchema = z
   .int()
   .min(5, "Sync at most every 5 minutes.")
   .max(7 * 24 * 60, "Sync at least once a week.");
+
+/** How many statements a source runs at once, every server together; null for its engine's default. */
+const statementLimitSchema = z
+  .number()
+  .int()
+  .min(1, "Let it run at least one query at a time.")
+  .max(1000, "At most 1000 queries at a time.")
+  .nullable();
+
+/** Seconds results are kept; null to keep none. */
+const cacheTtlSchema = z
+  .number()
+  .int()
+  .min(1, "Keep results at least a second, or not at all.")
+  .max(7 * 24 * 60 * 60, "Keep results at most a week.")
+  .nullable();
 
 export const datasourceRoutes = {
   engines: defineRoute({
@@ -235,6 +260,10 @@ export const datasourceRoutes = {
       profiling: z.boolean().optional(),
       /** The only schemas Novi reads; every schema when absent or null. */
       schemas: syncSchemasSchema.optional(),
+      /** How many statements it runs at once; its engine's default when absent or null. */
+      statementLimit: statementLimitSchema.optional(),
+      /** Seconds results are kept; none are when absent or null. */
+      cacheTtlSeconds: cacheTtlSchema.optional(),
       access: initialAccessSchema,
     }),
     response: datasourceDetailSchema,
@@ -269,6 +298,10 @@ export const datasourceRoutes = {
        * a sync; tables of schemas left out are marked as gone once it ends.
        */
       schemas: syncSchemasSchema.optional(),
+      /** How many statements it runs at once, every server together; null for its engine's default. */
+      statementLimit: statementLimitSchema.optional(),
+      /** Seconds results are kept; null to keep none. */
+      cacheTtlSeconds: cacheTtlSchema.optional(),
     }),
     response: datasourceDetailSchema,
     summary:

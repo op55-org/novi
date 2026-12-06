@@ -191,6 +191,13 @@ export interface Driver {
   form: FormSpec;
   capabilities: DriverCapabilities;
   /**
+   * How many statements a data source of this engine runs at once, all of
+   * an installation's servers together, unless an administrator sets
+   * another number for the source. 16 when absent; a warehouse with a fixed
+   * number of slots declares fewer.
+   */
+  defaultStatementLimit?: number;
+  /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`
    * does that.

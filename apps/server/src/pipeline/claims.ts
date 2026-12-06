@@ -1,0 +1,434 @@
+import { randomBytes } from "node:crypto";
+import { stoppedError } from "@novi/connectors";
+import { type ErrorCode, errorBodySchema, NoviError, type RunState } from "@novi/core";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import type { Database } from "../db/database.ts";
+import { executionWaiters, servers, sharedExecutions } from "../db/schema.ts";
+import type { Signals } from "../db/signals.ts";
+import type { Membership } from "../jobs/servers.ts";
+import type { Logger } from "../platform/logger.ts";
+import type { SecretBox } from "../platform/secret-box.ts";
+
+/**
+ * Statements claimed across servers, so that one statement runs once in the
+ * whole installation however many servers are asked for it.
+ *
+ * - **The first claim runs it.** A server about to execute a statement
+ *   claims its key (a keyed digest of the run's cache key) in
+ *   `shared_executions`. The claim succeeds when there is no claim, or the
+ *   one there has ended, or its server is gone, or its lease has lapsed.
+ *   A server that does not get the claim waits for the outcome instead.
+ * - **The lease.** The server holding a claim renews its lease on every
+ *   heartbeat, never past the run's deadline (with a grace of one lease):
+ *   a server that dies holds the key for at most one lease.
+ * - **Waiting.** A waiting server writes a row in `execution_waiters` while
+ *   it has runs waiting, and looks at the claim when signalled (`LISTEN`)
+ *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
+ *   not reach it. Its runs leave on their own deadlines. When the claim has
+ *   lapsed or was given up, the waiter claims the key itself.
+ * - **The outcome.** The runner stores its result where every server reads
+ *   it and marks the claim done with that entry, or marks it failed with
+ *   its error (sealed: it may hold the database's own words). Waiters serve
+ *   either. A runner that is stopped before an outcome (its own runs all
+ *   left and no server waits, or it is shutting down) gives the claim up.
+ * - **Cancelling.** The runner cancels the statement only when no run waits
+ *   on it anywhere: when its own last run leaves, it asks whether any other
+ *   server has a waiter row, and again whenever told one left. When it
+ *   cannot tell (the database does not answer), it finishes the statement.
+ */
+
+/** What another server's execution came to, for a run waiting on it. */
+export type Outcome =
+  | { type: "done"; entryId: string }
+  | { type: "failed"; error: NoviError }
+  /** No live claim: the waiter may claim the key itself. */
+  | { type: "free" };
+
+/** A claim this server holds. */
+export interface Claim {
+  /** Says the statement has its place and runs (waiters report it). */
+  running(): Promise<void>;
+  /** Ends the claim with the result stored as `entryId`. */
+  done(entryId: string): Promise<void>;
+  /** Ends the claim with the error every waiter gets. */
+  failed(error: NoviError): Promise<void>;
+  /** Gives the claim up without an outcome: a waiter claims the key again. */
+  abandon(): Promise<void>;
+  /** Whether runs on other servers wait on it; null when that cannot be told. */
+  othersWaiting(): Promise<boolean | null>;
+  /** Resolves on the next sign that other servers' waiters may have changed, or after a poll interval. */
+  changed(): Promise<void>;
+}
+
+/** A run of this server waiting on another server's execution. */
+export interface RemoteWaiter {
+  signal: AbortSignal;
+  /** As `Date.now()` milliseconds: past it the wait ends with `query-timeout`. */
+  deadline: number;
+  onState?: ((state: RunState) => void) | undefined;
+}
+
+interface Watched {
+  resolve(outcome: Outcome): void;
+  onState?: ((state: RunState) => void) | undefined;
+  state: RunState | null;
+}
+
+const binding = (key: string, token: string) => ({
+  entity: "shared-execution",
+  id: key,
+  field: token,
+});
+
+export class Claims {
+  readonly #db: Database;
+  readonly #membership: Membership;
+  readonly #signals: Signals;
+  readonly #secrets: SecretBox;
+  readonly #logger: Logger;
+  /** Keys this server waits on, by stored key. */
+  readonly #watched = new Map<string, Watched>();
+  /** Claims this server holds: stored key to token. */
+  readonly #held = new Map<string, string>();
+  /** Runners waiting to hear that waiters elsewhere changed, by stored key. */
+  readonly #listeners = new Map<string, Set<() => void>>();
+  #poll: NodeJS.Timeout | null = null;
+  #stopped = false;
+  readonly #unsubscribe: () => void;
+
+  constructor(deps: {
+    db: Database;
+    membership: Membership;
+    signals: Signals;
+    secrets: SecretBox;
+    logger: Logger;
+  }) {
+    this.#db = deps.db;
+    this.#membership = deps.membership;
+    this.#signals = deps.signals;
+    this.#secrets = deps.secrets;
+    this.#logger = deps.logger;
+    this.#unsubscribe = deps.signals.subscribe("novi_executions", (stored) => {
+      if (this.#watched.has(stored)) void this.#check([stored]);
+      for (const listener of this.#listeners.get(stored) ?? []) listener();
+    });
+    deps.membership.onBeat(() => this.#renew());
+  }
+
+  /** The key as stored: a keyed digest, the same on every server. */
+  #stored(key: string): string {
+    return this.#secrets.digest("execution", key);
+  }
+
+  #leaseUntil(deadline: number) {
+    const { leaseMs } = this.#membership.timing;
+    return sql`least(now() + make_interval(secs => ${leaseMs / 1000}), ${new Date(deadline + leaseMs).toISOString()}::timestamptz)`;
+  }
+
+  /**
+   * Claims `key` for this server, for a run whose time is up at `deadline`
+   * (`Date.now()` milliseconds). Null when another server's claim holds it.
+   * While this server's own row may have lapsed (its heartbeat is late), it
+   * waits for the heartbeat, up to one lease, then refuses with `rate-limited`.
+   */
+  async claim(key: string, datasourceId: string, deadline: number): Promise<Claim | null> {
+    const current =
+      !this.#stopped &&
+      (await this.#membership.whenCurrent(
+        Math.min(this.#membership.timing.leaseMs, Math.max(0, deadline - Date.now())),
+      ));
+    if (!current) {
+      throw new NoviError(
+        "rate-limited",
+        "This server cannot reach the application database at the moment, so it cannot run queries. Try again in a moment.",
+        { details: { retryAfterSeconds: 5 } },
+      );
+    }
+    const stored = this.#stored(key);
+    const token = randomBytes(16).toString("hex");
+    const values = {
+      datasourceId,
+      serverId: this.#membership.id,
+      claimToken: token,
+      status: "waiting" as const,
+      leaseExpiresAt: this.#leaseUntil(deadline),
+      deadlineAt: new Date(deadline),
+      entryId: null,
+      error: null,
+      finishedAt: null,
+    };
+    const rows = await this.#db
+      .insert(sharedExecutions)
+      .values({ key: stored, ...values })
+      .onConflictDoUpdate({
+        target: sharedExecutions.key,
+        set: values,
+        setWhere: sql`${sharedExecutions.status} in ('done', 'failed')
+          or ${sharedExecutions.leaseExpiresAt} < now()
+          or not exists (select 1 from ${servers} where ${servers.id} = ${sharedExecutions.serverId} and ${servers.expiresAt} > now())`,
+      })
+      .returning({ token: sharedExecutions.claimToken });
+    if (rows[0]?.token !== token) return null;
+    this.#held.set(stored, token);
+    return this.#claimOf(stored, token);
+  }
+
+  #claimOf(stored: string, token: string): Claim {
+    const mine = and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token));
+    let ended = false;
+    const end = async (values: Partial<typeof sharedExecutions.$inferInsert> | null) => {
+      if (ended) return;
+      ended = true;
+      this.#held.delete(stored);
+      try {
+        if (values === null) await this.#db.delete(sharedExecutions).where(mine);
+        else
+          await this.#db
+            .update(sharedExecutions)
+            .set({ ...values, finishedAt: sql`now()` })
+            .where(mine);
+      } catch (error) {
+        // Its lease lapses on its own; waiters then claim the key again.
+        this.#logger.warn("Ending a claimed statement failed.", { error });
+      }
+      await this.#signals.publish("novi_executions", stored);
+    };
+    return {
+      running: async () => {
+        try {
+          await this.#db.update(sharedExecutions).set({ status: "running" }).where(mine);
+        } catch (error) {
+          this.#logger.warn("Marking a claimed statement as running failed.", { error });
+        }
+      },
+      done: (entryId) => end({ status: "done", entryId }),
+      failed: (error) =>
+        end({
+          status: "failed",
+          error: this.#secrets.seal(JSON.stringify(error.toBody()), binding(stored, token)),
+        }),
+      abandon: () => end(null),
+      othersWaiting: async () => {
+        try {
+          const rows = await this.#db
+            .select({ server: executionWaiters.serverId })
+            .from(executionWaiters)
+            .innerJoin(
+              servers,
+              and(eq(servers.id, executionWaiters.serverId), gt(servers.expiresAt, sql`now()`)),
+            )
+            .where(
+              and(
+                eq(executionWaiters.key, stored),
+                ne(executionWaiters.serverId, this.#membership.id),
+              ),
+            )
+            .limit(1);
+          return rows.length > 0;
+        } catch {
+          return null;
+        }
+      },
+      changed: () =>
+        new Promise<void>((resolve) => {
+          let set = this.#listeners.get(stored);
+          if (!set) {
+            set = new Set();
+            this.#listeners.set(stored, set);
+          }
+          const listeners = set;
+          const done = () => {
+            clearTimeout(timer);
+            listeners.delete(done);
+            if (listeners.size === 0) this.#listeners.delete(stored);
+            resolve();
+          };
+          const timer = setTimeout(done, this.#interval());
+          timer.unref();
+          listeners.add(done);
+        }),
+    };
+  }
+
+  /**
+   * Waits for the outcome of the execution of `key` another server claimed.
+   * Rejects with `query-cancelled` or `query-timeout` when the waiter leaves.
+   */
+  async wait(key: string, waiter: RemoteWaiter): Promise<Outcome> {
+    const stored = this.#stored(key);
+    if (waiter.signal.aborted) throw stoppedError("cancelled");
+    try {
+      await this.#db
+        .insert(executionWaiters)
+        .values({ key: stored, serverId: this.#membership.id, since: sql`now()` })
+        .onConflictDoNothing();
+    } catch (error) {
+      // Unseen by the runner, which may then stop: the claim is then given up, and taken here.
+      this.#logger.warn("Recording runs waiting on another server failed.", { error });
+    }
+    try {
+      return await new Promise<Outcome>((resolve, reject) => {
+        const finish = () => {
+          clearTimeout(timer);
+          waiter.signal.removeEventListener("abort", onAbort);
+          if (this.#watched.get(stored) === watched) this.#watched.delete(stored);
+        };
+        const watched: Watched = {
+          resolve: (outcome) => {
+            finish();
+            resolve(outcome);
+          },
+          onState: waiter.onState,
+          state: null,
+        };
+        const onAbort = () => {
+          finish();
+          reject(stoppedError("cancelled"));
+        };
+        const timer = setTimeout(
+          () => {
+            finish();
+            reject(stoppedError("timeout"));
+          },
+          Math.max(0, waiter.deadline - Date.now()),
+        );
+        timer.unref();
+        waiter.signal.addEventListener("abort", onAbort, { once: true });
+        this.#watched.set(stored, watched);
+        void this.#check([stored]);
+        this.#schedulePoll();
+      });
+    } finally {
+      try {
+        await this.#db
+          .delete(executionWaiters)
+          .where(
+            and(
+              eq(executionWaiters.key, stored),
+              eq(executionWaiters.serverId, this.#membership.id),
+            ),
+          );
+      } catch (error) {
+        this.#logger.warn("Removing runs waiting on another server failed.", { error });
+      }
+      // The runner may be waiting to hear that no one waits any more.
+      await this.#signals.publish("novi_executions", stored);
+    }
+  }
+
+  /** Looks at the claims of watched keys and settles those with an outcome. */
+  async #check(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+    let rows: {
+      key: string;
+      status: string;
+      entryId: string | null;
+      error: string | null;
+      token: string;
+      live: boolean;
+    }[];
+    try {
+      rows = await this.#db
+        .select({
+          key: sharedExecutions.key,
+          status: sharedExecutions.status,
+          entryId: sharedExecutions.entryId,
+          error: sharedExecutions.error,
+          token: sharedExecutions.claimToken,
+          live: sql<boolean>`(${sharedExecutions.leaseExpiresAt} > now() and exists (select 1 from ${servers} where ${servers.id} = ${sharedExecutions.serverId} and ${servers.expiresAt} > now()))`,
+        })
+        .from(sharedExecutions)
+        .where(inArray(sharedExecutions.key, keys));
+    } catch (error) {
+      this.#logger.warn("Looking at statements other servers run failed; looking again soon.", {
+        error,
+      });
+      return;
+    }
+    const found = new Map(rows.map((row) => [row.key, row]));
+    for (const key of keys) {
+      const watched = this.#watched.get(key);
+      if (!watched) continue;
+      const row = found.get(key);
+      if (!row) {
+        watched.resolve({ type: "free" });
+      } else if (row.status === "done") {
+        watched.resolve(row.entryId ? { type: "done", entryId: row.entryId } : { type: "free" });
+      } else if (row.status === "failed") {
+        watched.resolve({ type: "failed", error: this.#errorOf(key, row.token, row.error) });
+      } else if (!row.live) {
+        watched.resolve({ type: "free" });
+      } else {
+        const state: RunState = row.status === "running" ? "running" : "waiting";
+        if (state !== watched.state) {
+          watched.state = state;
+          watched.onState?.(state);
+        }
+      }
+    }
+  }
+
+  #errorOf(stored: string, token: string, sealed: string | null): NoviError {
+    try {
+      if (sealed === null) throw new Error("No error was recorded.");
+      const body = errorBodySchema.parse(
+        JSON.parse(this.#secrets.open(sealed, binding(stored, token))),
+      );
+      return new NoviError(body.error.code as ErrorCode, body.error.message, {
+        ...(body.error.details ? { details: body.error.details } : {}),
+      });
+    } catch {
+      return new NoviError("internal", "The query failed on another server, which logged why.");
+    }
+  }
+
+  #interval(): number {
+    const timing = this.#membership.timing;
+    return this.#signals.listening ? timing.pollMs : timing.fastPollMs;
+  }
+
+  #schedulePoll(): void {
+    if (this.#poll || this.#stopped || this.#watched.size === 0) return;
+    this.#poll = setTimeout(() => {
+      this.#poll = null;
+      void this.#check([...this.#watched.keys()]).finally(() => this.#schedulePoll());
+    }, this.#interval());
+    this.#poll.unref();
+  }
+
+  /** On each heartbeat: renews the leases of the claims this server holds. */
+  async #renew(): Promise<void> {
+    if (this.#held.size === 0) return;
+    const { leaseMs } = this.#membership.timing;
+    await this.#db
+      .update(sharedExecutions)
+      .set({
+        leaseExpiresAt: sql`least(now() + make_interval(secs => ${leaseMs / 1000}), ${sharedExecutions.deadlineAt} + make_interval(secs => ${leaseMs / 1000}))`,
+      })
+      .where(
+        and(
+          eq(sharedExecutions.serverId, this.#membership.id),
+          inArray(sharedExecutions.status, ["waiting", "running"]),
+        ),
+      );
+  }
+
+  /** Gives up the claims this server holds and stops watching. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    this.#unsubscribe();
+    if (this.#poll) clearTimeout(this.#poll);
+    const held = [...this.#held];
+    this.#held.clear();
+    for (const [stored, token] of held) {
+      try {
+        await this.#db
+          .delete(sharedExecutions)
+          .where(and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token)));
+        await this.#signals.publish("novi_executions", stored);
+      } catch {
+        // Its lease lapses on its own.
+      }
+    }
+  }
+}

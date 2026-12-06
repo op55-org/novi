@@ -108,7 +108,7 @@ The application database holds:
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
-| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
+| Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
@@ -119,6 +119,7 @@ The application database holds:
 | Revision | A snapshot of a question or dashboard at each save, with who saved it. |
 | Audit event | Who did what to which entity, when, from where. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
+| Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
@@ -546,6 +547,7 @@ written in, registered with the server as one entry
 | `id`, `displayName` | Names it; the id is stored on each data source. |
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
 | `capabilities` | What it supports and how firmly (below). |
+| `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
@@ -661,8 +663,10 @@ written in, registered with the server as one entry
   form turns that on: queries may then write to the source's work folder
   under Novi's data directory, within DuckDB's own cap on temporary space,
   and the folder is emptied when the source opens and closes.
-- Limits: a pool size per source, a queue with a bound, and per-user and
-  per-source limits on concurrent runs.
+- Limits: a pool size per source and server (the form's own setting),
+  and the run gate's: a person's runs on a server, and a source's
+  statements at once, all servers together, by class of work
+  ([Running a query](#running-a-query)).
 - A source's pool is replaced when its connection settings change. Runs in
   flight finish on the pool they started on, which closes once they end,
   and at the latest after the longest a run may take; deleting a source
@@ -755,9 +759,11 @@ After a source is added, and on a schedule, Novi:
    category. Profiling is a `profile` job queued after each sync, unless
    the source turns it off (`profiling`, on by default; engines that bill
    by data read default it to off). Its samples are runs through the
-   [pipeline](#running-a-query) as the system, in places of their own at
-   the source (one at a time), apart from people's: the first 10,000 rows
-   of each table, at most 200 fields, 30 seconds per query.
+   [pipeline](#running-a-query) as the system, as maintenance: one
+   statement at a time, within what the source's limit does not keep for
+   people's questions, and never on a source limited to one statement
+   ([Running a query](#running-a-query)): the first 10,000 rows of each table, at most 200
+   fields, 30 seconds per query.
    - A profile says how many rows its sample read and whether that was the
      whole table (`complete`). Only a complete profile describes the
      table; otherwise its counts and range are a hint. A complete profile
@@ -827,8 +833,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    its parameters, the report and source time
    zones, the row and byte caps, and the row policies as applied (with the
    person's attribute values in them).
-7. **Execute** on the driver within the limits, and store the result if
-   caching is on.
+7. **Execute**: join the statement's execution if one is under way, on
+   this server or another, or run it on the driver within the limits;
+   keep the result if caching is on.
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
    rows, whether the cache answered, the error code, and what the engine
@@ -916,28 +923,53 @@ completes, and ends with `done`. A card the person may not see answers
   whose client stopped reading starts no more cards.
 
 **Shared executions.** A statement whose cache key equals one already
-executing on this server joins it, whichever request started it: twenty
-identical runs make one execution. The key separates people whose rows
-differ, and every run is authorized before it joins. Joining takes no
-place at the data source (places count executions), and at most 1,000
-runs wait on one. Each waiter leaves on its own (its client goes, or its
-own time is up); the statement is cancelled when the last one leaves. It
-runs within the time of the run that started it. A finished execution is
-not kept: later runs read the cache, if there is one.
+executing joins it, whichever request started it and on whichever server:
+twenty identical runs make one execution, and so do two hundred on three
+servers. The key separates people whose rows differ, and every run is
+authorized before it joins. Joining takes no place at the data source
+(places count executions), and at most 1,000 runs of one server wait on
+one. Each waiter leaves on its own (its client goes, or its own time is
+up). The statement is cancelled when no run waits on it on any server
+([Several servers](#several-servers)). It runs within the time of the run
+that started it. A finished execution is not kept: later runs read the
+cache, if there is one.
 
 **Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
 results at once, across sources and requests (four results at the result
 limit by default). A run executes only once its worst case (the result
-limit) fits; it keeps what its result uses until every run sharing it has
-written it, and gives back the rest as soon as the rows are read. A run
-that finds no room waits like a run that finds no place, then is refused
-with `rate-limited`.
+limit) fits, and a run that reads a kept result or another server's only
+once that result's size fits; it keeps what its result uses until every
+run sharing it has written it, and gives back the rest as soon as the
+rows are read. A run that finds no room waits like a run that finds no
+place, then is refused with `rate-limited`.
 
-**Cache.** In memory, bounded by bytes (`NOVI_QUERY_CACHE_MB`), and off for
-a data source unless its cache lifetime is set. Authorization always comes
-before a lookup, so a change of access applies to the next run. A run sent
-with `fresh` (Refresh, auto-refresh) skips the lookup and replaces the
-entry; it is authorized as any run.
+**Cache.** Off for a data source unless an administrator sets its cache
+lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
+so a change of access applies to the next run. A run sent with `fresh`
+(Refresh, auto-refresh) skips the lookup and replaces the entry for every
+server; it is authorized as any run.
+
+| | Embedded mode | PostgreSQL mode |
+| --- | --- | --- |
+| Where results are kept | The server's memory (`NOVI_QUERY_CACHE_MB`) | The application database for every server (`NOVI_QUERY_SHARED_CACHE_MB`, as stored), and the small ones (up to a sixteenth of `NOVI_QUERY_CACHE_MB`) also in each server's memory |
+| A copy in memory is served | Until it expires | While the database still holds the same entry (one read of its row), so a refresh on another server is seen at once |
+| Encrypted | No (it never leaves the process) | Sealed with the installation's secret key, bound to its entry |
+
+- An entry expires by its source's cache lifetime less a random part of
+  up to 5% of it, so the cards of a dashboard computed together do not
+  expire together.
+- An entry read in the last tenth of its lifetime (at least 1 second, at
+  most 1 minute) is served, and computed again in the background once, by
+  the one server that claims the statement; the new result replaces it
+  for everyone. The refresh is recorded as a run of kind `refresh`, as
+  the person whose run found the entry, without taking their place.
+- In the database, entries are bounded in total (least recently used go
+  first), and removed when they expire, when their source's connection
+  settings or metadata generation move on, and with their source. The
+  key is a keyed digest of the cache key: nothing stored tells a
+  statement or its values. Each is encoded (V8's serializer, raw deflate
+  at level 1, off the main thread), sealed, and kept in chunks of 1 MB.
+  An entry this release cannot read is a miss, and is removed.
 
 **Limits.**
 
@@ -947,8 +979,27 @@ entry; it is authorized as any run.
 | Rows or groups of any result, native results included | 10,000 |
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
-| Runs at once | 4 per person, 16 per data source |
+| Runs at once | 4 per person on each server; a data source's statement limit, all servers together (below) |
 | Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
+
+A data source's **statement limit** is how many statements Novi runs on it
+at once, all servers together: set by an administrator per source
+(`statementLimit`, 1 to 1,000), or its engine's default
+(`defaultStatementLimit`, 16 when the engine declares none). Work has
+classes, and each takes places within the limit:
+
+| Class | Runs | May hold, all servers together |
+| --- | --- | --- |
+| Questions | Everything people see in the app: questions, cards, value lists, refreshes of kept results | The whole limit |
+| Downloads | Files of every row | The limit less the places kept for questions: a quarter of it, at least one (none for a limit of one) |
+| Maintenance | Profiling | One statement, within what downloads may hold; never the last place, so a source limited to one statement is not profiled |
+
+A run whose class has no room waits while runs of other classes behind it
+go ahead when theirs has. A source at its limit refuses with "This data
+source is busy with other queries", and a person's runs past their own
+limit with how many they have running. A person's limit is counted per
+server: counting across servers would cost a database round trip per run,
+and the source's limit already bounds the warehouse.
 
 A result a limit cut carries `truncated`.
 
@@ -971,8 +1022,8 @@ it is.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`), not counting
   the wait for a place at the source. The file ends at the row
-  or byte limit. A download holds a place at its data source (and its
-  person's) until its last row is written.
+  or byte limit. A download holds a place of the download class at its
+  data source (and its person's) until its last row is written.
 - A refusal before the file starts answers as any route does. After that a
   failure, the time limit, or a client that reads nothing for 30 seconds
   breaks the stream, so the file is not taken for whole. Closing the
@@ -985,6 +1036,82 @@ that source. Why a source could not be reached (its host, port, database,
 or file) is shown only to administrators; everyone else reads that Novi
 could not reach the data source and to ask an administrator. Diagnostics
 are given only after every table that was found is authorized.
+
+### Several servers
+
+In PostgreSQL mode any number of servers share one application database,
+and nothing else: no message bus, no cache server. What they share of
+query work is rows in that database.
+
+| What | Where | Held while |
+| --- | --- | --- |
+| Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next heartbeat of any server deletes one that lapsed |
+| Its part of each source's limit | `source_shares`, by class of work | Its row in `servers` is |
+| The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed on each heartbeat, never past the run's deadline) |
+| Its runs waiting on another server's statement | `execution_waiters` | Its row is |
+| Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
+
+A server learns that something changed by `LISTEN`, on a connection of its
+own, and also looks on its own: every second while it waits, five times a
+second while its signals do not arrive (the connection is lost; PGlite).
+A signal says only "look again", so a lost one delays a waiter and never
+strands it.
+
+**Limits.** A server takes places at a source only where the parts the
+servers that are up hold together stay within the limit: each server
+writes only its own part, inside a transaction holding the source's
+advisory lock, after reading the others'. The limit is divided among the
+servers that want places, the same way by each: one place at a time to
+the server holding fewest, and among equals to the one whose run has
+waited longest, within the class caps. A server holds what its statements
+use and up to its part where others leave room; one whose part shrank
+gives places back as its statements end, and the server whose part grew
+takes them then.
+
+- **The guarantee:** the statements Novi runs on a source at once never
+  exceed its limit, except (a) statements of a server whose row lapsed
+  (it died, or lost the database for 10 seconds), which are no longer
+  counted and may run on in the engine until it notices; and (b) after an
+  administrator lowers the limit, statements already running. A server
+  starts nothing once its last good heartbeat is 6 seconds old, and a
+  server that stops cancels its statements and gives its places back once
+  they have ended (or after 5 seconds).
+- Places follow demand: a server holds none at a source it does not use,
+  so one busy server may use the whole limit, and a limit smaller than
+  the number of servers is shared by the servers that want it.
+
+**One statement, once.** Before executing, a server claims the statement's
+key (a keyed digest of the cache key) in `shared_executions`. The first
+claim runs it; a server that does not get the claim waits for the outcome
+instead, and claims the statement itself if the claim is given up or its
+lease lapses (its server died). The runner stores the result for the
+waiters (as a cached entry when the source caches, else kept for 1 minute
+for them alone), and marks the claim done, or failed with its error, which
+every waiter gets.
+
+- **Cancelling.** A run that leaves stops only its own wait. When the last
+  run on the runner's server leaves, the runner asks whether any other
+  server has a waiter row, and again whenever told one left; it cancels
+  the statement once none does. When it cannot tell (the database does
+  not answer), it finishes: a finished result is worth more than a
+  cancelled one.
+- **A runner that dies** holds its claim for at most a lease (10
+  seconds); then a waiting server claims the statement and runs it again.
+- A run that begins waiting in the moment an execution ends, when the
+  source does not cache, may run the statement again.
+
+**Staleness.** A result is served from where it is kept until its expiry,
+and an entry about to expire up to a minute longer while it is recomputed
+([Cache](#running-a-query)). A copy in a server's memory is served only
+while it is the entry the database holds, so a refresh anywhere replaces
+it everywhere; when the database cannot be asked, the copy is served until
+its own expiry.
+
+Relative periods ("the previous 30 days", "this week") are instants on
+their unit's boundaries, computed from the request's one "now", so two
+people asking a moment apart get the same statement, and share an
+execution and an entry, until the unit turns. A time a person gave, and
+`now()`, are kept exact.
 
 ## Results
 
@@ -1028,8 +1155,8 @@ bounded.
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
 | Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
-| A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting. Results are cached, for sources that allow it, in a store every server shares. Refresh asks for fresh data. | Exists within a server; across servers planned, first release |
-| Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, with part of it kept for people's questions ahead of downloads and maintenance. | Planned, first release |
+| A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
+| Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Queued or running, heartbeat, and cancellation exist; what a run read, its id in the engine, and what a driver says of cancelling come with the warehouse engines |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
@@ -1056,7 +1183,7 @@ bounded.
 - More people are served by more servers on one application database;
   the rules above ("a statement runs once", "limits hold however many
   servers run") are what keep more servers from meaning more load on the
-  warehouse.
+  warehouse ([Several servers](#several-servers)).
 
 ### Summary tables
 
@@ -1082,7 +1209,11 @@ data otherwise:
 
 - a dashboard of many cards opened by many people at once, on several
   servers, reads the warehouse once per distinct statement and stays
-  within the source's limit;
+  within the source's limit (in the server's tests: 200 runs of 30
+  statements on three servers reach a slow source as 30 statements, at
+  most its limit at once; the limit holds while servers join and leave;
+  the waiters of a server that died are answered by a second execution
+  after its lease);
 - a client that stops reading, a result at the byte limit, and many of
   both, leave the server's memory within its limit;
 - cancelling is confirmed in the engine's own log;
@@ -1672,7 +1803,8 @@ startup.
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
-| `NOVI_QUERY_CACHE_MB` | `128` | Memory for cached results; `0` turns the cache off. |
+| `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
+| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed). |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
@@ -1687,6 +1819,10 @@ startup.
   release it needs, before it runs a job or accepts a request. The
   server's commands are `serve` (the default), `migrate`, and
   `recovery-link <email>`.
+- **Query work is shared** by the servers on one database: each keeps a
+  row there while it is up, and they divide each source's statement
+  limit, run each statement once, and keep results for each other
+  ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync. A claim counts an attempt and
   holds a lease its server renews while the job runs; a job whose lease

@@ -5,6 +5,7 @@ import type { EngineRegistry } from "./engines.ts";
 import type { SignInRegistry } from "./identity/providers.ts";
 import type { Subject } from "./identity/subject.ts";
 import type { JobQueue } from "./jobs/queue.ts";
+import type { Membership } from "./jobs/servers.ts";
 import type { Pipeline } from "./pipeline/pipeline.ts";
 import type { Clock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
@@ -29,6 +30,8 @@ export interface Services {
   /** What every query run shares: limits, places at data sources, the result cache, hooks. */
   pipeline: Pipeline;
   jobs: JobQueue;
+  /** This server among the others on its database; null for a server alone (embedded mode). */
+  membership: Membership | null;
   signIn: SignInRegistry;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;

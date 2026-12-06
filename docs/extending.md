@@ -484,6 +484,10 @@ In short:
 - **A run has an identity in the engine**: `RunOptions.runId` as the
   statement's id, label, or comment, and `RunHandle.engineId` saying what
   the engine called it.
+- **How many statements at once.** An engine with a fixed number of
+  slots (a warehouse's queue) declares `defaultStatementLimit`: how many
+  statements a source of it runs at once, all servers together, unless an
+  administrator sets another number. Without it, 16.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run

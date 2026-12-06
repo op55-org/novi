@@ -65,8 +65,10 @@ export interface Config {
     timeoutMs: number;
     /** Bytes a result may hold as sent (each value's JSON in UTF-8) before it is cut. */
     maxResultBytes: number;
-    /** Bytes of results the cache may hold; 0 turns caching off. */
+    /** Bytes of results the cache may hold in each server's memory; 0 turns caching off. */
     cacheBytes: number;
+    /** Bytes of results kept in the application database for every server (PostgreSQL mode), as stored. */
+    sharedCacheBytes: number;
     /** Bytes of results the server holds at once; four results at the limit when not set. */
     heldResultBytes?: number;
     /** How long listing a filter's values may take, in milliseconds. */
@@ -273,6 +275,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     DEFAULT_RUN_LIMITS.cacheBytes / MB,
     "it must be a number of megabytes, 0 (no cache) to 65536.",
   );
+  const sharedCacheMb = read(
+    "NOVI_QUERY_SHARED_CACHE_MB",
+    z.coerce.number().min(1).max(1_048_576),
+    DEFAULT_RUN_LIMITS.sharedCacheBytes / MB,
+    "it must be a number of megabytes, 1 or more.",
+  );
 
   const valuesTimeoutSeconds = read(
     "NOVI_VALUES_TIMEOUT_SECONDS",
@@ -320,6 +328,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       timeoutMs: Math.round(queryTimeoutSeconds * 1000),
       maxResultBytes: Math.round(maxResultMb * MB),
       cacheBytes: Math.round(cacheMb * MB),
+      sharedCacheBytes: Math.round(sharedCacheMb * MB),
       ...(heldMb === undefined ? {} : { heldResultBytes: Math.round(heldMb * MB) }),
       valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),
       downloadMaxRows,

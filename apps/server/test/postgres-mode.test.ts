@@ -10,17 +10,23 @@ import {
   newId,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  runRoutes,
   settingsRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp, type NoviApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
-import { type DatabaseHandle, openPostgresDatabase } from "../src/db/database.ts";
+import { type DatabaseHandle, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
+import type { Signals } from "../src/db/signals.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
+import type { CachedResult, StoredEntry } from "../src/pipeline/cache.ts";
+import { DatabaseResultStore } from "../src/pipeline/store.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
+import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { createFakeDriver, fakeState, permissiveContext } from "./support/fake-driver.ts";
 import { manualClock, ORIGIN, TEST_KEY, TestClient } from "./support/server.ts";
 
@@ -34,12 +40,19 @@ import { manualClock, ORIGIN, TEST_KEY, TestClient } from "./support/server.ts";
  *
  * The pool has one connection, so a service that reads outside its own
  * transaction while holding it would hang here rather than pass.
+ *
+ * The server shares its query work as servers on one database do: its row
+ * in `servers`, its part of each source's limit, its claims, and results
+ * kept in the database as sealed chunks (`bytea` through `pg`). Several
+ * servers at once are tested in `shared-runs.test.ts`.
  */
 
 let pglite: PGlite;
 let socket: PGLiteSocketServer;
 let database: DatabaseHandle;
+let signals: Signals;
 let novi: NoviApp;
+const counting = countingState(10);
 const fake = fakeState([
   {
     schema: "public",
@@ -53,7 +66,8 @@ const fake = fakeState([
 
 beforeAll(async () => {
   pglite = await PGlite.create();
-  socket = new PGLiteSocketServer({ db: pglite, port: 0, host: "127.0.0.1" });
+  // One connection for the pool, one for listening.
+  socket = new PGLiteSocketServer({ db: pglite, port: 0, host: "127.0.0.1", maxConnections: 2 });
   await socket.start();
   const address = socket.getServerConn();
   database = await openPostgresDatabase(`postgres://postgres@${address}/postgres`, { poolSize: 1 });
@@ -65,22 +79,30 @@ beforeAll(async () => {
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
   });
   fake.password = "pw";
+  const logger = memoryLogger();
+  signals = database.signals(logger);
   novi = createApp({
     config,
     db: database.db,
     ready: database.ready,
-    engines: [{ driver: createFakeDriver(fake), dialect: postgres }],
+    engines: [
+      { driver: createFakeDriver(fake), dialect: postgres },
+      { driver: createCountingDriver(counting), dialect: postgres },
+    ],
     connectContext: permissiveContext,
-    logger: memoryLogger(),
+    logger,
     secrets: createSecretBox([TEST_KEY]),
     clock: manualClock(),
     passwords: createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } }),
     validateResponses: true,
+    cluster: { signals, timing: { heartbeatMs: 100, leaseMs: 2_000 } },
   });
+  await novi.start();
 });
 
 afterAll(async () => {
   await novi?.close();
+  await signals?.close();
   await database?.close();
   await socket?.stop();
   await pglite?.close();
@@ -180,5 +202,99 @@ describe("PostgreSQL mode", () => {
 
     await admin.ok(authRoutes.signOut, {});
     await admin.fails(collectionRoutes.tree, {}, "unauthenticated");
+  });
+
+  it("shares its query work through the database", async () => {
+    const count = async (table: string) =>
+      Number(
+        rowsOf(await database.db.execute(sql.raw(`select count(*)::int as n from ${table}`)))[0]?.n,
+      );
+    expect(await count("servers")).toBe(1);
+    const admin = new TestClient(novi);
+    // Signed in again: the test before signed the administrator out.
+    await admin.ok(authRoutes.signIn, {
+      body: { email: "admin@example.com", password: "correct horse" },
+    });
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Warehouse",
+        engine: "counting",
+        settings: { host: "warehouse" },
+        access: "query",
+        profiling: false,
+        statementLimit: 3,
+        cacheTtlSeconds: 600,
+      },
+    });
+    expect(source).toMatchObject({
+      statementLimit: 3,
+      defaultStatementLimit: 16,
+      cacheTtlSeconds: 600,
+    });
+    const query = {
+      type: "native" as const,
+      version: 1 as const,
+      datasourceId: source.id,
+      text: "select 'kept' as n",
+      tags: [],
+    };
+    const run = async () => {
+      const response = await admin.call(runRoutes.adHoc, { body: { query } });
+      return String(response.body);
+    };
+    expect(await run()).toContain('"cachedAt":null');
+    expect(await run()).not.toContain('"cachedAt":null');
+    expect(counting.received).toHaveLength(1);
+    expect(await count("stored_results")).toBe(1);
+    expect(await count("stored_result_chunks")).toBe(1);
+    // The source's statement was claimed once, and its claim ended with the kept result.
+    const claims = rowsOf(
+      await database.db.execute(
+        sql`select status, entry_id from shared_executions where datasource_id = ${source.id}`,
+      ),
+    );
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatchObject({ status: "done" });
+    expect(await count("source_shares")).toBeLessThanOrEqual(1);
+    // What one server stored, another reads, through `pg` (bytea) and the secret box.
+    const reader = new DatabaseResultStore({
+      db: database.db,
+      secrets: createSecretBox([TEST_KEY]),
+      logger: memoryLogger(),
+      clock: novi.services.clock,
+      maxBytes: 64 * 1024 * 1024,
+    });
+    const result = {
+      collected: {
+        columns: [
+          {
+            name: "n",
+            databaseType: "float8",
+            baseType: "float" as const,
+            encoding: "f64" as const,
+            data: [1.5, Number.NaN, null],
+          },
+        ],
+        rowCount: 3,
+        truncated: false,
+        bytes: 16,
+      },
+      durationMs: 3,
+      computedAt: novi.services.clock.now().getTime(),
+    } as CachedResult;
+    const written = await reader.write("a key", result, {
+      datasourceId: source.id,
+      settingsVersion: 1,
+      metadataGeneration: 1,
+      expiresAt: novi.services.clock.now().getTime() + 60_000,
+      kind: "cache",
+    });
+    expect(written).not.toBeNull();
+    const found = await reader.find("a key", novi.services.clock.now().getTime());
+    expect(found?.id).toBe(written?.id);
+    expect(await reader.read(found as StoredEntry)).toEqual(result);
+    // Nothing stored tells the statement or its values.
+    const stored = rowsOf(await database.db.execute(sql`select key from stored_results`));
+    expect(JSON.stringify(stored)).not.toContain("kept");
   });
 });

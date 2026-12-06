@@ -8,6 +8,7 @@ import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
 import type { Database } from "./db/database.ts";
+import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
@@ -20,9 +21,11 @@ import {
 } from "./identity/providers.ts";
 import { registerIdentityRoutes } from "./identity/routes.ts";
 import { createJobQueue } from "./jobs/queue.ts";
+import { type ClusterTiming, createMembership } from "./jobs/servers.ts";
 import { registerModules } from "./modules.ts";
 import type { RunLimits } from "./pipeline/limits.ts";
 import { createPipeline } from "./pipeline/pipeline.ts";
+import { DEFAULT_STATEMENT_LIMIT } from "./pipeline/shares.ts";
 import { type Clock, systemClock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.ts";
@@ -56,12 +59,27 @@ export interface AppDependencies {
   webDist?: string | null;
   /** Check each response against its contract (tests). */
   validateResponses?: boolean;
+  /**
+   * Sharing query work with the other servers on the same PostgreSQL
+   * database: the signals between them (the caller closes them after
+   * `close`), and how they keep time (tests shorten it). Absent or null for
+   * a server alone, as in embedded mode.
+   */
+  cluster?: { signals: Signals; timing?: Partial<ClusterTiming> } | null;
 }
 
 export interface NoviApp {
   app: Hono<AppEnv>;
   services: Services;
-  /** Stops background work and closes data source pools; the database is the caller's. */
+  /**
+   * Joins the other servers on the database (its heartbeat), before it
+   * serves; nothing to do for a server alone.
+   */
+  start(): Promise<void>;
+  /**
+   * Stops background work, gives back what it holds for other servers, and
+   * closes data source pools; the database is the caller's.
+   */
   close(): Promise<void>;
 }
 
@@ -73,7 +91,28 @@ export function createApp(deps: AppDependencies): NoviApp {
   const signIn = deps.signIn ?? createSignInRegistry();
   const engines = createEngineRegistry(deps.engines);
   if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
-  const pipeline = createPipeline({ ...deps.config.queries, ...deps.runLimits });
+  const cluster = deps.cluster ?? null;
+  const membership =
+    cluster === null
+      ? null
+      : createMembership({ db: deps.db, logger: deps.logger, timing: cluster.timing });
+  const pipeline = createPipeline(
+    { ...deps.config.queries, ...deps.runLimits },
+    membership === null || cluster === null
+      ? null
+      : {
+          db: deps.db,
+          membership,
+          signals: cluster.signals,
+          secrets: deps.secrets,
+          logger: deps.logger,
+          clock,
+          limitOf: (engine, statementLimit) =>
+            statementLimit ??
+            engines.get(engine)?.driver.defaultStatementLimit ??
+            DEFAULT_STATEMENT_LIMIT,
+        },
+  );
   const services: Services = {
     config: deps.config,
     db: deps.db,
@@ -100,6 +139,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
+    membership,
     ready: deps.ready,
     validateResponses: deps.validateResponses ?? false,
   };
@@ -171,8 +211,13 @@ export function createApp(deps: AppDependencies): NoviApp {
   return {
     app,
     services,
+    async start() {
+      await membership?.start();
+    },
     async close() {
       await services.jobs.stop();
+      await services.pipeline.stop();
+      await membership?.stop();
       await services.connections.closeAll();
     },
   };

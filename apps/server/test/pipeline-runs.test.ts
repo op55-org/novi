@@ -3,6 +3,7 @@ import {
   call,
   col,
   dashboardRoutes,
+  datasourceRoutes,
   formatDay,
   lit,
   metadataRoutes,
@@ -848,10 +849,13 @@ describe("with low limits", () => {
         maxResultBytes: 20_000,
         timeoutMs: 1_500,
         perUser: 1,
-        perSource: 2,
         queueWaitMs: 300,
         heartbeatMs: 50,
       },
+    });
+    await world.clients.admin.ok(datasourceRoutes.update, {
+      params: { id: world.ids.source },
+      body: { statementLimit: 2 },
     });
   }, 120_000);
   afterAll(() => world?.stop());

@@ -243,6 +243,9 @@ export class FakeNovi {
         typeof body.syncIntervalMinutes === "number" ? body.syncIntervalMinutes : 60,
       profiling: body.profiling !== false,
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
+      statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
+      defaultStatementLimit: 16,
+      cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
       capabilities: engine.capabilities,
       createdAt: NOW,
       updatedAt: NOW,
@@ -355,6 +358,12 @@ export class FakeNovi {
         : {}),
       ...(body.timeZone !== undefined ? { timeZone: body.timeZone as string | null } : {}),
       ...(body.schemas !== undefined ? { schemas: body.schemas as string[] | null } : {}),
+      ...(body.statementLimit !== undefined
+        ? { statementLimit: body.statementLimit as number | null }
+        : {}),
+      ...(body.cacheTtlSeconds !== undefined
+        ? { cacheTtlSeconds: body.cacheTtlSeconds as number | null }
+        : {}),
       settings: stored,
       secrets,
       settingsVersion: changesConnection ? detail.settingsVersion + 1 : detail.settingsVersion,
@@ -448,6 +457,9 @@ function summary(detail: DatasourceDetail, isAdmin: boolean) {
     syncIntervalMinutes,
     profiling,
     schemas,
+    statementLimit,
+    defaultStatementLimit,
+    cacheTtlSeconds,
     createdAt,
     updatedAt,
     tableCount,
@@ -478,6 +490,9 @@ export function savedSource(
     syncIntervalMinutes: 60,
     profiling: true,
     schemas: null,
+    statementLimit: null,
+    defaultStatementLimit: 16,
+    cacheTtlSeconds: null,
     capabilities: engine.capabilities,
     createdAt: NOW,
     updatedAt: NOW,
