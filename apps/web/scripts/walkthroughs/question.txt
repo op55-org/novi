@@ -126,11 +126,12 @@
   shot=23-run-error
   online=**/api/v1/queries/run
 
-# A run that takes a while: what it waits on, for how long, and Cancel.
+# A run that takes a while: what it waits on, for how long, and Cancel. The run is held far
+# longer than the steps take, so a slow machine still finds it running.
 /question/new
   click=role=option[name="Orders"]
   expect=css=.viz-grid
-  delay=**/api/v1/queries/run=6000
+  delay=**/api/v1/queries/run=20000
   click=role=button[name="Add a grouping"]
   click=role=option[name="Status"]
   expect=role=button[name="Cancel"]
@@ -149,7 +150,7 @@
 
 # A first run stopped before any answer: Run, where the answer would be.
 /question/new
-  delay=**/api/v1/queries/run=6000
+  delay=**/api/v1/queries/run=20000
   click=role=option[name="Orders"]
   expect=role=button[name="Cancel"]
   click=role=button[name="Cancel"]
