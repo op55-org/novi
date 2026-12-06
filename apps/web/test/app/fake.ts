@@ -58,6 +58,7 @@ interface StoredThing {
   name: string;
   collectionId: string;
   archived: boolean;
+  updatedAt: string;
   revision: number;
 }
 
@@ -139,9 +140,14 @@ export class FakeBrowserNovi {
   }
 
   /** Adds a question or dashboard to a collection. */
-  addThing(type: "question" | "dashboard", name: string, collectionId: string): string {
+  addThing(
+    type: "question" | "dashboard",
+    name: string,
+    collectionId: string,
+    updatedAt = NOW,
+  ): string {
     const id = newId();
-    this.things.set(id, { type, id, name, collectionId, archived: false, revision: 1 });
+    this.things.set(id, { type, id, name, collectionId, archived: false, updatedAt, revision: 1 });
     return id;
   }
 
@@ -320,7 +326,7 @@ export class FakeBrowserNovi {
       dashboardId: null,
       display: row.type === "question" ? "table" : null,
       archived: row.archived || this.inTrash(row.collectionId),
-      updatedAt: NOW,
+      updatedAt: row.updatedAt,
       revision: row.revision,
       actions: this.thingActions(personId, row),
     };
@@ -368,9 +374,9 @@ export class FakeBrowserNovi {
     };
   }
 
-  /** One part of a list, as the server answers it. */
-  private part(items: readonly Item[], query: URLSearchParams | undefined): Answer {
-    const part = partOf(items, query);
+  /** One part of a list, as the server answers it; `order` names the order of one that has several. */
+  private part(items: readonly Item[], query: URLSearchParams | undefined, order?: string): Answer {
+    const part = partOf(items, query, order);
     return part
       ? ok(part)
       : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
@@ -538,7 +544,13 @@ export class FakeBrowserNovi {
       const things = [...this.things.values()]
         .filter((thing) => thing.collectionId === id && !thing.archived)
         .map((thing) => this.thingItem(who, thing));
-      return this.part([...children, ...things], query);
+      const sort = query?.get("sort") ?? "name";
+      const direction = query?.get("direction") ?? "asc";
+      if (!isSort(sort) || (direction !== "asc" && direction !== "desc")) {
+        return refuse(400, "invalid-request", "That is not an order this list comes in.");
+      }
+      const ordered = [...children, ...things].sort(itemOrder(sort, direction));
+      return this.part(ordered, query, `${sort}:${direction}`);
     }
     if (method === "PATCH") {
       if (body.revision !== row.revision) {
@@ -641,4 +653,34 @@ export class FakeBrowserNovi {
     row.revision++;
     return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
   }
+}
+
+const SORTS = ["name", "type", "updated"] as const;
+const isSort = (value: string): value is (typeof SORTS)[number] =>
+  (SORTS as readonly string[]).includes(value);
+const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
+const byName = (a: string, b: string) =>
+  a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+
+/**
+ * The order the server gives a collection's items in: by name with
+ * collections first, by kind then name, or by when each last changed; ties
+ * by id.
+ */
+function itemOrder(sort: (typeof SORTS)[number], direction: "asc" | "desc") {
+  const sign = direction === "asc" ? 1 : -1;
+  return (a: Item, b: Item): number => {
+    const byId = a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    switch (sort) {
+      case "name":
+        return (
+          Number(a.type !== "collection") - Number(b.type !== "collection") ||
+          sign * (byName(a.name, b.name) || byId)
+        );
+      case "type":
+        return sign * (KIND_RANK[a.type] - KIND_RANK[b.type]) || byName(a.name, b.name) || byId;
+      case "updated":
+        return sign * (a.updatedAt.localeCompare(b.updatedAt) || byId);
+    }
+  };
 }
