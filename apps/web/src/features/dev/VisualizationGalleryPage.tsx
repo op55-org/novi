@@ -20,12 +20,13 @@ import {
   VisualizationSettings,
 } from "../visualization/index.ts";
 import { rankedList } from "./rankedList.ts";
-import { AWKWARD, LARGE, SHOP, sample, showcaseOf } from "./visualizationSamples.ts";
+import { AWKWARD, EXACT, LARGE, SHOP, sample, showcaseOf } from "./visualizationSamples.ts";
 
 const SECTIONS = [
   ["live", "Picker and settings"],
   ["every", "Every visualization"],
   ["awkward", "Awkward results"],
+  ["exact", "Drawn exactly"],
   ["states", "States"],
   ["large", "Large results"],
   ["added", "An added visualization"],
@@ -94,6 +95,7 @@ export function VisualizationGalleryPage() {
       <LiveSection onClick={onClick} />
       <EverySection onClick={onClick} />
       <AwkwardSection onClick={onClick} />
+      <ExactSection onClick={onClick} />
       <StatesSection />
       <LargeSection />
       <AddedSection onClick={onClick} />
@@ -337,6 +339,31 @@ function AwkwardSection({ onClick }: { onClick: (event: VisualizationClickEvent)
           </div>
         );
       })}
+    </Section>
+  );
+}
+
+function ExactSection({ onClick }: { onClick: (event: VisualizationClickEvent) => void }) {
+  return (
+    <Section
+      id="exact"
+      title="Drawn exactly"
+      intro="Results of shapes a drawing can get wrong, drawn as they once were drawn wrong: every row is drawn or counted, and what is drawn is what the numbers are."
+    >
+      <div className="vgallery__row" data-check="exact">
+        {EXACT.map((entry) => (
+          <Drawn
+            key={entry.key}
+            size="page"
+            title={entry.title}
+            note={entry.type === "auto" ? "Automatic" : entry.type}
+            result={entry.result()}
+            type={entry.type}
+            settings={entry.settings}
+            onClick={onClick}
+          />
+        ))}
+      </div>
     </Section>
   );
 }
