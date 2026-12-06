@@ -37,6 +37,8 @@ export interface QuestionSentenceProps {
   /** The sentence names the page: a heading. */
   as?: "h1" | "p";
   className?: string;
+  /** The report's zone, the one its answers are in: dates and times are edited in it. */
+  timeZone: string;
 }
 
 type Kind = Exclude<SentencePart["kind"], "text">;
@@ -92,15 +94,26 @@ export function QuestionSentence({
   onEdit,
   as = "p",
   className,
+  timeZone,
 }: QuestionSentenceProps) {
-  const parts = useMemo(() => sentence(query, metadata.provider), [query, metadata]);
+  const parts = useMemo(
+    () => sentence(query, metadata.provider, { supports: metadata.supports }),
+    [query, metadata],
+  );
   const root = useRef<HTMLDivElement>(null);
   // The kind of phrase to focus once an edit has been drawn, when the one that had focus is gone.
   const focusAfter = useRef<string | null>(null);
 
   const environment = useMemo<SentenceEnvironment | null>(() => {
     if (!onEdit) return null;
-    const context: EditContext = { metadata: metadata.provider };
+    // What is offered and accepted is what the person may build on, so a choice never makes a
+    // draft they may not run.
+    // What is offered and accepted is what the data source can run, too.
+    const context: EditContext = {
+      metadata: metadata.provider,
+      buildableOnly: true,
+      supports: metadata.supports,
+    };
     return {
       query,
       metadata,
@@ -109,8 +122,9 @@ export function QuestionSentence({
         focusAfter.current ??= "any";
         onEdit(edit);
       },
+      timeZone,
     };
-  }, [query, metadata, onEdit]);
+  }, [query, metadata, onEdit, timeZone]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the

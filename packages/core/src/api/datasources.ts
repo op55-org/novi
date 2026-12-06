@@ -153,6 +153,12 @@ export const datasourceSummarySchema = z.strictObject({
    */
   capabilities: engineCapabilitiesSchema.nullable(),
   /**
+   * The functions of the registry its engine can run, by name: the
+   * builder offers and accepts only these. Absent when its engine is not
+   * available on this server or does not take SQL.
+   */
+  functions: z.array(z.string()).optional(),
+  /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.
    */

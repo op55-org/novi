@@ -362,13 +362,14 @@ every edit on generated queries broken in each of these ways.
 | `requiredMetadata(query)` | The tables and questions a query reads, so a caller can load them. |
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
-| `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. |
+| `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
 | `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (the one that gives a chart-sized number of points over the field's range preferred), bins, or its values. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
+| `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
 | `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. |
 | `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. |
-| Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown. Edits never change the query given, and their result always parses. |
+| Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
@@ -389,7 +390,11 @@ is what SQL says; the warning sits on the measure.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
-API, which returns only what the user may see.
+API, which returns only what the user may see, each table saying whether
+they may build on it. The question builder asks for `buildableOnly`, so
+what a person may choose is what they may run; a draft that reads a table
+they may not build on (a question saved by someone with more access) runs
+as saved, and once changed says which table and keeps what repairs it.
 
 ### The compiler
 
@@ -409,7 +414,9 @@ API, which returns only what the user may see.
 A dialect covers: identifier quoting and escaping; placeholder style and
 parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
-builder reads); how it reads each way of storing time (R1), which of them
+builder reads: a data source's description carries it as `functions`, and
+the builder offers and accepts only those, while a question that uses
+another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -451,6 +458,13 @@ such tables for both directions.
   and the start of a bucket are the first moment of that day or bucket in
   the report zone. The result carries the zone, and charts and tables write
   times in it, so two people in different places see the same bars.
+- Filters of time in the web app (a dashboard's date range, the question
+  builder's calendar) are shown in the zone the answers are in (before
+  one has come, the query's zone or the instance's). A range of instants,
+  brushed on a chart or made by a drill, shows as its days there, an end
+  at midnight as the last day it includes; it is kept as it is until a
+  day is changed, and then becomes those whole days, which the server
+  reads in the report zone.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
@@ -816,6 +830,10 @@ rows it wrote.
   (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
   included. A list out of time is not an error: it says `timedOut`, and
   the widget becomes a search box.
+- A value typed in that box is kept exactly as typed, blanks too; only
+  numbers and the search's words are trimmed. Where a value is shown (a
+  chip, the sentence, a dashboard's filter), a blank at either end is
+  written `␣`, so one typed by accident is seen.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
@@ -887,7 +905,11 @@ A result a limit cut carries `truncated`.
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is, and written from the
-driver as they are read.
+driver as they are read. In the web app a dashboard's card and the
+question page offer the same "Download up to 1,000,000 rows" menu (CSV,
+JSON lines), and a table cut short offers all its rows: the question
+page downloads a saved question by its route, and a draft as the query
+it is.
 
 - `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
   display names) or `jsonl` (one object per row, keyed by column names).
@@ -1140,8 +1162,16 @@ scheduled reports use.
   no), names it after the column most of the questions have as their own,
   and wires it at once to every card that has that field or reaches it one
   foreign key away; a field another filter of the kind already filters
-  comes last. Lists of values come from the wired columns, through the
-  query pipeline, with search (see "Value lists").
+  comes last. A card that reaches the field by two keys equally near (a
+  shipping and a billing address) is left for the person to wire. A
+  question added later, or replacing a card's, is fetched with its
+  metadata and wired to each filter the same way before its card is
+  placed, in the one step Undo takes back. A click
+  on a value sets the filters wired to that column reached the same way,
+  never one wired through another key to the same table; the query
+  library decides what is the same field (`sameField`). Lists of values
+  come from the wired columns, through the query pipeline, with search
+  (see "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed (another question, filter, target, or filter type) must
   be one the builder offers for the card's question as it is now (a column
@@ -1179,10 +1209,20 @@ scheduled reports use.
   dragging or from the keyboard; the others move down to make room. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
-  changes on top of theirs (a merge by card, tab, and filter, theirs kept
-  where only they changed something) or to discard them. Building a new
-  question from the editor keeps the draft in the browser's session; the
-  saved question belongs to the dashboard and is placed on return.
+  changes on top of theirs or to discard them. Keeping merges property by
+  property: a card's place, its size, its content, each thing it
+  overrides, and each wire; each setting of a filter; a tab's name; and
+  the order of the tabs and of the filters, as whoever reordered them
+  left it. A property only one of them changed is that one's; one both
+  changed is the person's own, and the page says once which of theirs it
+  replaced. Every step of undo and redo is carried over the same way, so
+  undo takes back only the person's own steps. Changes made while a save
+  is on its way are carried onto what was saved and stay unsaved; "Saved"
+  is said when nothing is left to save. Building a new question from the
+  editor keeps the draft in the app's memory and in the browser's session
+  storage (so a reload finds it), and the page is left only once it is
+  kept; the saved question belongs to the dashboard and is placed on
+  return.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
   its question alone, and a filter added or rewired since then filters
@@ -1191,10 +1231,14 @@ scheduled reports use.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
-  many statements from one browser. An answer is kept for the filter
-  values it was asked with: scrolling never runs a card again, and a
-  filter change runs again only the cards wired to it, cancelling the
-  stream under way if it holds one of them. Each card shows its own
+  many statements from one browser. An answer is current for everything
+  that decided it: the card as saved, its question, and each wire's
+  target with its filter's condition and value. Only the cards of the tab
+  shown run, and none while a required filter is empty; other tabs'
+  answers are kept, and shown again without a run when their tab comes
+  back. Scrolling never runs a card again; a filter change runs again
+  only the cards wired to it, and a save the cards it changed, cancelling
+  the stream under way if it holds one of them. Each card shows its own
   progress (after 200 ms, in the shape of what it will draw), error with
   Retry, or "no access", and can be refreshed alone; identical queries
   running at once run once.
@@ -1393,12 +1437,27 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
+- Menus, popovers, dialogs, tooltips, and lists attach to the page's body,
+  or to the element a page names with `FloatingContainer`: a dashboard in
+  full screen names itself, since the browser shows nothing outside it.
+  Toasts move into whatever is full screen.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, live in the URL (`?q=`: the query and
   its visualization as a versioned draft, base64url), so drills, reloads,
   and the back button work; an address of an unknown version is refused.
+  A draft past 4,000 characters, which servers and proxies may refuse in
+  an address, is kept in the browser tab (in memory and session storage)
+  under an id made from it, and the address carries `~` and that id;
+  opened where it is not kept, the page says the unsaved question is not
+  here.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
+- A draft of a saved question remembers the revision it was started from
+  (in the address too), and saving sends that one: a newer version read in
+  the background changes nothing on screen while there are unsaved
+  changes, and saving then meets the server's conflict. With nothing
+  unsaved, the page takes the newer version. A rename changes the name
+  alone and goes on top of the version last read.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -1420,10 +1479,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
   `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
-  `refresh`, `add`) are never a filter's slug.
-- A question runs one run at a time: a change cancels the run before, and
-  after 200 ms the page says whether the run waits for other questions or
-  is being worked on, with Cancel. Refresh asks past the cache (`fresh`).
+  `refresh`, `add`) are never a filter's slug. A number a double would
+  change (`9007199254740993`) is kept as the text it was written as, from
+  the address (which reads such a number as its digits), the controls,
+  and clicks, to the server.
+- A question runs one run at a time: every change of what should run, to
+  nothing included (a draft that cannot run), stops the run under way at
+  once, and after 200 ms the page says whether the run waits for other
+  questions or is being worked on, with Cancel. Refresh asks past the
+  cache (`fresh`). An answer carries the request it answers: one to what
+  the sentence said before is dimmed and takes no clicks, and drills are
+  worked out from the answer's own question.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a

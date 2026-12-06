@@ -269,13 +269,17 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
+- **Full screen** shows the dashboard without the app around it; its
+  filters, menus, dialogs, and messages open there.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or break out by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
-  dashboard. When every card failed for one reason (the server cannot be
-  reached), the page says it once above the cards, with one Retry, and
-  each card says only "Could not run". A card whose question the person
+  dashboard. When the run itself failed (the server could not be
+  reached, or the connection closed before the answers arrived), the page
+  says it once above the cards, with one Retry, and each card says only
+  "Could not run". A card that failed for itself says why, even when
+  others failed in the same words. A card whose question the person
   may not see says so, without its title.
 - One filled button: **Save** while editing. A destructive choice beside
   it (removing a filter, discarding changes) is a plain button.

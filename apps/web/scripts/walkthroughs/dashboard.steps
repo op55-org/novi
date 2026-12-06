@@ -133,6 +133,8 @@
   shot=14-click-menu
   press=Escape
   # Someone else saves while this person edits: the conflict, and nothing lost.
+  # The browser logs the save the server refuses.
+  expect-error=**/api/v1/dashboards/*
   click=role=button[name="Edit"]
   fill=role=textbox[name="Name" s]::Shop overview, weekly
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview (theirs)", description: read.description, parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); })()

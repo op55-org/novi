@@ -1,6 +1,12 @@
-import { type QueryColumn, type Question, questionRoutes, type StructuredQuery } from "@novi/core";
+import {
+  datasourceRoutes,
+  type QueryColumn,
+  type Question,
+  questionRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { useQueries } from "@tanstack/react-query";
+import { type QueryClient, useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
 import {
@@ -110,6 +116,44 @@ export function useCardQuestions(ids: readonly string[], enabled: boolean): Card
       tables.every(settled) &&
       (datasources.data !== undefined || datasources.isError));
   return { byId, ready };
+}
+
+/**
+ * One question with its metadata, through the queries the page caches:
+ * for a question about to be placed on the dashboard, which is not among
+ * its cards yet. Rejects when the question cannot be had; `failed` says
+ * why its metadata could not be (it is then undefined, and nothing can be
+ * read from it).
+ */
+export async function fetchCardQuestion(
+  queryClient: QueryClient,
+  id: string,
+): Promise<CardQuestion & { failed?: unknown }> {
+  const question = await queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } }));
+  if (question.query.type !== "structured") return { question, metadata: undefined };
+  const sourceIds = [...new Set(requiredMetadata(question.query).questions)];
+  try {
+    const [datasources, tables, sources] = await Promise.all([
+      queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
+      queryClient.fetchQuery(tablesQuery(question.datasourceId)),
+      Promise.all(
+        sourceIds.map((sourceId) =>
+          queryClient
+            .fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } }))
+            // A source the person may not see leaves its columns unknown, as on the page.
+            .catch(() => undefined),
+        ),
+      ),
+    ]);
+    const columns: Record<string, { name: string; columns: QueryColumn[] }> = {};
+    for (const source of sources) {
+      if (source) columns[source.id] = { name: source.name, columns: source.resultColumns };
+    }
+    const datasource = datasources.datasources.find((entry) => entry.id === question.datasourceId);
+    return { question, metadata: questionMetadata(datasource, tables.tables, columns) };
+  } catch (failed) {
+    return { question, metadata: undefined, failed };
+  }
 }
 
 /** Whether the person may build on a card's question: open it as a new one, drill through it. */

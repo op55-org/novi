@@ -9,7 +9,9 @@ export {
   type QuickPeriod,
   quickPeriods,
   RelativePeriod,
+  rangeDays,
   samePeriod,
+  useReportZone,
 } from "./time.tsx";
 export {
   type ChosenValue,

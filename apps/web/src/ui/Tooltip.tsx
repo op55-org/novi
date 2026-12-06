@@ -2,6 +2,7 @@ import "./floating.css";
 import "./Tooltip.css";
 import { Tooltip as Primitive } from "radix-ui";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { useFloatingContainer } from "./floating.tsx";
 
 export interface TooltipProps
   extends Omit<ComponentProps<typeof Primitive.Trigger>, "content" | "children"> {
@@ -32,12 +33,13 @@ export function Tooltip({
   open,
   ...rest
 }: TooltipProps) {
+  const container = useFloatingContainer();
   return (
     <Primitive.Root open={open}>
       <Primitive.Trigger asChild {...rest}>
         {children}
       </Primitive.Trigger>
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Content className="ui-tooltip" side={side} sideOffset={6} collisionPadding={8}>
           {content}
           {shortcut ? <kbd>{shortcut}</kbd> : null}

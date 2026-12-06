@@ -1,6 +1,6 @@
 import "./Button.css";
 import { Slot } from "radix-ui";
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from "react";
 import { cx } from "./cx.ts";
 import { Spinner } from "./Spinner.tsx";
 
@@ -16,8 +16,9 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** An icon after the label (a menu's chevron). */
   iconAfter?: ReactNode;
   /**
-   * Shows a spinner in place of the label and ignores presses, keeping the
-   * button focusable so focus is not lost while the action runs.
+   * Shows a spinner in place of the label and does nothing when activated
+   * (a submit button does not send its form, a link does not open), while
+   * staying focusable so focus is not lost as the action runs.
    */
   loading?: boolean;
   /** Renders the child element (a link) with the button's look. */
@@ -50,7 +51,10 @@ export function Button({
     "data-size": size,
     "aria-busy": loading || undefined,
     "aria-disabled": loading || undefined,
-    onClick: loading ? undefined : onClick,
+    // Cancelling the click cancels what it would do by default: submitting
+    // the form (also when Enter in a field submits through this button) or
+    // following the link.
+    onClick: loading ? (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() : onClick,
   };
   if (asChild) {
     return (

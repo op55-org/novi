@@ -275,6 +275,42 @@ function rangeFilter(
   return { type: "call", fn: def.name, args: [ref, start ?? lit(null), after] };
 }
 
+/**
+ * A filter changed in its editor: `buildFilter`'s, starting from the
+ * filter it replaces, so what the editor does not show stays as it was.
+ * Each option of `original` that the new operator takes, and that the
+ * input does not set, is kept (a "contains" that matches case still does
+ * once its value changes); one the new operator does not take is left.
+ */
+export function editFilter(
+  original: Expr,
+  column: FilterColumn,
+  operator: string,
+  input: FilterInput,
+  options: ListingOptions = {},
+): Expr | { error: string } {
+  const built = buildFilter(column, operator, input, options);
+  if ("error" in built || built.type !== "call" || original.type !== "call") return built;
+  const schema = (options.functions ?? builtinFunctions()).get(built.fn)?.options;
+  if (!original.options || !schema) return built;
+  let kept: Record<string, Json> = { ...built.options };
+  for (const [key, value] of Object.entries(original.options)) {
+    if (Object.hasOwn(kept, key)) continue;
+    const candidate = { ...kept, [key]: value };
+    // A key the operator's options do not name is stripped when parsed: it is not one it takes.
+    const parsed = schema.safeParse(candidate);
+    if (
+      parsed.success &&
+      typeof parsed.data === "object" &&
+      parsed.data !== null &&
+      key in parsed.data
+    ) {
+      kept = candidate;
+    }
+  }
+  return Object.keys(kept).length > 0 ? { ...built, options: kept } : built;
+}
+
 const DAY = /^(-?\d{4,6})-(\d{2})-(\d{2})$/;
 
 /** A day (`YYYY-MM-DD`) moved by whole days; undefined when it is not a day or leaves the calendar. */

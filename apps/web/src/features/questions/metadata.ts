@@ -31,6 +31,12 @@ export interface QuestionMetadata {
   field(origin: Pick<FieldOrigin, "schema" | "table" | "column">): Field | undefined;
   table(ref: { schema: string | null; table: string }): TableMetadata | undefined;
   /**
+   * The functions the data source's engine can run, as its description
+   * says; undefined when it does not say. What the builder offers and
+   * accepts, and what it checks a question against.
+   */
+  supports: ReadonlySet<string> | undefined;
+  /**
    * Whether the person may build on the query's data: `query` on every
    * table it reads, as the API says. Someone with `view` alone sees saved
    * answers and nothing to edit.
@@ -61,6 +67,7 @@ export function questionMetadata(
     datasource,
     tables,
     table,
+    supports: datasource?.functions ? new Set(datasource.functions) : undefined,
     field: (origin) => fields.get(`${tableKey(origin.schema, origin.table)}\u0000${origin.column}`),
     canQuery(query) {
       if (datasource !== undefined && !datasource.access.canQuery) return false;

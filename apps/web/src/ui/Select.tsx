@@ -6,6 +6,7 @@ import { Select as Primitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
+import { useFloatingContainer } from "./floating.tsx";
 import { styleNonce } from "./styleNonce.ts";
 
 export interface SelectOption {
@@ -52,6 +53,7 @@ export function Select({
   "aria-label": ariaLabel,
 }: SelectProps) {
   const field = useFieldControl({ id, invalid, required });
+  const container = useFloatingContainer();
   return (
     <Primitive.Root
       value={value ?? undefined}
@@ -71,7 +73,7 @@ export function Select({
         <Primitive.Value placeholder={placeholder} />
         <ChevronDown aria-hidden />
       </Primitive.Trigger>
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating ui-select__content"
           position="popper"

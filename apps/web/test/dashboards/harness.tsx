@@ -182,9 +182,42 @@ export interface RunCall {
   fresh: boolean;
 }
 
+/** Something the fake holds back until the test lets it go. */
+export class Gate {
+  #open = true;
+  #waiting: (() => void)[] = [];
+
+  /** Holds back what starts from now on. */
+  close(): void {
+    this.#open = false;
+  }
+
+  /** Lets everything held back go, and what starts later through at once. */
+  release(): void {
+    this.#open = true;
+    for (const resolve of this.#waiting.splice(0)) resolve();
+  }
+
+  /** Resolves once the gate is open; rejects when `signal` aborts first. */
+  pass(signal?: AbortSignal | null): Promise<void> {
+    if (this.#open) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      this.#waiting.push(() => {
+        signal?.removeEventListener("abort", abort);
+        resolve();
+      });
+    });
+  }
+}
+
 /**
  * Novi's API in memory for a dashboard page. `answer` says what each
- * question answers, given the parameters sent: a result, or an error.
+ * question answers, given the parameters sent and the card as saved (for a
+ * card run as the dashboard's): a result, or an error. Runs and saves can
+ * be made to answer late (`runsGate`, `savesGate`), as a slow server does.
  */
 export class FakeDashboardApi {
   board: Dashboard = dashboard();
@@ -196,6 +229,7 @@ export class FakeDashboardApi {
   answer: (
     questionId: string,
     parameters: ParameterValues,
+    card?: Extract<Card, { kind: "question" }>,
   ) => ResultSet | { code: string; message: string } = (questionId) => {
     const found = Object.values(QUESTIONS).find((entry) => entry.question.id === questionId);
     return found ? found.answer(1) : { code: "not-found", message: "There is no such question." };
@@ -206,6 +240,15 @@ export class FakeDashboardApi {
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
   refuseDashboard: Answer | null = null;
+  /**
+   * Makes the dashboard's run fail as a whole, as a server does: the request
+   * never reaches it, or the stream ends before it answers every card.
+   */
+  runsFail: "unreachable" | "ends early" | null = null;
+  /** Closed: runs answer once it is released. */
+  runsGate = new Gate();
+  /** Closed: saves answer once it is released. */
+  savesGate = new Gate();
   runs: RunCall[] = [];
   questionRuns: string[] = [];
   saves: DashboardDocument[] = [];
@@ -225,13 +268,16 @@ export class FakeDashboardApi {
     this.calls.push({ method, path: url.pathname + url.search, body });
     const route = `${method} ${url.pathname}`;
 
+    const signal = init?.signal ?? null;
     const dashboardRun = /^POST \/api\/v1\/dashboards\/([^/]+)\/run$/.exec(route);
-    if (dashboardRun) return this.streamCards(body ?? {});
+    if (dashboardRun) return this.streamCards(body ?? {}, signal);
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     if (questionRun?.[1]) {
-      this.questionRuns.push(questionRun[1]);
-      return stream([this.event(questionRun[1], undefined, {}), { type: "done" }]);
+      const id = questionRun[1];
+      this.questionRuns.push(id);
+      return stream(() => [this.event(id, undefined, {}), { type: "done" }], this.runsGate, signal);
     }
+    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -243,31 +289,38 @@ export class FakeDashboardApi {
     questionId: string,
     key: string | undefined,
     parameters: ParameterValues,
+    card?: Extract<Card, { kind: "question" }>,
   ): RunEvent {
-    const answered = this.answer(questionId, parameters);
+    const answered = this.answer(questionId, parameters, card);
     if ("code" in answered) return { type: "error", ...(key ? { key } : {}), error: answered };
     return { type: "result", ...(key ? { key } : {}), result: answered };
   }
 
-  private streamCards(body: Record<string, unknown>): Response {
+  private streamCards(body: Record<string, unknown>, signal: AbortSignal | null): Response {
     const cardIds = Array.isArray(body.cardIds) ? body.cardIds.map(String) : [];
     const parameters = (body.parameters ?? {}) as ParameterValues;
     this.runs.push({ cardIds, parameters, fresh: body.fresh === true });
-    const events: RunEvent[] = [{ type: "heartbeat", state: "running" }];
-    for (const id of cardIds) {
-      const card = this.board.cards.find((each) => each.id === id);
-      if (card?.kind !== "question") {
-        events.push({
-          type: "error",
-          key: id,
-          error: { code: "not-found", message: "No such card." },
-        });
-        continue;
+    if (this.runsFail === "unreachable") throw new TypeError("Failed to fetch");
+    if (this.runsFail === "ends early") return stream(() => [], this.runsGate, signal);
+    // The cards are answered as the board is when the answer is written.
+    const events = (): RunEvent[] => {
+      const list: RunEvent[] = [];
+      for (const id of cardIds) {
+        const card = this.board.cards.find((each) => each.id === id);
+        if (card?.kind !== "question") {
+          list.push({
+            type: "error",
+            key: id,
+            error: { code: "not-found", message: "No such card." },
+          });
+          continue;
+        }
+        list.push(this.event(card.questionId, id, parameters, card));
       }
-      events.push(this.event(card.questionId, id, parameters));
-    }
-    events.push({ type: "done" });
-    return stream(events);
+      list.push({ type: "done" });
+      return list;
+    };
+    return stream(events, this.runsGate, signal, [{ type: "heartbeat", state: "running" }]);
   }
 
   private route(method: string, url: URL, route: string, body: Record<string, unknown>): Answer {
@@ -356,10 +409,33 @@ export class FakeDashboardApi {
   }
 }
 
-/** A stream of JSON lines, as a run answers. */
-function stream(events: RunEvent[]): Response {
-  const text = events.map((event) => JSON.stringify(event)).join("\n");
-  return new Response(`${text}\n`, { headers: { "Content-Type": "application/x-ndjson" } });
+/**
+ * A stream of JSON lines, as a run answers: `first` at once, then the rest
+ * once `gate` lets them through. Closing the connection ends it, as the
+ * server's does.
+ */
+export function stream(
+  events: () => RunEvent[],
+  gate: Gate,
+  signal: AbortSignal | null,
+  first: RunEvent[] = [],
+): Response {
+  const encoder = new TextEncoder();
+  const line = (event: RunEvent) => encoder.encode(`${JSON.stringify(event)}\n`);
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const event of first) controller.enqueue(line(event));
+      try {
+        await gate.pass(signal);
+      } catch (error) {
+        controller.error(error);
+        return;
+      }
+      for (const event of events()) controller.enqueue(line(event));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
 }
 
 /** Opens the app at `path` over `api`; every card counts as in view. */

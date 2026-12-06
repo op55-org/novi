@@ -1,0 +1,154 @@
+import { metadataRoutes, type StructuredQuery, type TableMetadata } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * An answer is tied to the question that produced it: an answer to what
+ * the sentence said before is out of date and takes no clicks, and a run
+ * going when what should run changes (to nothing as well) is stopped.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const ID = "0193b000-0000-7000-8000-00000000b101";
+const STATUS = { schema: null, table: "orders", column: "status" };
+
+/** Count of orders by status, drawn as bars. */
+function shop() {
+  const api = new FakeQuestionApi();
+  const byStatus: StructuredQuery = {
+    ...ordersQuery(),
+    stages: [
+      {
+        breakouts: [{ name: "status", expr: { type: "column", name: "status" } }],
+        aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }],
+      },
+    ],
+  };
+  api.questions.set(ID, {
+    ...savedQuestion(ID, "Orders by status", byStatus),
+    visualization: { type: "bar", settings: {} },
+  });
+  api.answer = (run) => {
+    const measure = run.query?.stages[0]?.aggregations?.[0]?.expr;
+    const average = measure?.type === "call" && measure.fn === "avg";
+    return resultOf(
+      [
+        column("status", "Status", "breakout", "string", STATUS),
+        average
+          ? column("avg_total", "Average of Total", "aggregation", "decimal")
+          : column("count", "Count", "aggregation", "integer"),
+      ],
+      average
+        ? [
+            ["Paid", 12.5],
+            ["Shipped", 30],
+          ]
+        : [
+            ["Paid", 40],
+            ["Shipped", 25],
+          ],
+    );
+  };
+  return api;
+}
+
+async function chart() {
+  const answer = await screen.findByRole("region", { name: "Answer" });
+  return waitFor(() => {
+    const found = answer.querySelector<HTMLElement>("[role=figure]");
+    if (!found) throw new Error("The chart is not drawn yet.");
+    return found;
+  });
+}
+
+/** Whether the last run the page asked for was let go of. */
+function lastRunCancelled(api: FakeQuestionApi): boolean {
+  const runs = api.fetch.mock.calls.filter(([input]) => /\/run$/.test(String(input)));
+  return runs.at(-1)?.[1]?.signal?.aborted === true;
+}
+
+describe("an answer and the question that produced it", () => {
+  useBoxes(1200, 800);
+
+  it("takes no clicks while it answers what the sentence said before", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+
+    // The measure changes; its answer is slow to come.
+    api.runsGate.close();
+    await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(editor).getByRole("option", { name: "Average" }));
+    await user.click(within(editor).getByRole("option", { name: "Total" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // The answer to the sentence as it stands arrives, and takes clicks again.
+    api.runsGate.release();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Answer" }).getAttribute("aria-busy")).toBeNull(),
+    );
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(await screen.findByRole("menu")).toBeDefined();
+  });
+
+  it("says a run of the question as it stands failed, not the answer before it", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    const plain = api.answer;
+    api.answer = (run) =>
+      run.query
+        ? { code: "unavailable", message: "The data source could not be reached." }
+        : plain(run);
+    await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(editor).getByRole("option", { name: "Average" }));
+    await user.click(within(editor).getByRole("option", { name: "Total" }));
+    const answer = screen.getByRole("region", { name: "Answer" });
+    expect(await within(answer).findByText("This question could not run")).toBeDefined();
+    expect(within(answer).queryByRole("figure")).toBeNull();
+  });
+
+  it("stops the run going when the draft can no longer run", async () => {
+    const api = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    // A change: the draft runs as a query of its own, slowly.
+    api.runsGate.close();
+    await user.click(screen.getByRole("button", { name: "Limit the rows" }));
+    const editor = await screen.findByRole("dialog", { name: "Row limit" });
+    await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRunCancelled(api)).toBe(false);
+
+    // Access changes: the person may only see Orders now, so the draft cannot run.
+    api.tables = api.tables.map(
+      (table): TableMetadata => ({ ...table, access: { level: "view", rowsLimited: false } }),
+    );
+    await app.queryClient.refetchQueries({
+      queryKey: apiKey(metadataRoutes.tables, { params: { id: DATASOURCE } }),
+    });
+    await waitFor(() => expect(lastRunCancelled(api)).toBe(true));
+    api.runsGate.release();
+    expect(api.runs).toHaveLength(2);
+  });
+});

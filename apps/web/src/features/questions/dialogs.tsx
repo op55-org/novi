@@ -145,16 +145,19 @@ export function SaveDialog({
   );
 }
 
-/** Saves changes to a saved question, refused when someone saved it since it was read. */
+/**
+ * Saves changes to a saved question, sending the revision the draft was
+ * started from: refused when someone saved it since.
+ */
 export function useSaveChanges(question: Question | null, onSaved: (question: Question) => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata }) => {
+    mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
       return call(questionRoutes.update, {
         params: { id: question.id },
         body: {
-          revision: question.revision,
+          revision: input.revision,
           query: input.draft.query,
           visualization: input.draft.visualization,
           resultColumns: describeQuery(input.draft.query, input.metadata.provider),
@@ -173,7 +176,7 @@ export function useSaveChanges(question: Question | null, onSaved: (question: Qu
 export function saveFailure(error: unknown): string {
   if (isNoviError(error) && error.code === "conflict") {
     return t(
-      "Someone saved this question after you opened it. Save yours as a new question, or reload to see theirs.",
+      "Someone saved this question after you opened it. Save yours as a new question, or undo your changes to see theirs.",
     );
   }
   return error instanceof Error ? error.message : t("Something went wrong. Try again.");

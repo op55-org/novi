@@ -492,15 +492,22 @@ describe("someone else saved first", () => {
 
     expect(merged.revision).toBe(2);
     expect(merged.present.name).toBe("Shop, weekly");
-    expect(merged.present.parameters.map((each) => each.id)).toEqual([status.id]);
-    expect(merged.present.cards.map((card) => card.id)).toEqual([revenue.id, theirCard.id, text]);
-    // My wire to their removed filter goes with it; my text moves below their card.
+    // Channel stays: my new wire uses it; the person is told their removal was replaced.
+    expect(merged.present.parameters.map((each) => each.id)).toEqual([status.id, channel.id]);
+    const ids = (state: EditorState) => state.present.cards.map((card) => card.id).sort();
+    expect(ids(merged)).toEqual([revenue.id, theirCard.id, text].sort());
     const mergedRevenue = merged.present.cards.find((card) => card.id === revenue.id);
-    expect(mergedRevenue).toMatchObject({ wiring: [] });
+    expect(mergedRevenue).toMatchObject({ wiring: [{ parameterId: channel.id }] });
+    // My text moves below their card.
     expect(boxOf(merged, text)).toMatchObject({ x: 12, y: 7 });
+    expect(merged.replaced).toEqual(
+      expect.arrayContaining([{ kind: "name" }, { kind: "filter", label: "Channel" }]),
+    );
     expect(isDirty(merged)).toBe(true);
-    // Undo goes back to my draft from before, so nothing of mine is lost even then.
-    expect(run(merged, { type: "undo" }).present.name).toBe("Shop, weekly");
+    // Undo takes back my last step on top of theirs: their card stays.
+    const undone = run(merged, { type: "undo" });
+    expect(ids(undone)).toEqual([revenue.id, theirCard.id, text].sort());
+    expect(undone.present.name).toBe("Shop, weekly");
   });
 
   it("discards to theirs", () => {

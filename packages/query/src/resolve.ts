@@ -62,6 +62,13 @@ export interface ResolveOptions {
    * function is assumed to run when absent.
    */
   supports?: ReadonlySet<string> | undefined;
+  /**
+   * Whether to offer and accept only what the person may build on: scopes
+   * leave out the columns of tables whose metadata says they are not
+   * `buildable`, and an edit that would make a query read such a table it
+   * did not read before is refused. Resolving itself never depends on it.
+   */
+  buildableOnly?: boolean | undefined;
 }
 
 /**

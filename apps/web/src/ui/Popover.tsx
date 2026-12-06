@@ -3,6 +3,7 @@ import "./Popover.css";
 import { Popover as Primitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cx } from "./cx.ts";
+import { useFloatingContainer } from "./floating.tsx";
 
 /**
  * Something to read or edit in place, anchored to what opened it: a part of
@@ -40,8 +41,9 @@ export function PopoverContent({
   align = "start",
   ...rest
 }: PopoverContentProps) {
+  const container = useFloatingContainer();
   return (
-    <Primitive.Portal>
+    <Primitive.Portal container={container}>
       <Primitive.Content
         {...rest}
         align={align}

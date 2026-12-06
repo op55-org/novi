@@ -4,13 +4,15 @@ import {
   cardWiringSchema,
   dashboardDocumentSchema,
 } from "@novi/core";
+import type { KeptWork } from "../../app/keep.ts";
 import type { DashboardDraft } from "./document.ts";
 
 /**
- * A dashboard being edited, kept in this browser tab while the person
- * builds a new question for it, so they come back to their changes with
- * the question placed. Kept for an hour at most, and read as any outside
- * input is: checked against the document's schemas.
+ * A dashboard being edited, kept while the person builds a new question
+ * for it, so they come back to their changes with the question placed:
+ * in memory first, and in session storage so a reload survives (see
+ * `KeptWork`). Kept for an hour at most, and read as any outside input
+ * is: checked against the document's schemas.
  */
 export interface StashedEdit {
   /** The revision the changes were made on. */
@@ -22,32 +24,21 @@ export interface StashedEdit {
   at: number;
 }
 
-const key = (dashboardId: string) => `novi.dashboard-edit.${dashboardId}`;
+const key = (dashboardId: string) => `dashboard-edit.${dashboardId}`;
 const HOUR = 60 * 60 * 1000;
 
-export function stashEdit(dashboardId: string, edit: Omit<StashedEdit, "at">): void {
-  try {
-    sessionStorage.setItem(key(dashboardId), JSON.stringify({ ...edit, at: Date.now() }));
-  } catch {
-    // A browser that keeps nothing: the changes stay in the page that is left, and are asked about there.
-  }
+/** Keeps a dashboard's changes; whether they were kept anywhere (else the page must not be left). */
+export function stashEdit(
+  keep: KeptWork,
+  dashboardId: string,
+  edit: Omit<StashedEdit, "at">,
+): boolean {
+  return keep.put(key(dashboardId), { ...edit, at: Date.now() });
 }
 
 /** The changes kept for a dashboard; null when there are none, they are old, or they do not read as a draft. */
-export function peekStashedEdit(dashboardId: string): StashedEdit | null {
-  let text: string | null;
-  try {
-    text = sessionStorage.getItem(key(dashboardId));
-  } catch {
-    return null;
-  }
-  if (!text) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
+export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | null {
+  const json = keep.get(key(dashboardId), HOUR);
   if (typeof json !== "object" || json === null) return null;
   const kept = json as Record<string, unknown>;
   if (typeof kept.revision !== "number" || typeof kept.at !== "number") return null;
@@ -60,12 +51,8 @@ export function peekStashedEdit(dashboardId: string): StashedEdit | null {
 }
 
 /** Forgets the changes kept for a dashboard, once they are back in its page. */
-export function clearStashedEdit(dashboardId: string): void {
-  try {
-    sessionStorage.removeItem(key(dashboardId));
-  } catch {
-    // Nothing was kept.
-  }
+export function clearStashedEdit(keep: KeptWork, dashboardId: string): void {
+  keep.remove(key(dashboardId));
 }
 
 /** A draft as kept: the document's schema for what is saved, and each question card's question. */

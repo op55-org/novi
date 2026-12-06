@@ -48,6 +48,7 @@ import {
   Form,
   formValueToSubmit,
   IconButton,
+  InlineTextField,
   initialFormValue,
   Kbd,
   Link,
@@ -306,6 +307,7 @@ function ButtonSection() {
 
 function FieldSection() {
   const [text, setText] = useState("Orders by month");
+  const [title, setTitle] = useState({ saved: "Weekly sales", draft: "Weekly sales" });
   const [number, setNumber] = useState<number | null>(5432);
   const [select, setSelect] = useState<string | null>("month");
   const [table, setTable] = useState<string | null>("orders");
@@ -377,6 +379,14 @@ function FieldSection() {
         </Field>
         <Field label="Compact">
           <TextField size="compact" defaultValue="28 px tall" />
+        </Field>
+        <Field label="In place" help="Enter or leaving saves; Escape puts it back.">
+          <InlineTextField
+            value={title.draft}
+            onChange={(draft) => setTitle({ ...title, draft })}
+            onSave={(saved) => setTitle({ saved, draft: saved })}
+            onDrop={() => setTitle({ ...title, draft: title.saved })}
+          />
         </Field>
         <Field label="Password">
           <PasswordField defaultValue="correct horse" />

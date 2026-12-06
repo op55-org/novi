@@ -17,7 +17,7 @@ import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } fro
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
-import { RunStatus } from "../../runs/index.ts";
+import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
 import {
   useVisualizationRegistry,
   Visualization,
@@ -27,13 +27,9 @@ import {
 import { useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
-import { failureReason } from "../runs.ts";
 import { expectedType } from "../shape.ts";
 import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
-
-/** The most rows a card's download holds (the server's download limit). */
-export const DOWNLOAD_ROWS = 1_000_000;
 
 export interface QuestionCardProps {
   card: QuestionCardData;
@@ -121,9 +117,8 @@ export const QuestionCard = memo(function QuestionCard({
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
   const refused = isNoviError(failure) && failure.code === "forbidden";
-  // The page says a failure every card shares once; this card stays quiet.
-  const quiet =
-    failure !== undefined && shared !== null && failureReason(failure) === shared.reason;
+  // The page says once that the cards' streams failed; this card stays quiet.
+  const quiet = failure !== undefined && shared !== null && state.failedWithStream;
 
   const menu: MenuEntry[] = [];
   if (!editing) {

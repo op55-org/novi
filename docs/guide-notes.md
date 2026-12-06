@@ -100,9 +100,11 @@ the screen they belong to.
   be undone, like every change in the editor, until the dashboard is saved.
 - When someone else saves the dashboard while you edit it, nothing of
   yours is lost yet: keep your changes on top of theirs, or discard yours.
-- When every question fails for one reason (Novi's server or a data source
-  cannot be reached), the page says it once above the cards, with one
-  Retry for all of them; each card says only that it could not run.
+- When the run itself fails (Novi's server cannot be reached, or the
+  connection closes before the answers arrive), the page says it once
+  above the cards, with one Retry for all of them; each card says only
+  that it could not run. A question that fails for itself, such as one
+  whose data source cannot be reached, says why on its own card.
 - A card too small for a whole error says it could not run, with Retry;
   "Why?" shows the reason.
 - A dashboard in the trash says so; it is restored from the trash.

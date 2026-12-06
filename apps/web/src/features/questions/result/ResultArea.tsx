@@ -1,4 +1,9 @@
-import type { ResultSet, Visualization as StoredVisualization, StructuredQuery } from "@novi/core";
+import type {
+  DownloadFormat,
+  ResultSet,
+  Visualization as StoredVisualization,
+  StructuredQuery,
+} from "@novi/core";
 import { isNoviError } from "@novi/core";
 import {
   type Drill,
@@ -10,7 +15,7 @@ import {
   sortByColumns,
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
-import { ChartColumnBig, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
+import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -19,11 +24,12 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
+  Menu,
   NoAccess,
   SegmentedControl,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
-import { formatDuration, RunStatus } from "../../runs/index.ts";
+import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
@@ -31,14 +37,17 @@ import {
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  type VisualizationRun,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
-import type { QuestionRunner, RunSnapshot } from "../runs.ts";
+import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 
 export interface ResultAreaProps {
   snapshot: RunSnapshot;
   runner: QuestionRunner;
+  /** What the page asks now; an answer to anything else is out of date. */
+  request: RunRequest | null;
   query: StructuredQuery;
   metadata: QuestionMetadata;
   /** The stored visualization. */
@@ -57,6 +66,8 @@ export interface ResultAreaProps {
   onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
   /** Opens the question a drill leads to. */
   onDrill?: ((query: StructuredQuery) => void) | undefined;
+  /** Downloads every row, as a dashboard's card does; absent when the question cannot run. */
+  onDownload?: ((format: DownloadFormat) => void) | undefined;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
 }
@@ -76,6 +87,7 @@ interface MenuState {
 export function ResultArea({
   snapshot,
   runner,
+  request,
   query,
   metadata,
   visualization,
@@ -83,6 +95,7 @@ export function ResultArea({
   label,
   onEdit,
   onDrill,
+  onDownload,
   notice,
 }: ResultAreaProps) {
   const registry = useVisualizationRegistry();
@@ -92,13 +105,35 @@ export function ResultArea({
   const result = snapshot.result;
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
-  const latest = useRef({ query, metadata, onEdit, onDrill, onVisualizationChange, visualization });
-  latest.current = { query, metadata, onEdit, onDrill, onVisualizationChange, visualization };
+  const latest = useRef({
+    query,
+    metadata,
+    onEdit,
+    onDrill,
+    onDownload,
+    onVisualizationChange,
+    visualization,
+  });
+  latest.current = {
+    query,
+    metadata,
+    onEdit,
+    onDrill,
+    onDownload,
+    onVisualizationChange,
+    visualization,
+  };
 
+  // An answer takes clicks only while it answers the question as it stands; its drills are its own.
+  const current = answersRequest(snapshot, request);
+  const answered = snapshot.answers?.query;
+  const latestAnswer = useRef(answered);
+  latestAnswer.current = answered;
   const onClick = useCallback((event: VisualizationClickEvent) => {
-    const { query: current, metadata: known, onDrill: drill } = latest.current;
-    if (!drill) return;
-    const found = drills(current, event.values, known.provider);
+    const { metadata: known, onDrill: drill } = latest.current;
+    const asked = latestAnswer.current;
+    if (!drill || !asked) return;
+    const found = drills(asked, event.values, known.provider);
     const returnTo =
       event.cause === "keyboard" && document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -106,6 +141,7 @@ export function ResultArea({
     setMenu({ drills: found, anchor: event.anchor, returnTo });
   }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);
+  const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
     change?.({ type, settings: current.settings });
@@ -172,15 +208,19 @@ export function ResultArea({
       </div>
     ) : null;
   } else {
+    // An answer to what the page asked before is shown as out of date, as one being run again
+    // is; a run that failed says so, whatever answered before it.
+    const shown = current || run.status !== "done" || result === null ? run : outOfDate(result);
     stage = (
       <Visualization
-        run={run}
+        run={shown}
         type={visualization.type}
         settings={visualization.settings}
         showTable={view === "table"}
         label={label}
-        onClick={onDrill ? onClick : undefined}
+        onClick={onDrill && current ? onClick : undefined}
         onRetry={onRetry}
+        onDownload={onDownload && current ? downloadCsv : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
@@ -230,6 +270,29 @@ export function ResultArea({
               {t("Settings")}
             </Button>
           </>
+        ) : null}
+        {onDownload ? (
+          <Menu
+            align="end"
+            trigger={
+              <Button size="compact" variant="quiet" icon={<Download />}>
+                {t("Download")}
+              </Button>
+            }
+            entries={[
+              { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },
+              {
+                label: t("CSV"),
+                icon: <Download aria-hidden />,
+                onSelect: () => onDownload("csv"),
+              },
+              {
+                label: t("JSON lines"),
+                icon: <Download aria-hidden />,
+                onSelect: () => onDownload("jsonl"),
+              },
+            ]}
+          />
         ) : null}
         <div className="question-result__status">
           {snapshot.busy && snapshot.startedAt !== null ? (
@@ -291,6 +354,17 @@ export function ResultArea({
       />
     </section>
   );
+}
+
+/** The run an out-of-date answer is drawn as: dimmed, as an answer being run again is. */
+const outOfDateRuns = new WeakMap<ResultSet, VisualizationRun>();
+function outOfDate(result: ResultSet): VisualizationRun {
+  let run = outOfDateRuns.get(result);
+  if (!run) {
+    run = { status: "running", result };
+    outOfDateRuns.set(result, run);
+  }
+  return run;
 }
 
 function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {

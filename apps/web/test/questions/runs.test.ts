@@ -122,7 +122,12 @@ describe("running a question", () => {
   it("asks past the cache on Refresh, and only then", async () => {
     const runs = stubRuns();
     const runner = new QuestionRunner();
-    runner.run({ kind: "question", questionId: "0193a000-0000-7000-8000-0000000000aa" });
+    runner.run({
+      kind: "question",
+      questionId: "0193a000-0000-7000-8000-0000000000aa",
+      revision: 1,
+      query: ordersQuery(),
+    });
     await settle();
     runner.retry(true);
     await settle();
@@ -134,7 +139,12 @@ describe("running a question", () => {
   it("runs a saved question as saved, by its id", async () => {
     const runs = stubRuns();
     const runner = new QuestionRunner();
-    runner.run({ kind: "question", questionId: "0193a000-0000-7000-8000-0000000000aa" });
+    runner.run({
+      kind: "question",
+      questionId: "0193a000-0000-7000-8000-0000000000aa",
+      revision: 1,
+      query: ordersQuery(),
+    });
     await settle();
     expect(runs[0]?.url).toBe("/api/v1/questions/0193a000-0000-7000-8000-0000000000aa/run");
     expect(runs[0]?.body).toEqual({});
@@ -195,6 +205,30 @@ describe("running a question", () => {
     runner.retry();
     await settle();
     expect(runs).toHaveLength(2);
+  });
+
+  it("abandons a run when what should run changes: the answer before stays, saying what it answers", async () => {
+    const runs = stubRuns();
+    const runner = new QuestionRunner();
+    const first = { kind: "query" as const, query: ordersQuery() };
+    runner.run(first);
+    await settle();
+    runs[0]?.send({ type: "result", result: result("r1") });
+    runs[0]?.end();
+    await settle();
+    runner.run({ kind: "query", query: { ...ordersQuery(), stages: [{ limit: 5 }] } });
+    await settle();
+    runner.abandon();
+    expect(runs[1]?.cancelled()).toBe(true);
+    expect(runner.getSnapshot()).toMatchObject({
+      busy: false,
+      cancelled: false,
+      run: { status: "done", result: { runId: "r1" } },
+      answers: first,
+    });
+    runs[1]?.send({ type: "result", result: result("late") });
+    await settle();
+    expect(runner.getSnapshot().result?.runId).toBe("r1");
   });
 
   it("cancels what is running when the page leaves", async () => {

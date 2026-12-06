@@ -5,6 +5,7 @@ import { AlertDialog, Dialog as Primitive } from "radix-ui";
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
+import { useFloatingContainer } from "./floating.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { useReturnFocus } from "./returnFocus.ts";
 
@@ -41,10 +42,11 @@ export function Dialog({
 }: DialogProps) {
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
+  const container = useFloatingContainer();
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Overlay className="ui-dialog__overlay" />
         <Primitive.Content
           className="ui-dialog"
@@ -156,9 +158,10 @@ export function ConfirmDialog({
     }
   };
 
+  const container = useFloatingContainer();
   return (
     <AlertDialog.Root open={open} onOpenChange={change}>
-      <AlertDialog.Portal>
+      <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="ui-dialog__overlay" />
         <AlertDialog.Content className="ui-dialog" onCloseAutoFocus={returnFocus}>
           <div className="ui-dialog__header">

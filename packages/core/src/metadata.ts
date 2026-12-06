@@ -211,6 +211,12 @@ export const relationInfoSchema = z.object({
   name: z.string(),
   displayName: z.string(),
   columns: z.array(columnInfoSchema),
+  /**
+   * Whether the person the metadata is for may build questions on it
+   * (`query`). Read only where a caller asks to offer and accept what the
+   * person may build on; absent counts as yes.
+   */
+  buildable: z.boolean().optional(),
 });
 export type RelationInfo = z.infer<typeof relationInfoSchema>;
 

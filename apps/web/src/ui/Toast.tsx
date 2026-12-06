@@ -2,7 +2,9 @@ import "./Toast.css";
 import { X } from "lucide-react";
 import { Toast as Primitive } from "radix-ui";
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../i18n/index.ts";
+import { useFullScreenElement } from "./floating.tsx";
 
 export interface ToastOptions {
   /** What happened, in the action's own words: "Saved", "Moved to the trash". */
@@ -31,7 +33,8 @@ export function useToast(): (options: ToastOptions) => void {
 /**
  * Brief messages at the bottom of the window that confirm an action or say
  * it failed, with an action such as Undo. Screen readers announce them;
- * F8 moves focus to them. They stay while hovered or focused.
+ * F8 moves focus to them. They stay while hovered or focused, and show in
+ * what is shown full screen while something is.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -49,6 +52,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     window.setTimeout(() => setItems((current) => current.filter((item) => item.id !== id)), 400);
   };
   const value = useMemo(() => show, [show]);
+  const fullScreen = useFullScreenElement();
+  const viewport = <Primitive.Viewport className="ui-toast__viewport" />;
   return (
     <ToastContext.Provider value={value}>
       <Primitive.Provider swipeDirection="down" label={t("Notifications ({hotkey})")}>
@@ -92,7 +97,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </Primitive.Root>
           );
         })}
-        <Primitive.Viewport className="ui-toast__viewport" />
+        {/* Full screen shows nothing outside what it shows: toasts go into it. */}
+        {fullScreen ? createPortal(viewport, fullScreen) : viewport}
       </Primitive.Provider>
     </ToastContext.Provider>
   );

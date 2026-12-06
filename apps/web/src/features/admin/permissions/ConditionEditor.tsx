@@ -11,7 +11,13 @@ import {
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, Select, TextField } from "../../../ui/index.ts";
-import { DateRange, fieldValuesSource, RelativePeriod, ValuesEditor } from "../../filters/index.ts";
+import {
+  DateRange,
+  fieldValuesSource,
+  RelativePeriod,
+  useReportZone,
+  ValuesEditor,
+} from "../../filters/index.ts";
 
 /**
  * One condition of a row policy: a column of the table, then how it is
@@ -193,6 +199,8 @@ function Comparison({
 
   const numeric = family === "number";
   const invalid = tried && error !== null;
+  // A policy's days are days of the instance's report zone, as a question's are.
+  const timeZone = useReportZone(undefined);
   // Each editor changes what it shows and keeps the rest of the input (whether
   // a text match is case sensitive, and whatever an input gains later): a
   // policy that loses an option when its value is edited shows other rows.
@@ -277,7 +285,7 @@ function Comparison({
       />
     );
   } else if (input?.editor === "date-range") {
-    editor = <DateRange input={input} onChange={setInput} />;
+    editor = <DateRange input={input} onChange={setInput} timeZone={timeZone} />;
   } else if (input?.editor === "relative") {
     editor = (
       <RelativePeriod period={input.period} onChange={(period) => setInput({ ...input, period })} />

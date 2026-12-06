@@ -43,6 +43,8 @@ export interface FilterBarProps {
   onAdd?: ((type: Parameter["type"]) => void) | undefined;
   /** While editing: why saving refused a filter, by its id. */
   errors?: ReadonlyMap<string, string>;
+  /** The report's zone, the one its answers are in: dates and times are written in it. */
+  timeZone: string;
 }
 
 /**
@@ -102,11 +104,12 @@ function FilterChip({
   editing,
   onEdit,
   errors,
+  timeZone,
 }: FilterBarProps & { parameter: Parameter }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const value = currentValue(parameter, values);
-  const words = valueWords(parameter, value);
+  const words = valueWords(parameter, value, timeZone);
   const missing = needsValue(parameter, values);
   const error = errors?.get(parameter.id);
 
@@ -148,6 +151,7 @@ function FilterChip({
           parameter={parameter}
           value={value}
           source={sourceFor(parameter)}
+          timeZone={timeZone}
           onApply={(next) => {
             setOpen(false);
             onChange(parameter, applied(parameter, next));
@@ -167,7 +171,7 @@ function applied(parameter: Parameter, value: ParameterValue): ParameterValue | 
 
 /** On a phone: one button for every filter, opening a sheet that lists them and shows one's control. */
 function FilterSheet(props: FilterBarProps & { changed: boolean }) {
-  const { parameters, values, onChange, sourceFor, opened, onReset, changed } = props;
+  const { parameters, values, onChange, sourceFor, opened, onReset, changed, timeZone } = props;
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => {
@@ -193,6 +197,7 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
           parameter={parameter}
           value={currentValue(parameter, values)}
           source={sourceFor(parameter)}
+          timeZone={timeZone}
           onApply={(next) => {
             onChange(parameter, applied(parameter, next));
             setChosen(null);
@@ -205,7 +210,7 @@ function FilterSheet(props: FilterBarProps & { changed: boolean }) {
       <div className="dash-sheet">
         <ul className="dash-sheet__list">
           {parameters.map((each) => {
-            const words = valueWords(each, currentValue(each, values));
+            const words = valueWords(each, currentValue(each, values), timeZone);
             return (
               <li key={each.id}>
                 <button

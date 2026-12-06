@@ -14,10 +14,21 @@ export type { RunPhase } from "../runs/events.ts";
  * event, and the `VisualizationRun` in it is one object per change.
  */
 
-/** What to run: a saved question as saved, or a query the page composed. */
+/**
+ * What to run: a saved question as saved (at a revision, with its query),
+ * or a query the page composed. Either way the request names the query its
+ * answer is to, so the answer's clicks are worked out from it.
+ */
 export type RunRequest =
-  | { kind: "question"; questionId: string }
+  | { kind: "question"; questionId: string; revision: number; query: StructuredQuery }
   | { kind: "query"; query: StructuredQuery };
+
+/** A request as one key: two requests with one key ask the same. */
+export function requestKey(request: RunRequest): string {
+  return request.kind === "question"
+    ? `question:${request.questionId}:${request.revision}`
+    : `query:${JSON.stringify(request.query)}`;
+}
 
 export interface RunSnapshot {
   /** What the visualization is given; null when nothing has run yet, or the first run was cancelled. */
@@ -31,6 +42,8 @@ export interface RunSnapshot {
   cancelled: boolean;
   /** The result on screen, the last one that arrived. */
   result: ResultSet | null;
+  /** The request `result` answers; an answer to another request than the page's now is out of date. */
+  answers: RunRequest | null;
   /** When that result arrived (`Date.now()`). */
   finishedAt: number | null;
 }
@@ -58,6 +71,7 @@ const IDLE: RunSnapshot = {
   phase: null,
   cancelled: false,
   result: null,
+  answers: null,
   finishedAt: null,
 };
 
@@ -110,6 +124,7 @@ export class QuestionRunner {
           this.#set({
             run: { status: "done", result: event.result },
             result: event.result,
+            answers: request,
             finishedAt: Date.now(),
             busy: false,
             startedAt: null,
@@ -160,6 +175,24 @@ export class QuestionRunner {
     });
   }
 
+  /**
+   * Stops the run under way because what should run changed: its answer is
+   * no one's now. The answer before, if any, stays, still saying what it
+   * answers. Unlike `cancel`, nothing says the person stopped it.
+   */
+  abandon(): void {
+    if (!this.#controller) return;
+    this.#controller.abort();
+    this.#controller = null;
+    const previous = this.#snapshot.result;
+    this.#set({
+      run: previous ? { status: "done", result: previous } : null,
+      busy: false,
+      startedAt: null,
+      phase: null,
+    });
+  }
+
   /** Cancels what is running; the page is leaving. */
   dispose(): void {
     this.#controller?.abort();
@@ -168,23 +201,36 @@ export class QuestionRunner {
 }
 
 /**
- * Runs `request` whenever it changes (by `key`, a short while after the
- * last change, so quick successive edits run once), cancels on leaving,
- * and gives the runner and its snapshot.
+ * Runs `request` whenever it changes (a short while after the last change,
+ * so quick successive edits run once), cancels on leaving, and gives the
+ * runner and its snapshot. Every change of what should run, to nothing
+ * included, stops the run under way at once: its answer would be to a
+ * question the page no longer asks.
  */
-export function useQuestionRun(
-  request: RunRequest | null,
-  key: string | null,
-): { runner: QuestionRunner; snapshot: RunSnapshot } {
+export function useQuestionRun(request: RunRequest | null): {
+  runner: QuestionRunner;
+  snapshot: RunSnapshot;
+} {
   const [runner] = useState(() => new QuestionRunner());
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot);
+  const key = request === null ? null : requestKey(request);
   useEffect(() => () => runner.dispose(), [runner]);
   useEffect(() => {
+    runner.abandon();
     if (request === null) return;
     const timer = window.setTimeout(() => runner.run(request), RUN_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [runner, key]);
   return { runner, snapshot };
+}
+
+/** Whether the snapshot's answer is the answer to `request`, the question as the page asks it now. */
+export function answersRequest(snapshot: RunSnapshot, request: RunRequest | null): boolean {
+  return (
+    request !== null &&
+    snapshot.answers !== null &&
+    requestKey(snapshot.answers) === requestKey(request)
+  );
 }
 
 /** How long after a change a run starts, so changes made in quick succession run once. */

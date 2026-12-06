@@ -35,6 +35,8 @@ export type EditorAction =
   | { type: "redo" }
   /** Another draft becomes the present one (back or forward, a drill), as a step that can be undone. */
   | { type: "replace"; draft: QuestionDraft }
+  /** A newer version of the saved question, taken when nothing was unsaved: history starts again. */
+  | { type: "reset"; draft: QuestionDraft }
   /** Clears the notice. */
   | { type: "dismiss" };
 
@@ -98,6 +100,8 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     }
     case "replace":
       return step(state, action.draft, null);
+    case "reset":
+      return initialEditor(action.draft);
     case "dismiss":
       return state.notice === null ? state : { ...state, notice: null };
   }

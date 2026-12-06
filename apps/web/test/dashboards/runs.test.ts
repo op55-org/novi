@@ -1,8 +1,8 @@
-import type { ResultSet } from "@novi/core";
+import { NoviError, type ParameterValue, type ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import type { RunStreamEvent, RunStreamOptions } from "../../src/api/index.ts";
 import { cardKey, DashboardRunner, type PlannedCard } from "../../src/features/dashboards/runs.ts";
-import { DASHBOARD_ID } from "./fixtures.ts";
+import { columnTarget, DASHBOARD_ID, parameter, questionCard, shown } from "./fixtures.ts";
 
 const result = (value: number): ResultSet => ({
   version: 1,
@@ -31,6 +31,8 @@ interface Stream {
   send: (event: RunStreamEvent) => void;
   /** Ends the stream as the server does after its last event. */
   end: () => void;
+  /** Fails the request, as when the server cannot be reached. */
+  fail: (error: unknown) => void;
   aborted: () => boolean;
 }
 
@@ -47,6 +49,7 @@ function runner(nearBatch = 2) {
         body: body as Stream["body"],
         send: (event) => options.onEvent(event),
         end: resolve,
+        fail: reject,
         aborted: () => options.signal?.aborted === true,
       });
     });
@@ -55,11 +58,29 @@ function runner(nearBatch = 2) {
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
-const card = (id: string, wired: { id: string; value: unknown }[] = []): PlannedCard => ({
-  id,
-  key: cardKey({ kind: "card" }, wired),
-  route: { kind: "card" },
-});
+/** A saved card of one question, wired to a text filter per entry, each with its value now. */
+function card(id: string, wired: { id: string; value: ParameterValue }[] = []): PlannedCard {
+  const saved = questionCard(
+    shown("Orders"),
+    { x: 0, y: 0, w: 6, h: 4 },
+    {
+      id,
+      questionId: "q1",
+      wiring: wired.map((each) => ({ parameterId: each.id, target: columnTarget("status") })),
+    },
+  );
+  if (saved.kind !== "question") throw new Error("Not a question card.");
+  return {
+    id,
+    key: cardKey({
+      route: { kind: "card" },
+      card: saved,
+      parameters: wired.map((each) => parameter(each.id, "text", { id: each.id })),
+      values: Object.fromEntries(wired.map((each) => [each.id, each.value])),
+    }),
+    route: { kind: "card" },
+  };
+}
 
 /** Answers every card of a stream and ends it. */
 function answerAll(stream: Stream | undefined, value = 1) {
@@ -300,6 +321,38 @@ describe("running a dashboard's cards", () => {
     expect(runs.sharedFailure).toBeNull();
   });
 
+  it("says once only what failed with its stream, not cards that failed for themselves in the same words", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    const down = { code: "unavailable", message: "The data source could not be reached." };
+    streams[0]?.send({ type: "error", key: "a", error: down });
+    streams[0]?.send({ type: "error", key: "b", error: down });
+    streams[0]?.send({ type: "done" });
+    streams[0]?.end();
+    await settle();
+    expect(runs.snapshot("a").run?.status).toBe("failed");
+    expect(runs.snapshot("a").failedWithStream).toBe(false);
+    expect(runs.sharedFailure).toBeNull();
+
+    // A stream that ends before it answers its cards failed as a whole.
+    runs.retryFailed();
+    await settle();
+    streams[1]?.end();
+    await settle();
+    expect(runs.snapshot("b").failedWithStream).toBe(true);
+    expect(String(runs.sharedFailure?.error)).toContain("ended the run without an answer");
+
+    // So did one whose request never answered.
+    runs.retryFailed();
+    await settle();
+    streams[2]?.fail(new NoviError("unavailable", "Novi's server could not be reached."));
+    await settle();
+    expect(String(runs.sharedFailure?.error)).toContain("could not be reached");
+  });
+
   it("does not share a refusal, which is card by card", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a"), card("b")], {});
@@ -320,7 +373,7 @@ describe("running a dashboard's cards", () => {
     const { runs, streams } = runner();
     const unsaved: PlannedCard = {
       id: "new",
-      key: cardKey({ kind: "question", questionId: "q1" }, []),
+      key: "q1",
       route: { kind: "question", questionId: "q1" },
     };
     runs.plan([unsaved], {});
@@ -328,6 +381,62 @@ describe("running a dashboard's cards", () => {
     await settle();
     expect(streams[0]?.url).toBe("/api/v1/questions/q1/run");
     expect(streams[0]?.body).toEqual({});
+  });
+
+  it("never asks for a card that left the plan, though a refresh makes its answer stale", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a", [{ id: "required", value: "Paid" }]), card("b")], {
+      required: "Paid",
+    });
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    // The required filter is cleared: a no longer runs; its card, still on screen, asks for a value.
+    runs.subscribe("a", () => {});
+    runs.plan([card("b")], {}, ["a", "b"]);
+    runs.refresh();
+    await settle();
+    expect(streams[1]?.body.cardIds).toEqual(["b"]);
+    answerAll(streams[1]);
+    await settle();
+    expect(streams).toHaveLength(2);
+  });
+
+  it("ends a stream that serves only cards that left the plan, and runs the planned ones", async () => {
+    const { runs, streams } = runner();
+    runs.plan([card("a"), card("b")], {}, ["a", "b", "c"]);
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    expect(streams[0]?.body.cardIds).toEqual(["a", "b"]);
+    // Another tab is shown before they answer.
+    runs.plan([card("c")], {}, ["a", "b", "c"]);
+    runs.setVisibility("c", "visible");
+    await settle();
+    expect(streams[0]?.aborted()).toBe(true);
+    expect(streams[1]?.body.cardIds).toEqual(["c"]);
+    expect(runs.snapshot("a").run).toBeNull();
+  });
+
+  it("shows a tab's kept answers when it comes back, without a run", async () => {
+    const { runs, streams } = runner();
+    const all = ["a", "b"];
+    runs.plan([card("a")], {}, all);
+    runs.setVisibility("a", "visible");
+    await settle();
+    answerAll(streams[0], 7);
+    await settle();
+    runs.plan([card("b")], {}, all);
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[1], 8);
+    await settle();
+    runs.plan([card("a")], {}, all);
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(runs.snapshot("a").run).toMatchObject({ status: "done" });
   });
 
   it("cancels what runs when the page goes, and asks again if it comes back", async () => {

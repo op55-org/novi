@@ -5,6 +5,7 @@ import {
   type FilterValue as ListedValue,
   runRoutes,
 } from "@novi/core";
+import { markBlanks } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
@@ -242,6 +243,8 @@ function TypedValues({
     setText("");
     setActive(-1);
   };
+  // Text is kept exactly as typed, blanks too; a number is read without them.
+  const typed = numeric ? text.trim() : text;
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && offered.length > 0) {
       event.preventDefault();
@@ -249,11 +252,11 @@ function TypedValues({
     } else if (event.key === "ArrowUp" && offered.length > 0) {
       event.preventDefault();
       setActive((current) => (current <= 0 ? offered.length - 1 : current - 1));
-    } else if (event.key === "Enter" && (text.trim() !== "" || active >= 0)) {
+    } else if (event.key === "Enter" && (typed !== "" || active >= 0)) {
       // Adds the value; the form submits only when nothing is being typed.
       event.preventDefault();
       const option = offered[active];
-      add(option ? option.value : text.trim());
+      add(option ? option.value : typed);
     } else if (event.key === "Backspace" && text === "" && values.length > 0) {
       onChange(values.slice(0, -1));
     }
@@ -270,7 +273,7 @@ function TypedValues({
         >
           {values.map((value) => (
             <li key={String(value)} className="filter-values__chip">
-              <span>{String(value)}</span>
+              <span>{typeof value === "string" ? markBlanks(value) : String(value)}</span>
               <button
                 type="button"
                 aria-label={t("Remove {value}", { value: String(value) })}

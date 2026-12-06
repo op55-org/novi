@@ -5,6 +5,7 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  parseSearchWith,
   type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
@@ -19,8 +20,10 @@ import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
 import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
+import { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
+import { parseExactJson } from "./search.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
 import { Shell, ShellPending } from "./shell/Shell.tsx";
 
@@ -32,6 +35,8 @@ import { Shell, ShellPending } from "./shell/Shell.tsx";
 
 export interface RouterContext {
   queryClient: QueryClient;
+  /** Work kept in this tab while its page is left (see `keep.ts`). */
+  keep: KeptWork;
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -381,12 +386,13 @@ export function createAppRouter(
 ) {
   return createRouter({
     routeTree,
-    context: { queryClient },
+    context: { queryClient, keep: new KeptWork() },
     ...(options.history ? { history: options.history } : {}),
     // TanStack Query decides when data is fresh; the router keeps no cache of its own.
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: RouteError,
     scrollRestoration: true,
+    parseSearch: parseSearchWith(parseExactJson),
   });
 }
 
