@@ -46,16 +46,22 @@ describe("functions the data source's engine cannot run", () => {
     expect(within(popover).queryByRole("option", { name: /^Approximate/ })).toBeNull();
   });
 
-  it("are named in a question that uses one", async () => {
+  it("are named in a question that uses one, once, where its answer would be", async () => {
     const median: StructuredQuery = {
       ...ordersQuery(),
       stages: [{ aggregations: [{ name: "median", expr: call("median", [col("total")]) }] }],
     };
     const api = shop();
     openQuestion(api, withDraft("/question/new", draftOf(median)));
-    expect(await screen.findAllByText(/This data source cannot compute Median/)).not.toHaveLength(
-      0,
-    );
+    const answer = await screen.findByRole("region", { name: "Answer" });
+    const line = await within(answer).findByText("This data source cannot compute Median.");
+    // One line: no heading, no instruction, said once.
+    expect(within(answer).queryByRole("heading")).toBeNull();
+    expect(within(answer).getAllByText(/cannot compute Median/)).toHaveLength(1);
+    expect(answer.textContent).not.toMatch(/cannot run yet|Fix or remove/);
+    // The part stays marked in the sentence, and the line is its description.
+    const part = screen.getByRole("button", { name: /^Measure: Median of Total, has a problem/ });
+    expect(part.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
     // The page says so itself: it asks the server for no run (which would refuse it with the same words).
     await act(() => new Promise((done) => setTimeout(done, 300)));
     expect(api.runs).toEqual([]);

@@ -72,12 +72,13 @@ describe("building with less access", () => {
     await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
     const limit = await screen.findByRole("dialog", { name: "Row limit" });
     await user.click(within(limit).getByRole("button", { name: "First 10 rows" }));
+    const answer = screen.getByRole("region", { name: "Answer" });
     expect(
-      await screen.findByRole("heading", {
-        name: "You don't have access to build questions on Customers",
-      }),
+      await within(answer).findByText(
+        "You don't have access to build questions on Customers. An administrator can give you access.",
+      ),
     ).toBeDefined();
-    expect(screen.getByText("An administrator can give you access.")).toBeDefined();
+    expect(within(answer).queryByRole("heading")).toBeNull();
     expect(api.runs).toHaveLength(1);
 
     // The sentence keeps its controls: the grouping that reads Customers is removed.

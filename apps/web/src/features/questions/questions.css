@@ -562,3 +562,11 @@ fieldset.question-filter__presets {
 .question-result__stage[data-stale] .viz__body {
   opacity: 0.55;
 }
+
+/* Why the question cannot run, in one line where its answer would be. */
+.question-problem {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--ink-2);
+  text-align: center;
+}

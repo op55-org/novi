@@ -24,6 +24,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
@@ -37,7 +38,6 @@ import { t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
-  EmptyState,
   ErrorState,
   errorMessage,
   IconButton,
@@ -46,7 +46,6 @@ import {
   Loading,
   Menu,
   type MenuEntry,
-  NoAccess,
   Notice,
   Skeleton,
   useToast,
@@ -249,6 +248,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     [query, metadata],
   );
   const broken = hasErrors(problems);
+  const problemId = useId();
   // The saved question runs by its route only as the page last read it: the route runs what the
   // server has now, which a draft of an older revision does not ask.
   const asSaved =
@@ -473,6 +473,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       query={query}
       metadata={metadata}
       timeZone={timeZone}
+      problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
     />
@@ -482,28 +483,28 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     </Loading>
   );
 
-  // A draft that is not the saved question as saved runs as a query: one reading a table the
-  // person may not build on cannot, and says which and who can change that.
+  // A draft that cannot run says why in one line where its answer would be: a part the data
+  // source cannot run (marked in the sentence, which takes this line as its description), or a
+  // table the person may not build on, and who can change that.
   const blocked =
     metadata && !broken && !canQuery && !asSaved ? blockedTable(query, metadata) : undefined;
   let stageNotice: ReactNode;
   if (blocked !== undefined) {
     stageNotice = (
-      <NoAccess
-        size="compact"
-        what={t("build questions on {table}", { table: blocked })}
-        headingLevel={2}
-      />
+      <p className="question-problem">
+        {t(
+          "You don't have access to build questions on {table}. An administrator can give you access.",
+          {
+            table: blocked,
+          },
+        )}
+      </p>
     );
   } else if (metadata && broken) {
     stageNotice = (
-      <EmptyState
-        size="compact"
-        title={t("This question cannot run yet")}
-        description={t("Fix or remove the marked part: {problem}", {
-          problem: problems.find((problem) => problem.severity === "error")?.message ?? "",
-        })}
-      />
+      <p className="question-problem" id={problemId}>
+        {problems.find((problem) => problem.severity === "error")?.message ?? ""}
+      </p>
     );
   }
 
