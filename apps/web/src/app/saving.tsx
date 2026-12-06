@@ -235,16 +235,27 @@ export interface InTurn {
  * page's own earlier save has since replaced goes on top of that save. The
  * page knows which revisions its own saves made, and only those: a save
  * someone else got ahead of is still refused with `conflict`. What each
- * save sends is what it was asked to send.
+ * save sends is what it was asked to send. A save still waiting for its
+ * turn when the screen goes away is never sent: its `run` rejects as a
+ * request ended on purpose (`isAbort`). One already sent cannot be taken
+ * back.
  */
 export function useInTurn(): InTurn {
   // The last save asked for, settled or not: the next waits for it.
   const last = useRef<Promise<unknown>>(Promise.resolve());
   // Each revision a save of this page's was sent from, and the revision that save made.
   const made = useRef(new Map<number, number>());
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   const run = useCallback(
     <T extends { revision: number }>(from: number, send: (revision: number) => Promise<T>) => {
       const turn = last.current.then(async () => {
+        if (gone.current) throw leftTheScreen();
         let revision = from;
         for (let next = made.current.get(revision); next !== undefined && next > revision; ) {
           revision = next;

@@ -282,6 +282,34 @@ describe("a rename and Save changes of one question", () => {
     });
   });
 
+  it("never sends a save still waiting for its turn once the page is left", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    const title = screen.getByRole("textbox", { name: "Question name" });
+    await user.clear(title);
+    await user.type(title, "Ten orders");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    // The rename is on its way and the save waits for it. The person leaves, and says so.
+    void app.router.navigate({ to: "/" });
+    const asked = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(asked).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/"));
+
+    held.end();
+    await new Promise((done) => setTimeout(done, 50));
+    // The rename was sent before they left and stands; the save was never sent.
+    expect(api.updates).toEqual([{ revision: 1, name: "Ten orders" }]);
+    expect(api.questions.get(ID)).toMatchObject({
+      name: "Ten orders",
+      revision: 2,
+      query: counted,
+    });
+  });
+
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
     const { api } = shop();
     openQuestion(api, `/question/${ID}`);

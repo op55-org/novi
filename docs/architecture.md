@@ -1965,7 +1965,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question go in turn (`useInTurn` in `app/saving.tsx`), whatever sent
   them: each starts once the one before has answered, and one asked for
   from a revision the page's own save has since replaced goes on top of
-  that save. A save someone else got ahead of is still refused.
+  that save. A save someone else got ahead of is still refused, and one
+  still waiting for its turn when the page is left is never sent.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
