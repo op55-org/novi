@@ -1935,7 +1935,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   carries `?q=~`, the store's scope, and the draft's key, so drills,
   reloads, and the back button work while nothing of a draft can be read
   from an address. The store says where it kept each thing: in storage,
-  where a reload finds it, or in memory alone (storage full or refused).
+  where a reload finds it, or in memory alone (storage full or refused,
+  or not yet holding whose the store is, which a reload reads first).
   While a page's unsaved work, or the dashboard draft a question is built
   for, is held in memory alone, the page asks before the tab unloads and
   says so in one line where its save buttons are. The store is bounded

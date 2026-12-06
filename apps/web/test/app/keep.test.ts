@@ -58,6 +58,24 @@ describe("where the store kept something", () => {
     expect(new KeptWork().get("dashboard-edit.x")).toBeUndefined();
   });
 
+  it("is memory alone while storage does not hold whose the store is, and storage once it does", () => {
+    const keep = new KeptWork();
+    // Storage refuses while the person signs in: only memory knows whose the store is.
+    refuseWrites();
+    keep.claim("ada");
+    // A reload would find a store that is nobody's and forget all of it.
+    expect(keep.put("draft.a", { limit: 10 })).toBe("memory");
+    expect(keep.where("draft.a")).toBe("memory");
+
+    // Storage takes writes again: the next thing kept stores whose the store is first.
+    storage.full = false;
+    expect(keep.put("draft.a", { limit: 20 })).toBe("storage");
+    expect(keep.where("draft.a")).toBe("storage");
+    const reloaded = new KeptWork();
+    reloaded.claim("ada");
+    expect(reloaded.get("draft.a")).toEqual({ limit: 20 });
+  });
+
   it("tells those who listen each time it changes", () => {
     const keep = new KeptWork();
     const heard = vi.fn();

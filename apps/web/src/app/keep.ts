@@ -15,7 +15,8 @@ import { useEffect, useSyncExternalStore } from "react";
  * forgotten oldest first, by count and by size, before storage is full,
  * and when a write is refused anyway, the oldest stored are forgotten and
  * it is tried again once before memory alone holds it. What a page shows
- * (`show`) is never forgotten to make room.
+ * (`show`) is never forgotten to make room. Whose the store is must be in
+ * storage too: until it is, everything is in memory alone.
  *
  * It belongs to the person signed in: the session forgets it all when they
  * sign out or someone else signs in, and claims it for whoever it finds
@@ -93,12 +94,25 @@ export class KeptWork {
     this.#makeRoom(key);
     const raw = JSON.stringify({ text, at });
     entry.stored =
-      this.#store(key, raw) || (this.#forgetStored(key, text.length) && this.#store(key, raw));
+      (key === OWNER || this.#ownerStored()) &&
+      (this.#store(key, raw) || (this.#forgetStored(key, text.length) && this.#store(key, raw)));
     // A copy stored before is older than what memory holds now: a reload must not find it.
     if (!entry.stored) this.#unstore(key);
     // Whose the store is changes where nothing is kept, and may be put while a page draws.
     if (key !== OWNER) this.#changed();
     return entry.stored ? "storage" : "memory";
+  }
+
+  /**
+   * Whether storage holds whose the store is, storing it now when only
+   * memory does. A reload reads that first and forgets a store that is
+   * nobody's, so nothing kept is safe from a reload until it is stored.
+   */
+  #ownerStored(): boolean {
+    const owner = this.#memory.get(OWNER);
+    if (!owner || owner.stored) return true;
+    owner.stored = this.#store(OWNER, JSON.stringify({ text: owner.text, at: owner.at }));
+    return owner.stored;
   }
 
   /** Where what is under `key` is kept; undefined when it is not. */
