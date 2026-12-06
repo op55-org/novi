@@ -329,7 +329,7 @@ interface Lease {
   lingering: RunOptions["lingering"];
   /** How the stop ended, once one was sent. */
   stopped: Promise<StopOutcome> | null;
-  /** Called once the server confirmed a stopped statement ended. */
+  /** Called once a stopped statement has ended: the server confirmed it, or its time limit passed. */
   ended: (() => void) | null;
 }
 
@@ -519,11 +519,12 @@ class ClickHouseConnection implements Connection {
       const attempt = this.#kill(lease.queryId);
       this.#kills.add(attempt);
       void attempt.then(() => this.#kills.delete(attempt));
-      // A stop the server did not confirm counts until the statement's own time limit has passed.
-      lease.stopped = attempt.then((outcome) => {
-        if (!outcome.confirmed) return waitedOut(lease.deadline, outcome);
+      // A stop the server did not confirm counts until the statement's own time limit has
+      // passed. Either way the statement has ended by then, and its record is asked for.
+      lease.stopped = attempt.then(async (outcome) => {
+        const settled = outcome.confirmed ? outcome : await waitedOut(lease.deadline, outcome);
         lease.ended?.();
-        return outcome;
+        return settled;
       });
       lease.lingering?.(lease.stopped);
     }
