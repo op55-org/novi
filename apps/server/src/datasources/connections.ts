@@ -65,7 +65,12 @@ export interface ConnectionManager {
    * saved. The caller closes it.
    */
   open(engine: string, config: FormValue, timeZone: string | null): Promise<Connection>;
-  /** Retires a source's pool: it closes once the runs on it end. */
+  /**
+   * Retires a source's pool if its settings have changed since it was
+   * opened: it closes once the runs on it end. Call it after a change to
+   * the connection is committed, so the old pool does not wait for the
+   * next use to be replaced.
+   */
   invalidate(datasourceId: string): Promise<void>;
   /** Closes a deleted source's pools at once and removes its work folder. */
   forget(datasourceId: string): Promise<void>;
@@ -257,8 +262,15 @@ export function createConnectionManager(deps: {
     },
     open,
     async invalidate(id) {
+      const [source] = await deps.db
+        .select({ settingsVersion: dataSources.settingsVersion })
+        .from(dataSources)
+        .where(eq(dataSources.id, id));
+      // A use may have leased since the change was committed and opened the pool for the
+      // settings as they now are: that one stays, or two pools of one generation would
+      // share a work folder.
       const pool = current.get(id);
-      if (pool) retire(pool);
+      if (pool && (source === undefined || pool.generation < source.settingsVersion)) retire(pool);
     },
     async forget(id) {
       await Promise.all(poolsOf(id).map((pool) => close(pool)));

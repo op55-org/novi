@@ -114,10 +114,29 @@ describe("pools", () => {
     await pools.closeAll();
   });
 
+  it("keeps the pool a use opened for the new settings before the change's own notice came", async () => {
+    const pools = manager();
+    const old = await pools.lease(sourceId);
+    // The change is committed, and a run leases before the one who made it says so.
+    await changeSettings();
+    const first = await pools.lease(sourceId);
+    const before = { connects: server.fake.connects.length, closes: server.fake.closes };
+    await pools.invalidate(sourceId);
+    const second = await pools.lease(sourceId);
+    // One pool for one generation of the settings: two would share its work folder.
+    expect(second.connection).toBe(first.connection);
+    expect(server.fake.connects.length).toBe(before.connects);
+    for (const lease of [old, first, second]) lease.release();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(server.fake.closes - before.closes).toBe(1);
+    await pools.closeAll();
+  });
+
   it("closes a replaced pool at the bound even if a use never ends", async () => {
     const pools = manager(50);
     const before = server.fake.closes;
     const stuck = await pools.lease(sourceId);
+    await changeSettings();
     await pools.invalidate(sourceId);
     expect(server.fake.closes).toBe(before);
     await new Promise((resolve) => setTimeout(resolve, 120));
