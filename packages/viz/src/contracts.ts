@@ -177,7 +177,7 @@ export interface BuildInput<S> {
  * | `beyond-first` | Come after the one row a tile or dial shows. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
- * | `shared` | Share a pivot's cell with another row, where their measure does not add up. |
+ * | `shared` | Are drawn, in a pivot's cell they share with another row, but their measure, which does not add up, is not shown there. |
  */
 export type DrawingIssueReason =
   | "missing"
