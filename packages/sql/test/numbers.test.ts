@@ -446,3 +446,73 @@ function binary(value: number): { units: bigint; scale: number } {
   if (power >= 0) return { units: significand << BigInt(power), scale: 0 };
   return { units: significand * 5n ** BigInt(-power), scale: -power };
 }
+
+describe("DuckDB's widest unsigned whole numbers", () => {
+  it("compare with constants exactly, as stored, and refuse other whole numbers", async () => {
+    const duckdb = engines.find((engine) => engine.id === "duckdb");
+    if (duckdb === undefined) throw new Error("DuckDB is embedded and always runs.");
+    const largest = "340282366920938463463374607431768211455";
+    await duckdb.create(
+      "unsigned",
+      [
+        ["id", "INTEGER"],
+        ["x", "UHUGEINT"],
+        ["y", "INTEGER"],
+      ],
+      [
+        [1, largest, 1],
+        [2, "0", -1],
+        [3, null, 0],
+      ],
+    );
+    const info = (name: string, databaseType: string): ColumnInfo => ({
+      ...(relation("duckdb").columns[0] as ColumnInfo),
+      name,
+      displayName: name,
+      databaseType,
+      primaryKey: name === "id",
+    });
+    const metadata = metadataFrom([
+      {
+        schema: SCHEMAS.duckdb,
+        name: "unsigned",
+        displayName: "unsigned",
+        columns: [info("id", "INTEGER"), info("x", "UHUGEINT"), info("y", "INTEGER")],
+      },
+    ]);
+    const ids = async (filter: Expr) => {
+      const resolved = resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS.duckdb, table: "unsigned" },
+          stages: [
+            {
+              filters: [filter],
+              fields: [col("id")],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+          ],
+        },
+        metadata,
+      );
+      const result = tryCompile(resolved, duckdb.dialect, { reportTimeZone: "UTC", weekStart: 1 });
+      if (!result.ok) return result.diagnostics.map((diagnostic) => diagnostic.code);
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+      return (await run(duckdb, result.request, result.decoding, zones)).map((row) => row[0]);
+    };
+    const x = col("x");
+    expect(await ids(call("<", [x, lit(1)]))).toEqual([2]);
+    expect(await ids(call(">=", [x, lit(1)]))).toEqual([1]);
+    expect(
+      await ids(call(">", [x, lit("99999999999999999999999999999999999999", "number")])),
+    ).toEqual([1]);
+    expect(await ids(call(">", [x, lit(-1)]))).toEqual([1, 2]);
+    expect(await ids(call("=", [x, lit(-1)]))).toEqual([]);
+    expect(await ids(call("!=", [x, lit(0)]))).toEqual([1, 3]);
+    expect(await ids(call("in", [x, lit(-1), lit(0)]))).toEqual([2]);
+    expect(await ids(call("=", [x, x]))).toEqual([1, 2]);
+    expect(await ids(call("=", [x, col("y")]))).toEqual(["unsupported-function"]);
+  });
+});

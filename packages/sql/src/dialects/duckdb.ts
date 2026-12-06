@@ -103,8 +103,69 @@ function fromLocal(local: Sql, name: string): Sql {
 const matches = (text: Sql, pattern: string): Sql =>
   sql`REGEXP_FULL_MATCH(${text}, ${quoted(pattern)})`;
 
+const isUnsignedHuge = (value: Compiled): boolean =>
+  value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT";
+
+/** A whole-number constant's value, exactly; undefined for anything else. */
+function wholeConstant(value: Compiled): bigint | undefined {
+  const constant = value.literal?.value;
+  if (typeof constant === "number" && Number.isInteger(constant)) return BigInt(constant);
+  if (
+    typeof constant === "string" &&
+    value.literal?.as === "number" &&
+    /^[-+]?\d+$/.test(constant.trim())
+  ) {
+    return BigInt(constant.trim());
+  }
+  return undefined;
+}
+
+/**
+ * A comparison with a `UHUGEINT`, which DuckDB makes by casting both sides
+ * to `HUGEINT` and fails on values past it: a whole-number constant of zero
+ * or more is cast to `UHUGEINT` instead, so the column is compared as
+ * stored; one below zero, which no such value equals, is compared with the
+ * column as a double, whose order is the same there, or left out of a
+ * list. Another whole number
+ * cannot be compared exactly and is refused; doubles compare as doubles.
+ */
+function unsignedHuge(writer: FunctionWriter): FunctionWriter {
+  return (context) => {
+    if (!context.args.some(isUnsignedHuge)) return writer(context);
+    const huge = context.args.find(isUnsignedHuge) as Compiled;
+    let negative = false;
+    const args: Compiled[] = [];
+    for (const arg of context.args) {
+      const constant = arg === huge ? undefined : wholeConstant(arg);
+      if (constant !== undefined && constant >= 0n) {
+        args.push({ ...arg, sql: sql`CAST(${arg.sql} AS UHUGEINT)` });
+      } else if (constant !== undefined) {
+        if (context.call.fn.name === "in") continue;
+        negative = true;
+        args.push(arg);
+      } else if (arg.type === "integer" && !isUnsignedHuge(arg) && arg.literal?.value !== null) {
+        return context.unsupported(UNSIGNED_HUGE);
+      } else args.push(arg);
+    }
+    const rewritten = negative
+      ? args.map((arg) =>
+          isUnsignedHuge(arg)
+            ? { ...arg, sql: sql`CAST(${arg.sql} AS DOUBLE)`, type: "float" as const }
+            : arg,
+        )
+      : args;
+    return writer({ ...context, args: rewritten });
+  };
+}
+
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
+  ...Object.fromEntries(
+    ["=", "!=", "<", "<=", ">", ">=", "in"].map((name) => [
+      name,
+      unsignedHuge(STANDARD_FUNCTIONS[name] as FunctionWriter),
+    ]),
+  ),
   "+": wideTagged(arithmetic["+"]),
   "-": wideTagged(arithmetic["-"]),
   "*": wideTagged(arithmetic["*"]),
