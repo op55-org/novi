@@ -113,7 +113,9 @@ are under the form's "Advanced options".
 
 ### Encryption
 
-PostgreSQL, MySQL, ClickHouse, and Redshift offer the same choices.
+PostgreSQL, MySQL, ClickHouse, and Redshift offer the same choices, and
+a new data source starts at "Encrypted and verified". A data source keeps
+the choice it was saved with.
 
 | Choice | Means |
 | --- | --- |
@@ -126,6 +128,13 @@ of the authority that signed the server's certificate, in PEM format (it
 starts with `-----BEGIN CERTIFICATE-----`). Leave it empty to trust the
 usual public authorities. Managed databases that sign with their own
 authority, such as Amazon RDS, need theirs here.
+
+When the certificate cannot be verified, testing the connection says
+why (an authority Novi does not trust, another host name, expired) and
+the two ways on: give the certificate of the authority that signed it,
+or choose "Encrypted, certificate not checked". When the server accepts
+no encryption at all, the ways on are to turn TLS on at the server, or
+to choose "Off".
 
 ### Stopping queries
 
@@ -180,7 +189,8 @@ Files must be in a folder [the operator allows](#what-data-sources-may-reach).
 | Port | 5432 | |
 | Database name | | |
 | User name, Password | | An account that can only read (below). |
-| Encryption (TLS) | Encrypted, certificate not checked | [Encryption](#encryption). |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). |
 | Connections at most (advanced) | 5 | How many connections Novi may open to the database at once. |
 
 Novi never writes, and runs each statement in a read-only transaction

@@ -67,7 +67,6 @@ const TEST_TIMEOUT_MS = 15_000;
  */
 const FORM_OPTIONS: ServerFormOptions = {
   port: 5439,
-  tls: "verify",
   host: "examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com",
   database: "dev",
   connections: 4,

@@ -10,6 +10,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  TLS_REFUSED,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -244,11 +245,7 @@ export class WirePool {
     if (network !== undefined) return unavailable(network);
     const tls = tlsMessage(error);
     if (tls !== undefined) return unavailable(tls);
-    if (/does not support SSL/i.test(message)) {
-      return unavailable(
-        "The server does not accept encrypted connections. Turn encryption off for this data source, or enable TLS on the server.",
-      );
-    }
+    if (/does not support SSL/i.test(message)) return unavailable(TLS_REFUSED);
     if (/timeout expired|timeout exceeded|connection timeout/i.test(message)) {
       return unavailable(
         `Novi could not connect to ${this.#where} in time. Check the host and port, and that a firewall lets Novi's server through.`,
