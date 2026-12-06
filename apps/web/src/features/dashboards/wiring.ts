@@ -8,7 +8,7 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameExpr } from "@novi/query";
+import { filterTargets, sameExpr, sameField, sameTableColumn } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
@@ -41,20 +41,6 @@ export function targetKey(target: ParameterTarget): string {
 export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
   return sameExpr(a, b);
 }
-
-/** Whether two columns read the same field of the same table, through foreign keys or not. */
-export function sameField(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
-  return (
-    a !== undefined &&
-    b !== undefined &&
-    a.schema === b.schema &&
-    a.table === b.table &&
-    a.column === b.column
-  );
-}
-
-const fieldKey = (field: FieldOrigin) =>
-  `${field.schema ?? ""}\u0000${field.table}\u0000${field.column}`;
 
 /**
  * The targets a filter of `type` can be wired to on a card's question: the
@@ -106,14 +92,43 @@ export interface AutoWiring {
   wiring: Map<string, ParameterTarget>;
 }
 
+/** Whether a target offers the column of `field`'s table that `field` reads, by any path; or the SQL variable `tag`. */
+function offers(choice: TargetChoice, like: { field?: FieldOrigin; tag?: string }): boolean {
+  if (like.field) return sameTableColumn(choice.field, like.field);
+  return choice.target.type === "tag" && choice.target.name === like.tag;
+}
+
+/**
+ * The target a card wires a filter to, for a column of a table that may
+ * be reached on the card more than one way: its own column, or the one
+ * reached through the fewest foreign keys. Two ways equally near (a
+ * shipping and a billing address) are left for the person to choose, so
+ * a filter never quietly filters the wrong one. A SQL variable is matched
+ * by name.
+ */
+export function targetFor(
+  targets: readonly TargetChoice[],
+  like: { field?: FieldOrigin; tag?: string },
+): TargetChoice | undefined {
+  const matching = targets.filter((choice) => offers(choice, like));
+  const steps = (choice: TargetChoice) => choice.field?.via?.length ?? 0;
+  const fewest = Math.min(...matching.map(steps));
+  const nearest = matching.filter((choice) => steps(choice) === fewest);
+  const [first] = nearest;
+  if (!first) return undefined;
+  const one =
+    nearest.length === 1 || nearest.every((choice) => sameField(choice.field, first.field));
+  return one ? first : undefined;
+}
+
 /**
  * Wires a new filter at once: to the field the most cards have as a column
  * of their own (then the most that reach it through a foreign key; among
  * those, a category first and an identifier last; one another filter
- * already filters, after the rest), on every card that offers it, the same field
- * or a field one foreign key away. A SQL question's variables are matched
- * by name. The filter is named after that field's column. Cards in reading
- * order break ties.
+ * already filters, after the rest), on every card that offers it, the same
+ * field or a field one foreign key away (`targetFor`). A SQL question's
+ * variables are matched by name. The filter is named after that field's
+ * column. Cards in reading order break ties.
  */
 export function autoWire(
   cards: readonly CardTargets[],
@@ -121,61 +136,69 @@ export function autoWire(
   /** Targets other filters are wired to already, by card: their fields come last. */
   taken: ReadonlyMap<string, readonly ParameterTarget[]> = new Map(),
 ): AutoWiring {
-  const counts = new Map<
-    string,
-    { own: number; count: number; rank: number; label: string; order: number }
-  >();
-  const keyOf = (choice: TargetChoice) =>
+  interface Group {
+    like: { field?: FieldOrigin; tag?: string };
+    own: number;
+    count: number;
+    rank: number;
+    label: string;
+    order: number;
+  }
+  const likeOf = (choice: TargetChoice): Group["like"] | null =>
     choice.field
-      ? `field:${fieldKey(choice.field)}`
+      ? { field: choice.field }
       : choice.target.type === "tag"
-        ? `tag:${choice.target.name}`
+        ? { tag: choice.target.name }
         : null;
-  const used = new Set<string>();
+  const used: TargetChoice[] = [];
   for (const card of cards) {
     for (const target of taken.get(card.cardId) ?? []) {
       const choice = card.targets.find((each) => sameTarget(each.target, target));
-      const key = choice ? keyOf(choice) : null;
-      if (key) used.add(key);
+      if (choice) used.push(choice);
     }
   }
-  let order = 0;
+  const isUsed = (group: Group) => used.some((choice) => offers(choice, group.like));
+  const groups: Group[] = [];
   for (const card of cards) {
-    const seen = new Set<string>();
     for (const choice of card.targets) {
-      const key = keyOf(choice);
-      if (key === null || seen.has(key)) continue;
-      seen.add(key);
-      // A card's own column counts first: a field one foreign key away is a second choice.
-      const own = (choice.field?.via?.length ?? 0) === 0 ? 1 : 0;
-      const entry = counts.get(key);
-      if (entry) {
-        entry.count += 1;
-        entry.own += own;
-      } else
-        counts.set(key, { own, count: 1, rank: choice.rank, label: choice.label, order: order++ });
+      const like = likeOf(choice);
+      if (like === null || groups.some((group) => offers(choice, group.like))) continue;
+      groups.push({
+        like,
+        own: 0,
+        count: 0,
+        rank: choice.rank,
+        label: choice.label,
+        order: groups.length,
+      });
     }
   }
-  const best = [...counts.entries()].sort(
-    ([keyA, a], [keyB, b]) =>
-      Number(used.has(keyA)) - Number(used.has(keyB)) ||
-      b.own - a.own ||
-      b.count - a.count ||
-      a.rank - b.rank ||
-      a.order - b.order,
-  )[0];
+  for (const group of groups) {
+    for (const card of cards) {
+      const chosen = targetFor(card.targets, group.like);
+      if (!chosen) continue;
+      group.count += 1;
+      // A card's own column counts first: a field one foreign key away is a second choice.
+      if ((chosen.field?.via?.length ?? 0) === 0) group.own += 1;
+    }
+  }
+  const best = groups
+    .filter((group) => group.count > 0)
+    .sort(
+      (a, b) =>
+        Number(isUsed(a)) - Number(isUsed(b)) ||
+        b.own - a.own ||
+        b.count - a.count ||
+        a.rank - b.rank ||
+        a.order - b.order,
+    )[0];
   const wiring = new Map<string, ParameterTarget>();
   if (!best) return { name: fallbackName, wiring };
-  const [key, entry] = best;
   for (const card of cards) {
-    // The column itself before one a foreign key away, and the first step before later ones.
-    const matching = card.targets
-      .filter((choice) => keyOf(choice) === key)
-      .sort((a, b) => (a.field?.via?.length ?? 0) - (b.field?.via?.length ?? 0));
-    const chosen = matching[0];
+    const chosen = targetFor(card.targets, best.like);
     if (chosen) wiring.set(card.cardId, chosen.target);
   }
-  return { name: columnName(entry.label), wiring };
+  return { name: columnName(best.label), wiring };
 }
 
 /** A target's label without the path to it: "Product → Category" is "Category". */

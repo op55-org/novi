@@ -1144,8 +1144,13 @@ scheduled reports use.
   no), names it after the column most of the questions have as their own,
   and wires it at once to every card that has that field or reaches it one
   foreign key away; a field another filter of the kind already filters
-  comes last. Lists of values come from the wired columns, through the
-  query pipeline, with search (see "Value lists").
+  comes last. A card that reaches the field by two keys equally near (a
+  shipping and a billing address) is left for the person to wire. A click
+  on a value sets the filters wired to that column reached the same way,
+  never one wired through another key to the same table; the query
+  library decides what is the same field (`sameField`). Lists of values
+  come from the wired columns, through the query pipeline, with search
+  (see "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed (another question, filter, target, or filter type) must
   be one the builder offers for the card's question as it is now (a column

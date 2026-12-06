@@ -16,6 +16,7 @@ import {
   type CardTargets,
   clickFilters,
   columnName,
+  targetFor,
   targetsFor,
 } from "../../src/features/dashboards/wiring.ts";
 import { DATASOURCE, metadata, ordersQuery } from "../questions/fixtures.tsx";
@@ -221,6 +222,31 @@ describe("wiring a filter", () => {
     expect(autoWire([], "Date range")).toEqual({ name: "Date range", wiring: new Map() });
   });
 
+  it("leaves a card alone when two keys reach the field equally, and wires the one that is its own", () => {
+    const country = { schema: null, table: "addresses", column: "country" };
+    const shipTo = { ...country, via: ["ship_to_id"] };
+    const billTo = { ...country, via: ["bill_to_id"] };
+    const cards: CardTargets[] = [
+      {
+        cardId: "addresses",
+        targets: [{ target: columnTarget("country"), label: "Country", field: country, rank: 0 }],
+      },
+      {
+        cardId: "shipments",
+        targets: [
+          { target: columnTarget("ship"), label: "Ship to → Country", field: shipTo, rank: 0 },
+          { target: columnTarget("bill"), label: "Bill to → Country", field: billTo, rank: 0 },
+        ],
+      },
+    ];
+    const wired = autoWire(cards, "Country");
+    expect(wired.name).toBe("Country");
+    expect([...wired.wiring.entries()]).toEqual([["addresses", columnTarget("country")]]);
+    // Its own column is nearer than any reached through a key.
+    const own = { target: columnTarget("own"), label: "Country", field: country, rank: 0 };
+    expect(targetFor([...(cards[1]?.targets ?? []), own], { field: country })).toBe(own);
+  });
+
   it("names a filter after the column, not the path to it", () => {
     expect(columnName("Product → Category")).toBe("Category");
     expect(columnName("{{status}}")).toBe("status");
@@ -262,6 +288,29 @@ describe("what a click filters", () => {
       { parameter: one, value: "Paid", label: "Status is Paid" },
       { parameter: several, value: ["Paid"], label: "State is Paid" },
     ]);
+  });
+
+  it("sets only the filter wired to the clicked column, though another key reaches the same table", () => {
+    const country = { schema: null, table: "addresses", column: "country" };
+    const shipColumn = {
+      name: "ship_country",
+      displayName: "Ship to → Country",
+      baseType: "string",
+      field: { ...country, via: ["ship_to_id"] },
+    } as ResultColumn;
+    const shipping = parameter("Shipping country", "text");
+    const billing = parameter("Billing country", "text");
+    const found = clickFilters(
+      [{ column: "ship_country", value: "France" }],
+      [shipColumn],
+      [
+        { parameter: billing, field: { ...country, via: ["bill_to_id"] } },
+        { parameter: shipping, field: { ...country, via: ["ship_to_id"] } },
+      ],
+      format,
+      formatRange,
+    );
+    expect(found.map((each) => each.parameter.name)).toEqual(["Shipping country"]);
   });
 
   it("sets a number filter to the digits clicked, never through a double", () => {

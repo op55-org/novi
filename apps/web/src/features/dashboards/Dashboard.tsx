@@ -117,7 +117,7 @@ import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./ru
 import { cardShape, phoneHeight } from "./shape.ts";
 import { clearStashedEdit, peekStashedEdit, stashEdit } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
-import { autoWire, clickFilters, type TargetChoice, targetsFor } from "./wiring.ts";
+import { autoWire, clickFilters, type TargetChoice, targetFor, targetsFor } from "./wiring.ts";
 
 /** The editor's grid, with its library: loaded when Edit is near (hovered or focused), not for viewing. */
 const loadEditGrid = () => import("./grid/EditGrid.tsx");
@@ -450,14 +450,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         );
         return choice?.field ? [choice.field] : [];
       });
-      const mine = targetsFor(entry.question, entry.metadata, parameter.type).find((choice) =>
-        fields.some(
-          (field) =>
-            choice.field?.schema === field.schema &&
-            choice.field?.table === field.table &&
-            choice.field?.column === field.column,
-        ),
-      );
+      const offered = targetsFor(entry.question, entry.metadata, parameter.type);
+      const mine = fields
+        .map((field) => targetFor(offered, { field }))
+        .find((choice) => choice !== undefined);
       if (mine) wires.push({ parameterId: parameter.id, target: mine.target });
     }
     return wires;
