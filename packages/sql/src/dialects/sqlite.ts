@@ -2,12 +2,15 @@ import type { TimeUnit } from "@novi/core";
 import { SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  doubleHolds,
   engineError,
   errorField,
+  fitsInt64,
   limitClause,
   nullsLast,
+  numberOverflow,
   plainOutput,
   quoteWith,
   scaleOf,
@@ -156,12 +159,25 @@ export const sqlite: Dialect = {
         return { text: "?", value: value === true ? 1 : value === false ? 0 : value };
       case "local":
         return { text: "?", value: spaced(String(value)) };
-      case "exact":
-        // SQLite's integers hold 64 bits; its other numbers are doubles.
-        return {
-          text: scaleOf(value) === 0 ? "CAST(? AS INTEGER)" : "CAST(? AS REAL)",
-          value,
-        };
+      case "exact": {
+        // SQLite's integers hold 64 bits; its other numbers are doubles. Its
+        // cast saturates a whole number past 64 bits, so such a number is
+        // bound as the double that holds it exactly, or refused.
+        const text = String(value);
+        if (scaleOf(text) === 0 && fitsInt64(text)) return { text: "CAST(? AS INTEGER)", value };
+        const whole = scaleOf(text) === 0;
+        const exact = whole ? BigInt(Number(text)) === BigInt(text) : doubleHolds(text);
+        if (!exact) {
+          throw numberOutOfRange(
+            "SQLite",
+            text,
+            whole
+              ? "whole numbers from -9223372036854775808 to 9223372036854775807, and doubles"
+              : "numbers with a fraction as doubles, to about 15 significant digits",
+          );
+        }
+        return { text: "?", value: Number(text) };
+      }
       default:
         return { text: "?", value };
     }
@@ -232,6 +248,8 @@ export const sqlite: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
+  // 9e999 is infinity to SQLite; it holds no NaN, which it makes missing.
+  finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
   divide: (a, b) => sql`(CAST(${a} AS REAL) / NULLIF(${b}, 0))`,
   intDivide: (a, b) => sql`(CAST(${a} AS INTEGER) / CAST(${b} AS INTEGER))`,
   truncate: (value) => sql`CAST(${value} AS INTEGER)`,
@@ -255,6 +273,10 @@ export const sqlite: Dialect = {
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
   mapError(error) {
+    // SQLite's own SUM and Novi's whole-number functions say so past 64 bits.
+    if (/integer overflow/i.test(String(errorField(error, "message") ?? ""))) {
+      return numberOverflow(error);
+    }
     const code = Number(errorField(error, "errcode") ?? Number.NaN);
     // The primary result code is the low byte of an extended one.
     switch (code & 0xff) {

@@ -158,7 +158,7 @@ describe("the SQL each dialect writes", () => {
     });
     const [select, from, where, limit] = compiled.request.text.split("\n");
     expect(select).toBe(
-      "SELECT (CAST(t0.`count` AS DOUBLE) / NULLIF(CAST(t0.`amount` AS DOUBLE), 0)) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - ?, 7) DAY) AS DATETIME(6))) AS c1",
+      "SELECT (CASE WHEN ABS(CAST(t0.`count` AS DOUBLE)) > LEAST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 1.7976931348623157e308 THEN NULL WHEN ABS(CAST(t0.`amount` AS DOUBLE)) > 1 AND ABS(CAST(t0.`count` AS DOUBLE)) <= GREATEST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 4.9406564584124654e-324 THEN CAST(t0.`count` AS DOUBLE) * 0 ELSE CAST(t0.`count` AS DOUBLE) / NULLIF(CAST(t0.`amount` AS DOUBLE), 0) END) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - ?, 7) DAY) AS DATETIME(6))) AS c1",
     );
     expect(from).toBe("FROM `shop`.`events` AS t0");
     // Both sides are case-folded the same way and compared by code point.

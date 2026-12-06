@@ -140,6 +140,27 @@ export const param = (value: string | number | boolean | null, type: ParamKind):
   make([{ kind: "param", value, type }]);
 
 /**
+ * The refusal of an exact number a dialect cannot bind as it is written
+ * (`RenderTarget.bind` of an `exact` value): `limit` says what the engine
+ * holds. Nothing is rounded, saturated, or wrapped on the way in.
+ */
+export function numberOutOfRange(engine: string, text: string, limit: string): NoviError {
+  return new NoviError(
+    "invalid-query",
+    `${engine} cannot hold the number ${text} exactly: it holds ${limit}. Use a number within that.`,
+    { details: { reason: "number-out-of-range" } },
+  );
+}
+
+/** Whether an error is the refusal of a number a dialect cannot hold (`numberOutOfRange`). */
+export function isNumberOutOfRange(error: unknown): error is NoviError {
+  return (
+    error instanceof NoviError &&
+    (error.details as { reason?: unknown } | undefined)?.reason === "number-out-of-range"
+  );
+}
+
+/**
  * A number as a bound value. Whole numbers past 2^53 are bound as exact
  * digits: bound as doubles, a database compares its 64-bit integers with
  * them as doubles, and 9007199254740993 would equal 9007199254740992.

@@ -615,6 +615,14 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
+- **No infinity inside a statement** (`finite`): an engine whose double
+  arithmetic gives infinity past the largest double names how a value is
+  made missing instead, and the compiler passes every double result that
+  can overflow through it. An engine that fails such arithmetic leaves it
+  out; its division (`guardedDivide`), powers, and exponentials are then
+  guarded. Bind an exact number as written or refuse it with
+  `numberOutOfRange`, never saturate or round it, and map the engine's
+  error for a number past its range to `numberOverflow`.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,

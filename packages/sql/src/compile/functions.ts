@@ -308,6 +308,41 @@ export function binWriter(
   };
 }
 
+/**
+ * `exp` for an engine that fails a double past its range: missing past the
+ * largest double, and zero below the smallest, as where infinity is held.
+ */
+const guardedExp = (value: Sql): Sql =>
+  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} < -745.1332191019412 THEN 0.0 ELSE EXP(${value}) END)`;
+
+/**
+ * `power`, with arguments out of its domain made missing before the engine
+ * sees them, so none raises an error (PostgreSQL would, even inside a CASE
+ * branch it folds while planning). Where the engine fails a double past its
+ * range (no `Dialect.finite`), a power past the largest double is missing
+ * and one below the smallest is zero, decided from `ln` (the engine's
+ * natural logarithm) of the base, with no step that can leave the range.
+ */
+export function powerWriter(ln: string): FunctionWriter {
+  return (context) => {
+    const [base, exponent] = context.args as [Compiled, Compiled];
+    const b = base.sql;
+    const e = exponent.sql;
+    const power = sql`POWER(CASE WHEN (${b} < 0 AND ${e} <> FLOOR(${e})) OR (${b} = 0 AND ${e} < 0) THEN NULL ELSE ${b} END, ${e})`;
+    if (context.dialect.finite) return typed(power, "float");
+    // e × ln|b| past ln of the largest double, or below ln of the smallest.
+    const log = sql`NULLIF(${raw(ln)}(CASE WHEN ${b} <> 0 THEN ABS(${b}) END), 0)`;
+    const past = (bound: string) =>
+      sql`((${log} > 0 AND ${e} > ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} < ${raw(bound)} / ${log}))`;
+    const below = (bound: string) =>
+      sql`((${log} > 0 AND ${e} < ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} > ${raw(bound)} / ${log}))`;
+    return typed(
+      sql`(CASE WHEN ${past("709.782712893384")} THEN NULL WHEN ${below("-745.1332191019412")} THEN 0.0 ELSE ${power} END)`,
+      "float",
+    );
+  };
+}
+
 /** `floor` or `ceil`: a whole number is its own; other numbers through the engine's function. */
 const wholeOr =
   (name: string): FunctionWriter =>
@@ -389,16 +424,7 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   abs: simple("ABS"),
   floor: wholeOr("FLOOR"),
   ceil: wholeOr("CEIL"),
-  // Out-of-domain arguments become missing before the function sees them, so
-  // no engine raises an error (PostgreSQL would, even inside a CASE branch it
-  // folds while planning).
-  power: (context) => {
-    const [base, exponent] = context.args as [Compiled, Compiled];
-    return typed(
-      sql`POWER(CASE WHEN (${base.sql} < 0 AND ${exponent.sql} <> FLOOR(${exponent.sql})) OR (${base.sql} = 0 AND ${exponent.sql} < 0) THEN NULL ELSE ${base.sql} END, ${exponent.sql})`,
-      "float",
-    );
-  },
+  power: powerWriter("LN"),
   sqrt: (context) => {
     const value = (context.args[0] as Compiled).sql;
     return typed(sql`SQRT(CASE WHEN ${value} >= 0 THEN ${value} END)`, "float");
@@ -407,7 +433,10 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
     const value = (context.args[0] as Compiled).sql;
     return typed(sql`LOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, "float");
   },
-  exp: simple("EXP"),
+  exp: (context) => {
+    const value = (context.args[0] as Compiled).sql;
+    return typed(context.dialect.finite ? sql`EXP(${value})` : guardedExp(value), "float");
+  },
 
   case: caseWriter,
   coalesce,

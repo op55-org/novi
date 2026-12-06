@@ -471,6 +471,8 @@ export const clickhouse: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  // No statement holds an infinity, so no arithmetic makes NaN from one.
+  finite: (value) => sql`nullIf(nullIf(${value}, inf), -inf)`,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,

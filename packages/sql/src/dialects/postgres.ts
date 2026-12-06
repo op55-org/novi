@@ -72,6 +72,14 @@ const functions: Record<string, FunctionWriter> = {
       type: context.call.type,
     };
   },
+  // PostgreSQL's AVG of doubles also sums their squares, which overflows a
+  // double at its extremes where the average does not; the sum alone does not.
+  avg: (context) => {
+    const value = context.args[0] as Compiled;
+    if (value.type !== "float") return { sql: sql`AVG(${value.sql})`, type: "float" };
+    const number = sql`CAST(${value.sql} AS double precision)`;
+    return { sql: sql`(SUM(${number}) / NULLIF(COUNT(${number}), 0))`, type: "float" };
+  },
   median: (context) => ({
     sql: sql`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${(context.args[0] as Compiled).sql})`,
     type: "float",

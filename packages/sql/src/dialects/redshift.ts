@@ -2,13 +2,14 @@ import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
   likePattern,
+  powerWriter,
   roundDigits,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
   without,
 } from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   dateTrunc,
@@ -298,6 +299,8 @@ const functions: Record<string, FunctionWriter> = {
     else if (type === "float") rounded = sql`CAST(${rounded} AS DOUBLE PRECISION)`;
     return { sql: rounded, type };
   },
+  // LN runs only on the leader node; DLN on every node.
+  power: powerWriter("DLN"),
   log: (context) => {
     // LOG runs only on the leader node; DLOG10 on every node.
     const value = first(context).sql;
@@ -380,7 +383,14 @@ export const redshift: Dialect = {
       }
       case "exact": {
         // DECIMAL without a precision is DECIMAL(18, 0) in Redshift.
-        const decimal = decimalOf(String(value)) ?? { precision: 38, scale: 0 };
+        const decimal = decimalOf(String(value));
+        if (decimal === null) {
+          throw numberOutOfRange(
+            "Amazon Redshift",
+            String(value),
+            "at most 38 digits, 37 of them after the point",
+          );
+        }
         return {
           text: `CAST(${placeholder} AS DECIMAL(${decimal.precision}, ${decimal.scale}))`,
           value,

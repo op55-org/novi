@@ -278,7 +278,23 @@ export interface Dialect extends RenderTarget {
    * reported it; only the dialect reads it.
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
-  /** True division: a fraction even for whole numbers, and missing when dividing by zero. */
+  /**
+   * A double made missing where it is infinite or not a number, for an
+   * engine whose double arithmetic gives those past the largest double
+   * instead of failing. The compiler passes through it every function whose
+   * double result can leave the range from finite arguments (`OVERFLOWS`
+   * in `compile/expr.ts`), so no statement holds an infinity: by the rules
+   * a value past a double's range is missing. Absent where the engine fails
+   * such arithmetic: division (`guardedDivide`), powers, and exponentials
+   * are then guarded before the engine computes them, and the rest
+   * (sums, products, aggregates of doubles past the range) fail.
+   */
+  finite?: ((value: Sql) => Sql) | undefined;
+  /**
+   * True division: a fraction even for whole numbers, and missing when
+   * dividing by zero or, where the engine fails a double past its range,
+   * when the quotient is past it (`guardedDivide`).
+   */
   divide(dividend: Sql, divisor: Sql): Sql;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;

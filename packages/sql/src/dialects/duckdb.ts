@@ -23,6 +23,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
+  numberOverflow,
   plainOutput,
   quoted,
   quoteWith,
@@ -159,9 +160,17 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type !== "float") {
       return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
     }
-    const decimal = sql`CAST(CAST(${value.sql} AS VARCHAR) AS DECIMAL(38, 18))`;
+    // The decimal must hold every digit of the text, or the cast rounds it
+    // first and can carry it across the half (0.000000000049999999999 to
+    // 18 places is 0.000000000050000000). A double's text has at most 17
+    // significant digits: from 0.1 they end within 18 places; below, a
+    // number that rounds to more than zero starts within `places + 1`
+    // places and ends within 28, which 37 places hold.
+    const places = roundDigits(context);
+    const text = sql`CAST(${value.sql} AS VARCHAR)`;
+    const half = raw(`5e${-places - 1}`);
     return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(${decimal}, ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
+      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
       type: context.call.type,
     };
   },
@@ -281,6 +290,9 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  // NaN equals itself in DuckDB, so NULLIF finds it.
+  finite: (value) =>
+    sql`NULLIF(NULLIF(NULLIF(${value}, CAST('Infinity' AS DOUBLE)), CAST('-Infinity' AS DOUBLE)), CAST('NaN' AS DOUBLE))`,
   divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
@@ -295,6 +307,7 @@ export const duckdb: Dialect = {
     if (/^INTERRUPT/i.test(message) || /interrupted/i.test(message))
       return engineError("query-cancelled", error);
     if (/^IO Error/i.test(message)) return engineError("datasource-unavailable", error);
+    if (/^Out of Range Error/i.test(message)) return numberOverflow(error);
     return engineError("query-failed", error);
   },
   syntax: {

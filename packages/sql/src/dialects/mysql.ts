@@ -1,18 +1,20 @@
 import { formatLocal } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
   FOLD_FROM,
   FOLD_KEEP,
   FOLD_TO,
+  guardedDivide,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  numberOverflow,
   plainOutput,
   quoted,
   quoteWith,
@@ -156,7 +158,11 @@ export const mysql: Dialect = {
       case "date":
         return { text: "CAST(? AS DATE)", value };
       case "exact":
-        return { text: `CAST(? AS DECIMAL(65, ${Math.min(30, scaleOf(value))}))`, value };
+        // A DECIMAL holds 30 digits after the point; a cast to it rounds the rest.
+        if (scaleOf(value) > 30) {
+          throw numberOutOfRange("MySQL", String(value), "at most 30 digits after the point");
+        }
+        return { text: `CAST(? AS DECIMAL(65, ${scaleOf(value)}))`, value };
       case "local":
         return { text: "CAST(? AS DATETIME(6))", value: spaced(String(value)) };
       case "instant":
@@ -246,7 +252,7 @@ export const mysql: Dialect = {
     sql`(${value} IS NULL), ${value} ${raw(direction === "asc" ? "ASC" : "DESC")}`,
   storedText,
   // Exact operands would divide with a limited scale (`div_precision_increment`).
-  divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
+  divide: (a, b) => guardedDivide(sql`CAST(${a} AS DOUBLE)`, sql`CAST(${b} AS DOUBLE)`),
   intDivide: (a, b) => sql`(${a} DIV ${b})`,
   truncate: (value) => sql`TRUNCATE(${value}, 0)`,
   toInteger: (value) => sql`CAST(${value} AS SIGNED)`,
@@ -262,6 +268,8 @@ export const mysql: Dialect = {
     const details = Number.isNaN(errno) ? undefined : { errno: String(errno) };
     if (errno === 3024) return engineError("query-timeout", error, details);
     if (errno === 1317) return engineError("query-cancelled", error, details);
+    // ER_DATA_OUT_OF_RANGE: a BIGINT or DOUBLE value past its range.
+    if (errno === 1690) return numberOverflow(error, details);
     if ([1040, 1045, 1049, 2002, 2003, 2005, 2006, 2013].includes(errno)) {
       return engineError("datasource-unavailable", error, details);
     }

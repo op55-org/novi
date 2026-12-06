@@ -98,6 +98,45 @@ export function scaleOf(value: string | number | boolean | null): number {
   return point < 0 ? 0 : text.length - point - 1;
 }
 
+/**
+ * A decimal's value in one form, whatever way it is written (`2.50`,
+ * `2.5`, `25e-1` are `25e-1`): its sign, its digits without leading or
+ * trailing zeros, and the power of ten they are multiplied by.
+ */
+function canonicalDecimal(text: string): string | null {
+  const match = /^([-+]?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(text.trim());
+  if (match === null) return null;
+  const [, sign = "", whole = "", fraction = "", power = "0"] = match;
+  let digits = `${whole}${fraction}`.replace(/^0+/, "");
+  let exponent = Number(power) - fraction.length;
+  if (digits === "") return "0";
+  const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
+  digits = digits.slice(0, digits.length - trailing);
+  exponent += trailing;
+  return `${sign === "-" ? "-" : ""}${digits}e${exponent}`;
+}
+
+/**
+ * Whether a double reads back as the number `text` writes (`0.1`, `2.50`,
+ * `9223372036854775808`; not `0.12345678901234567891` or
+ * `9007199254740993`): the sense in which an engine whose numbers are
+ * doubles holds it.
+ */
+export function doubleHolds(text: string): boolean {
+  const value = Number(text);
+  return Number.isFinite(value) && canonicalDecimal(String(value)) === canonicalDecimal(text);
+}
+
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+
+/** Whether exact digits with no fraction (`-12`) are a signed 64-bit integer. */
+export function fitsInt64(text: string): boolean {
+  if (!/^[-+]?\d+$/.test(text.trim())) return false;
+  const value = BigInt(text.trim());
+  return value >= INT64_MIN && value <= INT64_MAX;
+}
+
 /** A checked `LIMIT`. */
 export function limitClause(rows: number): Sql {
   if (!Number.isSafeInteger(rows) || rows < 0)
@@ -124,6 +163,22 @@ export function engineError(
   return new NoviError(
     code,
     messages[code],
+    details === undefined ? { cause: error } : { cause: error, details },
+  );
+}
+
+/** What a person reads when a number a question computes is past what the engine holds. */
+export const NUMBER_OVERFLOW =
+  "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
+
+/**
+ * The engine's error for a number past what it holds, the same on every
+ * engine: whole-number arithmetic fails there rather than wrap or narrow.
+ */
+export function numberOverflow(error: unknown, details?: Record<string, string>): NoviError {
+  return new NoviError(
+    "query-failed",
+    NUMBER_OVERFLOW,
     details === undefined ? { cause: error } : { cause: error, details },
   );
 }
@@ -175,9 +230,31 @@ const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
 export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
   sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
 
-/** True division in `double precision`, missing when dividing by zero. */
+/** The largest double, as SQL text. */
+const DOUBLE_MAX = "1.7976931348623157e308";
+/** The smallest double above zero, as SQL text. */
+const DOUBLE_TINY = "4.9406564584124654e-324";
+
+/**
+ * True division of doubles for an engine that fails a quotient past a
+ * double's range (PostgreSQL, Redshift, MySQL) where others hold infinity
+ * or zero: a quotient past the largest double is missing, by the rules, and
+ * one too small to hold is zero, as on those others. Missing when dividing
+ * by zero. The tests never leave a double's range themselves, whatever the
+ * values: PostgreSQL computes a test with constants while planning, and
+ * would fail there.
+ */
+export function guardedDivide(a: Sql, b: Sql): Sql {
+  const top = sql`ABS(${a})`;
+  const bottom = sql`ABS(${b})`;
+  const past = sql`${top} > LEAST(${bottom}, 1) * ${raw(DOUBLE_MAX)}`;
+  const below = sql`${bottom} > 1 AND ${top} <= GREATEST(${bottom}, 1) * ${raw(DOUBLE_TINY)}`;
+  return sql`(CASE WHEN ${past} THEN NULL WHEN ${below} THEN ${a} * 0 ELSE ${a} / NULLIF(${b}, 0) END)`;
+}
+
+/** True division in `double precision`, missing when dividing by zero or past a double's range. */
 export const doubleDivide = (a: Sql, b: Sql): Sql =>
-  sql`(CAST(${a} AS double precision) / NULLIF(CAST(${b} AS double precision), 0))`;
+  guardedDivide(sql`CAST(${a} AS double precision)`, sql`CAST(${b} AS double precision)`);
 
 /**
  * An error from an engine that reports PostgreSQL's SQLSTATE codes (`code`)
@@ -192,6 +269,8 @@ export function sqlstateError(
   const message = String(errorField(error, "message") ?? "");
   const details = state === "" ? undefined : { sqlstate: state };
   if (state === "57014") return engineError(cancel(message), error, details);
+  // numeric_value_out_of_range
+  if (state === "22003") return numberOverflow(error, details);
   if (state.startsWith("08") || state.startsWith("28") || state === "57P01" || state === "57P03") {
     return engineError("datasource-unavailable", error, details);
   }
