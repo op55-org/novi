@@ -139,7 +139,7 @@ app renders it, so a visualization writes no UI for its settings.
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type, and `additive` (numbers that add up). `titles` names the text settings written for the column it chooses (an axis title), which go with that column. |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type, and `additive` (numbers that add up). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -291,8 +291,29 @@ this visualization" in its place.
 - `resolve` fills in everything else from the result, so a visualization
   adapts when its question's query changes, and drops (with an issue) a
   setting naming a column that is gone.
+- What is written for a column a picker chose belongs to that column: the
+  picker `owns` it. Choosing another column in the picker removes it;
+  writing it while the picker chooses automatically stores the column
+  chosen; and `resolveSettings` reads it only while the picker draws the
+  column it stored. Settings saved with nothing stored for the picker
+  belong to the column it chooses.
 - Changing what a stored key means breaks saved questions: add a key
   instead.
+
+Whose each setting keyed by a value or a name is:
+
+| Setting | Keyed by | Belongs to |
+| --- | --- | --- |
+| An axis' title, a number's label | | The column its picker chose (`owns`) |
+| `seriesSettings` of a line, area, bar, or row split by a grouping | The grouping's values | "Split by" (`owns`) |
+| `seriesSettings` of a scatter or a map | Values of "Color by" | "Color by" (`owns`) |
+| `seriesSettings` of a radar | Values of "A shape for each" | "A shape for each" (`owns`) |
+| `seriesSettings` of a pie: its slices, "Other" among them | Values of "Slices for" | "Slices for" (`owns`) |
+| `seriesSettings` of a treemap or sunburst | Values of the outermost group | The groups chosen (`owns`): another list, even one more level, removes them |
+| `seriesSettings` where the series are measures: no split, a combo, a scatter not colored | Measures' column names | Each measure's own column |
+| `columns` (a column's title and format), a table's `widths`, `order`, `hidden`, and `bars` | Column names | Each column; dropped when it is gone |
+| A gauge's `bands` | Their ends along the dial | The dial, as its ends are: they stay when its number changes |
+| A map's regions | | Nothing is set for one: the countries are the ground the points stand on |
 
 ### Tests
 
@@ -333,7 +354,7 @@ declares:
 | Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
 | Rows left out, in `issues` (`IssueList`), and `baseOptions(input, settings, { issues })` | Count them, and find them in the description |
 | `truncated` from the result | See a result cut short said |
-| Column pickers in `panel`, with `titles` | Save each chosen column with a title, then take it away |
+| Column pickers in `panel`, with what each `owns` | Save each chosen column with a title and each series with a name, then take the column away |
 | `variations` covering every number of the panel | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 

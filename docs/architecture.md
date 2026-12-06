@@ -1354,9 +1354,11 @@ says how.
   on the part that chose it alone), and by its name in the database
   ("sum_total") only where they do not.
   A column in a table's lists (its order, hidden columns, bars) is
-  dropped and the rest kept. A title written for a column goes
-  with it (`ColumnControl.titles`). Any other setting drawn otherwise than
-  set is said beside the drawing.
+  dropped and the rest kept. What is written for a column a picker chose
+  (a title, the settings of each series its values name) goes with that
+  column and is read only for it (`ColumnControl.owns`,
+  [How settings are stored](extending.md#how-settings-are-stored)). Any
+  other setting drawn otherwise than set is said beside the drawing.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
   values of one measure combines nothing and is allowed for any measure:

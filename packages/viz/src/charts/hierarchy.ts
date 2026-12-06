@@ -73,6 +73,8 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: levels.min,
             max: levels.max,
+            // The outermost grouping's values are the series a tree colors.
+            ...(kind === "funnel" ? {} : { owns: ["seriesSettings"] }),
           },
           {
             kind: "column",

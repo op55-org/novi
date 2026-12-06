@@ -120,11 +120,12 @@ describe("the settings panel", () => {
     await user.click(chosen);
     const color = (stored().seriesSettings as Record<string, { color?: string }>)?.Books?.color;
     expect(color).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(Object.keys(stored())).toEqual(["seriesSettings"]);
+    // Books is a category's value: the column split by stays chosen with it.
+    expect(stored().series).toBe("product__category");
 
     expect(books.dataset.changed).toBe("");
     await user.click(within(books).getByRole("button", { name: /back to automatic/ }));
-    expect(stored()).toEqual({});
+    expect(stored()).toEqual({ series: "product__category" });
     expect(books.dataset.changed).toBeUndefined();
   });
 
@@ -133,5 +134,55 @@ describe("the settings panel", () => {
       <VisualizationSettings result={undefined} type="auto" settings={{}} onChange={() => {}} />,
     );
     expect(screen.queryByLabelText("X axis")).toBeNull();
+  });
+});
+
+/**
+ * The reviewer's rows: points each of a team and of a region, the team of
+ * one named as the region of another.
+ */
+const teamsAndRegions = () =>
+  fixtures.makeResult(
+    [
+      { name: "x", displayName: "X", baseType: "integer", kind: "aggregation" },
+      { name: "y", displayName: "Y", baseType: "integer", kind: "aggregation" },
+      { name: "team", displayName: "Team", baseType: "string" },
+      { name: "region", displayName: "Region", baseType: "string" },
+    ],
+    [
+      [1, 10, "A", "B"],
+      [2, 20, "B", "A"],
+      [3, 30, "A", "A"],
+    ],
+  );
+
+describe("what is set for a series", () => {
+  useBoxes();
+  const alpha = { A: { title: "Team Alpha", color: "#e0464f" } };
+
+  it("does not pass to the series of another column chosen in its place", async () => {
+    const result = teamsAndRegions();
+    renderWithRegistry(
+      <Page result={result} type="scatter" start={{ color: "team", seriesSettings: alpha }} />,
+    );
+    const user = userEvent.setup();
+    const drawing = () => screen.getByTestId("drawing");
+    await waitFor(() => expect(drawing().textContent).toContain("Team Alpha"));
+    await user.click(await screen.findByLabelText(/^Color by/));
+    await user.click(await screen.findByRole("option", { name: "Region" }));
+    expect(stored()).toEqual({ color: "region" });
+    await waitFor(() => expect(drawing().textContent).not.toContain("Team Alpha"));
+    expect(drawing().innerHTML).not.toContain("#e0464f");
+  });
+
+  it("keeps its column chosen where it was chosen automatically", async () => {
+    renderWithRegistry(<Page result={teamsAndRegions()} type="scatter" />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await user.click(await panel.findByRole("button", { name: "A" }));
+    const entry = panel.getByRole("button", { name: "A" }).closest("li");
+    if (!(entry instanceof HTMLElement)) throw new Error("A has no entry.");
+    await user.type(within(entry).getByLabelText("Name"), "Team Alpha");
+    expect(stored()).toEqual({ seriesSettings: { A: { title: "Team Alpha" } }, color: "team" });
   });
 });

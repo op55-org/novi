@@ -34,7 +34,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
             accepts: { role: "dimension" },
             min: 1,
             max: 1,
-            titles: ["xTitle"],
+            owns: ["xTitle"],
           },
           {
             kind: "column",
@@ -43,7 +43,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
             accepts: { role: "dimension" },
             min: 1,
             max: 1,
-            titles: ["yTitle"],
+            owns: ["yTitle"],
           },
           {
             kind: "column",

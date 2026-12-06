@@ -98,6 +98,7 @@ export {
   drawsAsImage,
   drawVisualization,
   drawWith,
+  resolveSettings,
   type StaleSetting,
   staleSettings,
   type VisualizationChoice,

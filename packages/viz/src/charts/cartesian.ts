@@ -375,7 +375,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension" },
       min: 1,
       max: 1,
-      titles: [kind === "row" ? "yTitle" : "xTitle"],
+      owns: [kind === "row" ? "yTitle" : "xTitle"],
     },
     {
       kind: "column",
@@ -384,7 +384,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "measure", families: ["number"] },
       min: kind === "combo" ? 2 : 1,
       max: 12,
-      titles: [kind === "row" ? "xTitle" : "yTitle"],
+      owns: [kind === "row" ? "xTitle" : "yTitle"],
     },
   ];
   if (kind !== "combo") {
@@ -395,6 +395,8 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension", families: ["string", "boolean", "number"] },
       min: 0,
       max: 1,
+      // Its values are the series: what is set for each is set for them.
+      owns: ["seriesSettings"],
     });
   }
   const display: PanelControl[] = [];

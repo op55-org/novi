@@ -6,6 +6,7 @@ import {
   drawWith,
   type ResultStats,
   resultStats,
+  type SettingsPanel,
   type StoredSettings,
   staleSettings,
   type VisualizationImplementation,
@@ -240,10 +241,14 @@ export function describeEveryVisualization(
         for (const { name, result } of [...fixtureResults(), ...crossBases()]) {
           const stats = resultStats(result);
           if (!definition.suitability(result.columns, stats).fits) continue;
-          const saved = savedWithEveryColumn(
-            pickers,
-            implementation.resolve(result.columns, stats, {}),
-          );
+          let first: Drawn;
+          try {
+            first = drawWith(implementation, definition.id, result, {}, staticContext(), stats);
+          } catch {
+            // Its failure is reported by the suite above.
+            continue;
+          }
+          const saved = savedWithEveryColumn(implementation.panel, pickers, first);
           for (const column of result.columns) {
             const chosen = pickers.some((picker) => {
               const value = saved[picker.key];
@@ -288,18 +293,31 @@ export function describeEveryVisualization(
 
 const SAVED_TITLE = "Saved title";
 
-/** Settings saved as a visualization draws now: every column it chose, and a title for each. */
+/**
+ * Settings saved as a visualization draws now: every column it chose, a
+ * title for each where its picker owns one, and a name for each series it
+ * draws.
+ */
 function savedWithEveryColumn(
+  panel: SettingsPanel,
   pickers: readonly ColumnControl[],
-  resolved: { settings: unknown },
+  drawn: Drawn,
 ): Record<string, Json> {
-  const settings = resolved.settings as Record<string, unknown>;
+  const settings = drawn.settings as Record<string, unknown>;
+  const perSeries = new Set(
+    panel.sections.flatMap((section) =>
+      section.controls.flatMap((control) => (control.kind === "per-series" ? [control.key] : [])),
+    ),
+  );
+  const series = drawn.drawing.kind === "chart" ? drawn.drawing.series : [];
+  const named = Object.fromEntries(series.map((entry) => [entry.key, { title: SAVED_TITLE }]));
   const saved: Record<string, Json> = {};
+  for (const key of perSeries) if (series.length > 0) saved[key] = named;
   for (const picker of pickers) {
     const value = settings[picker.key];
     if (typeof value === "string" || (Array.isArray(value) && value.length > 0)) {
       saved[picker.key] = value as Json;
-      for (const title of picker.titles ?? []) saved[title] = SAVED_TITLE;
+      for (const key of picker.owns ?? []) if (!perSeries.has(key)) saved[key] = SAVED_TITLE;
     }
   }
   return saved;

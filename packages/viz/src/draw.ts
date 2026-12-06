@@ -3,6 +3,7 @@ import { renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
+  Resolved,
   SettingIssue,
   StoredSettings,
   VisualizationImplementation,
@@ -76,7 +77,7 @@ export function drawWith(
   context: VizContext,
   stats: ResultStats = resultStats(result),
 ): Drawn {
-  const resolved = implementation.resolve(result.columns, stats, settings);
+  const resolved = resolveSettings(implementation, result.columns, stats, settings);
   // A chart is never drawn as something it was not saved as: a column chosen
   // for a part of it that is gone is not filled with another.
   const stale = staleOf(implementation.panel, resolved.issues, result, settings);
@@ -117,6 +118,57 @@ export function drawWith(
 }
 
 /**
+ * A visualization's complete settings for a result: `resolve`, with what
+ * was written for a column read only for that column. Settings a column
+ * picker owns (`ColumnControl.owns`: its titles, and the settings per
+ * series where its values are the series) belong to the column it stored;
+ * where it draws another (the stored one is gone, or cannot be used
+ * there, and one is chosen in its place), they are not read. Where it
+ * stored nothing, they belong to the column it chooses, as settings saved
+ * before a picker kept its column did.
+ */
+export function resolveSettings(
+  implementation: VisualizationImplementation,
+  columns: ResultSet["columns"],
+  stats: ResultStats,
+  stored: StoredSettings,
+): Resolved<unknown> {
+  const resolved = implementation.resolve(columns, stats, stored);
+  const strays = new Set<string>();
+  for (const picker of pickersOf(implementation.panel)) {
+    const own = stored[picker.key];
+    if (own === undefined || sameChoice(own, chosenOf(resolved.settings, picker.key))) continue;
+    for (const key of picker.owns ?? []) if (stored[key] !== undefined) strays.add(key);
+  }
+  if (strays.size === 0) return resolved;
+  const kept = Object.fromEntries(Object.entries(stored).filter(([key]) => !strays.has(key)));
+  // The issues are the first reading's: they say why the column was not drawn.
+  return {
+    settings: implementation.resolve(columns, stats, kept).settings,
+    issues: resolved.issues,
+  };
+}
+
+/** The column pickers of a panel, by their keys. */
+function pickersOf(panel: SettingsPanel): ColumnControl[] {
+  return panel.sections.flatMap((section) =>
+    section.controls.filter((control): control is ColumnControl => control.kind === "column"),
+  );
+}
+
+/** What resolved settings hold for a key, as a column picker would store it. */
+function chosenOf(settings: unknown, key: string): unknown {
+  return settings !== null && typeof settings === "object" && key in settings
+    ? (settings as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** Whether a picker's stored choice is what it resolved to: the same column, or columns in order. */
+function sameChoice(stored: Json, resolved: unknown): boolean {
+  return JSON.stringify(stored) === JSON.stringify(resolved ?? null);
+}
+
+/**
  * A setting that chose a column for a part of a drawing (an axis, its
  * slices, a size) which the result no longer has (`gone`), or has but
  * cannot use there (`unfit`). Such a drawing is not made:
@@ -146,12 +198,7 @@ function staleOf(
   result: ResultSet,
   stored: StoredSettings,
 ): StaleSetting[] {
-  const pickers = new Map<string, ColumnControl>();
-  for (const section of panel.sections) {
-    for (const control of section.controls) {
-      if (control.kind === "column") pickers.set(control.key, control);
-    }
-  }
+  const pickers = new Map(pickersOf(panel).map((picker) => [picker.key, picker]));
   return issues.flatMap((issue) => {
     const picker = pickers.get(issue.key);
     if (picker === undefined || issue.column === undefined) return [];
@@ -173,9 +220,9 @@ function staleOf(
 
 /**
  * The name stored settings give a column, as a person saw it: its own
- * title (`columns`), its series' title (`seriesSettings`), or a title the
- * picker writes for what it chose (`ColumnControl.titles`) where it chose
- * that column alone.
+ * title (`columns`), its series' title (`seriesSettings`, where measures
+ * are the series), or a title the picker owns (`ColumnControl.owns`)
+ * where it chose that column alone.
  */
 function savedNameOf(
   stored: StoredSettings,
@@ -196,7 +243,7 @@ function savedNameOf(
   const alone =
     chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
   if (!alone) return undefined;
-  for (const key of picker.titles ?? []) {
+  for (const key of picker.owns ?? []) {
     const title = text(stored[key]);
     if (title !== undefined) return title;
   }

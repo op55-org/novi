@@ -92,6 +92,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",

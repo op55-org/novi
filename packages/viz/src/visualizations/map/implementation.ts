@@ -105,6 +105,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",

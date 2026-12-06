@@ -71,6 +71,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
+            owns: ["seriesSettings"],
           },
         ],
       },

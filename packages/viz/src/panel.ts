@@ -33,12 +33,15 @@ export interface ColumnControl {
   min: number;
   max: number;
   /**
-   * Text settings written for the column it chooses (an axis' title, a
-   * number's label), which go with that column: choosing another removes
-   * them, and writing one while the column is chosen automatically keeps
-   * that column chosen.
+   * Settings written for the column it chooses, which go with that column:
+   * an axis' title, a number's label, and the settings per series where
+   * the column's values are the series (a color, a name). Choosing another
+   * column removes them; writing one while the column is chosen
+   * automatically keeps that column chosen; and they are read only while
+   * the column it stored is the one it draws, or while nothing is stored
+   * for it (settings saved so belong to the column it chooses).
    */
-  titles?: readonly string[] | undefined;
+  owns?: readonly string[] | undefined;
   visibleWhen?: FormControl["visibleWhen"];
   advanced?: boolean | undefined;
 }
