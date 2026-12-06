@@ -1,5 +1,5 @@
 import { metadataRoutes, type StructuredQuery, type TableMetadata } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
@@ -150,6 +150,50 @@ describe("an answer and the question that produced it", () => {
     await waitFor(() => expect(lastRunCancelled(api)).toBe(true));
     api.runsGate.release();
     expect(api.runs).toHaveLength(2);
+  });
+
+  it("takes no header clicks on a table that is out of date, cut short or not", async () => {
+    for (const truncated of [true, false]) {
+      const api = shop();
+      const answer = api.answer;
+      api.answer = (run) => ({ ...answer(run), truncated });
+      const tab = openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await chart();
+      await user.click(screen.getByRole("radio", { name: "Table" }));
+      const region = screen.getByRole("region", { name: "Answer" });
+      const header = (name: string) =>
+        waitFor(() => {
+          const found = [...region.querySelectorAll<HTMLElement>("[role=columnheader]")].find(
+            (element) => element.textContent?.startsWith(name),
+          );
+          if (!found) throw new Error(`No header ${name}.`);
+          return found;
+        });
+      await header("Status");
+
+      api.runsGate.close();
+      await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+      const editor = await screen.findByRole("dialog", { name: "Measure" });
+      await user.click(within(editor).getByRole("option", { name: "Average" }));
+      await user.click(within(editor).getByRole("option", { name: "Total" }));
+      await waitFor(() => expect(api.runs).toHaveLength(2));
+      await user.click(await within(region).findByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(lastRunCancelled(api)).toBe(true));
+
+      // The rows answer the count; the question asks for the average. A header does nothing:
+      // it neither sorts the question as it stands, nor the rows of another one.
+      const status = await header("Status");
+      fireEvent.pointerDown(status, { button: 0, clientX: 10, clientY: 10 });
+      fireEvent.pointerUp(status, { button: 0, clientX: 10, clientY: 10 });
+      fireEvent.click(status, { button: 0, clientX: 10, clientY: 10 });
+      await new Promise((done) => setTimeout(done, 50));
+      expect(api.runs).toHaveLength(2);
+      expect(screen.queryByRole("button", { name: /^Sort/ })).toBeNull();
+      expect((await header("Status")).getAttribute("aria-sort")).not.toBe("ascending");
+      api.runsGate.release();
+      tab.unmount();
+    }
   });
 
   it("says a stopped run is stopped, not busy, and offers Run", async () => {

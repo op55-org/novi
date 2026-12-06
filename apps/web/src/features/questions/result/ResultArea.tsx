@@ -150,23 +150,26 @@ export function ResultArea({
     change?.({ type: current.type, settings }, "settings");
   }, []);
 
-  // The table's headers show the question's order; a result cut short is sorted by the question.
-  const sorted = useMemo(() => resultSort(query, metadata.provider), [query, metadata]);
+  // The table's headers show the order its rows arrived in: the question's, or while the answer
+  // is out of date, that of the question it answers. A result cut short is sorted by the question.
+  const drawn = current || answered === undefined ? query : answered;
+  const sorted = useMemo(() => resultSort(drawn, metadata.provider), [drawn, metadata]);
   const truncated = result?.truncated === true;
   const canSort = onEdit !== undefined;
-  const headerSort = useMemo<HeaderSort>(
-    () =>
-      truncated && canSort
-        ? {
-            sorted,
-            onSort: (next: ColumnSort[]) =>
-              latest.current.onEdit?.((current) =>
-                sortByColumns(current, next, { metadata: latest.current.metadata.provider }),
-              ),
-          }
-        : { sorted },
-    [sorted, truncated, canSort],
-  );
+  const headerSort = useMemo<HeaderSort>(() => {
+    // An answer that is out of date takes no clicks: a header neither changes the question
+    // as it stands now nor sorts rows that answer another one.
+    if (!current) return { sorted, onSort: () => {} };
+    return truncated && canSort
+      ? {
+          sorted,
+          onSort: (next: ColumnSort[]) =>
+            latest.current.onEdit?.((edited) =>
+              sortByColumns(edited, next, { metadata: latest.current.metadata.provider }),
+            ),
+        }
+      : { sorted };
+  }, [sorted, truncated, canSort, current]);
 
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
