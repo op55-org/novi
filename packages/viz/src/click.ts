@@ -143,13 +143,16 @@ function itemValues(
     const column = columnNamed(result.columns, group.field);
     if (column) add(fromGroup(group, column, result.timeZone));
   }
-  // An item of one row: its groupings and the measure it shows, read from the row.
+  // An item of one row: its groupings and the measure it shows, read from
+  // the row. A row the chart filled in is no row of the result: it stands
+  // for its groupings alone.
   const row = target.row ?? singleRow(target);
   if (row !== undefined) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
       if (column) add(fromValue(column, readField(mark.table, name, row), result.timeZone));
     }
+    if (mark.filled?.[row]) return out;
     const measure = clickedMeasure(target, mark);
     const column = columnNamed(result.columns, measure);
     if (column && measure !== undefined)

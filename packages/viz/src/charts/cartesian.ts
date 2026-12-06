@@ -8,6 +8,7 @@ import {
   type ColumnInput,
   category,
   derive,
+  encodedCategory,
   type Format,
   line,
   rule,
@@ -35,7 +36,7 @@ import type {
   StoredSettings,
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
-import { IssueList, type Needed, rowsMeeting } from "../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import {
   type AxesSettings,
@@ -235,6 +236,14 @@ export function resolveCartesian(
   const labelsDefault =
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
 
+  // Values are written at their own height, which in a stack is not where
+  // the layer is: a stacked area writes none.
+  let labels = reader.boolean("labels", labelsDefault);
+  if (labels && kind === "area" && stack !== "none") {
+    reader.issues.push({ key: "labels", message: "Values are not written on stacked areas." });
+    labels = false;
+  }
+
   const settings: CartesianSettings = {
     ...common,
     ...axes,
@@ -246,7 +255,7 @@ export function resolveCartesian(
     missing: reader.choice("missing", ["gap", "zero", "connect"] as const, "gap"),
     curve: reader.choice("curve", ["linear", "monotone", "step"] as const, "linear"),
     markers: reader.boolean("markers", rowsPerSeries <= 24),
-    labels: reader.boolean("labels", labelsDefault),
+    labels,
     legend: reader.choice("legend", LEGEND_PLACES, several ? "top" : "none"),
     sort: reader.choice(
       "sort",
@@ -379,77 +388,183 @@ const LONGEST: Record<TimeUnit, number> = {
 /** Periods filled at most: a result spanning more draws as it is. */
 const MAX_FILLED = 20_000;
 
+/** A table a chart draws, and which of its rows it filled in: none of the result's. */
+export interface FilledTable {
+  table: HercegTable;
+  /** 1 for a row filled in where the result has none, 0 for a row of the result. */
+  filled: Uint8Array;
+}
+
 /**
- * The rows a line or area draws with missing periods filled in: every
- * period from the first to the last, for every series, with `fill` where
- * the result had no row. A row without a time has no period (the caller
- * counts it); one sharing its period and series with a later row is
- * counted in `issues` as repeated, the later one drawn.
+ * The periods from the first time of `times` to the last, by `unit`; undefined
+ * where there is no time, or more than `MAX_FILLED` periods.
  */
-export function fillPeriods(
-  source: HercegTable,
-  x: VizColumn,
-  series: string | null,
-  measures: readonly string[],
-  fill: number,
+function periodsOf(
+  times: ArrayLike<number>,
+  unit: TimeUnit,
   timeZone: string,
-  issues?: IssueList,
-): HercegTable | undefined {
-  const unit = x.unit;
-  if (unit === undefined) return undefined;
-  const times = source.numbers(x.name);
+): number[] | undefined {
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
-  for (let row = 0; row < source.length; row++) {
-    const value = times[row] ?? Number.NaN;
-    if (Number.isNaN(value)) continue;
+  for (let index = 0; index < times.length; index++) {
+    const value = times[index] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
     first = Math.min(first, value);
     last = Math.max(last, value);
   }
   if (!Number.isFinite(first)) return undefined;
   const periods: number[] = [];
-  for (
-    let at = first;
-    at <= last && periods.length <= MAX_FILLED;
-    at = bucketEnd(at, unit, timeZone)
-  ) {
+  for (let at = first; at <= last; at = bucketEnd(at, unit, timeZone)) {
+    if (periods.length >= MAX_FILLED) return undefined;
     periods.push(at);
   }
-  const seriesValues = series === null ? [null] : categoryValues(source, series);
-  if (periods.length * seriesValues.length > MAX_FILLED) return undefined;
-  const key = (at: number, value: string | null) => `${at}\u0000${value ?? ""}`;
-  const rowOf = new Map<string, number>();
-  const labels = series === null ? undefined : source.categories(series);
-  let repeated = 0;
+  return periods;
+}
+
+/**
+ * The rows a chart along an axis draws, filled in: at each of `positions`
+ * (in their order), each series (in `order`; one, unnamed, without a
+ * series) holds its rows there, in the result's order, or one row filled in
+ * of no amount (0) where it has none. Rows of the result at no position
+ * given are left out: the caller counts them.
+ */
+function filledTable(
+  source: HercegTable,
+  x: string,
+  positions: readonly (number | string)[],
+  series: string | null,
+  order: readonly string[],
+  measures: readonly string[],
+): FilledTable {
+  const named = source.kind(x) === "category";
+  const placeOf = (row: number): number | string | undefined => {
+    if (named) {
+      const { codes, dictionary } = source.categories(x);
+      return dictionary[codes[row] ?? -1];
+    }
+    const value = source.numbers(x)[row] ?? Number.NaN;
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const seriesOf = (row: number): string | null => {
+    if (series === null) return null;
+    const { codes, dictionary } = source.categories(series);
+    return dictionary[codes[row] ?? -1] ?? null;
+  };
+  const key = (at: number | string, value: string | null) => JSON.stringify([at, value ?? null]);
+  const rowsAt = new Map<string, number[]>();
   for (let row = 0; row < source.length; row++) {
-    const at = times[row] ?? Number.NaN;
-    if (!Number.isFinite(at)) continue;
-    const code = labels?.codes[row] ?? -1;
-    const value = labels === undefined ? null : (labels.dictionary[code] ?? null);
-    if (rowOf.has(key(at, value))) repeated++;
-    rowOf.set(key(at, value), row);
+    const at = placeOf(row);
+    if (at === undefined) continue;
+    const own = key(at, seriesOf(row));
+    const list = rowsAt.get(own);
+    if (list) list.push(row);
+    else rowsAt.set(own, [row]);
   }
-  issues?.add("repeated", x.name, repeated);
-  const outTimes: number[] = [];
-  const outSeries: (string | null)[] = [];
-  const outValues: number[][] = measures.map(() => []);
-  for (const value of seriesValues) {
-    for (const at of periods) {
-      const row = rowOf.get(key(at, value));
-      outTimes.push(at);
-      outSeries.push(value);
-      measures.forEach((measure, index) => {
-        const read = row === undefined ? fill : (source.numbers(measure)[row] ?? Number.NaN);
-        outValues[index]?.push(Number.isNaN(read) && row === undefined ? fill : read);
-      });
+  const places: (number | string)[] = [];
+  const seriesValues: (string | null)[] = [];
+  const values: number[][] = measures.map(() => []);
+  const filled: number[] = [];
+  const each = series === null ? [null] : order;
+  for (const at of positions) {
+    for (const value of each) {
+      const rows = rowsAt.get(key(at, value));
+      if (rows === undefined) {
+        places.push(at);
+        seriesValues.push(value);
+        for (const list of values) list.push(0);
+        filled.push(1);
+        continue;
+      }
+      for (const row of rows) {
+        places.push(at);
+        seriesValues.push(value);
+        measures.forEach((measure, index) => {
+          values[index]?.push(source.numbers(measure)[row] ?? Number.NaN);
+        });
+        filled.push(0);
+      }
     }
   }
-  const columns: Record<string, ColumnInput> = { [x.name]: time(outTimes) };
-  if (series !== null) columns[series] = category(outSeries);
+  const columns: Record<string, ColumnInput> = {
+    [x]: named
+      ? encodedCategory(
+          Int32Array.from(places, (at) => positions.indexOf(at)),
+          positions.map(String),
+        )
+      : source.kind(x) === "time"
+        ? time(Float64Array.from(places as number[]))
+        : Float64Array.from(places as number[]),
+  };
+  if (series !== null) columns[series] = category(seriesValues);
   measures.forEach((measure, index) => {
-    columns[measure] = new Float64Array(outValues[index] ?? []);
+    columns[measure] = new Float64Array(values[index] ?? []);
   });
-  return table(columns, { origin: source });
+  return { table: table(columns, { origin: source }), filled: Uint8Array.from(filled) };
+}
+
+/**
+ * The positions rows of a table have along `x`: a category's values in the
+ * order rows first hold them (the empty group last), or numbers and times
+ * ascending.
+ */
+function positionsOf(source: HercegTable, x: string): (number | string)[] {
+  if (source.kind(x) === "category") return categoryValues(source, x);
+  const values = source.numbers(x);
+  const seen = new Set<number>();
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isFinite(value)) seen.add(value);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+/**
+ * The table a stack of series draws: at every position any row has (and,
+ * with `periods`, every period from the first to the last), every series.
+ * A series with no row at a position contributes nothing there: a row of
+ * no amount is filled in, so no series is interpolated inside the stack
+ * and the stack breaks only where no series has a row.
+ */
+export function stackTable(
+  source: HercegTable,
+  x: VizColumn,
+  series: string,
+  order: readonly string[],
+  measures: readonly string[],
+  periods: boolean,
+  timeZone: string,
+): FilledTable {
+  const unit = x.unit;
+  const every =
+    periods && unit !== undefined && source.kind(x.name) !== "category"
+      ? periodsOf(source.numbers(x.name), unit, timeZone)
+      : undefined;
+  const positions = every ?? positionsOf(source, x.name);
+  return filledTable(source, x.name, positions, series, order, measures);
+}
+
+/**
+ * The rows a line or area draws with the periods a time grouping lacks
+ * filled in with zero: every period from the first to the last, for every
+ * series. Undefined where the grouping has no unit, or spans too many
+ * periods to fill: it draws as it is. A row without a time has no period
+ * (the caller counts it).
+ */
+export function zeroPeriods(
+  source: HercegTable,
+  x: VizColumn,
+  series: string | null,
+  order: readonly string[],
+  measures: readonly string[],
+  timeZone: string,
+): FilledTable | undefined {
+  const unit = x.unit;
+  if (unit === undefined) return undefined;
+  const periods = periodsOf(source.numbers(x.name), unit, timeZone);
+  if (periods === undefined || periods.length * Math.max(1, order.length) > MAX_FILLED) {
+    return undefined;
+  }
+  return filledTable(source, x.name, periods, series, order, measures);
 }
 
 /** Why a chart whose rows share places, and that could split them, does not draw them. */
@@ -618,28 +733,40 @@ export function buildCartesian(
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
   rowsMeeting(source, needs, issues);
 
-  // Rows: missing periods filled where asked, along a time grouping.
+  // Rows: a stack of series holds every series at every position any row
+  // has; elsewhere, missing periods are filled with zero where asked. The
+  // bounds, what is counted, and the drawing all read this one table.
   let data = source;
-  if (
-    timeX &&
-    settings.missing === "zero" &&
-    (kind === "line" || kind === "area" || kind === "combo")
-  ) {
-    data =
-      fillPeriods(
-        source,
-        x,
-        seriesColumn?.name ?? null,
-        measures.map((column) => column.name),
-        0,
-        result.timeZone,
-        issues,
-      ) ?? source;
+  let filled: Uint8Array | undefined;
+  const measureNames = measures.map((column) => column.name);
+  const zero = timeX && settings.missing === "zero";
+  if (kind === "area" && settings.stack !== "none" && seriesColumn) {
+    ({ table: data, filled } = stackTable(
+      source,
+      x,
+      seriesColumn.name,
+      seriesKeys,
+      measureNames,
+      zero,
+      result.timeZone,
+    ));
+  } else if (zero && (kind === "line" || kind === "area" || kind === "combo")) {
+    const made = zeroPeriods(
+      source,
+      x,
+      seriesColumn?.name ?? null,
+      seriesColumn ? seriesKeys : [],
+      measureNames,
+      result.timeZone,
+    );
+    if (made) ({ table: data, filled } = made);
   }
   // Herceg joins a line's points, and an area's, in the order of its rows:
   // along times and numbers they are handed in the axis' order, so a line
   // never runs back over the points it passed.
-  if (!categoryX && !ascending(data, x.name)) data = derive(data).sort(x.name).table();
+  if (filled === undefined && !categoryX && !ascending(data, x.name)) {
+    data = derive(data).sort(x.name).table();
+  }
   // Rows sharing a place along the axis (and a series) would be drawn over
   // each other, unless they stack: then they add up, as they may.
   if (settings.stack === "none" || kind === "line" || kind === "combo") {
@@ -725,6 +852,7 @@ export function buildCartesian(
     table,
     dimensions,
     measures: names,
+    ...(filled && table === data ? { filled } : {}),
   });
 
   if (kind === "line") {
@@ -742,18 +870,15 @@ export function buildCartesian(
     );
     drawn.info.line = markInfo(data, yNames);
   } else if (kind === "area") {
-    // A stack breaks where a series' continuity does, so it leaves the
-    // gaps lines leave; across a missing period it connects each series
-    // between its neighbors, as a line does, instead of dropping it to zero.
-    const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
+    // Every series holds every position of a stack (`stackTable`), so the
+    // stack breaks only across periods with no rows: there it leaves the gap
+    // a line leaves, or, without a `continuity`, connects across.
     const stack =
       settings.stack === "none"
         ? undefined
-        : seriesColumn && settings.missing === "connect"
-          ? { offset, gaps: "interpolate" as const }
-          : offset === "fill"
-            ? ("fill" as const)
-            : true;
+        : settings.stack === "normalized"
+          ? ("fill" as const)
+          : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -811,13 +936,22 @@ export function buildCartesian(
     drawn.info.bar = markInfo(data, yNames);
   } else {
     drawCombo(drawn, data, x, measures, settings, scale.map, continuity, curve, dimensions);
+    if (filled) for (const info of Object.values(drawn.info)) info.filled = filled;
   }
 
   // Values written on lines and areas: text at each point.
   if (settings.labels && (kind === "line" || kind === "area") && !isSmall(context)) {
+    // Rows filled in are no rows of the result: no value is written there.
+    const written = filled
+      ? keptRows(
+          data,
+          filled.map((flag) => 1 - flag),
+          [...dimensions, ...yNames],
+        )
+      : data;
     for (const name of yNames) {
       drawn.marks.push(
-        text(data, {
+        text(written, {
           x: x.name,
           y: { field: name, offset: -10 },
           label: {
@@ -857,7 +991,7 @@ export function buildCartesian(
       true,
     );
     domain = set;
-    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, data, source, set));
+    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, set, filled));
   }
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
@@ -1026,22 +1160,18 @@ function extentOf(extents: Extents): readonly [number, number] | undefined {
   return Number.isFinite(low) ? [low, high] : undefined;
 }
 
-/**
- * The rows drawn past the axis' ends. Rows of zero a chart filled in for
- * missing periods are not the result's, and are not counted.
- */
+/** The rows drawn past the axis' ends; rows a chart `filled` in are not the result's. */
 function rowsCut(
   extents: Extents,
-  data: HercegTable,
-  source: HercegTable,
   [from, to]: readonly [number, number],
+  filled: Uint8Array | undefined,
 ): number {
   let count = 0;
-  for (let row = 0; row < data.length; row++) {
+  for (let row = 0; row < extents.low.length; row++) {
+    if (filled?.[row]) continue;
     const low = extents.low[row] ?? Number.NaN;
     const high = extents.high[row] ?? Number.NaN;
     if (Number.isNaN(low) || Number.isNaN(high)) continue;
-    if (data !== source && low === 0 && high === 0) continue;
     if (passes(low, high, [from, to])) count++;
   }
   return count;

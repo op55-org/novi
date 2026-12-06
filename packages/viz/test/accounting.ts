@@ -394,7 +394,11 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           });
           continue;
         }
-        shown.push({ mark: id, rows: rowsShown(spec, info.table, drawing.options), left: own });
+        // Rows the chart filled in are no rows of the result: never shown.
+        const drawn = shownRows(spec, info.table, drawing.options).filter(
+          (shownRow, row) => shownRow && !info.filled?.[row],
+        ).length;
+        shown.push({ mark: id, rows: drawn, left: own });
       }
       return { rows, shown };
     }

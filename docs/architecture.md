@@ -1184,7 +1184,7 @@ How each visualization draws a missing measure:
 | --- | --- |
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
-| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stacked area leaves the gap a missing period leaves a line, or connects each series across it. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |

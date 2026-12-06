@@ -228,6 +228,13 @@ export interface MarkInfo {
    * any other.
    */
   click?: ((target: ItemTarget) => ClickedValue[] | undefined) | undefined;
+  /**
+   * The rows of `table` the chart filled in where the result has none (a
+   * series' place in a stack, a missing period drawn as zero), flagged 1:
+   * no row of the result, never counted as shown, and a click on one
+   * stands for its groupings alone.
+   */
+  filled?: Uint8Array | undefined;
 }
 
 /** Herceg chart options, without a size: the page's container or an export gives it. */

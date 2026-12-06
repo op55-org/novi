@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
+import { clickedValues } from "../../src/index.ts";
 import { area } from "../../src/visualizations/area/definition.ts";
 import { describeVisualization, GONE, namesOnly } from "../conformance.ts";
 import { type DrawingRead, readDrawing } from "../drawn.ts";
-import { draw, render } from "../helpers.ts";
+import { draw, itemClick, render, rowWhere } from "../helpers.ts";
 
 describeVisualization(area, {
   fits: () => fixtures.revenueByMonthAndCategory(),
@@ -39,5 +40,117 @@ describe("areas across a month with no rows", () => {
 
   it("drop to zero there when asked, stacked", async () => {
     expect(bridges(await drawnAs({ stack: "stacked", missing: "zero" }))).toBe(true);
+  });
+});
+
+/** `(month, team, count)` rows, the months of 2026 by their number. */
+const teams = (rows: readonly [number, string, number][]) => {
+  const months = fixtures.periods({ year: 2026, month: 1 }, 12, "month");
+  return fixtures.makeResult(
+    [
+      { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+      { name: "team", displayName: "Team", baseType: "string" },
+      {
+        name: "count",
+        displayName: "Count",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: true,
+      },
+    ],
+    rows.map(([month, team, count]) => [months[month - 1] ?? null, team, count]),
+  );
+};
+
+/** The polygons' extent at a place along x, within a pixel: the lowest and highest point. */
+function extentAt(read: DrawingRead, x: number): [number, number] | undefined {
+  const ys = read.polygons.flatMap((polygon) =>
+    polygon.points.filter(([at]) => Math.abs(at - x) < 1).map(([, y]) => y),
+  );
+  return ys.length === 0 ? undefined : [Math.min(...ys), Math.max(...ys)];
+}
+
+describe("a stack of series that do not cover the same periods", () => {
+  // A in January and March, B in February: every period has rows.
+  const result = () =>
+    teams([
+      [1, "A", 100],
+      [3, "A", 100],
+      [2, "B", 100],
+    ]);
+
+  for (const missing of ["gap", "connect", "zero"]) {
+    it(`draws each series as nothing where it has no row, and each row, leaving a ${missing}`, async () => {
+      const shown = result();
+      const drawn = await draw("area", shown, {
+        series: "team",
+        stack: "stacked",
+        missing,
+        yMin: 0,
+      });
+      expect(drawn.drawing.issues).toEqual([]);
+      const read = readDrawing(render(drawn.drawing, shown));
+      const plot = read.plots[0];
+      if (!plot) throw new Error("no plot");
+      // The axis ends at the stack's top, 100, and every period's stack reaches it.
+      const ticks = read.labels.map((label) => label.text);
+      expect(ticks).toContain("100");
+      expect(ticks).not.toContain("200");
+      const places = [
+        ...new Set(read.polygons.flatMap((polygon) => polygon.points.map(([x]) => Math.round(x)))),
+      ];
+      expect(places).toHaveLength(3);
+      for (const x of places) {
+        const extent = extentAt(read, x);
+        expect(extent?.[0]).toBeCloseTo(plot.y0, 0);
+        expect(extent?.[1]).toBeCloseTo(plot.y1, 0);
+      }
+      for (const polygon of read.polygons) {
+        for (const [, y] of polygon.points) {
+          expect(y).toBeGreaterThanOrEqual(plot.y0 - 0.5);
+          expect(y).toBeLessThanOrEqual(plot.y1 + 0.5);
+        }
+      }
+    });
+  }
+
+  it("reads a click on a series' place where it has no row as its groupings alone", async () => {
+    const shown = result();
+    const { drawing } = await draw("area", shown, { series: "team", stack: "stacked" });
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    const info = drawing.marks.area;
+    if (!info) throw new Error("no area");
+    const row = rowWhere(info.table, {
+      team: "B",
+      month: fixtures.periods({ year: 2026, month: 1 }, 1, "month")[0] ?? 0,
+    });
+    expect(info.filled?.[row]).toBe(1);
+    const values = clickedValues(itemClick(info.table, { markId: "area", row, groups: [] }), {
+      result: shown,
+      drawing,
+    });
+    expect(values.map((value) => value.column)).toEqual(["month", "team"]);
+  });
+});
+
+describe("a stack's period alone between periods with no rows", () => {
+  it("is drawn: a mark at each layer's top", async () => {
+    // January, March, and May, nothing in February and April.
+    const shown = teams([
+      [1, "A", 10],
+      [1, "B", 20],
+      [3, "A", 30],
+      [3, "B", 40],
+      [5, "A", 10],
+      [5, "B", 20],
+    ]);
+    const { drawing } = await draw("area", shown, { stack: "stacked", missing: "gap" });
+    const read = readDrawing(render(drawing, shown));
+    const plot = read.plots[0];
+    if (!plot) throw new Error("no plot");
+    const march = read.labels.find((label) => label.text === "Mar")?.x ?? Number.NaN;
+    const marks = read.runs.filter((run) => run.points.every(([x]) => Math.abs(x - march) < 1));
+    // One for each layer: A's top at 30, B's at 70.
+    expect(marks).toHaveLength(2);
   });
 });
