@@ -459,10 +459,10 @@ describe("what `actions` says against what the routes do", () => {
     });
     const trashed = await world.analyst.ok(dashboardRoutes.get, { params: { id: board.id } });
     expect(trashed.actions).toMatchObject({ edit: false, restore: true });
-    expect(
-      trashed.cards.flatMap((card) =>
-        card.kind === "question" && card.question.available ? [card.question.canEdit] : [],
-      ),
-    ).toEqual([false, false]);
+    // Its own question is in the trash with it, by the one rule, and its card says so.
+    expect(trashed.cards.map((card) => (card.kind === "question" ? card.question : null))).toEqual([
+      { available: false, message: "The dashboard this question belongs to is in the trash." },
+      expect.objectContaining({ available: true, canEdit: false }),
+    ]);
   });
 });

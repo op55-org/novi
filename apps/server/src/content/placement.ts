@@ -143,3 +143,11 @@ export async function questionFacts(
     trash: await questionTrash(checker, row, owner),
   };
 }
+
+/** Why a question in the trash is not shown, for someone who may see it. */
+export function trashWords(trash: TrashState, owned: boolean): string {
+  if (trash.self) return "This question is in the trash.";
+  return owned
+    ? "The dashboard this question belongs to is in the trash."
+    : "The collection this question is in is in the trash.";
+}

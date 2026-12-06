@@ -131,6 +131,24 @@ describe("viewing a dashboard", () => {
     expect(within(orders).getByText("29,521")).toBeDefined();
   });
 
+  it("says why a card's question the person may see is not shown, and does not run it", async () => {
+    const api = shop();
+    const board = api.board;
+    api.board = {
+      ...board,
+      cards: board.cards.map((card) =>
+        card.id === HIDDEN && card.kind === "question"
+          ? { ...card, question: { available: false, message: "This question is in the trash." } }
+          : card,
+      ),
+    };
+    openDashboard(api);
+    const card = await screen.findByRole("region", { name: "A question that cannot be shown" });
+    expect(within(card).getByText("This question is in the trash.")).toBeDefined();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.cardIds).not.toContain(HIDDEN);
+  });
+
   it("says once that the cards' run failed, above quiet cards, and retries them all", async () => {
     const api = shop();
     api.runsFail = "unreachable";

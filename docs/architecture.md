@@ -138,10 +138,20 @@ The application database holds:
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
-  items, pages, and runs all decide it in one place
+  items, pages, cards, and runs all decide it in one place
   (`content/placement.ts`). Something in the trash is not changed, moved,
   or put there again; it comes back only when what holds it is not in the
-  trash, and the refusal says to restore that first.
+  trash, and the refusal says to restore that first. A card whose question
+  is in the trash is unavailable, and says so to whoever may see the
+  question. Being in the trash is not a lack of access: a question built
+  on one in the trash stays listed and opens for those who may see it,
+  and running it is refused with "This question reads “Orders by month”,
+  which is in the trash." (named only to someone who may see that
+  question; to anyone else it is a question that does not exist). A
+  question's answer says how many questions not put in the trash are
+  built directly on it (`dependents`), as does the card of a dashboard's
+  own question, so trashing it, or removing its card, can say what stops
+  running.
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the

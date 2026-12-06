@@ -403,6 +403,7 @@ export class FakeBrowserNovi {
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       canEditQuery: false,
+      dependents: 0,
     };
   }
 

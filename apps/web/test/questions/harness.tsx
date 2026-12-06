@@ -61,6 +61,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
+    dependents: 0,
   };
 }
 

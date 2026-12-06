@@ -22,7 +22,7 @@ export class QueryScope {
   readonly db: Executor;
   readonly checker: AccessChecker;
   readonly #metadata = new Map<string, SourceMetadata>();
-  readonly #questions = new Map<string, Promise<QuestionRow | undefined>>();
+  readonly #questions = new Map<string, Promise<StoredQuestion | undefined>>();
   readonly #viewable = new Map<string, Promise<boolean>>();
   #settings: Promise<InstanceSettings> | undefined;
 
@@ -48,26 +48,35 @@ export class QueryScope {
   }
 
   /**
-   * A saved question, from the database; undefined when there is none or it
-   * is in the trash (itself, its dashboard, or a collection it is in), so a
-   * question in the trash runs for no one, as the source of another neither.
+   * A saved question as stored, and whether it is in the trash (itself, its
+   * dashboard, or a collection it is in, as `content/placement.ts` decides
+   * for everything); undefined when there is none.
    */
-  question(id: string): Promise<QuestionRow | undefined> {
-    let row = this.#questions.get(id);
-    if (!row) {
-      row = this.db
+  stored(id: string): Promise<StoredQuestion | undefined> {
+    let stored = this.#questions.get(id);
+    if (!stored) {
+      stored = this.db
         .select()
         .from(questions)
         .where(eq(questions.id, id))
-        .then(async ([found]) => (found && !(await this.#trashed(found)) ? found : undefined));
-      this.#questions.set(id, row);
+        .then(async ([row]) => {
+          if (!row) return undefined;
+          const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
+          return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
+        });
+      this.#questions.set(id, stored);
     }
-    return row;
+    return stored;
   }
 
-  async #trashed(row: QuestionRow): Promise<boolean> {
-    const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
-    return isTrashed(await questionTrash(this.checker, row, owner));
+  /**
+   * A saved question that may run; undefined when there is none or it is in
+   * the trash, so a question in the trash runs for no one, as the source of
+   * another neither.
+   */
+  async question(id: string): Promise<QuestionRow | undefined> {
+    const stored = await this.stored(id);
+    return stored && !stored.trashed ? stored.row : undefined;
   }
 
   /** Whether the subject may see a question's collection (or its dashboard's): `view` or more. */
@@ -81,6 +90,12 @@ export class QueryScope {
     }
     return viewable;
   }
+}
+
+/** A saved question as stored, with whether it is in the trash. */
+export interface StoredQuestion {
+  row: QuestionRow;
+  trashed: boolean;
 }
 
 const scopes = new WeakMap<AccessChecker, QueryScope>();

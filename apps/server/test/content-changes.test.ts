@@ -64,6 +64,64 @@ describe("what is in the trash", () => {
   });
   afterAll(() => world.server.stop());
 
+  it("counts a card's question whose collection is in the trash as in the trash, as its page and runs do", async () => {
+    const box = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Box", parentId: world.ids.shared },
+    });
+    const boxed = await world.analyst.ok(questionRoutes.create, {
+      body: { name: "Boxed", collectionId: box.id, query: world.orders() },
+    });
+    const board = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Shows boxed", collectionId: world.ids.shared },
+    });
+    const card = {
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId: boxed.id,
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 4,
+    };
+    const shown = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: { ...documentOf(board), cards: [card] },
+    });
+    await world.analyst.ok(collectionRoutes.trash, {
+      params: { id: box.id },
+      body: { revision: box.revision },
+    });
+    expect(
+      (await world.analyst.ok(questionRoutes.get, { params: { id: boxed.id } })).archived,
+    ).toBe(true);
+    const read = await world.analyst.ok(dashboardRoutes.get, { params: { id: board.id } });
+    expect(read.cards[0]).toMatchObject({
+      question: {
+        available: false,
+        message: "The collection this question is in is in the trash.",
+      },
+    });
+    // A new card for it is refused, as for a question in the trash itself.
+    const other = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Another", collectionId: world.ids.shared },
+    });
+    await world.analyst.fails(
+      dashboardRoutes.save,
+      {
+        params: { id: other.id },
+        body: { ...documentOf(other), cards: [{ ...card, id: newId() }] },
+      },
+      "forbidden",
+    );
+    // The card it had stays, unjudged, through a save of the rest.
+    const saved = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: { ...documentOf(read), name: "Shows boxed, renamed" },
+    });
+    expect(saved.cards.map((each) => each.id)).toEqual(shown.cards.map((each) => each.id));
+  });
+
   it("counts a question whose dashboard is in the trash as in the trash, everywhere", async () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Weekly board", collectionId: world.ids.shared },

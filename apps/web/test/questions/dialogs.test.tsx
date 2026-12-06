@@ -195,6 +195,19 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     expect(api.questions.get(ID)?.collectionId).toBe(OTHER_COLLECTION_ID);
   });
 
+  it("says before it goes to the trash how many questions built on it will stop running", async () => {
+    const api = shop();
+    api.questions.set(ID, { ...savedQuestion(ID, "Order count", ordersQuery()), dependents: 2 });
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain(
+      "2 questions built on it will not run while it is in the trash.",
+    );
+  });
+
   it("does not take the person anywhere when they left while it was moved to the trash", async () => {
     const api = saved();
     const tab = openQuestion(api, `/question/${ID}`);

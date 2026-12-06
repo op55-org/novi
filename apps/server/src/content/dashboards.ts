@@ -32,8 +32,14 @@ import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
-import { dashboardFacts } from "./placement.ts";
-import { authorizeQueryChange, canSeeQuestion, checkQuestionSize, kilobytes } from "./questions.ts";
+import { dashboardFacts, ownerDashboards, questionTrash, trashWords } from "./placement.ts";
+import {
+  authorizeQueryChange,
+  canSeeQuestion,
+  checkQuestionSize,
+  countDependents,
+  kilobytes,
+} from "./questions.ts";
 import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
 
 /**
@@ -68,24 +74,48 @@ async function person(executor: Executor, id: string | null): Promise<PersonSumm
   return row ?? null;
 }
 
-/** Which of these questions the subject may see on the dashboard (live ones only). */
-async function visibleQuestions(
+/** A card's question the subject may see and that may be shown. */
+interface Shown {
+  row: QuestionRow;
+  canEdit: boolean;
+}
+
+/** The questions of a dashboard's cards as the subject may see them. */
+interface CardQuestions {
+  /** Those shown: ones the subject may see that are not in the trash. */
+  visible: Map<string, Shown>;
+  /** Why one the subject may see is not shown, by id. */
+  unavailable: Map<string, string>;
+}
+
+/**
+ * Which of these questions the subject may see on a dashboard. One in the
+ * trash, by the rule everything uses (`content/placement.ts`), is not
+ * shown; the subject is told why only when they may see it.
+ */
+async function cardQuestions(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   ids: readonly string[],
-): Promise<Map<string, { row: QuestionRow; canEdit: boolean }>> {
-  const visible = new Map<string, { row: QuestionRow; canEdit: boolean }>();
-  if (ids.length === 0) return visible;
+): Promise<CardQuestions> {
+  const visible = new Map<string, Shown>();
+  const unavailable = new Map<string, string>();
+  if (ids.length === 0) return { visible, unavailable };
   const rows = await services.db
     .select()
     .from(questions)
     .where(inIds(questions.id, [...new Set(ids)]));
+  const owners = await ownerDashboards(services.db, rows);
   for (const row of rows) {
-    if (row.archivedAt !== null) continue;
     if (!(await canSeeQuestion(services, checker, row))) continue;
+    const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
+    if (isTrashed(trash)) {
+      unavailable.set(row.id, trashWords(trash, row.dashboardId !== null));
+      continue;
+    }
     visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
   }
-  return visible;
+  return { visible, unavailable };
 }
 
 /** A question that belongs to a dashboard, in the shape the dashboard's document reads and saves. */
@@ -107,7 +137,7 @@ function layoutOf(card: CardRow) {
 function describeCard(
   card: CardRow,
   dashboardId: string,
-  visible: Map<string, { row: QuestionRow; canEdit: boolean }>,
+  shown: CardQuestions & { dependents: Map<string, number> },
   editing: "as-granted" | "read-only",
 ): Card {
   const layout = layoutOf(card);
@@ -123,9 +153,10 @@ function describeCard(
       ...(content.title !== undefined ? { title: content.title } : {}),
     };
   }
-  const shown = card.questionId ? visible.get(card.questionId) : undefined;
-  if (!shown) {
-    const unavailable: CardQuestion = { available: false };
+  const question = card.questionId ? shown.visible.get(card.questionId) : undefined;
+  if (!question) {
+    const why = card.questionId ? shown.unavailable.get(card.questionId) : undefined;
+    const unavailable: CardQuestion = { available: false, ...(why ? { message: why } : {}) };
     return {
       ...layout,
       kind: "question",
@@ -135,7 +166,8 @@ function describeCard(
       wiring: [],
     };
   }
-  const { row, canEdit } = shown;
+  const { row, canEdit } = question;
+  const owned = row.dashboardId === dashboardId;
   return {
     ...layout,
     kind: "question",
@@ -148,9 +180,10 @@ function describeCard(
       datasourceId: row.query.datasourceId,
       visualization: row.visualization,
       resultColumns: row.resultColumns,
-      ownedByDashboard: row.dashboardId === dashboardId,
+      ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
+      ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
     },
     overrides: card.overrides,
     wiring: card.wiring,
@@ -176,10 +209,15 @@ export async function describeDashboard(
       .where(eq(dashboardCards.dashboardId, row.id))
       .orderBy(asc(dashboardCards.y), asc(dashboardCards.x)),
   ]);
-  const visible = await visibleQuestions(
+  const shown = await cardQuestions(
     services,
     checker,
     cards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
+  );
+  const owned = [...shown.visible.values()].filter((each) => each.row.dashboardId === row.id);
+  const dependents = await countDependents(
+    services.db,
+    owned.map((each) => each.row.id),
   );
   return {
     id: row.id,
@@ -190,11 +228,14 @@ export async function describeDashboard(
     tabs,
     // Nothing on a dashboard in the trash is changed from it: its cards say so.
     cards: cards.map((card) =>
-      describeCard(card, row.id, visible, isTrashed(facts.trash) ? "read-only" : "as-granted"),
+      describeCard(
+        card,
+        row.id,
+        { ...shown, dependents },
+        isTrashed(facts.trash) ? "read-only" : "as-granted",
+      ),
     ),
-    questions: [...visible.values()]
-      .filter((shown) => shown.row.dashboardId === row.id)
-      .map((shown) => ownedDocument(shown.row)),
+    questions: owned.map((each) => ownedDocument(each.row)),
     revision: row.revision,
     archived: isTrashed(facts.trash),
     createdBy: await person(services.db, row.createdBy),
@@ -516,7 +557,7 @@ export async function saveDashboard(
     ...document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
     ...storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   ];
-  const visible = await visibleQuestions(services, checker, questionIds);
+  const { visible } = await cardQuestions(services, checker, questionIds);
   // A question the save makes or changes is shown, and wired, as it will be.
   for (const change of owned) {
     visible.set(change.input.id, { row: asSaved(id, change, now), canEdit: true });

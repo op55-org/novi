@@ -8,6 +8,7 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
+  searchRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -553,7 +554,7 @@ describe("the database's own error text", () => {
 });
 
 describe("a question in the trash", () => {
-  it("runs for no one, by any operation, nor as the source of another", async () => {
+  it("runs for no one, by any operation, nor as the source of another, which says so", async () => {
     const save = async (name: string, query: Query, collectionId = world.ids.shared) =>
       (
         await world.clients.admin.ok(questionRoutes.create, {
@@ -570,32 +571,45 @@ describe("a question in the trash", () => {
       stages: [{ fields: [col("status")] }],
     });
     await runResult(world.clients.viewer, runRoutes.question, { params: { id: built }, body: {} });
+    const before = await world.clients.admin.ok(questionRoutes.get, { params: { id: base } });
+    expect(before.dependents).toBe(1);
     await world.clients.admin.ok(questionRoutes.trash, {
       params: { id: base },
-      body: { revision: await revisionOf(world.server, "question", base) },
+      body: { revision: before.revision },
     });
+    const inTheTrash = "This question reads “Trashed orders”, which is in the trash.";
     for (const who of ["admin", "viewer"] as const) {
       const direct = await runError(world.clients[who], runRoutes.question, {
         params: { id: base },
         body: {},
       });
       expect(direct.code).toBe("not-found");
+      // What is built on it is still theirs to see, and says what is wrong.
+      const opened = await world.clients[who].ok(questionRoutes.get, { params: { id: built } });
+      expect(opened.archived).toBe(false);
       const source = await runError(world.clients[who], runRoutes.question, {
         params: { id: built },
         body: {},
       });
-      expect(source.code).toBe("not-found");
+      expect(source).toMatchObject({ code: "conflict", message: inTheTrash });
     }
-    const adHoc = await runError(world.clients.builder, runRoutes.adHoc, {
-      body: {
-        query: {
-          ...world.table("orders"),
-          source: { type: "question", questionId: base },
-          stages: [{}],
-        },
-      },
+    const listed = await world.clients.viewer.ok(searchRoutes.search, {
+      query: { q: "On trashed orders" },
     });
-    expect(adHoc.code).toBe("not-found");
+    expect(listed.items.map((item) => item.id)).toContain(built);
+    const composed = {
+      query: {
+        ...world.table("orders"),
+        source: { type: "question" as const, questionId: base },
+        stages: [{}],
+      },
+    };
+    const adHoc = await runError(world.clients.builder, runRoutes.adHoc, { body: composed });
+    expect(adHoc).toMatchObject({ code: "conflict", message: inTheTrash });
+    // Someone who may not see it is told nothing of it.
+    const unseen = await runError(world.clients.dataOnly, runRoutes.adHoc, { body: composed });
+    expect(unseen.code).toBe("not-found");
+    expect(JSON.stringify(unseen)).not.toContain("Trashed orders");
   });
 
   it("counts a question whose collection is in the trash as in the trash", async () => {

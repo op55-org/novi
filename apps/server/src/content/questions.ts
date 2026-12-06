@@ -22,7 +22,7 @@ import {
 } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds } from "../db/arrays.ts";
-import type { Executor } from "../db/database.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
@@ -63,6 +63,35 @@ async function loadQuestion(executor: Executor, id: string): Promise<QuestionRow
 }
 
 /** A question as the API returns it, with what the subject may do. */
+/**
+ * How many questions not put in the trash are built directly on each of
+ * these, by id. A question is built only on questions of its own data
+ * source, so each count reads that source's questions alone.
+ */
+export async function countDependents(
+  executor: Executor,
+  ids: readonly string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (ids.length === 0) return counts;
+  const result = await executor.execute(sql`
+    select t.id::text as id, count(q.id)::int as dependents
+    from unnest(${sql.param([...new Set(ids)])}::uuid[]) as t(id)
+    join questions target on target.id = t.id
+    left join questions q
+      on q.datasource_id = target.datasource_id
+      and q.id <> t.id
+      and q.archived_at is null
+      and jsonb_path_exists(
+        q.query,
+        '$.** ? (@.type == "question" && @.questionId == $id)',
+        jsonb_build_object('id', t.id::text)
+      )
+    group by t.id`);
+  for (const row of rowsOf(result)) counts.set(String(row.id), Number(row.dependents));
+  return counts;
+}
+
 export async function describeQuestion(
   services: Pick<Services, "db">,
   checker: AccessChecker,
@@ -91,6 +120,7 @@ export async function describeQuestion(
     updatedAt: row.updatedAt.toISOString(),
     actions,
     canEditQuery: actions.edit && canChangeQuery(access),
+    dependents: (await countDependents(services.db, [row.id])).get(row.id) ?? 0,
   };
 }
 

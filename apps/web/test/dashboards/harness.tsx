@@ -99,6 +99,7 @@ export function question(
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
+    dependents: 0,
   };
 }
 

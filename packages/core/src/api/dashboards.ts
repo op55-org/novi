@@ -89,7 +89,9 @@ export type Tab = z.infer<typeof tabSchema>;
 /**
  * A card's question as the dashboard shows it: enough to draw the card. A
  * person who may not see the question gets `available: false` and nothing
- * else of it: no name, no query, no wiring.
+ * else of it: no name, no query, no wiring. One they may see that cannot
+ * be shown (it is in the trash, or was saved by a newer version of Novi)
+ * is unavailable too, with `message` saying why and what to do.
  */
 export const cardQuestionSchema = z.discriminatedUnion("available", [
   z.strictObject({
@@ -105,8 +107,18 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     canEdit: z.boolean(),
     /** The question's revision: a card's answer for another revision is out of date. */
     revision: z.number().int().min(1),
+    /**
+     * For the dashboard's own question: how many questions not put in the
+     * trash are built on it, which stop running when its card is removed
+     * and it goes to the trash.
+     */
+    dependents: z.number().int().min(0).optional(),
   }),
-  z.strictObject({ available: z.literal(false) }),
+  z.strictObject({
+    available: z.literal(false),
+    /** Why a question the person may see is not shown; absent when they may not see it. */
+    message: z.string().max(500).optional(),
+  }),
 ]);
 export type CardQuestion = z.infer<typeof cardQuestionSchema>;
 
