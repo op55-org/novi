@@ -1,7 +1,22 @@
 import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import type { Drawing, HercegTable } from "../src/index.ts";
+import {
+  chartToSVG,
+  columnNamed,
+  type Drawing,
+  type HercegTable,
+  isAdditive,
+} from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import {
+  axisScale,
+  beyond,
+  type DrawingRead,
+  overlapDepth,
+  PRECISION,
+  ROUNDING,
+  readDrawing,
+} from "./drawn.ts";
 
 /**
  * Accounting for every row. A drawing shows each row of its result, or
@@ -146,6 +161,11 @@ function cycles(table: HercegTable, source: string, target: string, shown: boole
  * teaches this test what it draws.
  */
 export function rowsShown(spec: Spec, table: HercegTable, options: ChartConfig): number {
+  return shownRows(spec, table, options).filter(Boolean).length;
+}
+
+/** Which rows of a mark's table Herceg draws (see `rowsShown`). */
+export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig): boolean[] {
   const type = spec.type;
   const shown = Array.from({ length: table.length }, () => true);
   const each = (test: (row: number) => boolean) => {
@@ -274,19 +294,19 @@ export function rowsShown(spec: Spec, table: HercegTable, options: ChartConfig):
     }
     case "gauge":
       // A dial shows its one value, or that it has none.
-      return Math.min(1, table.length);
+      return shown.map((_, row) => row === 0);
     default:
       throw new Error(`The accounting test does not know what a "${String(type)}" mark draws.`);
   }
-  return shown.filter(Boolean).length;
+  return shown;
 }
 
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
-  // Rows drawn as zero, or cut off at an end a person set, are drawn.
-  const issues = (drawing.issues ?? []).filter(
-    (issue) => issue.reason !== "shown-as-zero" && issue.reason !== "cut-off",
-  );
+  // Rows drawn as zero, cut off at an end a person set, or in a cell whose
+  // value they share, are drawn.
+  const otherwise = new Set(["shown-as-zero", "cut-off", "shared"]);
+  const issues = (drawing.issues ?? []).filter((issue) => !otherwise.has(issue.reason ?? ""));
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;
   switch (drawing.kind) {
@@ -482,4 +502,249 @@ export async function drawnOrUnsupported<T>(draw: () => Promise<T>): Promise<T |
     if (isNoviError(error) && error.code === "unsupported") return undefined;
     throw error;
   }
+}
+
+// What the drawing itself shows: Herceg's SVG compared with the result.
+
+/** The size drawings are read at. */
+const SIZE = { width: 640, height: 360 };
+
+/** Pixels two bars may share where Herceg's rounding lays them side by side. */
+const TOUCHING = 1;
+
+/**
+ * What is wrong with what a drawing shows, read from the SVG Herceg draws
+ * of it (`drawn.ts`), compared with its result and its issues. Charts only;
+ * for each data mark, by its kind:
+ *
+ * | Mark | Checked |
+ * | --- | --- |
+ * | Bars, a histogram's bins | One box for each value the rows hand it (none for zero); no box over another; none past the plot unless counted as cut off; where the measures add up, the boxes stand for their sum, read along the value axis by its ticks |
+ * | Lines | No line runs back along its axis (rows over each other); no point past the plot unless counted as cut off |
+ * | Pies | One slice for each part with an amount; each slice's angle its share of the whole |
+ * | Points | One point for each row drawn, inside the plot |
+ *
+ * And for every chart: each issue is said in its text alternative in the
+ * notice's words, and a result cut short says so there. Other marks are
+ * accounted for by `account` alone.
+ */
+export function drawnFaults(drawing: Drawing, result: ResultSet): string[] {
+  if (drawing.kind !== "chart") return [];
+  const read = readDrawing(chartToSVG(drawing, SIZE));
+  const faults: string[] = [];
+  for (const issue of drawing.issues ?? []) {
+    if (!read.description.includes(issue.message)) {
+      faults.push(`its text alternative does not say "${issue.message}"`);
+    }
+  }
+  if (result.truncated && !read.description.includes("Showing the first")) {
+    faults.push("its text alternative does not say the result was cut short");
+  }
+  const cutOff = (drawing.issues ?? [])
+    .filter((issue) => issue.reason === "cut-off")
+    .reduce((sum, issue) => sum + issue.rows, 0);
+  const marks = drawing.options.marks.flatMap((mark) => {
+    const spec = specOf(mark);
+    const id = typeof spec?.id === "string" ? spec.id : undefined;
+    const info = id === undefined ? undefined : drawing.marks[id];
+    return spec && info ? [{ spec, info }] : [];
+  });
+  const types = new Set(marks.map(({ spec }) => String(spec.type)));
+  if ([...types].every((type) => type === "bar" || type === "histogram") && types.size > 0) {
+    faults.push(...barFaults(read, marks, drawing.options, result, cutOff));
+  }
+  if (types.has("line")) faults.push(...lineFaults(read, marks, cutOff));
+  if (types.size === 1 && types.has("pie")) faults.push(...pieFaults(read, marks, drawing.options));
+  if (types.size === 1 && types.has("point")) {
+    faults.push(...pointFaults(read, marks, drawing.options));
+  }
+  return faults;
+}
+
+type DataMark = { spec: Spec; info: { table: HercegTable; measures: readonly string[] } };
+
+function barFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  options: ChartConfig,
+  result: ResultSet,
+  cutOff: number,
+): string[] {
+  const faults: string[] = [];
+  const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
+  for (const [index, box] of boxes.entries()) {
+    for (const other of boxes.slice(index + 1)) {
+      const thinner = Math.min(
+        box.x1 - box.x0,
+        box.y1 - box.y0,
+        other.x1 - other.x0,
+        other.y1 - other.y0,
+      );
+      // Bars side by side meet within rounding: up to a pixel, and for bars
+      // under two pixels thick, the tenth of one Herceg writes.
+      if (overlapDepth(box, other) > Math.max(PRECISION, Math.min(TOUCHING, thinner / 2)) + 1e-6) {
+        faults.push("two bars are drawn over each other");
+        return faults;
+      }
+    }
+  }
+  const past = boxes.filter((box) => beyond(box, box.plot) > 0).length;
+  if (past > 0 && cutOff === 0)
+    faults.push(`${past} bars pass the plot's edge, and no issue says so`);
+  // Along which axis bars stand: a horizontal bar's length is along x.
+  const horizontal = marks.some(({ spec }) => spec.orient === "y");
+  const scale = axisScale(read, horizontal ? "x" : "y");
+  if (scale === undefined || past > 0) return faults;
+  const length = (box: (typeof boxes)[number]) =>
+    (horizontal ? box.x1 - box.x0 : box.y1 - box.y0) * scale;
+  const unit = ROUNDING * scale;
+  // What the rows hand the bars: each value of each measure, of rows drawn.
+  const values: number[] = [];
+  let binned = true;
+  for (const { spec, info } of marks) {
+    if (spec.type === "histogram") {
+      const weight = fieldOf(spec, "weight");
+      const x = fieldOf(spec, "x");
+      if (weight === undefined || x === undefined) {
+        binned = false;
+        continue;
+      }
+      // Herceg bins each row by its value, `start + i * step <= value <
+      // start + (i + 1) * step`: a bin is one bar of its rows' weights.
+      const step = spec.bins !== null && typeof spec.bins === "object" ? spec.bins : undefined;
+      const width = step && "step" in step && typeof step.step === "number" ? step.step : 0;
+      const start = step && "start" in step && typeof step.start === "number" ? step.start : 0;
+      const bins = new Map<number, number>();
+      const shown = shownRows(spec, info.table, options);
+      const at = info.table.numbers(x);
+      const weights = info.table.numbers(weight);
+      shown.forEach((drawn, row) => {
+        if (!drawn) return;
+        const value = at[row] ?? Number.NaN;
+        const bin = width > 0 ? Math.floor((value - start) / width) : value;
+        bins.set(bin, (bins.get(bin) ?? 0) + (weights[row] ?? 0));
+      });
+      values.push(...bins.values());
+      continue;
+    }
+    const shown = shownRows(spec, info.table, options);
+    for (const field of fieldsOf(spec, horizontal ? "x" : "y")) {
+      const own = info.table.numbers(field);
+      shown.forEach((drawn, row) => {
+        const value = own[row] ?? Number.NaN;
+        if (drawn && Number.isFinite(value)) values.push(Math.abs(value));
+      });
+    }
+  }
+  if (!binned) return faults;
+  const normalized = marks.some(({ spec }) => spec.stack === "fill");
+  const right = marks.some(({ spec }) => spec.axis === "right");
+  if (normalized || right) return faults;
+  const visible = values.filter((value) => value >= unit);
+  const doubtful = values.filter((value) => value > 0 && value < unit).length;
+  if (boxes.length < visible.length || boxes.length > visible.length + doubtful) {
+    faults.push(`${boxes.length} bars are drawn for ${visible.length} values`);
+    return faults;
+  }
+  const measures = marks.flatMap(({ info }) => info.measures);
+  const adds = measures.every((name) => {
+    const column = columnNamed(result.columns, name);
+    return column !== undefined && isAdditive(column);
+  });
+  if (adds && measures.length > 0) {
+    const drawn = boxes.reduce((sum, box) => sum + length(box), 0);
+    const total = values.reduce((sum, value) => sum + value, 0);
+    if (Math.abs(drawn - total) > unit * (boxes.length + 2) + total * 0.005) {
+      faults.push(
+        `the bars stand for ${drawn.toPrecision(6)}, the rows for ${total.toPrecision(6)}`,
+      );
+    }
+  }
+  return faults;
+}
+
+function lineFaults(read: DrawingRead, marks: readonly DataMark[], cutOff: number): string[] {
+  const faults: string[] = [];
+  const stepped = marks.some(
+    ({ spec }) => typeof spec.curve === "string" && spec.curve.startsWith("step"),
+  );
+  let past = 0;
+  for (const run of read.runs) {
+    // Rules (a goal line) are level: two points.
+    if (run.points.length < 3) continue;
+    for (let index = 1; index < run.points.length; index++) {
+      const [x, y] = run.points[index] ?? [0, 0];
+      const [before] = run.points[index - 1] ?? [0, 0];
+      if (!stepped && x < before - ROUNDING) {
+        faults.push("a line runs back along its axis: rows are drawn over each other");
+        return faults;
+      }
+      if (y < run.plot.y0 - ROUNDING || y > run.plot.y1 + ROUNDING) past++;
+    }
+  }
+  if (past > 0 && cutOff === 0)
+    faults.push(`${past} points pass the plot's edge, and no issue says so`);
+  return faults;
+}
+
+function pieFaults(read: DrawingRead, marks: readonly DataMark[], options: ChartConfig): string[] {
+  const faults: string[] = [];
+  const amounts: number[] = [];
+  for (const { spec, info } of marks) {
+    const category = fieldOf(spec, "category");
+    const value = fieldOf(spec, "value");
+    if (category === undefined || value === undefined) return faults;
+    // Herceg sums a slice's rows.
+    const slices = new Map<string, number>();
+    const shown = shownRows(spec, info.table, options);
+    shown.forEach((drawn, row) => {
+      if (!drawn) return;
+      const key = String(info.table.value(category, row));
+      slices.set(key, (slices.get(key) ?? 0) + (info.table.numbers(value)[row] ?? 0));
+    });
+    amounts.push(...[...slices.values()].filter((amount) => amount > 0));
+  }
+  const whole = amounts.reduce((sum, amount) => sum + amount, 0);
+  // Slices are 2 px apart: a slice too thin for that is not drawn.
+  const sectors = read.sectors.filter((sector) => sector.to - sector.from > 0.01);
+  if (whole === 0) return sectors.length === 0 ? faults : ["a pie of nothing draws slices"];
+  const byShare = (a: number, b: number) => a - b;
+  const drawnShares = sectors.map((sector) => (sector.to - sector.from) / 360).sort(byShare);
+  const shares = amounts.map((amount) => amount / whole).sort(byShare);
+  const visible = shares.filter((share) => share > 0.01);
+  if (drawnShares.length < visible.length || drawnShares.length > shares.length) {
+    faults.push(`${drawnShares.length} slices are drawn for ${shares.length} parts`);
+    return faults;
+  }
+  const gap = 4 / (2 * Math.PI * 60);
+  const largest = (list: readonly number[]) => list.slice(-visible.length);
+  largest(drawnShares).forEach((share, index) => {
+    const expected = largest(shares)[index] ?? 0;
+    if (Math.abs(share - expected) > gap + 0.005) {
+      faults.push(
+        `a slice of ${(expected * 100).toFixed(1)}% is drawn as ${(share * 100).toFixed(1)}%`,
+      );
+    }
+  });
+  return faults;
+}
+
+function pointFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  options: ChartConfig,
+): string[] {
+  const faults: string[] = [];
+  const expected = marks.reduce(
+    (sum, { spec, info }) => sum + rowsShown(spec, info.table, options),
+    0,
+  );
+  // Points of a size are drawn as paths of two arcs: one sector each.
+  const drawn = read.dots.length + read.sectors.length;
+  if (drawn !== expected) faults.push(`${drawn} points are drawn for ${expected} rows`);
+  const past = read.dots.filter(
+    (dot) => beyond({ x0: dot.x, y0: dot.y, x1: dot.x, y1: dot.y }, dot.plot) > 0,
+  ).length;
+  if (past > 0) faults.push(`${past} points pass the plot's edge`);
+  return faults;
 }

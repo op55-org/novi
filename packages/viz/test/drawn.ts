@@ -69,6 +69,8 @@ export interface DrawingRead {
   description: string;
   /** Every text the drawing writes, in order. */
   texts: string[];
+  /** The texts outside the plots (ticks, titles, legends), with where they are anchored. */
+  labels: { text: string; x: number; y: number; anchor: string }[];
 }
 
 const attribute = (attributes: string, name: string): string | undefined =>
@@ -112,6 +114,7 @@ export function readDrawing(svg: string): DrawingRead {
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
       decoded(match[1] ?? ""),
     ),
+    labels: [],
   };
   // Groups open and close around the shapes: what each is clipped to and filled with.
   const stack: { plot: Rect | undefined; fill: string | undefined }[] = [];
@@ -134,6 +137,17 @@ export function readDrawing(svg: string): DrawingRead {
     if (closing) continue;
     const group = stack.at(-1);
     const plot = group?.plot;
+    if (tag === "text" && plot === undefined) {
+      const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
+      const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
+      read.labels.push({
+        text,
+        x: number(own, "x"),
+        y: number(own, "y"),
+        anchor: attribute(own, "text-anchor") ?? "start",
+      });
+      continue;
+    }
     if (plot === undefined) continue;
     const fill = attribute(own, "fill") ?? group?.fill ?? "black";
     if (tag === "circle") {
@@ -325,8 +339,13 @@ function sectorOf(subpath: Subpath): { from: number; to: number } | undefined {
   const cy = -coefficient * hx + (y1 + y2) / 2;
   const angle = ([x, y]: [number, number]) =>
     ((Math.atan2(x - cx, cy - y) * 180) / Math.PI + 360) % 360;
+  // A slice past half the circle is drawn as several arcs of its radius,
+  // one after another: it spans from the first's start to the last's end.
+  const arcs = subpath.arcs.filter((arc) => Math.abs(arc.r - outer.r) < 0.01);
+  const first = arcs[0] ?? outer;
+  const last = arcs.at(-1) ?? outer;
   // A sweep runs clockwise on screen; otherwise the slice runs from its end.
-  const [start, end] = outer.sweep ? [outer.from, outer.to] : [outer.to, outer.from];
+  const [start, end] = outer.sweep ? [first.from, last.to] : [last.to, first.from];
   const from = angle(start);
   let to = angle(end);
   if (to <= from) to += 360;
@@ -340,11 +359,67 @@ export function overlap(a: Rect, b: Rect): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
+/**
+ * How deep two rectangles overlap: the shorter side of what they share,
+ * in pixels, 0 where they do not meet.
+ */
+export function overlapDepth(a: Rect, b: Rect): number {
+  const width = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const height = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return width > 0 && height > 0 ? Math.min(width, height) : 0;
+}
+
 /** Pixels Herceg's rounding may move an edge by. */
 export const ROUNDING = 0.5;
+
+/** The precision Herceg writes coordinates to, in pixels. */
+export const PRECISION = 0.1;
 
 /** How far a rectangle passes its plot's edges, in pixels: 0 inside, rounding aside. */
 export function beyond(rect: Rect, plot: Rect): number {
   const past = Math.max(plot.x0 - rect.x0, plot.y0 - rect.y0, rect.x1 - plot.x1, rect.y1 - plot.y1);
   return past > ROUNDING ? past : 0;
+}
+
+/**
+ * A number as an axis writes it ("1.5M", "$20K", "−3", "45%", "1,200"),
+ * or undefined for text that is not one (a name, a date).
+ */
+export function tickValue(text: string): number | undefined {
+  const plain = text
+    .replaceAll("\u2212", "-")
+    .replaceAll(",", "")
+    .replace(/[$€£¥\s]/g, "");
+  const match = /^(-?\d+(?:\.\d+)?)([KMBT%]?)$/.exec(plain);
+  if (!match) return undefined;
+  const scale = { "": 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12, "%": 0.01 }[match[2] ?? ""] ?? 1;
+  return Number(match[1]) * scale;
+}
+
+/**
+ * The value axis' scale, read from its ticks: value units per pixel along
+ * it, from the two numeric ticks farthest apart. `along` is "y" for a
+ * vertical value axis (its ticks beside the plot, at the left), "x" for a
+ * horizontal one (below the plot). Undefined where the ticks do not say.
+ */
+export function axisScale(read: DrawingRead, along: "x" | "y"): number | undefined {
+  const plot = read.plots[0];
+  if (!plot) return undefined;
+  const ticks = read.labels.flatMap((label) => {
+    const value = tickValue(label.text);
+    if (value === undefined) return [];
+    if (along === "y" && label.anchor === "end" && label.x <= plot.x0) {
+      return [{ value, at: label.y }];
+    }
+    if (along === "x" && label.anchor === "middle" && label.y >= plot.y1) {
+      return [{ value, at: label.x }];
+    }
+    return [];
+  });
+  if (ticks.length < 2) return undefined;
+  ticks.sort((a, b) => a.at - b.at);
+  const first = ticks[0];
+  const last = ticks.at(-1);
+  if (!first || !last || first.at === last.at) return undefined;
+  return Math.abs((last.value - first.value) / (last.at - first.at));
 }

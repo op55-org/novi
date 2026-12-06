@@ -10,7 +10,14 @@ import {
   type VisualizationDefinition,
   type VizContext,
 } from "../src/index.ts";
-import { account, drawnOrUnsupported, PRIVATE_KEY, readText, variants } from "./accounting.ts";
+import {
+  account,
+  drawnFaults,
+  drawnOrUnsupported,
+  PRIVATE_KEY,
+  readText,
+  variants,
+} from "./accounting.ts";
 import { interactiveContext, render, staticContext } from "./helpers.ts";
 
 /**
@@ -169,6 +176,8 @@ export function describeVisualization(
             );
           }
         }
+        // What the drawing itself shows, read from what Herceg draws.
+        for (const fault of drawnFaults(drawn.drawing, result)) failures.push(`${name}: ${fault}`);
       }
       expect(failures).toEqual([]);
     });
