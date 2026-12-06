@@ -11,8 +11,9 @@ import { databaseName, rowEstimateText } from "./words.ts";
 /**
  * The tables of a source, searchable and grouped by schema where the
  * engine has schemas. Only the rows in view are drawn, so thousands of
- * tables scroll as fast as ten. The list is one stop for Tab; the arrow
- * keys, Home, End, Page Up, and Page Down move between tables.
+ * tables scroll as fast as ten. The list is one stop for Tab, always on a
+ * row in view; the arrow keys, Home, End, Page Up, and Page Down move
+ * between tables from it.
  */
 
 /** Pixels: each row has a fixed height, so a row's place is known without drawing it. */
@@ -111,12 +112,20 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
     (row) => row.kind === "table" && row.table.id === selectedId,
   );
   const [active, setActive] = useState<number>(-1);
-  const current =
+  const preferred =
     active >= 0 && active < rows.length && rows[active]?.kind === "table"
       ? active
       : selectedIndex >= 0
         ? selectedIndex
         : (tableIndexes[0] ?? -1);
+  // Only drawn rows can take focus: when the one Tab would stop at is
+  // scrolled out of view, the first table in view takes its place.
+  const inViewFirst = firstAt(offsets, scrollTop);
+  const inViewLast = firstAt(offsets, scrollTop + view);
+  const inView = (index: number) => index >= inViewFirst && index <= inViewLast;
+  const current = inView(preferred)
+    ? preferred
+    : (tableIndexes.find((index) => inView(index)) ?? preferred);
 
   /** Scrolls so that a row is in view. */
   const reveal = (index: number) => {
