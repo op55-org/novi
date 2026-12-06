@@ -12,9 +12,11 @@ import {
 } from "./fixtures.tsx";
 
 /**
- * Changing a filter in its editor changes what the editor shows and keeps
- * the rest of the filter: a "contains" that matches case still does once
- * its value changes, and only such a filter offers to stop matching case.
+ * Changing a filter in its editor changes what the editor shows: only a
+ * "contains" that matches case offers to stop matching case. The editor
+ * opens only a filter it can build again exactly, so there is nothing of
+ * the filter it does not show; that an edit keeps such options is held by
+ * `editFilter`'s tests in `packages/query`.
  */
 
 afterEach(() => {
@@ -39,29 +41,19 @@ async function openFilter(name: RegExp) {
 }
 
 describe("changing a filter", () => {
-  it("keeps matching case when its value changes, and stops when that is turned off", async () => {
+  it("stops matching case when that is turned off", async () => {
     stubFieldValues({ [statusField.id]: STATUSES });
     const view = renderSentence(
       withFilter(call("contains", [col("status"), lit("Pro")], { caseSensitive: true })),
     );
-    let { user, popover } = await openFilter(/^Filter: Status contains Pro/);
-    const value = within(popover).getByRole("textbox", { name: "Value" });
-    await user.clear(value);
-    await user.type(value, "Ship");
-    await user.click(within(popover).getByRole("button", { name: "Update filter" }));
-    await screen.findByRole("button", { name: /^Filter: Status contains Ship/ });
-    expect(view.query().stages[0]?.filters).toEqual([
-      call("contains", [col("status"), lit("Ship")], { caseSensitive: true }),
-    ]);
-
-    ({ user, popover } = await openFilter(/^Filter: Status contains Ship/));
+    const { user, popover } = await openFilter(/^Filter: Status contains Pro/);
     const matchCase = within(popover).getByRole("checkbox", { name: "Match case" });
     expect(matchCase).toHaveProperty("checked", true);
     await user.click(matchCase);
     await user.click(within(popover).getByRole("button", { name: "Update filter" }));
-    await screen.findByRole("button", { name: "Filter: Status contains Ship" });
+    await screen.findByRole("button", { name: "Filter: Status contains Pro" });
     expect(view.query().stages[0]?.filters).toEqual([
-      call("contains", [col("status"), lit("Ship")], { caseSensitive: false }),
+      call("contains", [col("status"), lit("Pro")], { caseSensitive: false }),
     ]);
   });
 

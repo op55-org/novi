@@ -128,16 +128,11 @@
   white-space: nowrap;
 }
 
-.dash-filter__icon,
-.dash-filter__alert {
+.dash-filter__icon {
   flex: none;
   width: 16px;
   height: 16px;
   color: var(--ink-2);
-}
-
-.dash-filter__alert {
-  color: var(--ink);
 }
 
 /* A filter's default, in its settings: the same button, as wide as the field. */
@@ -417,14 +412,22 @@
   bottom: var(--space-2);
   left: var(--space-3);
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
   pointer-events: none;
   font: var(--text-small);
 }
 
-.dash-card__status .run-status {
+.dash-card__status .run-status,
+.dash-card__note {
   padding: 2px var(--space-2);
   background: var(--stone-1);
   border-radius: var(--radius-chip);
+}
+
+.dash-card__note {
+  margin: 0;
+  color: var(--ink-2);
 }
 
 /* A text card: words, top-aligned, scrolling when long. */

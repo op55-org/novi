@@ -24,6 +24,25 @@ export interface DialogProps {
   size?: "small" | "medium" | "large";
   /** The dialog's content; put its buttons in a `DialogFooter`. */
   children: ReactNode;
+  /**
+   * What the dialog sent is on its way and cannot be taken back: its close
+   * button is unavailable, Escape and a click outside do nothing, and it is
+   * marked busy for assistive technology. The page still closes it.
+   */
+  held?: boolean;
+}
+
+/**
+ * What every dialog that holds while a change is on its way does: the
+ * person cannot close it, and assistive technology hears it is busy.
+ */
+function heldContent(held: boolean) {
+  return {
+    "aria-busy": held || undefined,
+    onEscapeKeyDown: (event: KeyboardEvent) => {
+      if (held) event.preventDefault();
+    },
+  };
 }
 
 /**
@@ -39,12 +58,16 @@ export function Dialog({
   trigger,
   size = "small",
   children,
+  held = false,
 }: DialogProps) {
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
   const container = useFloatingContainer();
   return (
-    <Primitive.Root open={open} onOpenChange={onOpenChange}>
+    <Primitive.Root
+      open={open}
+      onOpenChange={(next) => (next || !held ? onOpenChange(next) : null)}
+    >
       {trigger ? <Primitive.Trigger asChild>{trigger}</Primitive.Trigger> : null}
       <Primitive.Portal container={container}>
         <Primitive.Overlay className="ui-dialog__overlay" />
@@ -52,6 +75,10 @@ export function Dialog({
           className="ui-dialog"
           data-size={size}
           onCloseAutoFocus={returnFocus}
+          {...heldContent(held)}
+          onInteractOutside={(event) => {
+            if (held) event.preventDefault();
+          }}
           // Start in the dialog's content, not on its close button, whose tooltip would open.
           onOpenAutoFocus={(event) => {
             const first = body.current?.querySelector<HTMLElement>(FOCUSABLE);
@@ -72,7 +99,12 @@ export function Dialog({
               ) : null}
             </div>
             <Primitive.Close asChild>
-              <IconButton className="ui-dialog__close" label={t("Close")} icon={<X />} />
+              <IconButton
+                className="ui-dialog__close"
+                label={t("Close")}
+                icon={<X />}
+                disabled={held}
+              />
             </Primitive.Close>
           </div>
           <div className="ui-dialog__body" ref={body}>
@@ -124,7 +156,8 @@ export interface ConfirmDialogProps {
 /**
  * Asks before an action that removes or changes a lot. It says what will
  * happen and names the action on its button; Cancel has focus first, so
- * Enter alone never destroys.
+ * Enter alone never destroys. While the action is on its way, it holds as
+ * a held `Dialog` does.
  */
 export function ConfirmDialog({
   open,
@@ -140,7 +173,6 @@ export function ConfirmDialog({
   const returnFocus = useReturnFocus(open);
 
   const change = (next: boolean) => {
-    if (busy) return;
     if (!next) setError(null);
     onOpenChange(next);
   };
@@ -160,10 +192,14 @@ export function ConfirmDialog({
 
   const container = useFloatingContainer();
   return (
-    <AlertDialog.Root open={open} onOpenChange={change}>
+    <AlertDialog.Root open={open} onOpenChange={(next) => (next || !busy ? change(next) : null)}>
       <AlertDialog.Portal container={container}>
         <AlertDialog.Overlay className="ui-dialog__overlay" />
-        <AlertDialog.Content className="ui-dialog" onCloseAutoFocus={returnFocus}>
+        <AlertDialog.Content
+          className="ui-dialog"
+          onCloseAutoFocus={returnFocus}
+          {...heldContent(busy)}
+        >
           <div className="ui-dialog__header">
             <div className="ui-dialog__titles">
               <AlertDialog.Title className="ui-dialog__title">{title}</AlertDialog.Title>

@@ -1,4 +1,5 @@
 import {
+  type ChangedQuestion,
   isNoviError,
   type Question,
   questionRoutes,
@@ -8,7 +9,7 @@ import {
 import { describe as describeQuery } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
@@ -26,7 +27,6 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
-import { takeChangedQuestion } from "./changes.ts";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
@@ -69,8 +69,6 @@ export function SaveDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const save = useSubmit();
-  // Decided at the press, not at the next render: a save on its way holds the dialog open.
-  const sending = useRef(false);
   const [name, setName] = useState(suggestedName);
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(null);
@@ -86,7 +84,6 @@ export function SaveDialog({
   }, [open, suggestedName, collectionId, me.user.personalCollectionId]);
 
   const close = () => {
-    if (sending.current) return;
     save.end();
     onOpenChange(false);
   };
@@ -97,7 +94,7 @@ export function SaveDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (sending.current || name.trim() === "" || collection === null) return;
+    if (name.trim() === "" || collection === null) return;
     const sent = draft;
     const body = {
       name: name.trim(),
@@ -109,35 +106,29 @@ export function SaveDialog({
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
-    sending.current = true;
-    void save
-      .run(() => call(questionRoutes.create, { body }), {
-        settle: () => invalidateContent(queryClient),
-        done: (question) => {
-          sending.current = false;
-          close();
-          onSaved(question, sent);
-        },
-        doneAfterLeaving: (question) => {
-          void invalidateContent(queryClient);
-          toast({
-            tone: "success",
-            title: t("Saved “{name}”", { name: question.name }),
-            action: {
-              label: t("Open"),
-              onAction: () =>
-                void navigate({
-                  to: "/question/$id",
-                  params: { id: question.id },
-                  search: { q: undefined },
-                }),
-            },
-          });
-        },
-      })
-      .finally(() => {
-        sending.current = false;
-      });
+    void save.run(() => call(questionRoutes.create, { body }), {
+      settle: () => invalidateContent(queryClient),
+      done: (question) => {
+        close();
+        onSaved(question, sent);
+      },
+      doneAfterLeaving: (question) => {
+        void invalidateContent(queryClient);
+        toast({
+          tone: "success",
+          title: t("Saved “{name}”", { name: question.name }),
+          action: {
+            label: t("Open"),
+            onAction: () =>
+              void navigate({
+                to: "/question/$id",
+                params: { id: question.id },
+                search: { q: undefined },
+              }),
+          },
+        });
+      },
+    });
   };
 
   return (
@@ -145,6 +136,7 @@ export function SaveDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={title}
+      held={save.busy}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -249,30 +241,41 @@ export function DashboardQuestionDialog({
 
 /**
  * Saves changes to a saved question, sending the revision the draft was
- * started from: refused when someone saved it since.
+ * started from (or the one the page's own saves made of it since): refused
+ * when someone else saved it since. `send` sends it in turn with the
+ * page's other saves of the question, and takes its answer.
  */
 export function useSaveChanges(
   question: Question | null,
-  onSaved: (question: Question, sent: { draft: QuestionDraft; revision: number }) => void,
+  send: (
+    from: number,
+    change: (revision: number) => Promise<ChangedQuestion>,
+    sent: QuestionDraft,
+  ) => Promise<unknown>,
+  onSaved: () => void,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
-      return call(questionRoutes.update, {
-        params: { id: question.id },
-        body: {
-          revision: input.revision,
-          query: input.draft.query,
-          visualization: input.draft.visualization,
-          resultColumns: describeQuery(input.draft.query, input.metadata.provider),
-        },
-      });
+      const body = {
+        query: input.draft.query,
+        visualization: input.draft.visualization,
+        resultColumns: describeQuery(input.draft.query, input.metadata.provider),
+      };
+      return send(
+        input.revision,
+        (revision) =>
+          call(questionRoutes.update, {
+            params: { id: question.id },
+            body: { revision, ...body },
+          }),
+        input.draft,
+      );
     },
-    onSuccess: async (answer, sent) => {
-      const saved = takeChangedQuestion(queryClient, answer);
+    onSuccess: async () => {
       await invalidateContent(queryClient);
-      if (saved) onSaved(saved, sent);
+      onSaved();
     },
   });
 }

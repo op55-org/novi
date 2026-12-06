@@ -25,9 +25,7 @@ import {
   ArrowUpNarrowWide,
   ChevronLeft,
   ChevronRight,
-  CircleAlert,
   Table2,
-  TriangleAlert,
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -48,24 +46,21 @@ export interface EditorProps {
   close: () => void;
 }
 
-/** What is wrong with a part, in the words the query library gives, errors first. */
+/**
+ * What is wrong with a part, in the words the query library gives, errors
+ * first. Words alone: each says what kind it is, so the tint is not the
+ * only sign.
+ */
 export function Problems({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
   if (diagnostics.length === 0) return null;
   return (
     <ul className="question-problems" aria-label={t("Problems")}>
       {diagnostics.map((diagnostic, index) => (
         <li key={`${diagnostic.path}-${index}`} data-severity={diagnostic.severity}>
-          {diagnostic.severity === "error" ? (
-            <CircleAlert aria-hidden />
-          ) : (
-            <TriangleAlert aria-hidden />
-          )}
-          <span>
-            <span className="visually-hidden">
-              {diagnostic.severity === "error" ? t("Error:") : t("Warning:")}{" "}
-            </span>
-            {diagnostic.message}
-          </span>
+          <span className="question-problems__kind">
+            {diagnostic.severity === "error" ? t("Error:") : t("Warning:")}
+          </span>{" "}
+          {diagnostic.message}
         </li>
       ))}
     </ul>

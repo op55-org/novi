@@ -23,6 +23,7 @@ import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
 import { registry } from "../visualization/harness.tsx";
+import { partOf } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
 
 /**
@@ -263,6 +264,10 @@ export class FakeDashboardApi {
   runsGate = new Gate();
   /** Closed: saves answer once it is released. */
   savesGate = new Gate();
+  /** Closed: reads of the dashboard answer once it is released. */
+  readsGate = new Gate();
+  /** Set to make a search's first part hold nothing, with more to come. */
+  searchEmptyFirst = false;
   runs: RunCall[] = [];
   questionRuns: string[] = [];
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
@@ -305,6 +310,7 @@ export class FakeDashboardApi {
       );
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
+    if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -373,6 +379,8 @@ export class FakeDashboardApi {
         .filter((each) =>
           recent ? this.opened.has(each.id) : each.name.toLowerCase().includes(search),
         )
+        // The most recently changed first, as the server lists them; ties by id.
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
         .map((each) => ({
           type: "question",
           id: each.id,
@@ -386,7 +394,13 @@ export class FakeDashboardApi {
           revision: each.revision,
           actions: each.actions,
         }));
-      return ok(recent ? { items } : { items, nextCursor: null });
+      if (recent) return ok({ items });
+      const part = partOf(items, url.searchParams, undefined, {
+        emptyFirst: this.searchEmptyFirst,
+      });
+      return part
+        ? ok(part)
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {
@@ -442,12 +456,14 @@ export class FakeDashboardApi {
         continue;
       }
       const same =
+        !stored.archived &&
         stored.name === input.name &&
         stored.description === input.description &&
         JSON.stringify(stored.query) === JSON.stringify(input.query) &&
         JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
       if (same) continue;
-      if (input.revision !== stored.revision) {
+      // Nothing changes a question in the trash, so one coming back takes what is sent.
+      if (!stored.archived && input.revision !== stored.revision) {
         return refuse(409, "conflict", `Someone changed the question “${input.name}”.`);
       }
       owned.set(input.id, ownedQuestion(input, stored.revision + 1));
@@ -527,10 +543,17 @@ export function stream(
   return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
 }
 
-/** Opens the app at `path` over `api`; every card counts as in view. */
-export function openDashboard(api: FakeDashboardApi, path = `/dashboard/${DASHBOARD_ID}`) {
+/**
+ * Opens the app at `path` over `api`. Every card counts as in view, unless
+ * the test gives the page its own `IntersectionObserver`.
+ */
+export function openDashboard(
+  api: FakeDashboardApi,
+  path = `/dashboard/${DASHBOARD_ID}`,
+  intersectionObserver: unknown = undefined,
+) {
   vi.stubGlobal("fetch", api.fetch);
-  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("IntersectionObserver", intersectionObserver);
   // An edit kept while a question was built for the dashboard belongs to that test alone.
   sessionStorage.clear();
   const app = createNoviApp({

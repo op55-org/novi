@@ -108,6 +108,19 @@ export const itemSchema = z.strictObject({
 });
 export type Item = z.infer<typeof itemSchema>;
 
+/**
+ * The orders a collection's items come in, rising or falling: by name
+ * (collections first, either way), by kind (collections, dashboards,
+ * questions, each kind by name), or by when each last changed. The order is
+ * part of a part's cursor: a cursor goes on only in the order it was given.
+ */
+export const collectionOrderShape = {
+  sort: z.enum(["name", "type", "updated"]).optional(),
+  direction: z.enum(["asc", "desc"]).optional(),
+};
+export type CollectionSort = NonNullable<z.infer<typeof collectionOrderShape.sort>>;
+export type CollectionSortDirection = NonNullable<z.infer<typeof collectionOrderShape.direction>>;
+
 export const collectionRoutes = {
   tree: defineRoute({
     method: "GET",
@@ -127,10 +140,10 @@ export const collectionRoutes = {
     method: "GET",
     path: "/api/v1/collections/:id/items",
     params: idParamsSchema,
-    query: z.strictObject(partQueryShape),
+    query: z.strictObject({ ...partQueryShape, ...collectionOrderShape }),
     response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
     summary:
-      "What a collection holds and the person may see, a part at a time: collections first, then dashboards and questions by name.",
+      "What a collection holds and the person may see, a part at a time, in the order asked (by name, collections first, unless another is asked).",
   }),
   create: defineRoute({
     method: "POST",

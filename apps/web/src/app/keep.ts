@@ -1,4 +1,5 @@
-import { useRouter } from "@tanstack/react-router";
+import { useBlocker, useRouter } from "@tanstack/react-router";
+import { useEffect, useSyncExternalStore } from "react";
 
 /**
  * Work kept in this browser tab while its page is left or its address
@@ -8,6 +9,14 @@ import { useRouter } from "@tanstack/react-router";
  * entry is JSON text with the time it was kept; what reads it back checks
  * it as any outside input.
  *
+ * The store says where each thing was kept: in storage, where a reload
+ * finds it, or in memory alone (storage full, or refused in a private
+ * window), which a reload loses. It is bounded: what no page shows is
+ * forgotten oldest first, by count and by size, before storage is full,
+ * and when a write is refused anyway, the oldest stored are forgotten and
+ * it is tried again once before memory alone holds it. What a page shows
+ * (`show`) is never forgotten to make room.
+ *
  * It belongs to the person signed in: the session forgets it all when they
  * sign out or someone else signs in, and claims it for whoever it finds
  * signed in, so a tab restored with someone else's work forgets it too.
@@ -16,11 +25,17 @@ import { useRouter } from "@tanstack/react-router";
  * carries it.
  */
 export class KeptWork {
-  readonly #memory = new Map<string, { text: string; at: number }>();
+  /** What this page kept, and whether storage holds the same. */
+  readonly #memory = new Map<string, { text: string; at: number; stored: boolean }>();
+  /** What pages show now, by key: how many show it. */
+  readonly #shown = new Map<string, number>();
+  readonly #listeners = new Set<() => void>();
   readonly #prefix: string;
+  readonly #limits: KeptLimits;
 
-  constructor(prefix = "novi.") {
+  constructor(prefix = "novi.", limits: KeptLimits = KEPT_LIMITS) {
     this.#prefix = prefix;
+    this.#limits = limits;
   }
 
   /**
@@ -60,25 +75,37 @@ export class KeptWork {
   }
 
   /**
-   * Keeps `value` under `key`. Whether it was kept anywhere: in memory, in
-   * session storage, or both. A value that is not JSON is kept nowhere.
+   * Keeps `value` under `key`, and says where: `storage`, where a reload
+   * finds it, or `memory` alone, which a reload loses. A value that is not
+   * JSON is kept nowhere (null).
    */
-  put(key: string, value: unknown): boolean {
+  put(key: string, value: unknown): KeptIn | null {
     let text: string;
     try {
       text = JSON.stringify(value);
     } catch {
-      return false;
+      return null;
     }
-    if (typeof text !== "string") return false;
+    if (typeof text !== "string") return null;
     const at = Date.now();
-    this.#memory.set(key, { text, at });
-    try {
-      sessionStorage.setItem(this.#prefix + key, JSON.stringify({ text, at }));
-    } catch {
-      // Storage full or off: the memory's copy serves until the tab is reloaded.
-    }
-    return true;
+    const entry = { text, at, stored: false };
+    this.#memory.set(key, entry);
+    this.#makeRoom(key);
+    const raw = JSON.stringify({ text, at });
+    entry.stored =
+      this.#store(key, raw) || (this.#forgetStored(key, text.length) && this.#store(key, raw));
+    // A copy stored before is older than what memory holds now: a reload must not find it.
+    if (!entry.stored) this.#unstore(key);
+    // Whose the store is changes where nothing is kept, and may be put while a page draws.
+    if (key !== OWNER) this.#changed();
+    return entry.stored ? "storage" : "memory";
+  }
+
+  /** Where what is under `key` is kept; undefined when it is not. */
+  where(key: string): KeptIn | undefined {
+    const entry = this.#memory.get(key);
+    if (entry) return entry.stored ? "storage" : "memory";
+    return this.#raw(key) === null ? undefined : "storage";
   }
 
   /** What is kept under `key`, parsed, when it was kept within `maxAge` milliseconds. */
@@ -95,35 +122,144 @@ export class KeptWork {
   /** Forgets what is kept under `key`. */
   remove(key: string): void {
     this.#memory.delete(key);
-    try {
-      sessionStorage.removeItem(this.#prefix + key);
-    } catch {
-      // Nothing was stored.
-    }
+    this.#unstore(key);
+    this.#changed();
   }
 
   /** Forgets everything kept here, in memory and in session storage. */
   clear(): void {
     this.#memory.clear();
+    for (const key of this.#storedKeys()) this.#unstore(key);
+    this.#changed();
+  }
+
+  /**
+   * A page shows what is under `key`: until the returned function is
+   * called, it is never forgotten to make room for something else.
+   */
+  show(key: string): () => void {
+    this.#shown.set(key, (this.#shown.get(key) ?? 0) + 1);
+    let shown = true;
+    return () => {
+      if (!shown) return;
+      shown = false;
+      const count = (this.#shown.get(key) ?? 1) - 1;
+      if (count > 0) this.#shown.set(key, count);
+      else this.#shown.delete(key);
+    };
+  }
+
+  /** Hears each change of what is kept, and where. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  };
+
+  #changed(): void {
+    for (const listener of [...this.#listeners]) listener();
+  }
+
+  /**
+   * Every kept thing, in memory or in storage, with when it was kept and
+   * its size in characters.
+   */
+  #entries(): KeptEntry[] {
+    const entries = [...this.#memory].map(([key, entry]) => ({
+      key,
+      at: entry.at,
+      size: entry.text.length,
+      stored: entry.stored,
+    }));
+    for (const key of this.#storedKeys()) {
+      if (this.#memory.has(key)) continue;
+      const raw = this.#raw(key) ?? "";
+      entries.push({ key, at: keptAt(raw), size: raw.length, stored: true });
+    }
+    return entries;
+  }
+
+  /** What may be forgotten to make room for `except`: what no page shows, oldest first. */
+  #forgettable(entries: readonly KeptEntry[], except: string): KeptEntry[] {
+    return entries
+      .filter((entry) => entry.key !== OWNER && entry.key !== except && !this.#shown.has(entry.key))
+      .sort((a, b) => a.at - b.at);
+  }
+
+  /** Forgets the oldest of what no page shows until the store is within its limits. */
+  #makeRoom(except: string): void {
+    // Whose the store is is not work, and does not count.
+    const entries = this.#entries().filter((entry) => entry.key !== OWNER);
+    let count = entries.length;
+    let size = entries.reduce((sum, entry) => sum + entry.size, 0);
+    for (const entry of this.#forgettable(entries, except)) {
+      if (count <= this.#limits.entries && size <= this.#limits.characters) return;
+      this.#memory.delete(entry.key);
+      this.#unstore(entry.key);
+      count -= 1;
+      size -= entry.size;
+    }
+  }
+
+  /**
+   * Storage refused a write of `size` characters: forgets the oldest stored
+   * things no page shows until as much is freed. Whether anything was.
+   */
+  #forgetStored(except: string, size: number): boolean {
+    let freed = 0;
+    for (const entry of this.#forgettable(this.#entries(), except)) {
+      if (!entry.stored) continue;
+      if (freed >= size) break;
+      this.#memory.delete(entry.key);
+      this.#unstore(entry.key);
+      freed += entry.size;
+    }
+    return freed > 0;
+  }
+
+  /** Writes to storage; whether it took it. */
+  #store(key: string, raw: string): boolean {
     try {
-      const keys: string[] = [];
+      sessionStorage.setItem(this.#prefix + key, raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #unstore(key: string): void {
+    try {
+      sessionStorage.removeItem(this.#prefix + key);
+    } catch {
+      // Storage is off: nothing was stored.
+    }
+  }
+
+  /** The keys storage holds for this store. */
+  #storedKeys(): string[] {
+    const keys: string[] = [];
+    try {
       for (let index = 0; index < sessionStorage.length; index++) {
         const key = sessionStorage.key(index);
-        if (key?.startsWith(this.#prefix)) keys.push(key);
+        if (key?.startsWith(this.#prefix)) keys.push(key.slice(this.#prefix.length));
       }
-      for (const key of keys) sessionStorage.removeItem(key);
     } catch {
-      // Storage is off: only the memory held anything.
+      // Storage is off: only the memory holds anything.
+    }
+    return keys;
+  }
+
+  #raw(key: string): string | null {
+    try {
+      return sessionStorage.getItem(this.#prefix + key);
+    } catch {
+      return null;
     }
   }
 
   #stored(key: string): { text: string; at: number } | undefined {
-    let raw: string | null;
-    try {
-      raw = sessionStorage.getItem(this.#prefix + key);
-    } catch {
-      return undefined;
-    }
+    const raw = this.#raw(key);
     if (raw === null) return undefined;
     try {
       const entry: unknown = JSON.parse(raw);
@@ -134,6 +270,43 @@ export class KeptWork {
       return undefined;
     }
   }
+}
+
+/** Where something was kept: in storage, where a reload finds it, or in memory alone. */
+export type KeptIn = "storage" | "memory";
+
+/** A kept thing, as the store weighs what to forget. */
+interface KeptEntry {
+  key: string;
+  /** When it was kept (`Date.now()`). */
+  at: number;
+  /** Its size in characters. */
+  size: number;
+  /** Whether storage holds it. */
+  stored: boolean;
+}
+
+/** How much the store keeps at most, besides what pages show. */
+export interface KeptLimits {
+  /** Things kept. */
+  entries: number;
+  /** Characters of their JSON text, together. */
+  characters: number;
+}
+
+/**
+ * The store's limits. A question's draft is a few kilobytes and one is kept
+ * for each step of its history; a dashboard's draft can reach the 1 MB a
+ * dashboard may be. Browsers give a tab's session storage about 5 MB
+ * (Firefox counts it in UTF-16, two bytes a character), so the store stays
+ * under half of that by itself.
+ */
+export const KEPT_LIMITS: KeptLimits = { entries: 200, characters: 1_200_000 };
+
+/** When a stored entry was kept: its `at`, the last property of its JSON. */
+function keptAt(raw: string): number {
+  const match = /"at":(\d+)\}$/.exec(raw);
+  return match ? Number(match[1]) : 0;
 }
 
 /** Where the store records whose it is. */
@@ -148,4 +321,40 @@ function newScope(): string {
 /** The app's store of kept work. */
 export function useKeptWork(): KeptWork {
   return useRouter().options.context.keep;
+}
+
+/**
+ * Where each of `keys` is kept, for a page that shows them: none of them is
+ * forgotten to make room while the page is there. Undefined for a key not
+ * kept, or none given.
+ */
+export function useShownKept(keys: readonly (string | null)[]): (KeptIn | undefined)[] {
+  const keep = useKeptWork();
+  const shown = keys.filter((key): key is string => key !== null);
+  const joined = shown.join("\u0000");
+  useEffect(() => {
+    const releases = joined === "" ? [] : joined.split("\u0000").map((key) => keep.show(key));
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [keep, joined]);
+  const where = useSyncExternalStore(keep.subscribe, () =>
+    keys.map((key) => (key === null ? "-" : (keep.where(key) ?? "-"))).join(","),
+  );
+  if (keys.length === 0) return [];
+  return where
+    .split(",")
+    .map((each) => (each === "storage" || each === "memory" ? each : undefined));
+}
+
+/**
+ * For a page that shows kept work (`useShownKept`): while any of `keys` is
+ * held in memory alone, leaving by a reload or by closing the tab asks
+ * first, since either loses it; moving about in the app does not. Whether
+ * any is, for the page to say so where its save buttons are.
+ */
+export function useUnkeptWork(keys: readonly (string | null)[]): boolean {
+  const unkept = useShownKept(keys).includes("memory");
+  useBlocker({ shouldBlockFn: () => false, disabled: !unkept, enableBeforeUnload: unkept });
+  return unkept;
 }

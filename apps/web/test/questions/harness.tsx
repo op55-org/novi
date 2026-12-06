@@ -20,15 +20,17 @@ import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { registry } from "../visualization/harness.tsx";
-import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
  * The app at a question, over a Novi API held in memory: the real router,
- * shell, and page. It answers as the server does: saves are checked
- * against the revision, someone else can save in between
- * (`saveAsSomeoneElse`), and a run is refused when it reads what the
- * person may not run, or uses a function the data source's engine lacks.
+ * shell, and page. It answers as the server does: a change is refused when
+ * the person may not change the question or its query, or may not add to
+ * the collection it goes to, and is checked against the revision, which
+ * someone else can move on in between (`saveAsSomeoneElse`); a run is
+ * refused when it reads what the person may not run, or uses a function
+ * the data source's engine lacks.
  * Every change it accepts acts when it arrives and can be answered late,
  * failed, and answered out of order (`wire.hold`, `wire.interrupt`,
  * `wire.failWhile`); runs stream and can answer late (`runsGate`).
@@ -69,6 +71,10 @@ export interface QuestionRunCall {
   fresh: boolean;
 }
 
+/** The server's words for a query the person may see saved questions on but not build. */
+const NOT_YOURS_TO_BUILD =
+  "You may see saved questions on this data, but not build your own on it. Ask an administrator for query access.";
+
 let made = 0;
 /** A fresh id for a question the fake makes. */
 function newQuestionId(): string {
@@ -77,8 +83,11 @@ function newQuestionId(): string {
 }
 
 export class FakeQuestionApi {
-  /** Who is signed in; null for no one. */
-  person: Me | null = me(false);
+  /** Who is signed in; null for no one. Their personal collection is the first below. */
+  person: Me | null = {
+    ...me(false),
+    user: { ...me(false).user, personalCollectionId: COLLECTION_ID },
+  };
   questions = new Map<string, Question>();
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
@@ -209,7 +218,7 @@ export class FakeQuestionApi {
         403,
         "forbidden",
         level === "view"
-          ? "You may see saved questions on this data, but not build your own on it. Ask an administrator for query access."
+          ? NOT_YOURS_TO_BUILD
           : "You do not have access to the data this reads. Ask an administrator for access.",
       );
     }
@@ -247,7 +256,13 @@ export class FakeQuestionApi {
       });
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
-    if (route === "GET /api/v1/search") return ok({ items: [], nextCursor: null });
+    if (route === "GET /api/v1/search") {
+      // Nothing to find here, in parts as the server gives them: a cursor it never gave is refused.
+      const part = partOf([], call.query);
+      return part
+        ? ok(part)
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {
@@ -270,6 +285,22 @@ export class FakeQuestionApi {
       this.updates.push(body);
       const found = this.questions.get(update[1]);
       if (!found) return refuse(404, "not-found", "There is no such question.");
+      // As the server decides: a new query as a run of it would be, then whether the person may
+      // change the question, then the revision.
+      const queryChanged =
+        body.query !== undefined && JSON.stringify(body.query) !== JSON.stringify(found.query);
+      if (queryChanged) {
+        if (!found.canEditQuery) return refuse(403, "forbidden", NOT_YOURS_TO_BUILD);
+        const refused = this.refusal({
+          questionId: null,
+          query: body.query as StructuredQuery,
+          fresh: false,
+        });
+        if (refused) return refused;
+      }
+      const action =
+        body.query !== undefined || body.visualization !== undefined ? "edit" : "rename";
+      if (!found.actions[action]) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone saved this question after you read it.");
       }
@@ -282,9 +313,12 @@ export class FakeQuestionApi {
     if (move?.[1]) {
       const found = this.questions.get(move[1]);
       if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found.actions.move) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
       }
+      const where = this.mayAddTo(String(body.collectionId));
+      if (where) return where;
       const next = {
         ...found,
         collectionId: String(body.collectionId),
@@ -297,6 +331,7 @@ export class FakeQuestionApi {
     if (trash?.[1]) {
       const found = this.questions.get(trash[1]);
       if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found.actions.trash) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
       }
@@ -334,10 +369,47 @@ export class FakeQuestionApi {
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }
 
+  /**
+   * Why the person may not change a question, in the server's words: one
+   * that belongs to a dashboard is changed there; otherwise they may see it
+   * but not change it.
+   */
+  private mayNotChange(question: Question): Answer {
+    return question.dashboardId !== null
+      ? refuse(
+          400,
+          "invalid-request",
+          "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
+        )
+      : refuse(
+          403,
+          "forbidden",
+          "You can see this question but not change it. Ask an administrator for edit access.",
+        );
+  }
+
+  /** Why the person may not put a question in a collection, as the server says it; null when they may. */
+  private mayAddTo(collectionId: string): Answer | null {
+    const node = this.collections.find((each) => each.id === collectionId);
+    if (!node) return refuse(403, "forbidden", "You do not have access to this collection.");
+    if (!node.canEdit) {
+      return refuse(
+        403,
+        "forbidden",
+        "You can see this collection but not change it. Ask an administrator for edit access.",
+      );
+    }
+    return null;
+  }
+
   /** A new question, where the body puts it, at revision 1. */
   private create(body: Record<string, unknown>): Answer {
     this.created.push(body);
+    const where = this.mayAddTo(String(body.collectionId));
+    if (where) return where;
     const query = body.query as StructuredQuery;
+    const refused = this.refusal({ questionId: null, query, fresh: false });
+    if (refused) return refused;
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
       description: typeof body.description === "string" ? body.description : null,

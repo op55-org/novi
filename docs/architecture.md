@@ -1249,7 +1249,7 @@ bounded.
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Queued or running, heartbeat, and cancellation exist; what a run read, its id in the engine, and what a driver says of cancelling come with the warehouse engines |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
-| Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
+| Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), its cursor names the order it was given in and goes on in no other, and the web app starts the list again when the order changes. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
 | Documents are bounded | A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
@@ -1559,13 +1559,18 @@ scheduled reports use.
   the order of the tabs and of the filters, as whoever reordered them
   left it. A property only one of them changed is that one's; one both
   changed is the person's own, and the page says once which of theirs it
-  replaced. Every step of undo and redo is carried over the same way, so
+  replaced. A card and the dashboard's own question it shows are one
+  thing: one of them changing either while the other removed the card is
+  one conflict, kept as the person left it (the card with their question,
+  or neither when they removed it) and said once by the card's name.
+  Every step of undo and redo is carried over the same way, so
   undo takes back only the person's own steps. Changes made while a save
   is on its way are carried onto what was saved and stay unsaved; "Saved"
   is said when nothing is left to save. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
-  kept. "Add to dashboard" on the question page saves nothing: the
+  kept; held in memory alone, the question page says so, and asks before
+  the tab unloads. "Add to dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
@@ -1575,7 +1580,9 @@ scheduled reports use.
   saved document. While editing, a card added since the last save runs as
   its question alone, one whose question the draft made or changed runs
   that question's query, and a filter added or rewired since then filters
-  once saved; its default is chosen from the values of the first column it
+  once saved. Such a card, run without the dashboard's filters, says "Not
+  filtered until the dashboard is saved." while a filter it is wired to
+  holds a value, and shows no filter as applied to it. A filter's default is chosen from the values of the first column it
   is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
@@ -1586,7 +1593,14 @@ scheduled reports use.
   question carries its revision, and a saved question's answer (on its
   page or as a card) says which revision ran; an answer for another
   revision than the page shows is out of date, taking no clicks, and the
-  page reads the question (and the dashboard) again and runs it for that. Only the cards of the tab
+  page reads the question (and the dashboard) again and runs it for that.
+  What a card says of its question (its name, its chart, its columns) and
+  the request that answers it come from one reading, and move together:
+  an answer asked for anything else than what the page plans now is out
+  of date from that moment. A dashboard read again reaches a viewing page
+  whole; while editing, a question read anew reaches every card that
+  shows it, but for one of the dashboard's own questions the person
+  changed, and the person's changes stay theirs. Only the cards of the tab
   shown run, and none while a required filter is empty; other tabs'
   answers are kept, and shown again without a run when their tab comes
   back. Scrolling never runs a card again; a filter change runs again
@@ -1823,7 +1837,15 @@ Every response carries one (`apps/server/src/http/security.ts`).
   store (`app/keep.ts`, in memory and session storage), and the address
   carries `?q=~`, the store's scope, and the draft's key, so drills,
   reloads, and the back button work while nothing of a draft can be read
-  from an address. The store belongs to the session: it is forgotten when
+  from an address. The store says where it kept each thing: in storage,
+  where a reload finds it, or in memory alone (storage full or refused).
+  While a page's unsaved work, or the dashboard draft a question is built
+  for, is held in memory alone, the page asks before the tab unloads and
+  says so in one line where its save buttons are. The store is bounded
+  (`KEPT_LIMITS`): what no page shows is forgotten oldest first, by count
+  and by size, before storage is full, and a write storage refuses is
+  tried once more after the oldest stored are forgotten; what a page
+  shows is never forgotten to make room. The store belongs to the session: it is forgotten when
   the session ends or changes, claimed for whoever the page finds signed
   in, and its scope is new each time, so a draft of another session's is
   not opened (the page shows the saved question, or a new one, and says
@@ -1839,10 +1861,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   undo and redo), and saving sends that one: a newer version read in the
   background changes nothing on screen while there are unsaved changes,
   and saving then meets the server's conflict. With nothing unsaved, the
-  page takes the newer version. Only the person's own save or rename
-  moves a draft to a newer revision, carrying what changed since it was
-  sent (`app/drafts.ts`). A rename changes the name alone and goes on top
-  of the version last read.
+  page takes the newer version. Only the person's own saves (Save
+  changes, a rename, a move) move a draft to a newer revision, carrying
+  what changed since each was sent (`app/drafts.ts`). A rename changes
+  the name alone and goes on top of the version last read. Saves of one
+  question go in turn (`useInTurn` in `app/saving.tsx`), whatever sent
+  them: each starts once the one before has answered, and one asked for
+  from a revision the page's own save has since replaced goes on top of
+  that save. A save someone else got ahead of is still refused.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -1853,7 +1879,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - Saves hold to one module (`app/saving.tsx`): one at a time for each
   thing they change, each with its own answer; their requests end when
   the screen goes away; and when someone else saved first, the person
-  chooses whose changes stay. A form or a set of grants being changed
+  chooses whose changes stay: in a dialog over the page, or, for what is
+  saved from a dialog, in that dialog's place (`SavingDialog`), so one
+  frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
   checks: permissions, people, settings, and a data source's connection.
@@ -1864,9 +1892,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   put back included, stays a change. A save sends only what changed. On
   the question page, a change sent from a dialog (save, save as, add to
   a dashboard, move, the trash) cannot be taken back, so while it is on
-  its way the dialog stays, Cancel and Escape do nothing, and the page
-  beneath takes no edits; leaving the page first disowns its answer, and
-  a line says what was made. A test and the save after it act on what
+  its way the dialog holds (the design system's `Dialog` takes `held`:
+  its close button is unavailable, Cancel, Escape, and a click outside do
+  nothing, and it is marked busy), and the page beneath takes no edits;
+  leaving the page first disowns its answer, and a line says what was
+  made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data
@@ -1889,16 +1919,19 @@ Every response carries one (`apps/server/src/http/security.ts`).
   once, and after 200 ms the page says whether the run waits for other
   questions or is being worked on, with Cancel. Refresh asks past the
   cache (`fresh`). An answer carries the request it answers: one to what
-  the sentence said before is dimmed and takes no clicks, and drills are
-  worked out from the answer's own question. Such an answer is in one of
+  the sentence said before is dimmed and takes no clicks, says nothing of
+  its own run (rows, time taken, when), and drills are worked out from the
+  answer's own question. Such an answer is in one of
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the
-  question page and on a dashboard's cards alike.
+  question page and on a dashboard's cards alike: a card not asked for yet
+  (far from the window) shows the skeleton of what it will draw, and
+  nothing says it is loading.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
-  it. It draws every state (loading, failed, no rows, cut short, a
-  visualization that does not fit), fills its container from a 240 by 160
+  it. It draws every state (waiting to be asked for, loading, failed, no
+  rows, cut short, a visualization that does not fit), fills its container from a 240 by 160
   card to a page, and reports clicks and brushes through one callback.
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and

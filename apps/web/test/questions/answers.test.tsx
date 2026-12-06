@@ -234,6 +234,39 @@ describe("an answer and the question that produced it", () => {
     await user.keyboard("{ArrowRight}{Enter}");
     expect(await screen.findByRole("menu")).toBeDefined();
   });
+
+  it("says nothing of the run of an answer that is out of date: rows, time taken, when", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    const runLine = () =>
+      [/^\d[\d,]* rows?$/, /^Took /, /^Ran /].filter(
+        (text) => within(answer).queryByText(text) !== null,
+      );
+    await waitFor(() => expect(runLine()).toHaveLength(3));
+
+    // A change runs slowly: the answer drawn is to the question before it.
+    api.runsGate.close();
+    await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(editor).getByRole("option", { name: "Average" }));
+    await user.click(within(editor).getByRole("option", { name: "Total" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    await waitFor(() => expect(runLine()).toEqual([]));
+
+    // Stopped: the stopped line and Run are what the answer says.
+    await user.click(await within(answer).findByRole("button", { name: "Cancel" }));
+    await within(answer).findByText("Stopped: this answer is from before your last change.");
+    expect(runLine()).toEqual([]);
+    expect(within(answer).getByRole("button", { name: "Run" })).toBeDefined();
+
+    // Run, and the new answer says how its run went.
+    api.runsGate.release();
+    await user.click(within(answer).getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(runLine()).toHaveLength(3));
+  });
 });
 
 describe("an answer for another revision of the saved question", () => {

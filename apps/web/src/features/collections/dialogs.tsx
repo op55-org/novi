@@ -11,9 +11,9 @@ import {
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { ConflictDialog, useSubmit } from "../../app/saving.tsx";
+import { SavingDialog, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -226,7 +226,8 @@ const renameBase = (collection: RenameDialogProps["collection"]): RenameBase => 
  * Renames a collection and changes its description. It keeps the revision
  * it was opened with and sends only what the person changed, so a change
  * someone else saved meanwhile is met as a conflict, never overwritten:
- * the person keeps theirs on top, or takes the other.
+ * the choice takes the dialog's place, and the person keeps theirs on top,
+ * or takes the other.
  */
 export function RenameCollectionDialog({
   open,
@@ -330,10 +331,36 @@ export function RenameCollectionDialog({
   };
 
   return (
-    <Dialog
+    <SavingDialog
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
+      conflict={
+        theirs
+          ? {
+              title: t("Someone else changed this collection"),
+              changed: [
+                ...(theirs.name !== base.name ? [t("Name")] : []),
+                ...((theirs.description ?? "") !== base.description ? [t("Description")] : []),
+              ],
+              onClose: () => setTheirs(null),
+              onTakeTheirs: () => {
+                void invalidateContent(queryClient);
+                close();
+              },
+              onKeepMine: () => {
+                // What the person changed stays theirs; the rest follows the other save.
+                const next = renameBase(theirs);
+                if (name.trim() === base.name) setName(next.name);
+                if (description.trim() === base.description.trim())
+                  setDescription(next.description);
+                setBase(next);
+                save.end();
+                void invalidateContent(queryClient);
+              },
+            }
+          : null
+      }
     >
       <form className="app-dialog-form" noValidate onSubmit={submit}>
         <Field label={t("Name")} error={nameError} required>
@@ -361,34 +388,7 @@ export function RenameCollectionDialog({
           </Button>
         </DialogFooter>
       </form>
-      <ConflictDialog
-        open={theirs !== null}
-        title={t("Someone else changed this collection")}
-        changed={
-          theirs
-            ? [
-                ...(theirs.name !== base.name ? [t("Name")] : []),
-                ...((theirs.description ?? "") !== base.description ? [t("Description")] : []),
-              ]
-            : undefined
-        }
-        onClose={() => setTheirs(null)}
-        onTakeTheirs={() => {
-          void invalidateContent(queryClient);
-          close();
-        }}
-        onKeepMine={() => {
-          if (!theirs) return;
-          // What the person changed stays theirs; the rest follows the other save.
-          const next = renameBase(theirs);
-          if (name.trim() === base.name) setName(next.name);
-          if (description.trim() === base.description.trim()) setDescription(next.description);
-          setBase(next);
-          save.end();
-          void invalidateContent(queryClient);
-        }}
-      />
-    </Dialog>
+    </SavingDialog>
   );
 }
 
@@ -399,6 +399,11 @@ export interface MoveDialogProps {
   /** For a collection: its own id and every collection inside it, which it cannot move into. */
   exclude?: ReadonlySet<string>;
   onMoved?: (to: string) => void;
+  /**
+   * Sends the move, where the page sends its saves of the item in turn
+   * (`useInTurn`); by default it is sent at once over `item.revision`.
+   */
+  move?: (to: string) => Promise<unknown>;
 }
 
 /**
@@ -407,13 +412,18 @@ export interface MoveDialogProps {
  * stays, and Cancel and Escape do nothing; when the screen goes away first,
  * a line says what was moved.
  */
-export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveDialogProps) {
+export function MoveDialog({
+  open,
+  onOpenChange,
+  item,
+  exclude,
+  onMoved,
+  move: sendMove,
+}: MoveDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
   const move = useSubmit();
-  // A move that was sent cannot be taken back: while it is on its way, the dialog stays.
-  const sending = useRef(false);
   const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
@@ -421,13 +431,16 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
   }, [open]);
 
   const close = () => {
-    if (sending.current) return;
     move.end();
     onOpenChange(false);
   };
 
   // Sent over the revision the item was read at: a change since is refused, never undone.
   const send = async (to: string) => {
+    if (sendMove) {
+      await sendMove(to);
+      return to;
+    }
     const params = { id: item.id };
     const revision = item.revision;
     if (item.type === "collection") {
@@ -448,6 +461,7 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Move “{name}”", { name: item.name })}
+      held={move.busy}
       description={
         item.type === "collection"
           ? t("Everything in it moves too, and takes the access of where it goes.")
@@ -459,34 +473,27 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (!target || sending.current) return;
+          if (!target) return;
           const name = item.name;
-          sending.current = true;
-          void move.run(
-            () =>
-              send(target).finally(() => {
-                sending.current = false;
-              }),
-            {
-              settle: () => invalidateContent(queryClient),
-              done: (to) => {
-                close();
-                onMoved?.(to);
-              },
-              doneAfterLeaving: (to) => {
-                void invalidateContent(queryClient);
-                toast({
-                  tone: "success",
-                  title: t("Moved “{name}”", { name }),
-                  action: {
-                    label: t("Open"),
-                    onAction: () =>
-                      void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
-                  },
-                });
-              },
+          void move.run(() => send(target), {
+            settle: () => invalidateContent(queryClient),
+            done: (to) => {
+              close();
+              onMoved?.(to);
             },
-          );
+            doneAfterLeaving: (to) => {
+              void invalidateContent(queryClient);
+              toast({
+                tone: "success",
+                title: t("Moved “{name}”", { name }),
+                action: {
+                  label: t("Open"),
+                  onAction: () =>
+                    void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
+                },
+              });
+            },
+          });
         }}
       >
         <Field label={t("Move to")}>

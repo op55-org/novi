@@ -345,12 +345,15 @@ export function ResultArea({
         ) : null}
       </div>
       {result && !notice && run?.status !== "failed" ? (
-        <ResultFooter
-          result={result}
-          finishedAt={snapshot.finishedAt}
-          onRun={stale && snapshot.cancelled && request ? runNow : undefined}
-          onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
-        />
+        current ? (
+          <ResultFooter
+            result={result}
+            finishedAt={snapshot.finishedAt}
+            onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
+          />
+        ) : stale && snapshot.cancelled && request ? (
+          <StoppedFooter onRun={runNow} />
+        ) : null
       ) : null}
       <DrillMenu
         drills={menu?.drills ?? null}
@@ -423,21 +426,18 @@ function EmptyFilters({
 }
 
 /**
- * What the run came to: its rows (unless cut short, which the drawing
- * says), how long it took, and when it ran; a run of the question as it
- * stands that the person stopped, with Run; and Refresh for an answer from
- * the cache.
+ * What the run of the answer shown came to: its rows (unless cut short,
+ * which the drawing says), how long it took, and when it ran; and Refresh
+ * for an answer from the cache. Shown only under an answer to the question
+ * as it stands: one that is out of date says nothing of its own run.
  */
 function ResultFooter({
   result,
   finishedAt,
-  onRun,
   onRefresh,
 }: {
   result: ResultSet;
   finishedAt: number | null;
-  /** Given when the answer shown is from before a run the person stopped. */
-  onRun: (() => void) | undefined;
   onRefresh: (() => void) | undefined;
 }) {
   const cached = result.cachedAt;
@@ -454,14 +454,17 @@ function ResultFooter({
             : t("Ran {when}", { when: formatRelative(when) })}
         </span>
       ) : null}
-      {onRun ? (
-        <>
-          <span>{t("Stopped: this answer is from before your last change.")}</span>
-          <LinkButton onClick={onRun}>{t("Run")}</LinkButton>
-        </>
-      ) : cached && onRefresh ? (
-        <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton>
-      ) : null}
+      {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
+    </p>
+  );
+}
+
+/** Under an answer from before a run of the question as it stands that the person stopped. */
+function StoppedFooter({ onRun }: { onRun: () => void }) {
+  return (
+    <p className="question-result__footer">
+      <span>{t("Stopped: this answer is from before your last change.")}</span>
+      <LinkButton onClick={onRun}>{t("Run")}</LinkButton>
     </p>
   );
 }

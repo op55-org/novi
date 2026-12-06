@@ -162,6 +162,18 @@ export type DraftRead =
    */
   | { kind: "foreign" };
 
+/**
+ * The key a `q` of this session's names a kept draft under, for the page
+ * that shows it (`useShownKept`); null for any other `q`.
+ */
+export function keptKeyOf(keep: KeptWork, q: string | undefined): string | null {
+  if (q === undefined || !q.startsWith(KEPT)) return null;
+  const dot = q.indexOf(".");
+  const id = q.slice(dot + 1);
+  if (dot === -1 || id === "" || q.slice(KEPT.length, dot) !== keep.scope()) return null;
+  return keptKey(id);
+}
+
 /** The draft an address's `q` names, as `DraftRead` says. */
 export function readDraftAddress(keep: KeptWork, q: string): DraftRead {
   if (q.startsWith(START)) return readStart(q.slice(START.length));

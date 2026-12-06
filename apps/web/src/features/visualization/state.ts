@@ -15,6 +15,8 @@ import { statsOf } from "./loading.ts";
  * every state is reached in tests without a server.
  */
 export type VisualizationState =
+  /** Nothing asked for yet: a skeleton in the shape of `type` (null when not known yet), not busy. */
+  | { kind: "waiting"; type: string | null }
   /** Nothing to draw yet: a skeleton in the shape of `type` (null when not known yet). */
   | { kind: "loading"; type: string | null }
   | { kind: "error"; error: unknown }
@@ -77,7 +79,7 @@ export function visualizationState({
   const result = run.result;
   if (result === undefined) {
     return {
-      kind: "loading",
+      kind: run.status === "waiting" ? "waiting" : "loading",
       type: showTable ? TABLE_VISUALIZATION : type === "auto" ? null : type,
     };
   }

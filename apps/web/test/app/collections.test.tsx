@@ -168,6 +168,13 @@ describe("a rename someone else got ahead of", () => {
     const conflict = await screen.findByRole("dialog", {
       name: "Someone else changed this collection",
     });
+    // The choice takes the rename's place: one frame, one close button, nothing of the form,
+    // drawn or hidden beneath it.
+    expect(screen.getAllByRole("dialog", { hidden: true })).toEqual([conflict]);
+    expect(screen.getAllByRole("button", { name: "Close", hidden: true })).toHaveLength(1);
+    expect(screen.queryByRole("textbox", { name: "Name", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
     expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
       "Description",
     );
@@ -488,13 +495,85 @@ describe("lists that come a part at a time", () => {
     api.addThing("question", "Weekly totals", sales);
     // The first part holds nothing the person may see, and more remain.
     api.wire.interrupt("GET", /\/collections\/[^/]+\/items$/, () =>
-      ok({ items: [], nextCursor: "at-0" }),
+      ok({ items: [], nextCursor: "name:asc@at-0" }),
     );
     const tab = openTab(api, `/collection/${sales}`);
     expect(await tab.page().findByRole("link", { name: /Weekly totals/ })).toBeTruthy();
     expect(tab.page().queryByText(/empty/i)).toBeNull();
     const reads = api.callsTo("GET", /\/collections\/[^/]+\/items$/);
-    expect(reads.map((call) => call.query?.get("cursor") ?? null)).toEqual([null, "at-0"]);
+    expect(reads.map((call) => call.query?.get("cursor") ?? null)).toEqual([null, "name:asc@at-0"]);
+  });
+
+  it("orders a collection on the server: a new order starts the list again, and a part never lands above", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    for (let index = 1; index <= 60; index++) {
+      const day = String(index).padStart(2, "0");
+      api.addThing(
+        "question",
+        `Old report ${day}`,
+        sales,
+        `2026-10-${String(((index * 7) % 28) + 1).padStart(2, "0")}T10:00:00.000Z`,
+      );
+    }
+    const tab = openTab(api, `/collection/${sales}`);
+    const table = await tab.page().findByRole("table", { name: "What is in this collection" });
+    const names = () =>
+      within(table)
+        .getAllByRole("rowheader")
+        .map((cell) => cell.textContent?.replace(/\s+/g, " ").trim() ?? "");
+    await waitFor(() => expect(names()).toHaveLength(50));
+    expect(names()[0]).toMatch(/^Old report 01/);
+
+    // By name, falling, before reading on: the server's order, from the first part again.
+    const reads = api.wire.hold("GET", /\/collections\/[^/]+\/items$/);
+    const header = within(table).getByRole("button", { name: /^Name/ });
+    await user.click(header);
+    await waitFor(() => expect(reads.count()).toBe(1));
+    const asked = api.callsTo("GET", /\/collections\/[^/]+\/items$/).at(-1)?.query;
+    expect(asked?.get("sort")).toBe("name");
+    expect(asked?.get("direction")).toBe("desc");
+    expect(asked?.get("cursor")).toBeNull();
+    // While it comes, no row of the order before is shown, and the header keeps focus.
+    expect(within(table).queryAllByRole("rowheader")).toHaveLength(0);
+    expect(document.activeElement).toBe(within(table).getByRole("button", { name: /^Name/ }));
+    reads.end();
+    await waitFor(() => expect(names()).toHaveLength(50));
+    expect(names()[0]).toMatch(/^Old report 60/);
+    expect(names()[49]).toMatch(/^Old report 11/);
+
+    await user.click(tab.page().getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(names()).toHaveLength(60));
+    expect(names()[0]).toMatch(/^Old report 60/);
+    expect(names().slice(50)).toEqual(
+      [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((day) =>
+        expect.stringMatching(new RegExp(`^Old report ${String(day).padStart(2, "0")}`)),
+      ),
+    );
+    const next = api.callsTo("GET", /\/collections\/[^/]+\/items$/).at(-1)?.query;
+    expect(next?.get("cursor")).toBe("name:desc@at-50");
+    expect(next?.get("direction")).toBe("desc");
+
+    // By when each changed: the server's order again.
+    await user.click(within(table).getByRole("button", { name: /^Changed/ }));
+    await waitFor(() =>
+      expect(
+        api
+          .callsTo("GET", /\/items$/)
+          .at(-1)
+          ?.query?.get("sort"),
+      ).toBe("updated"),
+    );
+    await waitFor(() => expect(names()).toHaveLength(50));
+    const dates = [...api.things.values()]
+      .map((thing) => thing.updatedAt)
+      .sort()
+      .slice(0, 50);
+    const shown = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.querySelector("time")?.getAttribute("datetime"));
+    expect(shown).toEqual(dates);
   });
 
   it("shows more of the trash as it is asked for", async () => {

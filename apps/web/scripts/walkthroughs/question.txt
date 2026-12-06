@@ -1,8 +1,9 @@
 # Asking a question on the sample data, from nothing: the six steps of the
 # question page (start, shape it by clicking words, see the answer change,
 # click the chart, keep it, never lose work), with each state shot; then a
-# stopped run run again, a save on its way, and back and forward over a
-# draft while someone else saves.
+# stopped run run again, a save on its way, back and forward over a draft
+# while someone else saves, a rename and a save sent together, and a
+# browser that will not keep unsaved work.
 #
 # Against a running app with the sample data source, signed in as an
 # administrator (see the header of screenshot.mjs). Shoot the window, not the
@@ -216,6 +217,43 @@
   wait=300
   shot=29-conflict-after-forward
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.query.stages[0].limit !== 5) throw new Error(`Their limit of 5 was saved over: ${read.query.stages[0].limit}`); })()
+
+# A rename and Save changes of one question go in turn, each on top of the
+# other: neither is refused as someone else's save. Changes are slow to
+# answer, so the save is clicked while the rename is on its way.
+/
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{}] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Weekly orders", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
+  expect=role=button[name="Limit the rows"]
+  click=role=button[name="Limit the rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  expect=role=button[name="Save changes"]
+  delay=**/api/v1/questions/*=1500
+  fill=role=textbox[name="Question name"]::Weekly orders, first ten
+  click=role=button[name="Save changes"]
+  expect=text="Saved"
+  expect-none=role=button[name="Save changes"]
+  expect-none=text=Someone else saved this question just now.
+  online=**/api/v1/questions/*
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.name !== "Weekly orders, first ten") throw new Error(`The rename was lost: ${read.name}`); if (read.query.stages[0].limit !== 10) throw new Error("The save was lost."); if (read.revision !== 3) throw new Error(`Expected two changes: revision ${read.revision}`); })()
+  wait=300
+  shot=30-renamed-and-saved
+
+# A browser that will not keep unsaved work says so in one line, and asks
+# before the tab unloads; once it keeps it again, the line goes.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  eval=(() => { window.walkthroughSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); }; })()
+  click=role=button[name="Limit the rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  expect=text=This browser is not keeping your changes. Save before you close or reload this tab.
+  wait=300
+  shot=31-not-kept
+  eval=(() => { Storage.prototype.setItem = window.walkthroughSetItem; })()
+  click=role=button[name=/^Row limit/]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 100 rows"]
+  expect=role=button[name=/^Row limit: .*100/]
+  expect-none=text=This browser is not keeping your changes.
 
 # Browse data.
 /browse

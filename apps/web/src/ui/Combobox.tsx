@@ -8,7 +8,7 @@ import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
-import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+import { matches, useListNavigation } from "./listbox.ts";
 
 export interface ComboboxOption {
   value: string;
@@ -101,15 +101,12 @@ export function Combobox({
     setOpen(false);
   };
 
+  const optionId = (index: number) => `${listId}-option-${index}`;
   const nav = useListNavigation({
     items: visible,
     isDisabled: (option) => option.disabled === true,
     onChoose: choose,
-  });
-  const optionId = (index: number) => `${listId}-option-${index}`;
-
-  useEffect(() => {
-    if (open) scrollOptionIntoView(optionId(nav.active));
+    optionId,
   });
 
   const openWith = (text: string) => {
@@ -121,7 +118,7 @@ export function Combobox({
   useEffect(() => {
     if (!open) return;
     const index = visible.findIndex((option) => option.value === value);
-    if (index !== -1 && search === "") nav.setActive(index);
+    if (index !== -1 && search === "") nav.show(index);
   }, [open]);
 
   let index = -1;

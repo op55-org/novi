@@ -8,7 +8,13 @@ import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
+import {
+  FakeQuestionApi,
+  OTHER_COLLECTION_ID,
+  openQuestion,
+  savedQuestion,
+  withDraft,
+} from "./harness.tsx";
 
 /**
  * Saving a question someone else saved since it was opened: the draft
@@ -239,5 +245,114 @@ describe("renaming a question in place, by the keyboard", () => {
     expect(await screen.findByText("Renamed")).toBeDefined();
     expect(api.questions.get(ID)?.name).toBe("Weekly orders");
     expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull();
+  });
+});
+
+describe("a rename and Save changes of one question", () => {
+  useBoxes(1200, 800);
+
+  const updates = new RegExp(`/api/v1/questions/${ID}$`);
+
+  it("go in turn: the save waits for the rename and goes on top of it", async () => {
+    const { api, counted } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    const title = screen.getByRole("textbox", { name: "Question name" });
+    await user.clear(title);
+    await user.type(title, "Ten orders");
+    // Leaving the name sends the rename; the click asks for the save.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([{ revision: 1, name: "Ten orders" }]);
+
+    held.release();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(api.updates[1]).toMatchObject({ revision: 2, query: { stages: [{ limit: 10 }] } });
+    held.end();
+    expect(await screen.findByText("Saved")).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+    expect(screen.queryByText(/Someone/)).toBeNull();
+    expect(api.questions.get(ID)).toMatchObject({
+      name: "Ten orders",
+      revision: 3,
+      query: { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] },
+    });
+  });
+
+  it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    const title = screen.getByRole("textbox", { name: "Question name" });
+    await user.clear(title);
+    await user.type(title, "Ten orders{Enter}");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toHaveLength(1);
+    expect(api.updates[0]).toMatchObject({ revision: 1, query: { stages: [{ limit: 10 }] } });
+
+    held.release();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(api.updates[1]).toEqual({ revision: 2, name: "Ten orders" });
+    held.end();
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(screen.queryByText(/Someone/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(api.questions.get(ID)).toMatchObject({ name: "Ten orders", revision: 3 });
+  });
+
+  it("still refuses a save that someone else got ahead of between them", async () => {
+    const { api, counted } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    const title = screen.getByRole("textbox", { name: "Question name" });
+    await user.clear(title);
+    await user.type(title, "Ten orders{Enter}");
+    await waitFor(() => expect(held.count()).toBe(1));
+    // The rename is made (revision 2); someone else saves after it (revision 3).
+    api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    held.end();
+
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]).toMatchObject({ revision: 2 });
+    expect(
+      await screen.findByText(/Someone saved this question after you opened it/),
+    ).toBeDefined();
+    expect(api.questions.get(ID)).toMatchObject({
+      name: "Ten orders",
+      revision: 3,
+      query: theirQuery(counted),
+    });
+  });
+
+  it("puts a move in the same turn: Save changes after it goes on top of it", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const moved = api.wire.hold("POST", new RegExp(`/api/v1/questions/${ID}/move$`));
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(moved.count()).toBe(1));
+    moved.end();
+    await screen.findByText("Moved");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(api.updates).toHaveLength(1);
+    expect(api.updates[0]).toMatchObject({ revision: 2 });
+    expect(api.questions.get(ID)).toMatchObject({ collectionId: OTHER_COLLECTION_ID, revision: 3 });
   });
 });

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
-import { Button, Dialog, DialogError, DialogFooter } from "../ui/index.ts";
+import { Button, Dialog, DialogError, DialogFooter, type DialogProps } from "../ui/index.ts";
 
 /**
  * What every save in the app holds to. A save runs once at a time for each
@@ -212,51 +212,100 @@ export function useOneAtATime<K = string>(): OneAtATime<K> {
   return { run, isPending };
 }
 
+/** Saves of one thing that go in turn (see `useInTurn`). */
+export interface InTurn {
+  /**
+   * Sends a change of the thing that was asked for at revision `from`,
+   * once every change of it asked for before this one has answered.
+   * `send` is given the revision to send: `from`, or, when the page's own
+   * saves have since replaced `from`, the revision the last of them made.
+   * It resolves with what the server answered, which says the revision the
+   * change made; `run` resolves or rejects as `send` does.
+   */
+  run: <T extends { revision: number }>(
+    from: number,
+    send: (revision: number) => Promise<T>,
+  ) => Promise<T>;
+}
+
 /**
- * Asked when someone else saved what is being changed here first: drop
- * these changes and take theirs, or put these changes on top of theirs
- * (to look over and save again).
+ * Saves of one thing (a question, a dashboard) that go in turn, whatever
+ * sends them: a rename, Save changes, a move. Each starts once the one
+ * before it has answered, and one asked for from a revision that the
+ * page's own earlier save has since replaced goes on top of that save. The
+ * page knows which revisions its own saves made, and only those: a save
+ * someone else got ahead of is still refused with `conflict`. What each
+ * save sends is what it was asked to send.
  */
-export function ConflictDialog({
-  open,
-  title,
-  changed,
-  onClose,
-  onTakeTheirs,
-  onKeepMine,
-}: {
-  open: boolean;
+export function useInTurn(): InTurn {
+  // The last save asked for, settled or not: the next waits for it.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  // Each revision a save of this page's was sent from, and the revision that save made.
+  const made = useRef(new Map<number, number>());
+  const run = useCallback(
+    <T extends { revision: number }>(from: number, send: (revision: number) => Promise<T>) => {
+      const turn = last.current.then(async () => {
+        let revision = from;
+        for (let next = made.current.get(revision); next !== undefined && next > revision; ) {
+          revision = next;
+          next = made.current.get(revision);
+        }
+        const answer = await send(revision);
+        made.current.set(revision, answer.revision);
+        return answer;
+      });
+      last.current = turn.catch(() => undefined);
+      return turn;
+    },
+    [],
+  );
+  return useMemo(() => ({ run }), [run]);
+}
+
+/** Someone else saved first: what to ask the person, and what each choice does. */
+export interface Conflict {
   /** "Someone else saved these permissions". */
   title: string;
   /** What they changed, by the labels the screen shows, where the screen can tell. */
-  changed?: readonly string[];
+  changed?: readonly string[] | undefined;
+  /** The choice is put aside unmade: back to what was being saved. */
   onClose: () => void;
   onTakeTheirs: () => Promise<void> | void;
   onKeepMine: () => Promise<void> | void;
-}) {
+}
+
+/** The person's choice in a conflict: one at a time, with its own progress and error. */
+function useConflictChoice(conflict: Conflict | null) {
   const once = useOneAtATime<"choice">();
   const [busy, setBusy] = useState<"theirs" | "mine" | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const choose = (which: "theirs" | "mine", action: () => Promise<void> | void) =>
+  const choose = (which: "theirs" | "mine") =>
     void once.run("choice", async () => {
+      if (!conflict) return;
       setBusy(which);
       setError(null);
       try {
-        await action();
-        onClose();
+        await (which === "theirs" ? conflict.onTakeTheirs() : conflict.onKeepMine());
+        conflict.onClose();
       } catch (caught) {
         if (!isAbort(caught)) setError(caught);
       } finally {
         setBusy(null);
       }
     });
+  return { busy, error, choose };
+}
+
+/** What they changed, why a choice failed, and the two ways on. */
+function ConflictChoice({
+  changed,
+  choice,
+}: {
+  changed: readonly string[] | undefined;
+  choice: ReturnType<typeof useConflictChoice>;
+}) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next || busy ? undefined : onClose())}
-      title={title}
-      description={t("Your changes are not saved yet.")}
-    >
+    <>
       {changed && changed.length > 0 ? (
         <ul className="app-conflict__changed" aria-label={t("What they changed")}>
           {changed.map((label) => (
@@ -264,19 +313,66 @@ export function ConflictDialog({
           ))}
         </ul>
       ) : null}
-      <DialogError error={error} />
+      <DialogError error={choice.error} />
       <DialogFooter>
-        <Button loading={busy === "theirs"} onClick={() => choose("theirs", onTakeTheirs)}>
+        <Button loading={choice.busy === "theirs"} onClick={() => choice.choose("theirs")}>
           {t("Discard my changes")}
         </Button>
         <Button
           variant="primary"
-          loading={busy === "mine"}
-          onClick={() => choose("mine", onKeepMine)}
+          loading={choice.busy === "mine"}
+          onClick={() => choice.choose("mine")}
         >
           {t("Keep my changes on top of theirs")}
         </Button>
       </DialogFooter>
+    </>
+  );
+}
+
+/**
+ * Asked when someone else saved what is being changed on a page first:
+ * drop these changes and take theirs, or put these changes on top of
+ * theirs (to look over and save again). What is saved from a dialog asks
+ * in that dialog instead (`SavingDialog`).
+ */
+export function ConflictDialog({ open, ...conflict }: Conflict & { open: boolean }) {
+  const choice = useConflictChoice(conflict);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => (next ? undefined : conflict.onClose())}
+      title={conflict.title}
+      description={t("Your changes are not saved yet.")}
+      held={choice.busy !== null}
+    >
+      <ConflictChoice changed={conflict.changed} choice={choice} />
+    </Dialog>
+  );
+}
+
+/**
+ * A dialog that saves with a revision. When someone else saved first
+ * (`conflict`), the choice takes the dialog's place: one frame, its title,
+ * what they changed, and the two ways on, with nothing of the form beneath
+ * it. Putting the choice aside brings the form back as it was.
+ */
+export function SavingDialog({
+  conflict,
+  children,
+  ...props
+}: Omit<DialogProps, "children"> & { conflict: Conflict | null; children: ReactNode }) {
+  const choice = useConflictChoice(conflict);
+  if (conflict === null) return <Dialog {...props}>{children}</Dialog>;
+  return (
+    <Dialog
+      {...props}
+      onOpenChange={(next) => (next ? undefined : conflict.onClose())}
+      title={conflict.title}
+      description={t("Your changes are not saved yet.")}
+      held={choice.busy !== null}
+    >
+      <ConflictChoice changed={conflict.changed} choice={choice} />
     </Dialog>
   );
 }

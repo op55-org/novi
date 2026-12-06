@@ -3,7 +3,6 @@ import { hasValue, sameExpr } from "@novi/query";
 import {
   ChevronDown,
   ChevronLeft,
-  CircleAlert,
   ListFilter,
   Plus,
   RotateCcw,
@@ -130,10 +129,9 @@ function FilterChip({
       aria-haspopup="dialog"
       onClick={editing ? () => onEdit?.(parameter.id) : undefined}
     >
-      {missing || error ? <CircleAlert className="dash-filter__alert" aria-hidden /> : null}
       <span className="dash-filter__name">{parameter.name}</span>
       {words ? <span className="dash-filter__value">{words}</span> : null}
-      {missing ? <span className="visually-hidden">{t("(needs a value)")}</span> : null}
+      {missing ? <span className="dash-filter__value">{t("needs a value")}</span> : null}
       {error ? <span className="visually-hidden">{error}</span> : null}
       {editing ? (
         <SlidersHorizontal className="dash-filter__icon" aria-hidden />

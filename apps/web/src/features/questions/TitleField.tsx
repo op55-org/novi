@@ -1,11 +1,10 @@
 import { isNoviError, NoviError, type Question, questionRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { apiKey, call } from "../../api/index.ts";
+import { apiKey } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { InlineTextField, useToast } from "../../ui/index.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
-import { takeChangedQuestion } from "./changes.ts";
 
 /**
  * A saved question's name, renamed in place by someone who may edit it:
@@ -17,11 +16,14 @@ import { takeChangedQuestion } from "./changes.ts";
  */
 export function TitleField({
   question,
-  onRenamed,
+  rename,
 }: {
   question: Question;
-  /** Renamed: the question as saved, and the revision the rename was sent with. */
-  onRenamed?: (saved: Question, sent: number) => void;
+  /**
+   * Sends a rename of the question as last read, in turn with the page's
+   * other saves of it (`useInTurn`), and resolves once it is answered.
+   */
+  rename: (name: string) => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -34,35 +36,26 @@ export function TitleField({
     setName((typed) => (typed === before ? question.name : typed));
   }, [question.name]);
 
-  // A rename changes the name alone, so it goes on top of the question as last read.
-  const rename = useMutation({
-    mutationFn: (next: { name: string; revision: number }) =>
-      call(questionRoutes.update, {
-        params: { id: question.id },
-        body: { revision: next.revision, name: next.name },
-      }),
-    onSuccess: async (answer, sent) => {
-      const saved = takeChangedQuestion(queryClient, answer);
-      if (saved) onRenamed?.(saved, sent.revision);
-      await invalidateContent(queryClient);
-      toast({ title: t("Renamed"), tone: "success" });
-    },
-  });
-
   const commit = (text: string) => {
     const next = text.trim();
     if (next === "" || next === question.name) {
       setName(question.name);
       return;
     }
-    return rename.mutateAsync({ name: next, revision: question.revision }).catch((error) => {
-      if (!(isNoviError(error) && error.code === "conflict")) throw error;
-      // Someone saved it since it was read: read it again, so Retry goes on top of theirs.
-      void queryClient.invalidateQueries({
-        queryKey: apiKey(questionRoutes.get, { params: { id: question.id } }),
-      });
-      throw new NoviError("conflict", t("Someone else saved this question just now. Try again."));
-    });
+    return rename(next).then(
+      () => {
+        void invalidateContent(queryClient);
+        toast({ title: t("Renamed"), tone: "success" });
+      },
+      (error: unknown) => {
+        if (!(isNoviError(error) && error.code === "conflict")) throw error;
+        // Someone saved it since it was read: read it again, so Retry goes on top of theirs.
+        void queryClient.invalidateQueries({
+          queryKey: apiKey(questionRoutes.get, { params: { id: question.id } }),
+        });
+        throw new NoviError("conflict", t("Someone else saved this question just now. Try again."));
+      },
+    );
   };
 
   return (

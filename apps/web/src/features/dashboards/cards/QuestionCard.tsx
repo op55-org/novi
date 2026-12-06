@@ -39,12 +39,23 @@ export interface QuestionCardProps {
   saved: boolean;
   /** A required filter wired to it that has no value: the card asks for one instead of running. */
   missing: { id: string; name: string } | null;
-  /** The filters with values that are wired to it, in words, for "No rows match". */
+  /** The filters with values that filter its answer, in words, for "No rows match". */
   filtered: string;
+  /**
+   * A filter holds a value it would take once the dashboard is saved, and
+   * its answer is not filtered by it now: it says so.
+   */
+  unfiltered: boolean;
+  /**
+   * The key the page plans for it now (`PlannedCard.key`), or null when it
+   * is not planned: an answer asked with another key is out of date.
+   */
+  planned: string | null;
   onPlace: (id: string, box: Box) => void;
 }
 
-const WAITING: VisualizationRun = { status: "running" };
+/** A card not asked for yet: its skeleton, and nothing busy. */
+const WAITING: VisualizationRun = { status: "waiting" };
 
 /**
  * A card that shows a question: its title, its answer drawn as the
@@ -58,6 +69,8 @@ export const QuestionCard = memo(function QuestionCard({
   saved,
   missing,
   filtered,
+  unfiltered,
+  planned,
   onPlace,
 }: QuestionCardProps) {
   const { runner, dispatch, actions } = useDashboard();
@@ -117,8 +130,12 @@ export const QuestionCard = memo(function QuestionCard({
       ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
-  // An answer to another revision of the question takes no clicks until it is run again.
-  const outOfDate = state.outOfDate && run.status === "done";
+  // An answer to another revision of the question, or to what the page asked before, takes no
+  // clicks until it is run again.
+  const outOfDate =
+    run.status === "done" &&
+    (state.outOfDate ||
+      (planned !== null && state.answered !== null && state.answered !== planned));
   const refused = isNoviError(failure) && failure.code === "forbidden";
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
@@ -263,9 +280,18 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
+  const running = state.startedAt !== null && run.status === "running" && !missing;
+  const notFiltered = unfiltered && !missing;
   const status =
-    state.startedAt !== null && run.status === "running" && !missing ? (
-      <RunStatus startedAt={state.startedAt} phase={state.phase} />
+    running || notFiltered ? (
+      <>
+        {notFiltered ? (
+          <p className="dash-card__note">{t("Not filtered until the dashboard is saved.")}</p>
+        ) : null}
+        {running && state.startedAt !== null ? (
+          <RunStatus startedAt={state.startedAt} phase={state.phase} />
+        ) : null}
+      </>
     ) : null;
 
   return (

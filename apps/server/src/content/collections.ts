@@ -1,5 +1,7 @@
 import {
   type Collection,
+  type CollectionSort,
+  type CollectionSortDirection,
   type CollectionNode as CollectionTreeNode,
   type Item,
   NoviError,
@@ -177,51 +179,90 @@ export async function collectionTree(
 }
 
 /**
- * What a collection holds and the subject may see, a part at a time:
- * collections, then dashboards and questions, each by name.
+ * What a collection holds and the subject may see, a part at a time, in
+ * the order asked: by name (collections first, either way), by kind
+ * (collections, dashboards, questions, each by name), or by when each last
+ * changed; rising unless `direction` is `desc`. Ties go by id, so the order
+ * is total and a part never repeats or skips what another gave.
  */
 export async function collectionItems(
   services: Services,
   checker: AccessChecker,
   id: string,
-  page: { cursor?: string | undefined; limit?: number | undefined },
+  page: {
+    cursor?: string | undefined;
+    limit?: number | undefined;
+    sort?: CollectionSort | undefined;
+    direction?: CollectionSortDirection | undefined;
+  },
 ): Promise<Part<Item>> {
   await require(checker, id, "view");
-  const keyOf = (
-    table: typeof collections | typeof dashboards | typeof questions,
-    kind: number,
-  ): KeyPart[] => [
-    { expr: sql`${kind}::integer`, kind: "number", direction: "asc" },
-    { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
-    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
-  ];
+  const sort = page.sort ?? "name";
+  const direction = page.direction ?? "asc";
+  const keyOf = (type: "collection" | "dashboard" | "question"): KeyPart[] => {
+    const table =
+      type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+    const name = sql`lower(${table.name}) collate "C"`;
+    const rowId = sql`${table.id}`;
+    switch (sort) {
+      case "name":
+        return [
+          {
+            expr: sql`${type === "collection" ? 0 : 1}::integer`,
+            kind: "number",
+            direction: "asc",
+          },
+          { expr: name, kind: "text", direction },
+          { expr: rowId, kind: "text", direction },
+        ];
+      case "type":
+        return [
+          { expr: sql`${KIND_RANK[type]}::integer`, kind: "number", direction },
+          { expr: name, kind: "text", direction: "asc" },
+          { expr: rowId, kind: "text", direction: "asc" },
+        ];
+      case "updated":
+        return [
+          {
+            expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
+            kind: "number",
+            direction,
+          },
+          { expr: rowId, kind: "text", direction },
+        ];
+    }
+  };
   return judgedPart({
-    parts: keyOf(collections, 0),
+    parts: keyOf("collection"),
     sources: [
       listedSource(
         services,
         "collection",
         and(eq(collections.parentId, id), isNull(collections.archivedAt)),
-        keyOf(collections, 0),
+        keyOf("collection"),
       ),
       listedSource(
         services,
         "dashboard",
         and(eq(dashboards.collectionId, id), isNull(dashboards.archivedAt)),
-        keyOf(dashboards, 1),
+        keyOf("dashboard"),
       ),
       listedSource(
         services,
         "question",
         and(eq(questions.collectionId, id), isNull(questions.archivedAt)),
-        keyOf(questions, 1),
+        keyOf("question"),
       ),
     ],
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     judge: (rows) => judgeRows(services, checker, rows),
+    order: `${sort}:${direction}`,
   });
 }
+
+/** Where each kind comes when a collection's items are in order of kind. */
+const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
 
 /**
  * Refuses unless the subject may put things in a collection: it exists, it

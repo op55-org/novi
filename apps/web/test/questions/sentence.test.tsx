@@ -354,6 +354,10 @@ describe("a broken question", () => {
     const popover = await editor("Filter");
     const problems = within(popover).getByRole("list", { name: "Problems" });
     expect(problems.textContent).toMatch(/discount_code|Discount code/);
+    // A problem is words alone: no icon dresses it, and what kind it is is said, not colored.
+    expect(problems.querySelector("svg")).toBeNull();
+    const kind = within(problems).getByText(/^Error:/);
+    expect(kind.closest(".visually-hidden")).toBeNull();
     await user.click(within(popover).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(words(view.query())).toBe("Orders"));
     expect(screen.queryByRole("button", { name: /has a problem/ })).toBeNull();

@@ -1,4 +1,5 @@
 import {
+  type ChangedQuestion,
   type Collection,
   collectionRoutes,
   type DownloadFormat,
@@ -34,8 +35,8 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useKeptWork } from "../../app/keep.ts";
-import { useLeaveSignal } from "../../app/saving.tsx";
+import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
+import { useInTurn, useLeaveSignal } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -55,10 +56,11 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
-import { returnQuestion } from "../dashboards/stash.ts";
+import { returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
+import { takeChangedQuestion } from "./changes.ts";
 import {
   DashboardQuestionDialog,
   SaveDialog,
@@ -69,6 +71,7 @@ import {
 import {
   draftAddress,
   draftOf,
+  keptKeyOf,
   type QuestionDraft,
   readDraftAddress,
   sameContent,
@@ -203,6 +206,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   }, [search.q]);
 
   // -- Leaving a saved question with unsaved changes asks first --
+  // Work this browser keeps in memory alone (its storage refused it) is lost by a reload or by
+  // closing the tab: the page asks before either, and says so where the save buttons are.
+  const unkept = useUnkeptWork([
+    keptKeyOf(keep, search.q),
+    forDashboard ? stashedEditKey(forDashboard) : null,
+  ]);
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname,
     disabled: !changed,
@@ -333,30 +342,47 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
-  // A save's answer acts on what was sent: what changed since stays a change, on the new revision.
-  const saveChanges = useSaveChanges(question, (next, sent) => {
-    const draft = savedDraft(next);
-    if (!draft) return;
-    known.current.set(next.revision, draft);
-    replaceNext.current = true;
-    dispatch({ type: "carried", from: sent.revision, sent: sent.draft, saved: draft });
-    toast({ title: t("Saved"), tone: "success" });
-  });
-  // A rename from the revision a draft started from is the person's own: the draft moves onto it.
-  const onRenamed = useCallback((next: Question, sent: number) => {
-    const draft = savedDraft(next);
-    if (!draft) return;
-    known.current.set(next.revision, draft);
-    replaceNext.current = true;
-    dispatch({ type: "carried", from: sent, sent: draft, saved: draft });
-  }, []);
+  // Every save of the question goes in turn (a rename, Save changes, a move, the trash), each on
+  // top of the page's own saves before it. Its answer acts on what was sent: every draft started
+  // from the revision it was sent at moves onto the revision it made, and what changed since it
+  // was sent stays a change.
+  const inTurn = useInTurn();
+  const sendChange = useCallback(
+    (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
+      inTurn.run(from, async (revision) => {
+        const answer = await change(revision);
+        const next = takeChangedQuestion(queryClient, answer);
+        const draft = next ? savedDraft(next) : null;
+        if (next && draft) {
+          const before = known.current.get(revision) ?? draft;
+          known.current.set(next.revision, draft);
+          replaceNext.current = true;
+          dispatch({ type: "carried", from: revision, sent: sent ?? before, saved: draft });
+        }
+        return answer;
+      }),
+    [inTurn, queryClient],
+  );
+  const saveChanges = useSaveChanges(question, sendChange, () =>
+    toast({ title: t("Saved"), tone: "success" }),
+  );
+  const rename = useCallback(
+    (name: string) => {
+      if (!question) return Promise.reject(new Error("There is no saved question."));
+      const id = question.id;
+      return sendChange(question.revision, (revision) =>
+        call(questionRoutes.update, { params: { id }, body: { revision, name } }),
+      );
+    },
+    [question, sendChange],
+  );
   const trash = useMutation({
     mutationFn: () => {
       if (!question) throw new Error("There is no saved question.");
-      return call(questionRoutes.trash, {
-        params: { id: question.id },
-        body: { revision: question.revision },
-      });
+      const id = question.id;
+      return sendChange(question.revision, (revision) =>
+        call(questionRoutes.trash, { params: { id }, body: { revision } }),
+      );
     },
     onSuccess: async () => {
       await invalidateContent(queryClient);
@@ -485,6 +511,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           ) : null}
         </>
       ) : null}
+      {unkept ? <UnkeptLine /> : null}
     </>
   );
 
@@ -557,7 +584,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.actions.rename ? (
-                  <TitleField question={question} onRenamed={onRenamed} />
+                  <TitleField question={question} rename={rename} />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
@@ -649,7 +676,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               },
               resultColumns: describeQuery(sent.query, metadata.provider),
             });
-            if (!kept) {
+            if (kept === null) {
               toast({
                 title: t("This browser could not keep the question for the dashboard."),
                 tone: "error",
@@ -680,6 +707,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             collectionId: question.collectionId,
             revision: question.revision,
           }}
+          move={(to) =>
+            sendChange(question.revision, (revision) =>
+              call(questionRoutes.move, {
+                params: { id: question.id },
+                body: { revision, collectionId: to },
+              }),
+            )
+          }
           onMoved={() => {
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });
@@ -728,6 +763,18 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         }}
       />
     </Page>
+  );
+}
+
+/**
+ * Said once, where the save buttons are, while unsaved work is held in
+ * memory alone: what is wrong and what to do.
+ */
+export function UnkeptLine() {
+  return (
+    <p className="question-page__unkept" role="status">
+      {t("This browser is not keeping your changes. Save before you close or reload this tab.")}
+    </p>
   );
 }
 

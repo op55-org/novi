@@ -87,6 +87,12 @@ export interface CardRunState {
    * question again and the card runs for it.
    */
   outOfDate: boolean;
+  /**
+   * The key (`PlannedCard.key`) the answer or failure shown was asked with;
+   * null before the first. An answer whose key is not the one the page
+   * plans now is out of date, from the moment the page plans another.
+   */
+  answered: string | null;
 }
 
 const IDLE: CardRunState = {
@@ -96,6 +102,7 @@ const IDLE: CardRunState = {
   finishedAt: null,
   failedWithStream: false,
   outOfDate: false,
+  answered: null,
 };
 
 /** A card's state once a run of it is let go: the answer it had, or none. */
@@ -138,8 +145,10 @@ interface Entry {
 
 interface Batch {
   controller: AbortController;
-  /** The key each card was asked with. */
+  /** The key each card was asked with, with the refresh it belongs to. */
   keys: Map<string, string>;
+  /** The key each card was asked with, as the page planned it. */
+  asked: Map<string, string>;
   /** Cards with no answer yet. */
   pending: Set<string>;
 }
@@ -456,6 +465,7 @@ export class DashboardRunner {
     const batch: Batch = {
       controller,
       keys: new Map(entries.map((entry) => [entry.id, this.#fullKey(entry)])),
+      asked: new Map(entries.map((entry) => [entry.id, entry.key])),
       pending: new Set(entries.map((entry) => entry.id)),
     };
     this.#batch = batch;
@@ -500,7 +510,12 @@ export class DashboardRunner {
       entry.runningKey = null;
       entry.doneKey = batch.keys.get(id) ?? null;
       entry.doneAt = generation;
-      this.#set(entry, { ...next, phase: null, startedAt: null });
+      this.#set(entry, {
+        ...next,
+        phase: null,
+        startedAt: null,
+        answered: batch.asked.get(id) ?? null,
+      });
     };
     /** The stream failed as a whole: every card still waiting fails with it, and says so. */
     const failAll = (error: unknown) => {

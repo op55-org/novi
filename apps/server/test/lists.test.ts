@@ -1,11 +1,15 @@
 import {
+  type CollectionSort,
+  type CollectionSortDirection,
   collectionRoutes,
   dashboardRoutes,
+  EVERYONE_GROUP_ID,
   type Item,
   MAX_DASHBOARD_BYTES,
   MAX_QUESTION_BYTES,
   metadataRoutes,
   newId,
+  permissionRoutes,
   questionRoutes,
   searchRoutes,
   trashRoutes,
@@ -163,6 +167,159 @@ describe("lists read a part at a time", () => {
     expect(sales).toMatchObject({ total: 1, nextCursor: null });
     expect(await world.admin.ok(userRoutes.attributes, {})).toEqual({ names: ["region"] });
     await world.viewer.fails(userRoutes.list, { query: {} }, "forbidden");
+  });
+});
+
+describe("a collection's items, in the order asked", () => {
+  let world: World;
+  let sorted: string;
+  /** Collections inside it that the viewer may not see, named and dated among the rest. */
+  const hidden = ["c Hidden one", "c hidden two", "C hidden three"];
+
+  beforeAll(async () => {
+    world = await buildWorld();
+    sorted = (
+      await world.admin.ok(collectionRoutes.create, {
+        body: { name: "Sorted", parentId: world.ids.shared },
+      })
+    ).id;
+    // Made a second apart, so each changed at its own time; names in mixed case.
+    const made: { kind: "collection" | "dashboard" | "question"; name: string }[] = [
+      { kind: "question", name: "q Mango" },
+      { kind: "collection", name: "c hidden two" },
+      { kind: "collection", name: "c Apple" },
+      { kind: "dashboard", name: "d banana" },
+      { kind: "question", name: "Q apple" },
+      { kind: "collection", name: "c Hidden one" },
+      { kind: "dashboard", name: "D Cherry" },
+      { kind: "collection", name: "c zebra" },
+      { kind: "question", name: "q kiwi" },
+      { kind: "collection", name: "C hidden three" },
+      { kind: "dashboard", name: "d apple" },
+      { kind: "question", name: "q Banana" },
+      { kind: "collection", name: "c Mango" },
+    ];
+    const hiddenIds: string[] = [];
+    for (const { kind, name } of made) {
+      world.server.clock.advance(1000);
+      if (kind === "collection") {
+        const { id } = await world.admin.ok(collectionRoutes.create, {
+          body: { name, parentId: sorted },
+        });
+        if (hidden.includes(name)) hiddenIds.push(id);
+      } else if (kind === "dashboard") {
+        await world.admin.ok(dashboardRoutes.create, { body: { name, collectionId: sorted } });
+      } else {
+        await world.admin.ok(questionRoutes.create, {
+          body: { name, collectionId: sorted, query: world.orders() },
+        });
+      }
+    }
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          ...hiddenIds.map((collectionId) => ({
+            groupId: EVERYONE_GROUP_ID,
+            collectionId,
+            level: "none" as const,
+          })),
+        ],
+      },
+    });
+  }, 120_000);
+  afterAll(() => world.server.stop());
+
+  const RANK = { collection: 0, dashboard: 1, question: 2 } as const;
+  const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+  /** The order each sort promises, worked out here from the items alone. */
+  const promised = (sort: CollectionSort, direction: CollectionSortDirection) => {
+    const sign = direction === "asc" ? 1 : -1;
+    return (a: Item, b: Item): number => {
+      const byName = bytes(a.name.toLowerCase(), b.name.toLowerCase());
+      const byId = bytes(a.id, b.id);
+      switch (sort) {
+        case "name": {
+          const group = Number(a.type !== "collection") - Number(b.type !== "collection");
+          return group || sign * (byName || byId);
+        }
+        case "type":
+          return sign * (RANK[a.type] - RANK[b.type]) || byName || byId;
+        case "updated":
+          return sign * (a.updatedAt.localeCompare(b.updatedAt) || byId);
+      }
+    };
+  };
+
+  const ORDERS: [CollectionSort, CollectionSortDirection][] = [
+    ["name", "asc"],
+    ["name", "desc"],
+    ["type", "asc"],
+    ["type", "desc"],
+    ["updated", "asc"],
+    ["updated", "desc"],
+  ];
+
+  it.each(ORDERS)(
+    "by %s, %s: across parts, each item once, none missing, hidden ones left out",
+    async (sort, direction) => {
+      const all = await everyPart(async (cursor) =>
+        world.admin.ok(collectionRoutes.items, {
+          params: { id: sorted },
+          query: { sort, direction, limit: 100, ...(cursor ? { cursor } : {}) },
+        }),
+      );
+      expect(all.items).toHaveLength(13);
+      const expected = all.items
+        .filter((item) => !hidden.includes(item.name))
+        .sort(promised(sort, direction))
+        .map((item) => `${item.type}:${item.name}`);
+      expect(all.items.map((item) => `${item.type}:${item.name}`)).toEqual(
+        [...all.items].sort(promised(sort, direction)).map((item) => `${item.type}:${item.name}`),
+      );
+
+      const parts = await everyPart(async (cursor) =>
+        world.viewer.ok(collectionRoutes.items, {
+          params: { id: sorted },
+          query: { sort, direction, limit: 2, ...(cursor ? { cursor } : {}) },
+        }),
+      );
+      expect(parts.items.map((item) => `${item.type}:${item.name}`)).toEqual(expected);
+      expect(new Set(parts.items.map((item) => item.id)).size).toBe(expected.length);
+      expect(parts.sizes.length).toBeGreaterThan(1);
+    },
+  );
+
+  it("goes on from a cursor only in the order that gave it", async () => {
+    const first = await world.viewer.ok(collectionRoutes.items, {
+      params: { id: sorted },
+      query: { sort: "name", direction: "asc", limit: 2 },
+    });
+    const cursor = first.nextCursor ?? "";
+    expect(cursor).not.toBe("");
+    // The same order, said or left as it is by default, goes on.
+    await world.viewer.ok(collectionRoutes.items, { params: { id: sorted }, query: { cursor } });
+    for (const other of [
+      { sort: "name" as const, direction: "desc" as const },
+      { sort: "updated" as const },
+      { sort: "type" as const, direction: "asc" as const },
+    ]) {
+      await world.viewer.fails(
+        collectionRoutes.items,
+        { params: { id: sorted }, query: { ...other, cursor } },
+        "invalid-request",
+      );
+    }
+  });
+
+  it("asks the same access as before, whatever the order", async () => {
+    await world.viewer.fails(
+      collectionRoutes.items,
+      { params: { id: world.ids.finance }, query: { sort: "updated", direction: "desc" } },
+      "forbidden",
+    );
   });
 });
 

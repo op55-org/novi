@@ -127,14 +127,20 @@ export const Visualization = memo(function Visualization({
   const size = useBoxSize(body);
   const module = useDrawingModule();
   // Loaded as soon as the type is known, while the query may still run.
-  const wanted = state.kind === "draw" ? state.type : state.kind === "loading" ? state.type : null;
+  const wanted =
+    state.kind === "draw" || state.kind === "loading" || state.kind === "waiting"
+      ? state.type
+      : null;
   const implementation = useImplementation(registry, wanted);
   const drawnSettings = useMemo(
     () => (showTable ? tableSettings(settings) : settings),
     [showTable, settings],
   );
 
-  const result = state.kind === "loading" || state.kind === "error" ? null : state.result;
+  const result =
+    state.kind === "loading" || state.kind === "waiting" || state.kind === "error"
+      ? null
+      : state.result;
   const timeZone = result?.timeZone;
   const outcome = useMemo(() => {
     if (state.kind !== "draw" || module.status !== "ready" || implementation.status !== "ready") {
@@ -187,8 +193,12 @@ export const Visualization = memo(function Visualization({
   let content: ReactNode;
   let notices: readonly Notice[] = [];
   switch (state.kind) {
+    case "waiting":
     case "loading":
-      content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
+      // One skeleton for both, so a card asked for at last does not draw it again.
+      content = (
+        <VisualizationSkeleton shape={skeletonOf(state.type)} busy={state.kind === "loading"} />
+      );
       break;
     case "error":
       content = (
@@ -298,7 +308,8 @@ export const Visualization = memo(function Visualization({
     }
   }
 
-  const busy = state.kind !== "loading" && state.kind !== "error" && state.busy;
+  const busy =
+    state.kind !== "loading" && state.kind !== "waiting" && state.kind !== "error" && state.busy;
   return (
     <div
       className={cx("viz", className)}

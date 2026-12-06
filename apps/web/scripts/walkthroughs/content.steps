@@ -1,8 +1,10 @@
 # Content that changes under the person, and lists too long for one part:
 # a question built for a dashboard, saved only with the dashboard, changed
-# the same way and discarded with its draft; a rename someone else got
-# ahead of; a collection whose items come a part at a time; and a path
-# through a collection the person may not see. Each state is shot.
+# the same way and discarded with its draft; a change to it kept on top of
+# someone else's removal of its card; a rename someone else got ahead of;
+# a collection whose items come a part at a time, in the order the server
+# gives; and a path through a collection the person may not see. Each
+# state is shot.
 #
 # Prepare the server with content-prepare.mjs (it prints the ids used
 # here), then, signed in as an administrator (see the header of
@@ -47,6 +49,44 @@
   eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%2C%20all")).json(); if (found.items.length !== 0) throw new Error("A discarded question was saved."); })()
   wait=300
   shot=04-discarded
+  # Built again and saved with the dashboard; then only its row limit changes
+  # while someone else removes its card: keeping mine keeps the card with it.
+  click=role=button[name="Edit"]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="New question"]
+  expect=role=option[name="Orders"]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to dashboard"]
+  expect=role=dialog[name="Add to dashboard"]
+  fill=role=dialog >> role=textbox[name="Name"]::Every order
+  click=role=dialog >> role=button[name="Add" s]
+  expect=role=region[name="Every order" s]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  click=role=button[name="Edit"]
+  click=role=button[name="Options for Every order"]
+  click=role=menuitem[name="Edit question"]
+  expect=role=button[name="Limit the rows"]
+  click=role=button[name="Limit the rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  click=role=button[name="Apply to dashboard"]
+  expect=role=dialog[name="Apply to dashboard"]
+  click=role=dialog >> role=button[name="Apply" s]
+  expect=role=region[name="Every order" s]
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: read.name, description: read.description, parameters: read.parameters, tabs: read.tabs, cards: [], questions: [] }; const saved = await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); })()
+  expect-error=**/api/v1/dashboards/*
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Someone else saved this dashboard"]
+  click=role=button[name="Keep my changes on top of theirs"]
+  expect-none=role=dialog[name="Someone else saved this dashboard"]
+  expect=text=Yours replaced their changes to “Every order”
+  expect=role=region[name="Every order" s]
+  wait=300
+  shot=04a-kept-on-their-removal
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); if (read.cards.length !== 1) throw new Error(`Cards saved: ${read.cards.length}`); const own = read.questions[0]; if (!own) throw new Error("The card's question was left out of the save."); if (own.query.stages[0].limit !== 10) throw new Error("My row limit was lost."); })()
 
 # A rename someone else got ahead of: their change is shown, and nothing is lost.
 /collection/${CONTENT_ARCHIVE}
@@ -73,6 +113,17 @@
   expect=text=Old report 60
   wait=300
   shot=07-all-the-parts
+  # By name, falling, in the server's order: the last report first, and the
+  # next part lands below, never above.
+  eval=window.scrollTo(0, 0)
+  click=css=thead >> role=button[name="Name" s]
+  expect=css=tbody tr:first-child >> text=Old report 60
+  eval=(() => { const names = [...document.querySelectorAll("tbody a")].map((link) => link.textContent.trim()); if (names[0] !== "Old report 60") throw new Error(`First: ${names[0]}`); })()
+  wait=300
+  shot=07a-by-name-falling
+  eval=document.querySelector(".ui-load-more")?.scrollIntoView({ block: "end" })
+  expect=text=Old report 01
+  eval=(() => { const names = [...document.querySelectorAll("tbody a")].map((link) => link.textContent.trim()).filter((name) => name.startsWith("Old report")); const numbers = names.map((name) => Number(name.slice(-2))); if (numbers.length !== 60) throw new Error(`Shown: ${numbers.length}`); numbers.forEach((number, index) => { if (number !== 60 - index) throw new Error(`Row ${index + 1} is Old report ${number}`); }); })()
 
 # A collection inside one the person may not see: the path says it is restricted.
 /collection/${CONTENT_OPEN_BOOKS}

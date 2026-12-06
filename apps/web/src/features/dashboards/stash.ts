@@ -8,7 +8,7 @@ import {
   type QueryColumn,
   queryColumnSchema,
 } from "@novi/core";
-import type { KeptWork } from "../../app/keep.ts";
+import type { KeptIn, KeptWork } from "../../app/keep.ts";
 import type { DashboardDraft } from "./document.ts";
 
 /**
@@ -31,13 +31,22 @@ export interface StashedEdit {
 const key = (dashboardId: string) => `dashboard-edit.${dashboardId}`;
 const HOUR = 60 * 60 * 1000;
 
-/** Keeps a dashboard's changes; whether they were kept anywhere (else the page must not be left). */
+/**
+ * Keeps a dashboard's changes, and says where (`KeptWork.put`): in memory
+ * alone, a reload loses them; kept nowhere (null), the page must not be
+ * left.
+ */
 export function stashEdit(
   keep: KeptWork,
   dashboardId: string,
   edit: Omit<StashedEdit, "at">,
-): boolean {
+): KeptIn | null {
   return keep.put(key(dashboardId), { ...edit, at: Date.now() });
+}
+
+/** Where a dashboard's kept changes are, for a page that shows them (`useShownKept`). */
+export function stashedEditKey(dashboardId: string): string {
+  return key(dashboardId);
 }
 
 /** The changes kept for a dashboard; null when there are none, they are old, or they do not read as a draft. */
@@ -89,12 +98,12 @@ function readReturned(json: unknown): (ReturnedQuestion & { at: number }) | null
 
 const returnKey = (dashboardId: string) => `dashboard-return.${dashboardId}`;
 
-/** Keeps a question for its dashboard to take; whether it was kept anywhere. */
+/** Keeps a question for its dashboard to take, and says where; null when nowhere. */
 export function returnQuestion(
   keep: KeptWork,
   dashboardId: string,
   returned: ReturnedQuestion,
-): boolean {
+): KeptIn | null {
   return keep.put(returnKey(dashboardId), { ...returned, at: Date.now() });
 }
 

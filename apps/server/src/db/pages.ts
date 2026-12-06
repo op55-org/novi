@@ -78,26 +78,35 @@ export function compareKeys(
   return 0;
 }
 
-/** A key as the cursor the client sends back. */
-export function encodeCursor(key: readonly KeyValue[]): string {
-  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
+/**
+ * A key as the cursor the client sends back. A list that comes in more
+ * than one order names the order it was given in (`order`), so a cursor
+ * goes on only in that order.
+ */
+export function encodeCursor(key: readonly KeyValue[], order?: string): string {
+  const named = order === undefined ? key : [order, ...key];
+  return Buffer.from(JSON.stringify(named), "utf8").toString("base64url");
 }
 
-/** The key a cursor names; refused when it is not one of this list's. */
+/** The key a cursor names; refused when it is not one of this list's, in `order`. */
 export function decodeCursor(
   parts: readonly KeyPart[],
   cursor: string | undefined,
+  order?: string,
 ): KeyValue[] | null {
   if (cursor === undefined) return null;
   const refused = () =>
     new NoviError("invalid-request", "This list cannot go on from there. Start it again.");
-  let key: unknown;
+  let read: unknown;
   try {
-    key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    read = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch {
     throw refused();
   }
-  if (!Array.isArray(key) || key.length !== parts.length) throw refused();
+  if (!Array.isArray(read)) throw refused();
+  if (order !== undefined && read[0] !== order) throw refused();
+  const key: unknown[] = order === undefined ? read : read.slice(1);
+  if (key.length !== parts.length) throw refused();
   return key.map((value: unknown, index) => {
     const kind = parts[index]?.kind;
     if (kind === "number" && typeof value === "number" && Number.isFinite(value)) return value;
@@ -131,9 +140,11 @@ export async function judgedPart<R, I>(input: {
   cursor: string | undefined;
   limit: number;
   judge: (rows: readonly R[]) => Promise<(I | null)[]>;
+  /** The order's name, for a list that comes in more than one: its cursors carry it. */
+  order?: string;
 }): Promise<Part<I>> {
-  const { parts, sources, limit } = input;
-  let cursor = decodeCursor(parts, input.cursor);
+  const { parts, sources, limit, order } = input;
+  let cursor = decodeCursor(parts, input.cursor, order);
   const items: I[] = [];
   for (let round = 0; round < ROUNDS; round++) {
     const read = (await Promise.all(sources.map((source) => source(cursor, BATCH)))).flat();
@@ -149,12 +160,12 @@ export async function judgedPart<R, I>(input: {
       items.push(item);
       if (items.length === limit) {
         const last = exhausted && index === batch.length - 1;
-        return { items, nextCursor: last ? null : encodeCursor(candidate.key) };
+        return { items, nextCursor: last ? null : encodeCursor(candidate.key, order) };
       }
     }
     if (exhausted) return { items, nextCursor: null };
   }
-  return { items, nextCursor: cursor === null ? null : encodeCursor(cursor) };
+  return { items, nextCursor: cursor === null ? null : encodeCursor(cursor, order) };
 }
 
 /** A key part's value as the database gives it: numbers may come as text (a bigint). */

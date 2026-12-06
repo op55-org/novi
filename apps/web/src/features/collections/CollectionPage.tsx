@@ -1,4 +1,11 @@
-import { type Collection, collectionRoutes, type Item, isNoviError } from "@novi/core";
+import {
+  type Collection,
+  type CollectionSort,
+  type CollectionSortDirection,
+  collectionRoutes,
+  type Item,
+  isNoviError,
+} from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import {
@@ -61,11 +68,16 @@ export function CollectionPage() {
   const { id: param } = route.useParams();
   const id = collectionIdFromParam(param);
   const collection = useQuery(apiQuery(collectionRoutes.get, { params: { id } }));
+  // The order is the server's: a new one starts the list again, from its first part.
+  const [sort, setSort] = useState<TableSort>(BY_NAME);
   const items = useListParts(
     collectionRoutes.items,
-    { params: { id }, query: {} },
+    { params: { id }, query: orderOf(sort) },
     (answer) => answer.items,
   );
+  // Once the table is on the page, it stays while another order loads, so its header keeps focus.
+  const tableShown = useRef(false);
+  if (!items.isPending && !items.error && items.items.length > 0) tableShown.current = true;
   const me = useMe();
 
   if (collection.isError) {
@@ -126,22 +138,32 @@ export function CollectionPage() {
     <Page title={name} crumbs={crumbs}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
-      {items.isPending ? (
-        <Loading label={t("Loading what is in the collection")}>
-          <ListSkeleton />
-        </Loading>
-      ) : items.error ? (
+      {items.error ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
           error={items.error}
           onRetry={items.refetch}
         />
-      ) : items.items.length === 0 ? (
+      ) : items.isPending && !tableShown.current ? (
+        <Loading label={t("Loading what is in the collection")}>
+          <ListSkeleton />
+        </Loading>
+      ) : !items.isPending && items.items.length === 0 ? (
         <EmptyCollection collection={data} />
       ) : (
         <>
-          <ItemsTable items={items.items} />
-          <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+          <ItemsTable
+            items={items.isPending ? [] : items.items}
+            sort={sort}
+            onSortChange={setSort}
+          />
+          {items.isPending ? (
+            <Loading label={t("Loading what is in the collection")}>
+              <ListSkeleton />
+            </Loading>
+          ) : (
+            <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+          )}
         </>
       )}
     </Page>
@@ -383,18 +405,14 @@ function EmptyCollection({ collection }: { collection: Collection }) {
   );
 }
 
-/** Collections first, then the rest, by name; or by when they changed. */
-function sortItems(items: readonly Item[], sort: TableSort): Item[] {
-  const sign = sort.direction === "ascending" ? 1 : -1;
-  return [...items].sort((a, b) => {
-    if (sort.key === "updated") return sign * a.updatedAt.localeCompare(b.updatedAt);
-    if (sort.key === "type")
-      return (
-        sign * itemKind(a.type).localeCompare(itemKind(b.type)) || a.name.localeCompare(b.name)
-      );
-    const group = Number(b.type === "collection") - Number(a.type === "collection");
-    return group || sign * a.name.localeCompare(b.name);
-  });
+/** By name, rising: collections first, then the rest. */
+const BY_NAME: TableSort = { key: "name", direction: "ascending" };
+
+/** A header's order as the server takes it. */
+function orderOf(sort: TableSort): { sort: CollectionSort; direction: CollectionSortDirection } {
+  const key: CollectionSort =
+    sort.key === "type" ? "type" : sort.key === "updated" ? "updated" : "name";
+  return { sort: key, direction: sort.direction === "descending" ? "desc" : "asc" };
 }
 
 /** Whether the component is still on the page, for answers that arrive after it left. */
@@ -414,16 +432,22 @@ function errorText(error: unknown): string | undefined {
   return error instanceof Error ? error.message : undefined;
 }
 
-function ItemsTable({ items }: { items: readonly Item[] }) {
+/** What a collection holds, in the order the server gave it, which the headers choose. */
+function ItemsTable({
+  items,
+  sort,
+  onSortChange,
+}: {
+  items: readonly Item[];
+  sort: TableSort;
+  onSortChange: (sort: TableSort) => void;
+}) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [sort, setSort] = useState<TableSort>({ key: "name", direction: "ascending" });
   const [renaming, setRenaming] = useState<Item | null>(null);
   const [moving, setMoving] = useState<Item | null>(null);
   const [trashing, setTrashing] = useState<Item | null>(null);
   const tree = useQuery(apiQuery(collectionRoutes.tree));
-
-  const rows = useMemo(() => sortItems(items, sort), [items, sort]);
 
   const restore = async (item: Pick<Item, "type" | "id" | "revision">) => {
     await restoreItem(item);
@@ -485,11 +509,11 @@ function ItemsTable({ items }: { items: readonly Item[] }) {
             ),
           },
         ]}
-        rows={rows}
+        rows={items}
         rowKey={(item) => `${item.type}:${item.id}`}
         rowLabel={(item) => item.name}
         sort={sort}
-        onSortChange={setSort}
+        onSortChange={onSortChange}
         rowActions={(item) => {
           const can = item.actions;
           const entries: MenuEntry[] = [];
