@@ -1,0 +1,84 @@
+# Content that changes under the person, and lists too long for one part:
+# a question built for a dashboard, saved only with the dashboard, changed
+# the same way and discarded with its draft; a rename someone else got
+# ahead of; a collection whose items come a part at a time; and a path
+# through a collection the person may not see. Each state is shot.
+#
+# Prepare the server with content-prepare.mjs (it prints the ids used
+# here), then, signed in as an administrator (see the header of
+# screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --sizes desktop \
+#     --out <dir> --script scripts/walkthroughs/content.steps
+
+# A question built for the dashboard comes back to its draft, saved with nothing.
+/dashboard/${CONTENT_DASHBOARD}
+  expect=role=button[name="Edit"]
+  click=role=button[name="Edit"]
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="New question"]
+  expect=role=option[name="Orders"]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to dashboard"]
+  expect=role=dialog[name="Add to dashboard"]
+  fill=role=dialog >> role=textbox[name="Name"]::Every order
+  wait=300
+  shot=01-add-to-dashboard
+  click=role=dialog >> role=button[name="Add" s]
+  expect=role=region[name="Every order" s]
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); if (read.cards.length + read.questions.length !== 0) throw new Error("The dashboard was saved before its Save."); })()
+  wait=1200
+  shot=02-in-the-draft
+  # Changed the same way: Edit question, then Apply to dashboard.
+  click=role=button[name="Options for Every order"]
+  click=role=menuitem[name="Edit question"]
+  expect=role=button[name="Apply to dashboard"]
+  click=role=button[name="Apply to dashboard"]
+  expect=role=dialog[name="Apply to dashboard"]
+  fill=role=dialog >> role=textbox[name="Name"]::Orders, all of them
+  click=role=dialog >> role=button[name="Apply" s]
+  expect=role=region[name="Orders, all of them" s]
+  wait=1200
+  shot=03-changed-in-the-draft
+  # Discarded with the draft: nothing of it was saved.
+  click=role=button[name="Discard"]
+  expect=text=Nothing here yet.
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%2C%20all")).json(); if (found.items.length !== 0) throw new Error("A discarded question was saved."); })()
+  wait=300
+  shot=04-discarded
+
+# A rename someone else got ahead of: their change is shown, and nothing is lost.
+/collection/${CONTENT_ARCHIVE}
+  expect=role=button[name="Collection actions"]
+  click=role=button[name="Collection actions"]
+  click=role=menuitem[name="Rename"]
+  expect=role=dialog[name="Rename collection"]
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/collections/${id}`)).json(); const changed = await fetch(`/api/v1/collections/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, description: "Kept for the auditors" }) }); if (!changed.ok) throw new Error(`Their change: ${changed.status}`); })()
+  fill=role=dialog >> role=textbox[name="Name"]::Old reports
+  expect-error=**/api/v1/collections/*
+  click=role=dialog >> role=button[name="Save" s]
+  expect=role=dialog[name="Someone else changed this collection"]
+  wait=300
+  shot=05-rename-conflict
+  click=role=button[name="Keep my changes on top of theirs"]
+  expect-none=role=dialog[name="Someone else changed this collection"]
+  click=role=dialog >> role=button[name="Save" s]
+  expect=role=heading[name="Old reports"]
+  wait=300
+  shot=06-renamed-on-theirs
+  # Sixty questions come a part at a time.
+  expect=role=button[name="Show more"]
+  eval=document.querySelector(".ui-load-more")?.scrollIntoView({ block: "end" })
+  expect=text=Old report 60
+  wait=300
+  shot=07-all-the-parts
+
+# A collection inside one the person may not see: the path says it is restricted.
+/collection/${CONTENT_OPEN_BOOKS}
+  sign-in=${CONTENT_READER}
+  goto=/collection/${CONTENT_OPEN_BOOKS}
+  expect=text=Restricted collection
+  eval=(() => { const crumbs = document.querySelector(".app-header__crumbs"); if (!crumbs) throw new Error("No breadcrumbs."); if (crumbs.textContent.includes("Finance")) throw new Error("The path names Finance."); })()
+  wait=300
+  shot=08-restricted-in-path
