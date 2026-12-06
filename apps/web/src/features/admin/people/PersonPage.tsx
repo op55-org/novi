@@ -6,6 +6,7 @@ import {
   type UserDetail,
   userRoutes,
 } from "@novi/core";
+import { markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
@@ -34,7 +35,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
-import { type AttributeRow, attributeErrors, emptyAttributeRow } from "./attributes.ts";
+import { type AttributeRow, attributeErrors, emptyAttributeRow, typedEntry } from "./attributes.ts";
 import {
   groupsQuery,
   invalidatePeople,
@@ -190,12 +191,13 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
 
   const changes = changesOf(base, draft);
-  const dirty = hasChanges(changes);
+  const rowErrors = attributeErrors(draft.attributes);
+  // An attribute without a name or a value yet is an edit too, though it is not sent.
+  const dirty = hasChanges(changes) || rowErrors.size > 0;
   if (!dirty && !saving && person !== base) {
     setBase(person);
     setDraft((current) => rebaseDraft(base, current, person));
   }
-  const rowErrors = attributeErrors(draft.attributes);
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
@@ -356,7 +358,12 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   );
 }
 
-/** The values row policies read: a name and a value per row, several values with commas between them. */
+/**
+ * The values row policies read: a name per row, and each of its values an
+ * entry of its own, shown with blanks at either end marked. Enter makes
+ * what is typed an entry, to type another; what is typed counts as a value
+ * without it.
+ */
 function AttributesField({
   rows,
   errors,
@@ -403,15 +410,53 @@ function AttributesField({
                     }
                   }}
                 />
-                <TextField
-                  aria-label={t("Value of {attribute}", { attribute: label })}
-                  placeholder={t("Value")}
-                  value={row.text}
-                  onChange={(event) => update(row.key, { text: event.target.value })}
-                  autoComplete="off"
-                  invalid={rowError !== undefined && row.name.trim() !== ""}
-                  aria-describedby={[rowError ? errorId : null, helpId].filter(Boolean).join(" ")}
-                />
+                <div className="people-values">
+                  {row.entries.length > 0 ? (
+                    <ul
+                      className="people-values__list"
+                      aria-label={t("Values of {attribute}", { attribute: label })}
+                    >
+                      {row.entries.map((entry) => (
+                        <li key={entry.key} className="people-value">
+                          <span className="people-value__text">{markBlanks(entry.text)}</span>
+                          <IconButton
+                            size="compact"
+                            variant="quiet"
+                            label={t("Remove {value} from {attribute}", {
+                              value: entry.text,
+                              attribute: label,
+                            })}
+                            icon={<X />}
+                            onClick={() =>
+                              update(row.key, {
+                                entries: row.entries.filter((each) => each.key !== entry.key),
+                              })
+                            }
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <TextField
+                    aria-label={t("Value of {attribute}", { attribute: label })}
+                    placeholder={row.entries.length > 0 ? t("Another value") : t("Value")}
+                    value={row.typing}
+                    onChange={(event) => update(row.key, { typing: event.target.value })}
+                    onKeyDown={(event) => {
+                      // Enter makes what is typed an entry; with nothing typed, it saves the form.
+                      if (event.key !== "Enter" || row.typing.trim() === "") return;
+                      event.preventDefault();
+                      update(row.key, {
+                        entries: [...row.entries, typedEntry(row.typing)],
+                        typing: "",
+                      });
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                    invalid={rowError !== undefined && row.name.trim() !== ""}
+                    aria-describedby={[rowError ? errorId : null, helpId].filter(Boolean).join(" ")}
+                  />
+                </div>
                 <IconButton
                   label={t("Remove {attribute}", { attribute: label })}
                   icon={<X />}
@@ -429,7 +474,7 @@ function AttributesField({
       ) : null}
       {rows.length > 0 ? (
         <p className="ui-field__help" id={helpId}>
-          {t("Separate several values with commas.")}
+          {t("Enter adds another value.")}
         </p>
       ) : null}
       <Button

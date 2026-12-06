@@ -284,10 +284,14 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Administrator**: someone in the Administrators group, who can do
   everything and needs no grants.
 - **Attributes** are values about a person that row policies read, such as
-  their region or the accounts they look after. Several values are written
-  with commas between them (`12, 40`). A plain number is kept as a number;
-  one that starts with a zero (`040`) stays text, as identifiers do. A value
-  left as it was keeps its type when the page is saved.
+  their region or the accounts they look after. Each value is entered on
+  its own: Enter after one starts the next, and one value and a list of
+  several are told apart that way, never by commas (`ACME, Inc.` is one
+  value). Values are kept exactly as written, blanks at either end too
+  (shown marked, `␣North␣`). A number is kept as a number only when it is
+  written as Novi would write it back (`42`, `0.5`); otherwise it stays
+  text (`040`, `1.50`, `9007199254740993`), as identifiers do. A value left
+  as it was is saved as it came.
 - A group marked with a provider's name (*From Okta*) was given by that
   sign-in provider: it is set again each time they sign in through it, so
   it is changed in the provider, not here. *Added, and from Okta* means an

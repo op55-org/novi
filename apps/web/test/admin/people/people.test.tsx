@@ -95,13 +95,16 @@ describe("people", () => {
     await user.click(screen.getByRole("button", { name: "Remove from Support" }));
     await user.click(screen.getByRole("button", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Finance" }));
-    // Several values, with commas; the untouched number keeps its type.
-    const country = screen.getByRole("textbox", { name: "Value of country" });
-    await user.clear(country);
-    await user.type(country, "Italy, Austria");
+    // Another value makes a list; the untouched number keeps its type.
+    await user.type(screen.getByRole("textbox", { name: "Value of country" }), "Austria");
     await user.click(screen.getByRole("button", { name: "Add an attribute" }));
     await user.type(screen.getByRole("textbox", { name: "Name of attribute 3" }), "accounts");
-    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "12, 040");
+    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "12{Enter}040");
+    expect(
+      within(screen.getByRole("list", { name: "Values of accounts" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["12"]);
     await user.click(screen.getByRole("switch", { name: "Administrator" }));
     await user.click(save);
 
@@ -120,6 +123,86 @@ describe("people", () => {
     expect(support).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Lena Kovač Rossi", level: 1 })).toBeTruthy();
     expect(screen.getByText("Administrator", { selector: ".people-facts span" })).toBeTruthy();
+  });
+
+  it("keeps attribute values exactly as written, each value its own entry", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({
+      name: "Mia Horvat",
+      email: "mia@example.com",
+      // As they came: a number, text that looks like one, a list of both, and a switch.
+      attributes: { level: 3, code: "12", accounts: [1, "1"], vip: true },
+    });
+    openApp(`/admin/people/${mia.id}`, api);
+    await screen.findByRole("heading", { name: "Mia Horvat", level: 1 });
+    const add = async (name: string, ...values: string[]) => {
+      await user.click(screen.getByRole("button", { name: "Add an attribute" }));
+      const names = screen.getAllByRole("textbox", { name: /^Name of attribute \d+$/ });
+      const last = names.at(-1);
+      if (!last) throw new Error("No new attribute");
+      await user.type(last, name);
+      const field = screen.getByRole("textbox", { name: `Value of ${name}` });
+      for (const [index, value] of values.entries()) {
+        await user.click(field);
+        await user.paste(value);
+        if (index < values.length - 1) await user.keyboard("{Enter}");
+      }
+    };
+    // A decimal past what a number holds, twenty decimal places, blanks, a comma, a number.
+    await add("limit", "9007199254740990.5");
+    await add("rate", "0.12345678901234567890");
+    await add("region", " North ");
+    await add("company", "ACME, Inc.");
+    await add("seats", "42");
+    await add("teams", " North ", "South");
+    expect(
+      within(screen.getByRole("list", { name: "Values of teams" })).getByText("\u2423North\u2423"),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.attributes).toEqual({
+      level: 3,
+      code: "12",
+      accounts: [1, "1"],
+      vip: true,
+      limit: "9007199254740990.5",
+      rate: "0.12345678901234567890",
+      region: " North ",
+      company: "ACME, Inc.",
+      seats: 42,
+      teams: [" North ", "South"],
+    });
+  });
+
+  it("sends an attribute's untouched values as they came when another of its values changes", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({
+      name: "Mia Horvat",
+      email: "mia@example.com",
+      attributes: { accounts: [12, "12", "040"] },
+    });
+    openApp(`/admin/people/${mia.id}`, api);
+    const list = await screen.findByRole("list", { name: "Values of accounts" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["12", "12", "040"]);
+    await user.click(within(list).getByRole("button", { name: "Remove 040 from accounts" }));
+    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "7");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.attributes).toEqual({ accounts: [12, "12", 7] });
+
+    // Down to one entry, it is one value, not a list.
+    const after = screen.getByRole("list", { name: "Values of accounts" });
+    await user.click(within(after).getAllByRole("button", { name: "Remove 12 from accounts" })[0]!);
+    await user.click(within(after).getByRole("button", { name: "Remove 7 from accounts" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mia.attributes).toEqual({ accounts: "12" }));
   });
 
   it("marks an attribute without a value, and saves nothing until it has one", async () => {
