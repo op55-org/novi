@@ -1885,8 +1885,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   once, and after 200 ms the page says whether the run waits for other
   questions or is being worked on, with Cancel. Refresh asks past the
   cache (`fresh`). An answer carries the request it answers: one to what
-  the sentence said before is dimmed and takes no clicks, and drills are
-  worked out from the answer's own question. Such an answer is in one of
+  the sentence said before is dimmed and takes no clicks, says nothing of
+  its own run (rows, time taken, when), and drills are worked out from the
+  answer's own question. Such an answer is in one of
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the
