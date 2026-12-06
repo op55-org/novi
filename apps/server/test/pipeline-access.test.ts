@@ -21,7 +21,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
-import { revisionOf, type TestClient } from "./support/server.ts";
+import type { TestClient } from "./support/server.ts";
 
 /**
  * Who may run what: the three operations against every kind of person,
