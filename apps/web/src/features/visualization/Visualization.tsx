@@ -357,8 +357,10 @@ interface NoticeLine {
  *
  * Beside the drawing it is one line, so a small card keeps its room: the
  * first notice, by what changes the reading most, and where there are
- * more, a count that opens them all. Every drawing but a chart is
- * described by all of them (`id`); a chart's own description says them.
+ * more, a count that opens them all, with their actions; the first's
+ * action stands in the line only where it is alone, so the count is never
+ * pushed out. Every drawing but a chart is described by all of them
+ * (`id`); a chart's own description says them.
  */
 function Notices({
   id,
@@ -401,7 +403,7 @@ function Notices({
         <span className="viz__notice" title={first.text}>
           {first.text}
         </span>
-        {first.action}
+        {rest.length === 0 ? first.action : null}
         {rest.length > 0 ? (
           <Popover>
             <PopoverTrigger asChild>

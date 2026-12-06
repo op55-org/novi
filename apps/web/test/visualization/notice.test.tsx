@@ -118,11 +118,20 @@ describe("the notices beside a drawing", () => {
     fiveNotices();
     const note = await screen.findByRole("note");
     expect(note.querySelector(".viz__notice")?.textContent).toBe("Showing the first 4 rows");
-    expect(within(note).getByRole("button", { name: "Download all rows" })).toBeTruthy();
-    const more = within(note).getByRole("button", { name: "4 more" });
-    await userEvent.click(more);
+    // The count is the line's one action, so nothing pushes it out of a small card.
+    expect(
+      within(note)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["4 more"]);
+    await userEvent.click(within(note).getByRole("button", { name: "4 more" }));
     const all = await screen.findByRole("dialog", { name: "What the drawing does not show" });
-    expect(within(all).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    expect(within(all).getByRole("button", { name: "Download all rows" })).toBeTruthy();
+    expect(
+      within(all)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
       "Showing the first 4 rowsDownload all rows",
       "1 row has no Month and is not shown.",
       "1 row goes past the ends set for the axis and is cut off.",
