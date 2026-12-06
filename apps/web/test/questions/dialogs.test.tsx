@@ -109,6 +109,54 @@ describe("a new question's save, sent from its dialog", () => {
   });
 });
 
+describe("a new question's save, between its answer and the reads that follow it", () => {
+  useBoxes(1200, 800);
+
+  /** Sends the save and lets it answer, holding the read of the collections that follows. */
+  async function savedButNotSettled(
+    user: ReturnType<typeof userEvent.setup>,
+    api: FakeQuestionApi,
+  ) {
+    const { created } = await sendSave(user, api);
+    const read = api.wire.hold("GET", /^\/api\/v1\/collections$/);
+    created.end();
+    await waitFor(() => expect(read.count()).toBeGreaterThan(0));
+    return read;
+  }
+
+  it("keeps its dialog, so nothing comes between the answer and the page taking it", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Limit the rows" });
+    const read = await savedButNotSettled(user, api);
+
+    await user.keyboard("{Escape}");
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Save question" })).toBeDefined();
+    expect(tab.app.location().pathname).toBe("/question/new");
+
+    read.end();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
+    expect(screen.queryByRole("dialog", { name: "Save question" })).toBeNull();
+  });
+
+  it("takes the person nowhere when they left the page meanwhile", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Limit the rows" });
+    const read = await savedButNotSettled(user, api);
+
+    await act(() => tab.app.router().navigate({ to: "/collection/$id", params: { id: "root" } }));
+    await waitFor(() => expect(tab.app.location().pathname).toBe("/collection/root"));
+    read.end();
+    expect(await screen.findByText("Saved “Orders”")).toBeDefined();
+    await settle();
+    expect(tab.app.location().pathname).toBe("/collection/root");
+  });
+});
+
 describe("a saved question's move and trash, sent from their dialogs", () => {
   useBoxes(1200, 800);
   const ID = "0193b000-0000-7000-8000-00000000b501";

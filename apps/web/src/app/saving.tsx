@@ -82,8 +82,8 @@ export interface SubmitHandlers<T> {
   /**
    * What follows the answer while the person still waits: reading again
    * what it changed. Whether the dialog or form is still open is decided
-   * after it, so closing during it counts as leaving; if it fails, the
-   * answer stands all the same.
+   * after it, so closing during it counts as leaving; if it fails, or takes
+   * longer than a few seconds, the answer stands all the same.
    */
   settle?: (result: T) => Promise<void>;
   /**
@@ -98,6 +98,16 @@ export interface SubmitHandlers<T> {
    */
   doneAfterLeaving?: (result: T) => void;
 }
+
+/**
+ * How long the reads that follow a change's answer are waited for, in
+ * milliseconds. The change is made by then; a read that takes longer is
+ * left to arrive by itself, so nothing that waits on it (a dialog held
+ * open) waits without end.
+ */
+const SETTLE_WAIT_MS = 4000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** A dialog's or form's submissions (see `useSubmit`). */
 export interface Submit {
@@ -141,7 +151,9 @@ export function useSubmit(): Submit {
       setError(null);
       try {
         const result = await work(attempt);
-        if (attempt.current() && handlers.settle) await handlers.settle(result).catch(() => {});
+        if (attempt.current() && handlers.settle) {
+          await Promise.race([handlers.settle(result).catch(() => {}), pause(SETTLE_WAIT_MS)]);
+        }
         if (!attempt.current()) {
           handlers.doneAfterLeaving?.(result);
           return;

@@ -49,10 +49,11 @@ export interface SaveDialogProps {
 /**
  * Saves the question as a new one: a name (the sentence by default), a
  * description, and a collection. A save that was sent cannot be taken
- * back, so the dialog does not pretend it can: while it is on its way the
- * dialog stays, and Cancel, Escape, and its close button do nothing. Its
- * answer acts on the draft that was sent; when the page is left before
- * it comes, nothing moves, and a line says what was saved.
+ * back, so the dialog does not pretend it can: while it is on its way,
+ * and through the reads that follow its answer, the dialog stays, and
+ * Cancel, Escape, and its close button do nothing. Its answer acts on the
+ * draft that was sent; when the page is left before the page has taken
+ * it, nothing moves, and a line says what was saved.
  */
 export function SaveDialog({
   open,
@@ -108,15 +109,14 @@ export function SaveDialog({
       visualization: sent.visualization,
       resultColumns: describeQuery(sent.query, metadata.provider),
     };
+    // Held until the page has taken the answer: the reads that follow it are part of
+    // the save, so the dialog cannot be closed between the answer and the page acting on it.
     sending.current = true;
-    void save.run(
-      () =>
-        call(questionRoutes.create, { body }).finally(() => {
+    void save
+      .run(() => call(questionRoutes.create, { body }), {
+        settle: () => invalidateContent(queryClient),
+        done: (question) => {
           sending.current = false;
-        }),
-      {
-        done: async (question) => {
-          await invalidateContent(queryClient);
           close();
           onSaved(question, sent);
         },
@@ -136,8 +136,10 @@ export function SaveDialog({
             },
           });
         },
-      },
-    );
+      })
+      .finally(() => {
+        sending.current = false;
+      });
   };
 
   return (
