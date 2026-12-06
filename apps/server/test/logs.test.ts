@@ -83,6 +83,43 @@ describe("a failing statement", () => {
   });
 });
 
+describe("a statement whose connection is lost", () => {
+  it("is logged by its operation, never by its parameters, though it has no SQLSTATE", () => {
+    const value = sentinel();
+    // What Drizzle throws when the database's side ends the connection under a statement:
+    // the statement and its values in the message, and a cause with no code at all.
+    const lost = Object.assign(
+      new Error(
+        `Failed query: insert into "stored_result_chunks" ("entry_id", "bytes") values ($1, $2)\nparams: ${value},AAAA`,
+        { cause: new Error("Connection terminated unexpectedly") },
+      ),
+      {
+        query: 'insert into "stored_result_chunks" ("entry_id", "bytes") values ($1, $2)',
+        params: [value, "AAAA"],
+      },
+    );
+    const reset = Object.assign(
+      new Error(`Failed query: select 1 where $1 = $1\nparams: ${value}`, {
+        cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+      }),
+      { query: "select 1 where $1 = $1", params: [value] },
+    );
+    const logger = memoryLogger();
+    logger.warn("A result could not be stored for other servers.", { error: lost });
+    logger.warn("Ending a claimed statement failed.", { error: reset });
+    expect(JSON.stringify(logger.lines)).not.toContain(value);
+    expect(logger.lines[0]?.error).toEqual({
+      name: "DatabaseError",
+      operation: "insert stored_result_chunks",
+    });
+    expect(logger.lines[1]?.error).toEqual({
+      name: "DatabaseError",
+      code: "ECONNRESET",
+      operation: "select",
+    });
+  });
+});
+
 describe("a driver's error", () => {
   it("is logged by its code, never by its text", async () => {
     const result = await admin.call(datasourceRoutes.test, {

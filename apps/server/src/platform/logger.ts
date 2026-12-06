@@ -59,6 +59,13 @@ const textOf = (value: object, key: string): string | undefined => {
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 
 /**
+ * Whether an error carries the statement it failed in, as Drizzle's does
+ * (`query` and `params`): its message then holds the parameters, whatever
+ * made the statement fail.
+ */
+const carriesStatement = (error: object): boolean => "params" in error || "query" in error;
+
+/**
  * What a statement did, from its text: its verb and the first table it
  * names (`insert groups`). Statements are written with placeholders, so the
  * text holds no values; only these two words are kept all the same.
@@ -76,10 +83,13 @@ function operationOf(query: string | undefined): string | undefined {
  *
  * - A `NoviError` is expected behaviour, written for people: its code and
  *   message suffice.
- * - A database error (one with a SQLSTATE anywhere in its causes) keeps its
- *   SQLSTATE, the constraint, table, and column it names, and the operation,
- *   never its message, detail, or stack: Drizzle's message holds the
- *   statement's parameters, and the database's own can quote a value.
+ * - A database error (one with a SQLSTATE anywhere in its causes, or that
+ *   carries the statement it was running) keeps its SQLSTATE, the
+ *   constraint, table, and column it names, and the operation, never its
+ *   message, detail, or stack: Drizzle's message holds the statement's
+ *   parameters, and the database's own can quote a value. A statement whose
+ *   connection was lost has no SQLSTATE; it keeps the system's code where
+ *   a cause has one (`ECONNRESET`).
  * - Any other error with a code (a driver's or the system's: `ECONNREFUSED`,
  *   `ER_ACCESS_DENIED_ERROR`) keeps its name and code only, since a driver's
  *   text can hold hosts, users, and parts of a connection string.
@@ -89,14 +99,17 @@ function describeError(error: Error): Record<string, unknown> {
   if (isNoviError(error)) return { name: error.name, code: error.code, message: error.message };
   const chain = causes(error);
   const database = chain.find((cause) => SQLSTATE.test(textOf(cause, "code") ?? ""));
-  if (database !== undefined) {
-    const out: Record<string, unknown> = {
-      name: "DatabaseError",
-      sqlState: textOf(database, "code"),
-    };
-    for (const key of ["constraint", "table", "column", "routine"]) {
-      const value = textOf(database, key);
-      if (value !== undefined) out[key] = value;
+  if (database !== undefined || chain.some(carriesStatement)) {
+    const out: Record<string, unknown> = { name: "DatabaseError" };
+    if (database !== undefined) {
+      out.sqlState = textOf(database, "code");
+      for (const key of ["constraint", "table", "column", "routine"]) {
+        const value = textOf(database, key);
+        if (value !== undefined) out[key] = value;
+      }
+    } else {
+      const code = chain.map((cause) => textOf(cause, "code")).find((found) => found !== undefined);
+      if (code !== undefined) out.code = code;
     }
     const operation = operationOf(
       chain.map((cause) => textOf(cause, "query")).find((query) => query !== undefined),
