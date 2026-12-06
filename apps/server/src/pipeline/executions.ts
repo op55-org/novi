@@ -14,8 +14,10 @@ import type { MemoryHold } from "./memory.ts";
  * - Joining takes no place in the run gate: the gate counts executions, not
  *   the runs waiting on one. At most `maxWaiters` runs wait on one.
  * - Each waiter leaves on its own: when its client goes away, or its own
- *   time is up. The execution is cancelled when its last waiter leaves.
- *   It runs within the time of the run that started it.
+ *   time is up. The execution is cancelled when its last waiter leaves,
+ *   unless it said what to do instead (`whenIdle`: runs on other servers
+ *   may be waiting on it). A run arriving once it was cancelled starts
+ *   another. It runs within the time of the run that started it.
  * - A finished execution leaves the registry at once: later runs read the
  *   cache, if the source has one, or execute again.
  */
@@ -25,22 +27,32 @@ export interface Executed {
   result: CachedResult;
   /** Released once every waiter has given back its share; absent when nothing is held (a cache hit). */
   hold?: MemoryHold | undefined;
+  /** Whether the result was read from where results are kept rather than computed for it. */
+  fromCache?: boolean | undefined;
 }
 
 /** What a waiter gets: the result, whether it joined another's execution, and its share to give back. */
 export interface Joined {
   result: CachedResult;
   joined: boolean;
+  /** Whether the result was read from where results are kept rather than computed for it. */
+  fromCache: boolean;
   /** Gives back this waiter's share of the result's memory, once it has been written. */
   release(): void;
 }
 
 /** What starting an execution gives it. */
 export interface ExecutionControl {
-  /** Aborted when its last waiter has left. */
+  /** Aborted when its last waiter has left (or when `whenIdle`'s handler cancels it). */
   signal: AbortSignal;
   /** Tells the waiters what it is doing, for their heartbeats. */
   setState(state: RunState): void;
+  /**
+   * Replaces cancelling at once when the last waiter leaves: `handler` is
+   * called then instead, and cancels when it decides to. `rejoined` aborts
+   * if a run joins again before it has.
+   */
+  whenIdle(handler: (idle: { cancel(): void; rejoined: AbortSignal }) => void): void;
 }
 
 /** A run waiting on an execution. */
@@ -57,6 +69,9 @@ interface Entry {
   controller: AbortController;
   state: RunState;
   waiters: Set<Registered>;
+  idle?: ((idle: { cancel(): void; rejoined: AbortSignal }) => void) | undefined;
+  /** Aborted when a run joins while the idle handler decides. */
+  rejoin?: AbortController | undefined;
 }
 
 interface Registered {
@@ -85,6 +100,11 @@ export class Executions {
     return this.#entries.size;
   }
 
+  /** Cancels every execution, as when the server stops: their waiters get `query-cancelled`. */
+  cancelAll(): void {
+    for (const entry of this.#entries.values()) entry.controller.abort();
+  }
+
   /** How many runs wait on executions, all together. */
   get waiters(): number {
     let count = 0;
@@ -104,6 +124,8 @@ export class Executions {
   ): Promise<Joined> {
     if (waiter.signal.aborted) return Promise.reject(stoppedError("cancelled"));
     let entry = this.#entries.get(key);
+    // One cancelled once its last waiter left is ending: a newcomer starts another.
+    if (entry?.controller.signal.aborted) entry = undefined;
     let joined = true;
     if (entry === undefined) {
       joined = false;
@@ -134,7 +156,12 @@ export class Executions {
         if (!current.waiters.delete(registered)) return;
         registered.cleanup();
         reject(error);
-        if (current.waiters.size === 0) current.controller.abort();
+        if (current.waiters.size > 0) return;
+        if (current.idle) {
+          const rejoin = new AbortController();
+          current.rejoin = rejoin;
+          current.idle({ cancel: () => current.controller.abort(), rejoined: rejoin.signal });
+        } else current.controller.abort();
       };
       const onAbort = () => leave(stoppedError("cancelled"));
       waiter.signal.addEventListener("abort", onAbort, { once: true });
@@ -144,6 +171,8 @@ export class Executions {
       );
       timer.unref?.();
       current.waiters.add(registered);
+      current.rejoin?.abort();
+      current.rejoin = undefined;
       waiter.onState?.(current.state);
     });
   }
@@ -160,6 +189,9 @@ export class Executions {
       setState: (state) => {
         entry.state = state;
         for (const waiter of entry.waiters) waiter.onState?.(state);
+      },
+      whenIdle: (handler) => {
+        entry.idle = handler;
       },
     };
     const forget = () => {
@@ -185,6 +217,7 @@ export class Executions {
             waiter.resolve({
               result: executed.result,
               joined: waiter.joined,
+              fromCache: executed.fromCache === true,
               release: () => {
                 if (given) return;
                 given = true;

@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Collected } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
 
 /**
- * Results kept in memory for data sources that allow it (a cache lifetime
- * set on the source), bounded by bytes, oldest use evicted first.
+ * Results kept for data sources that allow it (a cache lifetime set on the
+ * source), and the key that finds them.
  *
  * An entry is found by its statement exactly as the data source would
  * receive it, so it holds rows only for people who would get the same rows:
@@ -22,8 +22,12 @@ import type { ColumnDecoding } from "@novi/core";
  *
  * Two people whose effective statements are the same share an entry; two
  * whose attributes differ never do. Authorization always happens before a
- * lookup, so a change of access applies at once. The cache is this server's;
- * replicas keep their own.
+ * lookup, so a change of access applies at once.
+ *
+ * Where entries are kept is a `ResultStore`: in this server's memory
+ * (`MemoryResultStore`, embedded mode), or in the application database for
+ * every server with the small ones also in each server's memory
+ * (`TieredResultStore` over `DatabaseResultStore`, in `store.ts`).
  */
 
 /** What a cache entry is found by. */
@@ -59,54 +63,161 @@ export interface CachedResult {
   computedAt: number;
 }
 
-interface Entry extends CachedResult {
+/** What a result is kept with, besides its key. */
+export interface EntryMeta {
+  datasourceId: string;
+  settingsVersion: number;
+  metadataGeneration: number;
+  /** Epoch milliseconds. */
   expiresAt: number;
+  /**
+   * `cache`: served to later runs until it expires. `handover`: kept only
+   * for the runs on other servers waiting for it, never served as cached.
+   */
+  kind: "cache" | "handover";
+}
+
+/** An entry kept, without its rows. */
+export interface StoredEntry {
+  /** Changes whenever the result kept for a key is replaced. */
+  id: string;
+  key: string;
+  datasourceId: string;
+  /** Epoch milliseconds. */
+  computedAt: number;
+  /** Epoch milliseconds. */
+  expiresAt: number;
+  /** Bytes of its result as sent: what holding it in memory is counted as. */
+  resultBytes: number;
+  /** Whether it is served to later runs, or only handed to runs that waited for it. */
+  kind: EntryMeta["kind"];
+  /** Whether its rows are in this server's memory, so reading them costs nothing. */
+  inMemory: boolean;
+}
+
+/** Where results are kept for later runs. */
+export interface ResultStore {
+  /** Whether other servers read what it keeps. */
+  readonly shared: boolean;
+  /** The cached entry for `key` that has not expired at `now` (epoch milliseconds), without its rows. */
+  find(key: string, now: number): Promise<StoredEntry | null>;
+  /** An entry's rows; null when it is gone or cannot be read. */
+  read(entry: StoredEntry): Promise<CachedResult | null>;
+  /**
+   * Keeps a result for `key`, replacing the cached one (for `kind: "cache"`).
+   * Returns the entry, or null when it was not kept (too large, or the store failed).
+   */
+  write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null>;
+  /**
+   * An entry by its id, for runs that waited on another server's execution
+   * of the statement whose cache key is `key`.
+   */
+  handed(id: string, key: string): Promise<StoredEntry | null>;
+  /** Removes every entry of a data source. */
+  forget(datasourceId: string): Promise<void>;
+  /** Bytes it holds in this server's memory, about. */
+  readonly memoryBytes: number;
+}
+
+interface MemoryEntry {
+  entry: StoredEntry;
+  result: CachedResult;
   bytes: number;
 }
 
-export class ResultCache {
+/**
+ * Results in this server's memory, bounded by bytes, oldest use evicted
+ * first. An entry larger than `largestBytes` is not kept.
+ */
+export class MemoryResultStore implements ResultStore {
+  readonly shared = false;
   readonly #maxBytes: number;
-  readonly #entries = new Map<string, Entry>();
+  readonly #largestBytes: number;
+  readonly #entries = new Map<string, MemoryEntry>();
   #bytes = 0;
 
-  constructor(maxBytes: number) {
+  /** `maxBytes`: what it holds at most; `largestBytes`: the largest entry it keeps (a quarter by default). */
+  constructor(maxBytes: number, largestBytes = maxBytes / 4) {
     this.#maxBytes = maxBytes;
+    this.#largestBytes = largestBytes;
   }
 
-  /** The bytes held, about. */
-  get bytes(): number {
+  get memoryBytes(): number {
     return this.#bytes;
   }
 
-  /** The entry for `key` if it has not expired at `now`. */
-  get(key: string, now: number): CachedResult | undefined {
-    const entry = this.#entries.get(key);
-    if (!entry) return undefined;
+  async find(key: string, now: number): Promise<StoredEntry | null> {
+    return this.peek(key, now)?.entry ?? null;
+  }
+
+  /** The entry for `key`, with its rows, if it has not expired at `now`; marks it used. */
+  peek(key: string, now: number): { entry: StoredEntry; result: CachedResult } | undefined {
+    const held = this.#entries.get(key);
+    if (!held) return undefined;
     this.#entries.delete(key);
-    if (entry.expiresAt <= now) {
-      this.#bytes -= entry.bytes;
+    if (held.entry.expiresAt <= now) {
+      this.#bytes -= held.bytes;
       return undefined;
     }
     // Most recently used last.
-    this.#entries.set(key, entry);
+    this.#entries.set(key, held);
+    return held;
+  }
+
+  async read(entry: StoredEntry): Promise<CachedResult | null> {
+    const held = this.#entries.get(entry.key);
+    return held && held.entry.id === entry.id ? held.result : null;
+  }
+
+  async write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null> {
+    if (meta.kind !== "cache") return null;
+    return this.keep(key, result, { ...meta, id: randomUUID() });
+  }
+
+  /** Keeps a result under an entry id given (the shared store's, for a copy of its entry). */
+  keep(
+    key: string,
+    result: CachedResult,
+    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt">,
+  ): StoredEntry | null {
+    const bytes = resultBytes(result.collected) + key.length + 256;
+    if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
+    this.delete(key);
+    const entry: StoredEntry = {
+      id: meta.id,
+      key,
+      datasourceId: meta.datasourceId,
+      computedAt: result.computedAt,
+      expiresAt: meta.expiresAt,
+      resultBytes: result.collected.bytes,
+      kind: "cache",
+      inMemory: true,
+    };
+    this.#entries.set(key, { entry, result, bytes });
+    this.#bytes += bytes;
+    for (const [oldest, held] of this.#entries) {
+      if (this.#bytes <= this.#maxBytes) break;
+      this.#entries.delete(oldest);
+      this.#bytes -= held.bytes;
+    }
     return entry;
   }
 
-  /** Keeps a result until `expiresAt`. One larger than a quarter of the cache is not kept. */
-  set(key: string, result: CachedResult, expiresAt: number): void {
-    const bytes = resultBytes(result.collected) + key.length + 256;
-    if (bytes > this.#maxBytes / 4) return;
+  async handed(): Promise<StoredEntry | null> {
+    return null;
+  }
+
+  /** Drops the entry for `key`, if any. */
+  delete(key: string): void {
     const prior = this.#entries.get(key);
-    if (prior) {
-      this.#entries.delete(key);
-      this.#bytes -= prior.bytes;
-    }
-    this.#entries.set(key, { ...result, expiresAt, bytes });
-    this.#bytes += bytes;
-    for (const [oldest, entry] of this.#entries) {
-      if (this.#bytes <= this.#maxBytes) break;
-      this.#entries.delete(oldest);
-      this.#bytes -= entry.bytes;
+    if (!prior) return;
+    this.#entries.delete(key);
+    this.#bytes -= prior.bytes;
+  }
+
+  async forget(datasourceId: string): Promise<void> {
+    for (const [key, held] of this.#entries) {
+      if (held.entry.datasourceId === datasourceId) this.delete(key);
     }
   }
 
@@ -129,4 +240,24 @@ function resultBytes(collected: Collected): number {
     }
   }
   return bytes;
+}
+
+/**
+ * When an entry of a source with a cache lifetime of `ttlSeconds`, computed
+ * at `computedAt`, expires: the lifetime less a random part of up to 5% of
+ * it, so the cards of a dashboard computed together do not all expire at
+ * the same moment. Never later than the lifetime.
+ */
+export function expiryOf(computedAt: number, ttlSeconds: number, random = Math.random()): number {
+  const lifetime = ttlSeconds * 1000;
+  return computedAt + Math.round(lifetime * (1 - 0.05 * random));
+}
+
+/**
+ * How long before it expires an entry in demand is recomputed while it is
+ * still served: a tenth of the source's cache lifetime, from 1 second to 1
+ * minute.
+ */
+export function refreshWindowMs(ttlSeconds: number): number {
+  return Math.min(60_000, Math.max(1_000, ttlSeconds * 100));
 }

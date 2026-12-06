@@ -50,7 +50,14 @@ import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
-import { type CachedResult, cacheKey } from "./cache.ts";
+import {
+  type CachedResult,
+  cacheKey,
+  expiryOf,
+  refreshWindowMs,
+  type StoredEntry,
+} from "./cache.ts";
+import type { Claim } from "./claims.ts";
 import type { Executed, ExecutionControl } from "./executions.ts";
 import {
   type AuthorizedView,
@@ -69,6 +76,7 @@ import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parame
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
+import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 
 /**
@@ -82,8 +90,8 @@ import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
  * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
  * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
  * | compile | Writes the statement with the source's dialect; row policies go where each table is read |
- * | cache | Looks the statement up in the cache, if the source allows caching |
- * | execute | Runs it on the driver, within a place for the person and the source and the time limit |
+ * | cache | Looks the statement up where results are kept, if the source allows caching |
+ * | execute | Joins the statement's execution on this server or another, or runs it on the driver within a place for the person and the source and the time limit |
  * | normalize | Reads the rows into a result described by `describe()` (or the driver, for SQL) |
  * | record | Writes one `query_executions` row, whatever happened |
  *
@@ -107,7 +115,9 @@ export type RunKind =
   | "field-values"
   | "parameter-values"
   | "profile"
-  | "download";
+  | "download"
+  /** A cached result about to expire, computed again while people are served the old one. */
+  | "refresh";
 
 /** What to run: a saved question by id, or a query in hand. */
 export type RunSource = { type: "question"; questionId: string } | { type: "query"; query: Query };
@@ -168,6 +178,8 @@ export interface RunDatasource {
   settingsVersion: number;
   /** Raised when its tables or fields change; part of every cache key. */
   metadataGeneration: number;
+  /** How many statements it runs at once, all servers together: its own setting, else its engine's default. */
+  statementLimit: number;
 }
 
 /** A statement ready for the driver, and how to read its rows. */
@@ -216,6 +228,8 @@ export interface RunContext {
   prepared: PreparedRun | null;
   statement: CompiledStatement | null;
   cacheKey: string | null;
+  /** A kept result found for the statement whose rows are not in memory: read in `execute`. */
+  stored: StoredEntry | null;
   executed: CachedResult | null;
   /** Gives back the run's share of its result's memory; null when it holds none. */
   release: (() => void) | null;
@@ -280,6 +294,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     prepared: null,
     statement: null,
     cacheKey: null,
+    stored: null,
     executed: null,
     release: null,
     cacheHit: false,
@@ -405,7 +420,7 @@ export interface OpenDownload {
  */
 export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
   const context = newContext(env, { ...spec, kind: "download" });
-  const { services, subject } = env;
+  const { services } = env;
   const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
   const stopper = new AbortController();
@@ -430,9 +445,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     const source = need(context.datasource, "load");
     const statement = need(context.statement, "compile");
     const waitStarted = Date.now();
-    release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
-      signal,
-    });
+    release = await gate.enter(admission(context), { signal });
     context.deadline += Date.now() - waitStarted;
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);
@@ -541,13 +554,18 @@ async function load(context: RunContext): Promise<void> {
       cacheTtlSeconds: dataSources.cacheTtlSeconds,
       settingsVersion: dataSources.settingsVersion,
       metadataGeneration: dataSources.metadataGeneration,
+      statementLimit: dataSources.statementLimit,
     })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
   if (!source) throw new NoviError("not-found", "The data source this reads no longer exists.");
-  context.datasource = source;
   const engine = services.engines.get(source.engine);
   const driver = engine?.driver;
+  context.datasource = {
+    ...source,
+    statementLimit:
+      source.statementLimit ?? driver?.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
+  };
   if (!engine || !driver) {
     throw new NoviError(
       "unsupported",
@@ -824,7 +842,25 @@ async function lookUpCache(context: RunContext): Promise<void> {
     decodings: statement.decoding,
   });
   if (!cacheable(context) || context.spec.fresh) return;
-  const hit = services.pipeline.cache.get(context.cacheKey, services.clock.now().getTime());
+  const store = services.pipeline.cache;
+  let entry: StoredEntry | null;
+  try {
+    entry = await store.find(context.cacheKey, services.clock.now().getTime());
+  } catch (error) {
+    services.logger.warn("Looking up a kept result failed; the query runs instead.", {
+      runId: context.runId,
+      error,
+    });
+    return;
+  }
+  if (entry === null) return;
+  refreshAhead(context, entry);
+  if (!entry.inMemory) {
+    // Read in `execute`, once for every run of this server that wants it.
+    context.stored = entry;
+    return;
+  }
+  const hit = await store.read(entry);
   if (hit) {
     context.executed = hit;
     context.cacheHit = true;
@@ -838,40 +874,285 @@ function cacheable(context: RunContext): number {
   return ttl;
 }
 
+/** What a run asks of the run gate: its person (none for the system's work), its source, and its class. */
+function admission(context: RunContext) {
+  const { subject } = context.env;
+  const source = need(context.datasource, "load");
+  return {
+    userId: subject.type === "user" && context.spec.kind !== "refresh" ? subject.userId : null,
+    source: { id: source.id, limit: source.statementLimit },
+    workClass: workClassOf(context.spec.kind),
+  };
+}
+
+/** The class of work a run is: downloads and maintenance are kept from the places questions need. */
+function workClassOf(kind: RunKind): WorkClass {
+  if (kind === "download") return "download";
+  if (kind === "profile") return "maintenance";
+  return "question";
+}
+
+/** Thrown to the runs of this server reading a kept result that is gone: they execute instead. */
+class StoredGone extends Error {}
+
+/** Thrown by a refresh that found another server already computing the statement. */
+class ComputedElsewhere extends Error {}
+
 async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
   const key = need(context.cacheKey, "cache");
   const { env } = context;
-  const joined = await env.services.pipeline.executions.join(
-    key,
-    { signal: env.signal, deadline: context.deadline, onState: env.progress },
-    (control) => executeStatement(context, key, control),
-  );
+  const { executions } = env.services.pipeline;
+  const waiter = { signal: env.signal, deadline: context.deadline, onState: env.progress };
+  const stored = context.stored;
+  if (stored !== null) {
+    try {
+      const joined = await executions.join(`read:${stored.id}`, waiter, (control) =>
+        readStored(context, stored, control),
+      );
+      context.executed = joined.result;
+      context.release = joined.release;
+      context.cacheHit = true;
+      return;
+    } catch (error) {
+      if (!(error instanceof StoredGone)) throw error;
+    }
+  }
+  const joined = await executions.join(key, waiter, (control) => obtain(context, key, control));
   context.executed = joined.result;
   context.release = joined.release;
-  context.cacheHit = joined.joined;
+  context.cacheHit = joined.joined || joined.fromCache;
+}
+
+/** Reads a kept result into memory, once room for it is reserved; `StoredGone` when it is gone. */
+async function readStored(
+  context: RunContext,
+  entry: StoredEntry,
+  control: ExecutionControl,
+): Promise<Executed> {
+  const { cache, memory } = context.env.services.pipeline;
+  const hold = await memory.reserve(entry.resultBytes, control.signal);
+  try {
+    const result = await cache.read(entry);
+    if (result === null) throw new StoredGone();
+    hold.shrink(result.collected.bytes);
+    return { result, hold, fromCache: true };
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
 }
 
 /**
- * Executes the statement for every run waiting on it: a place at the data
- * source for the run that started it, room for its worst case in the
- * server's result memory, then the driver within the starter's time, under
- * the execution's own signal (aborted when its last waiter leaves).
+ * The statement's result for every run of this server waiting on it. Alone,
+ * the server executes it. With others, it claims the statement first: when
+ * another server holds the claim, it waits for that execution's outcome
+ * (and claims the statement itself if that claim lapses or is given up).
  */
-async function executeStatement(
+async function obtain(
   context: RunContext,
   key: string,
   control: ExecutionControl,
 ): Promise<Executed> {
-  const { services, subject } = context.env;
-  const { limits, gate, cache, memory, stops } = services.pipeline;
+  const { claims, cache, memory } = context.env.services.pipeline;
+  if (claims === null) {
+    const executed = await executeStatement(context, control, null);
+    await keep(context, key, executed.result, null);
+    return executed;
+  }
+  const source = need(context.datasource, "load");
+  for (;;) {
+    if (control.signal.aborted) throw cancelled();
+    if (Date.now() >= context.deadline) throw timedOut();
+    const claim = await claims.claim(key, source.id, context.deadline);
+    if (claim !== null) return runClaimed(context, key, control, claim);
+    if (context.spec.kind === "refresh") throw new ComputedElsewhere();
+    const outcome = await claims.wait(key, {
+      signal: control.signal,
+      deadline: context.deadline,
+      onState: (state) => control.setState(state),
+    });
+    if (outcome.type === "failed") throw outcome.error;
+    if (outcome.type === "free") continue;
+    const entry = await cache.handed(outcome.entryId, key);
+    if (entry === null) continue;
+    const hold = await memory.reserve(entry.resultBytes, control.signal);
+    try {
+      const result = await cache.read(entry);
+      if (result === null) {
+        hold.release();
+        continue;
+      }
+      hold.shrink(result.collected.bytes);
+      return { result, hold, fromCache: true };
+    } catch (error) {
+      hold.release();
+      throw error;
+    }
+  }
+}
+
+/**
+ * Executes a statement this server claimed, and ends the claim with the
+ * outcome. When this server's last run waiting on it leaves, it goes on
+ * while runs on other servers wait (or when that cannot be told), and is
+ * cancelled once none do; a cancelled execution gives the claim up.
+ */
+async function runClaimed(
+  context: RunContext,
+  key: string,
+  control: ExecutionControl,
+  claim: Claim,
+): Promise<Executed> {
+  control.whenIdle(({ cancel, rejoined }) => {
+    void (async () => {
+      while (!rejoined.aborted && !control.signal.aborted) {
+        const others = await claim.othersWaiting();
+        if (rejoined.aborted) return;
+        if (others === false) {
+          cancel();
+          return;
+        }
+        await claim.changed();
+      }
+    })();
+  });
+  let executed: Executed;
+  try {
+    executed = await executeStatement(context, control, claim);
+  } catch (error) {
+    if (control.signal.aborted) await claim.abandon();
+    else
+      await claim.failed(
+        isNoviError(error)
+          ? error
+          : new NoviError(
+              "internal",
+              "The query failed on the server that ran it, which logged why.",
+            ),
+      );
+    throw error;
+  }
+  try {
+    await keep(context, key, executed.result, claim);
+  } catch (error) {
+    executed.hold?.release();
+    throw error;
+  }
+  return executed;
+}
+
+/**
+ * Keeps an executed result: for later runs when the source caches, and for
+ * runs waiting on other servers when the statement was claimed (only for as
+ * long as it takes them to read it, when the source does not cache). Then
+ * ends the claim; one whose result could not be kept is given up, so its
+ * waiters execute the statement themselves.
+ */
+async function keep(
+  context: RunContext,
+  key: string,
+  result: CachedResult,
+  claim: Claim | null,
+): Promise<void> {
+  const { cache } = context.env.services.pipeline;
+  const source = need(context.datasource, "load");
+  const meta = {
+    datasourceId: source.id,
+    settingsVersion: source.settingsVersion,
+    metadataGeneration: source.metadataGeneration,
+  };
+  const ttl = cacheable(context);
+  let entryId: string | null = null;
+  if (ttl > 0) {
+    const entry = await cache.write(key, result, {
+      ...meta,
+      expiresAt: expiryOf(result.computedAt, ttl),
+      kind: "cache",
+    });
+    entryId = entry?.id ?? null;
+  }
+  if (claim === null) return;
+  if (entryId === null && (await claim.othersWaiting()) !== false) {
+    const entry = await cache.write(key, result, { ...meta, expiresAt: 0, kind: "handover" });
+    entryId = entry?.id ?? null;
+  }
+  if (entryId === null) await claim.abandon();
+  else await claim.done(entryId);
+}
+
+/**
+ * Computes a kept result again when it is about to expire (`refreshWindowMs`)
+ * and in demand: once per statement, by one server (a refresh that finds
+ * the statement claimed elsewhere does nothing), while everyone is served
+ * the kept result until the new one replaces it. The refresh is a run of
+ * its own, as the person whose run found the entry (their rows are the
+ * entry's), without taking that person's place, and recorded as `refresh`.
+ */
+function refreshAhead(context: RunContext, entry: StoredEntry): void {
+  const { services } = context.env;
+  const pipeline = services.pipeline;
+  const ttl = cacheable(context);
+  const key = context.cacheKey;
+  if (ttl <= 0 || key === null || pipeline.lifetime.aborted) return;
+  if (entry.expiresAt - services.clock.now().getTime() > refreshWindowMs(ttl)) return;
+  const keys = pipeline.refreshing;
+  if (keys.has(key) || pipeline.executions.waiting(key) > 0) return;
+  keys.add(key);
+  const limit = pipeline.limits.timeoutMs;
+  const refresh: RunContext = {
+    ...context,
+    runId: newId(services.clock.now().getTime()),
+    spec: { ...context.spec, kind: "refresh", fresh: true, runId: undefined },
+    env: { ...context.env, signal: pipeline.lifetime, progress: undefined },
+    startedAt: services.clock.now(),
+    began: performance.now(),
+    deadline: Date.now() + limit,
+    stored: null,
+    executed: null,
+    release: null,
+    cacheHit: false,
+    result: null,
+    downloaded: null,
+    read: null,
+    recorded: false,
+    error: null,
+  };
+  const done = keys;
+  void (async () => {
+    try {
+      await execute(refresh);
+    } catch (error) {
+      if (!(error instanceof ComputedElsewhere)) refresh.error = await publicError(refresh, error);
+    } finally {
+      refresh.release?.();
+      done.delete(key);
+      if (refresh.executed !== null || refresh.error !== null) await record(refresh);
+    }
+  })();
+}
+
+/**
+ * Executes the statement for every run waiting on it: a place at the data
+ * source for its class (and for the person of the run that started it),
+ * room for its worst case in the server's result memory, then the driver
+ * within the starter's time, under the execution's own signal (aborted when
+ * nobody waits on it any more).
+ */
+async function executeStatement(
+  context: RunContext,
+  control: ExecutionControl,
+  claim: Claim | null,
+): Promise<Executed> {
+  const { services } = context.env;
+  const { limits, gate, memory, stops } = services.pipeline;
   const { signal } = control;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   // Waiting for a place has its own limit, so the wait does not count against the run's.
   const waitStarted = Date.now();
-  const release = await gate.enter(subject.type === "user" ? subject.userId : null, source.id, {
+  const release = await gate.enter(admission(context), {
     signal,
     onWait: () => control.setState("waiting"),
   });
@@ -883,6 +1164,7 @@ async function executeStatement(
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
+    await claim?.running();
     hold = await memory.reserve(limits.maxResultBytes, signal);
     const started = performance.now();
     const handle = await reach(async () => {
@@ -921,8 +1203,6 @@ async function executeStatement(
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
     };
-    const ttl = cacheable(context);
-    if (ttl > 0) cache.set(key, result, result.computedAt + ttl * 1000);
     return { result, hold };
   } catch (error) {
     hold?.release();

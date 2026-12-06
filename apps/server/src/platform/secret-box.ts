@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { NoviError } from "@novi/core";
 
 /**
@@ -10,6 +10,9 @@ import { NoviError } from "@novi/core";
  * A sealed value is one string: `nv1.<key id>.<nonce>.<ciphertext and tag>`,
  * base64url parts. The key id lets several keys be configured (the first
  * encrypts, all decrypt), so a key can be replaced without losing data.
+ * Bytes (query results kept outside a server's memory) are sealed the same
+ * way, as bytes: a version byte, the key id's 8 bytes, the nonce, then the
+ * ciphertext and its tag.
  */
 
 /** What a secret belongs to: `{ entity: "datasource", id, field: "password" }`. */
@@ -28,9 +31,25 @@ export interface SecretBox {
    * belongs to another record or field.
    */
   open(sealed: string, binding: SecretBinding): string;
+  /** Encrypts bytes for the record and field in `binding`. */
+  sealBytes(data: Uint8Array, binding: SecretBinding): Buffer;
+  /**
+   * Decrypts bytes sealed for the same binding; throws a `NoviError` as
+   * `open` does.
+   */
+  openBytes(sealed: Uint8Array, binding: SecretBinding): Buffer;
+  /**
+   * A keyed digest of `text` for one purpose, as hex: the same on every
+   * server with the same first key, and telling nothing of the text to
+   * anyone without the key (a guessed statement cannot be checked against it).
+   */
+  digest(purpose: string, text: string): string;
 }
 
 const VERSION = "nv1";
+/** The first byte of sealed bytes. */
+const BYTES_VERSION = 1;
+const KEY_ID_BYTES = 8;
 
 /** A key's id: the first 8 bytes of a hash of it, as hex. It reveals nothing of the key. */
 export function keyId(key: Buffer): string {
@@ -50,6 +69,16 @@ export function createSecretBox(keys: readonly Buffer[]): SecretBox {
   const byId = new Map(keys.map((key) => [keyId(key), key]));
   const current = keys[0]!;
   const currentId = keyId(current);
+  const currentIdBytes = Buffer.from(currentId, "hex");
+  const digestKeys = new Map<string, Buffer>();
+  const digestKey = (purpose: string): Buffer => {
+    let key = digestKeys.get(purpose);
+    if (!key) {
+      key = createHmac("sha256", current).update(`novi-digest:${purpose}`).digest();
+      digestKeys.set(purpose, key);
+    }
+    return key;
+  };
 
   return {
     seal(plaintext, binding) {
@@ -101,6 +130,60 @@ export function createSecretBox(keys: readonly Buffer[]): SecretBox {
           "A stored secret could not be decrypted: it was changed, or copied from another record. Enter it again.",
         );
       }
+    },
+
+    sealBytes(data, binding) {
+      const nonce = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", current, nonce);
+      cipher.setAAD(associatedData(binding));
+      return Buffer.concat([
+        Buffer.from([BYTES_VERSION]),
+        currentIdBytes,
+        nonce,
+        cipher.update(data),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]);
+    },
+
+    openBytes(sealed, binding) {
+      const head = 1 + KEY_ID_BYTES + 12;
+      if (sealed.length < head + 16 || sealed[0] !== BYTES_VERSION) {
+        throw new NoviError(
+          "internal",
+          "Stored data is in a form this version of Novi does not read.",
+        );
+      }
+      const view = Buffer.from(sealed.buffer, sealed.byteOffset, sealed.byteLength);
+      const key = byId.get(view.subarray(1, 1 + KEY_ID_BYTES).toString("hex"));
+      if (!key) {
+        throw new NoviError(
+          "internal",
+          "Stored data was encrypted with a secret key this server does not have.",
+        );
+      }
+      try {
+        const decipher = createDecipheriv(
+          "aes-256-gcm",
+          key,
+          view.subarray(1 + KEY_ID_BYTES, head),
+        );
+        decipher.setAAD(associatedData(binding));
+        decipher.setAuthTag(view.subarray(view.length - 16));
+        return Buffer.concat([
+          decipher.update(view.subarray(head, view.length - 16)),
+          decipher.final(),
+        ]);
+      } catch {
+        throw new NoviError(
+          "internal",
+          "Stored data could not be decrypted: it was changed, or copied from another record.",
+        );
+      }
+    },
+
+    digest(purpose, text) {
+      return createHmac("sha256", digestKey(purpose)).update(text, "utf8").digest("hex");
     },
   };
 }

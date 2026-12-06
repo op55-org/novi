@@ -1,4 +1,13 @@
 import { NoviError } from "@novi/core";
+import {
+  type ByClass,
+  classCaps,
+  noneByClass,
+  type Places,
+  type SourceDemand,
+  WORK_CLASSES,
+  type WorkClass,
+} from "./shares.ts";
 
 /** The limits every run is held to. */
 export interface RunLimits {
@@ -19,12 +28,13 @@ export interface RunLimits {
   maxResultBytes: number;
   /** How long one run may take at its data source, in milliseconds. */
   timeoutMs: number;
-  /** Runs one person may have at data sources at once. */
+  /** Runs one person may have at data sources at once, on this server. */
   perUser: number;
-  /** Runs one data source may have at once, everyone's together. */
-  perSource: number;
-  /** Runs of the system (profiling) one data source may have at once, apart from people's. */
-  backgroundPerSource: number;
+  /**
+   * Maintenance statements (profiling) one data source runs at once, all
+   * servers together; within what is not kept for people's questions.
+   */
+  maintenancePerSource: number;
   /** How long a run waits for a free place before it is refused with `rate-limited`, in milliseconds. */
   queueWaitMs: number;
   /** How many runs may wait for one data source's place; more are refused at once. */
@@ -33,8 +43,16 @@ export interface RunLimits {
   userQueueLength: number;
   /** Milliseconds between heartbeats on a run's stream. */
   heartbeatMs: number;
-  /** Bytes the result cache may hold; 0 turns caching off for every data source. */
+  /**
+   * Bytes of results this server keeps in memory for data sources that
+   * cache; 0 turns caching off for every data source.
+   */
   cacheBytes: number;
+  /**
+   * Bytes of results kept in the application database for every server, in
+   * PostgreSQL mode (as stored: compressed and sealed).
+   */
+  sharedCacheBytes: number;
   /**
    * Bytes of results the whole server holds at once, across sources and
    * requests (measured as `maxResultBytes` is). A run is admitted to execute
@@ -63,13 +81,13 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   maxResultBytes: 64 * 1024 * 1024,
   timeoutMs: 5 * 60_000,
   perUser: 4,
-  perSource: 16,
-  backgroundPerSource: 1,
+  maintenancePerSource: 1,
   queueWaitMs: 15_000,
   queueLength: 50,
   userQueueLength: 20,
   heartbeatMs: 10_000,
   cacheBytes: 128 * 1024 * 1024,
+  sharedCacheBytes: 1024 * 1024 * 1024,
   heldResultBytes: 4 * 64 * 1024 * 1024,
   stallMs: 30_000,
   maxWaiters: 1_000,
@@ -90,7 +108,16 @@ export function resolveRunLimits(overrides: Partial<RunLimits>): RunLimits {
   return limits;
 }
 
-/** What a run asks of the gate besides its keys. */
+/** What a run asks of the gate. */
+export interface Admission {
+  /** Its person; null for a run of the system, which takes no person's place. */
+  userId: string | null;
+  /** Its data source, and how many statements the source runs at once. */
+  source: { id: string; limit: number };
+  workClass: WorkClass;
+}
+
+/** What a run asks of the gate besides what it is. */
 export interface EnterOptions {
   /** Aborted while waiting: give up with `query-cancelled`. */
   signal: AbortSignal;
@@ -101,8 +128,13 @@ export interface EnterOptions {
 interface Waiter {
   user: string | null;
   source: string;
+  /** Its source's statement limit, as its run read it. */
+  limit: number;
+  workClass: WorkClass;
   /** Whether it holds its person's place (it then waits, if at all, for the source's). */
   holdsUser: boolean;
+  /** `performance.now()` when it began to wait for the source's place. */
+  since: number;
   resolve(release: () => void): void;
   reject(error: unknown): void;
   timer: NodeJS.Timeout;
@@ -110,11 +142,19 @@ interface Waiter {
   onAbort: () => void;
 }
 
+interface SourceState {
+  id: string;
+  limit: number;
+  running: ByClass;
+  /** Runs waiting for the source's place, in order of arrival, every class together. */
+  queue: Waiter[];
+}
+
 /**
- * Places for runs at data sources: at most `perUser` for one person and
- * `perSource` for one data source at a time. A run first takes its
- * person's place, then the source's, and waits only on the one that is
- * full, in order of arrival:
+ * Places for runs at data sources. A run first takes its person's place
+ * (at most `perUser` on this server), then a place at its source for its
+ * class of work, and waits only on the one that is full, in order of
+ * arrival:
  *
  * | Waiting for | Queue | Bounded by |
  * | --- | --- | --- |
@@ -123,64 +163,80 @@ interface Waiter {
  *
  * A run in a source's queue already holds its person's place, so one person
  * has at most `perUser` runs there: someone who fills their own queue costs
- * nobody else a place. A run waits `queueWaitMs` in all, then is refused
- * with `rate-limited` and a message saying which limit it met. Runs of the
- * system (profiling) are a class of their own: `backgroundPerSource` places
- * per source (`background:<id>`), apart from people's, so they never take a
- * place a question needs.
- *
- * The places are this server's: replicas each keep their own.
+ * nobody else a place. How many runs of each class may run at a source is
+ * this server's part of the source's statement limit (`shares.ts`), which
+ * `places` gives; a run whose class has no room waits, while runs of other
+ * classes behind it go ahead when theirs has room. A run waits
+ * `queueWaitMs` in all, then is refused with `rate-limited` and a message
+ * saying which limit it met. Runs of the system take no person's place.
  */
 export class RunGate {
   readonly #limits: GateLimits;
-  readonly #running = new Map<string, number>();
+  readonly #places: Places;
+  readonly #users = new Map<string, number>();
   readonly #userQueues = new Map<string, Waiter[]>();
-  readonly #sourceQueues = new Map<string, Waiter[]>();
+  readonly #sources = new Map<string, SourceState>();
 
-  constructor(limits: GateLimits) {
+  constructor(limits: GateLimits, places: Places) {
     this.#limits = limits;
+    this.#places = places;
+    places.onChange((id) => this.#pumpSource(id));
   }
 
-  /** How many runs hold a place for this person (`user:<id>`) or source (`source:<id>`). */
+  /**
+   * How many runs hold a place: for a person (`user:<id>`), at a source on
+   * this server (`source:<id>`), or of one class there (`source:<id>:<class>`).
+   */
   running(key: string): number {
-    return this.#running.get(key) ?? 0;
+    if (key.startsWith("user:")) return this.#users.get(key) ?? 0;
+    const [, id, workClass] = key.split(":");
+    const source = this.#sources.get(id ?? "");
+    if (!source) return 0;
+    if (workClass === undefined) return totalOf(source.running);
+    return source.running[workClass as WorkClass] ?? 0;
   }
 
   /** How many runs wait for this person's place (`user:<id>`) or this source's (`source:<id>`). */
   waiting(key: string): number {
-    return (this.#userQueues.get(key) ?? this.#sourceQueues.get(key) ?? []).length;
+    if (key.startsWith("user:")) return (this.#userQueues.get(key) ?? []).length;
+    return this.#sources.get(key.slice("source:".length))?.queue.length ?? 0;
   }
 
   /**
-   * Waits for a place for a run of `userId` (null for the system) on a data
-   * source, and returns the function that gives it back. Aborting the signal
-   * while waiting gives up with `query-cancelled`.
+   * Waits for a place for a run, and returns the function that gives it
+   * back. Aborting the signal while waiting gives up with `query-cancelled`.
    */
-  async enter(
-    userId: string | null,
-    datasourceId: string,
-    options: EnterOptions,
-  ): Promise<() => void> {
+  async enter(admission: Admission, options: EnterOptions): Promise<() => void> {
     const { signal } = options;
     if (signal.aborted) throw cancelled();
-    const user = userId === null ? null : `user:${userId}`;
-    const source = `${userId === null ? "background" : "source"}:${datasourceId}`;
+    const { workClass } = admission;
+    if (
+      workClass === "maintenance" &&
+      classCaps(admission.source.limit, this.#limits.maintenancePerSource).maintenance === 0
+    ) {
+      throw new NoviError(
+        "unsupported",
+        "This data source runs one statement at a time, which is kept for people's questions, so Novi does no upkeep on it (such as profiling its fields). An administrator can let it run more at once.",
+      );
+    }
+    const user = admission.userId === null ? null : `user:${admission.userId}`;
+    const source = this.#source(admission.source.id, admission.source.limit);
     let holdsUser = false;
     if (user !== null) {
       if (this.#userFree(user)) {
-        this.#take(user);
+        this.#users.set(user, (this.#users.get(user) ?? 0) + 1);
         holdsUser = true;
       } else if (queueOf(this.#userQueues, user).length >= this.#limits.userQueueLength) {
         throw this.#refusal("user");
       }
     }
     if (holdsUser || user === null) {
-      if (this.#sourceFree(source)) {
-        this.#take(source);
-        return this.#releaser(user, source);
+      if (this.#sourceFree(source, workClass)) {
+        this.#take(source, workClass);
+        return this.#releaser(user, source.id, workClass);
       }
-      if (queueOf(this.#sourceQueues, source).length >= this.#limits.queueLength) {
-        if (holdsUser && user !== null) this.#give(user);
+      if (source.queue.length >= this.#limits.queueLength) {
+        if (holdsUser && user !== null) this.#giveUser(user);
         throw this.#refusal("source");
       }
     }
@@ -188,8 +244,11 @@ export class RunGate {
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
         user,
-        source,
+        source: source.id,
+        limit: admission.source.limit,
+        workClass,
         holdsUser,
+        since: performance.now(),
         signal,
         resolve,
         reject,
@@ -206,89 +265,142 @@ export class RunGate {
       };
       waiter.timer.unref?.();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
-      if (holdsUser || user === null) queueOf(this.#sourceQueues, source).push(waiter);
-      else queueOf(this.#userQueues, user as string).push(waiter);
+      if (holdsUser || user === null) {
+        source.queue.push(waiter);
+        // Asks for places now that one more run wants them.
+        this.#held(source);
+      } else queueOf(this.#userQueues, user as string).push(waiter);
     });
+  }
+
+  #source(id: string, limit: number): SourceState {
+    let source = this.#sources.get(id);
+    if (!source) {
+      source = { id, limit, running: noneByClass(), queue: [] };
+      this.#sources.set(id, source);
+    }
+    source.limit = limit;
+    return source;
+  }
+
+  /** What this server's runs at a source run and wait for, for the places it holds there. */
+  #demand(source: SourceState): SourceDemand {
+    const waiting = noneByClass();
+    const waitingSince: SourceDemand["waitingSince"] = {
+      question: null,
+      download: null,
+      maintenance: null,
+    };
+    for (const waiter of source.queue) {
+      waiting[waiter.workClass]++;
+      waitingSince[waiter.workClass] ??= waiter.since;
+    }
+    return {
+      id: source.id,
+      limit: source.limit,
+      running: { ...source.running },
+      waiting,
+      waitingSince,
+    };
+  }
+
+  #held(source: SourceState): ByClass {
+    return this.#places.held(this.#demand(source));
   }
 
   /** Whether a person's place is free to a newcomer: under the limit, and nobody of theirs waiting. */
   #userFree(user: string): boolean {
     return (
-      this.running(user) < this.#limits.perUser && queueOf(this.#userQueues, user).length === 0
+      (this.#users.get(user) ?? 0) < this.#limits.perUser &&
+      queueOf(this.#userQueues, user).length === 0
     );
   }
 
-  #sourceFree(source: string): boolean {
-    return (
-      this.running(source) < this.#placesOf(source) &&
-      queueOf(this.#sourceQueues, source).length === 0
-    );
+  /** Whether a newcomer of a class may run at once: nobody of its class waits, and its class has room. */
+  #sourceFree(source: SourceState, workClass: WorkClass): boolean {
+    if (source.queue.some((waiter) => waiter.workClass === workClass)) return false;
+    // Counted as waiting while it asks, so the places follow it.
+    const demand = this.#demand(source);
+    demand.waiting[workClass]++;
+    demand.waitingSince[workClass] ??= performance.now();
+    return source.running[workClass] < this.#places.held(demand)[workClass];
   }
 
-  /** How many runs a source key holds at once: people's, or the system's. */
-  #placesOf(source: string): number {
-    return source.startsWith("background:")
-      ? this.#limits.backgroundPerSource
-      : this.#limits.perSource;
+  /** Counts a run as running at its source, and tells the places. */
+  #take(source: SourceState, workClass: WorkClass): void {
+    source.running[workClass]++;
+    this.#held(source);
   }
 
-  #take(key: string): void {
-    this.#running.set(key, this.running(key) + 1);
+  #giveUser(user: string): void {
+    const count = (this.#users.get(user) ?? 0) - 1;
+    if (count > 0) this.#users.set(user, count);
+    else this.#users.delete(user);
+    this.#pumpUser(user);
   }
 
-  #give(key: string): void {
-    const count = this.running(key) - 1;
-    if (count > 0) this.#running.set(key, count);
-    else this.#running.delete(key);
-    if (key.startsWith("user:")) this.#pumpUser(key);
-    else this.#pumpSource(key);
-  }
-
-  #releaser(user: string | null, source: string): () => void {
+  #releaser(user: string | null, sourceId: string, workClass: WorkClass): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      this.#give(source);
-      if (user !== null) this.#give(user);
+      const source = this.#sources.get(sourceId);
+      if (source) source.running[workClass]--;
+      this.#pumpSource(sourceId);
+      if (user !== null) this.#giveUser(user);
     };
   }
 
   /** Moves a person's waiting runs, oldest first, to their source while the person has places. */
   #pumpUser(user: string): void {
     const queue = queueOf(this.#userQueues, user);
-    while (queue.length > 0 && this.running(user) < this.#limits.perUser) {
+    while (queue.length > 0 && (this.#users.get(user) ?? 0) < this.#limits.perUser) {
       const waiter = queue.shift() as Waiter;
-      this.#take(user);
+      this.#users.set(user, (this.#users.get(user) ?? 0) + 1);
       waiter.holdsUser = true;
-      if (this.#sourceFree(waiter.source)) {
-        this.#take(waiter.source);
+      const source = this.#source(waiter.source, waiter.limit);
+      if (this.#sourceFree(source, waiter.workClass)) {
+        this.#take(source, waiter.workClass);
         this.#admit(waiter);
-      } else if (queueOf(this.#sourceQueues, waiter.source).length >= this.#limits.queueLength) {
+      } else if (source.queue.length >= this.#limits.queueLength) {
         this.#settle(waiter);
-        this.#give(user);
+        this.#giveUser(user);
         waiter.reject(this.#refusal("source"));
       } else {
-        queueOf(this.#sourceQueues, waiter.source).push(waiter);
+        waiter.since = performance.now();
+        source.queue.push(waiter);
+        this.#held(source);
       }
     }
     if (queue.length === 0) this.#userQueues.delete(user);
   }
 
-  /** Admits a source's waiting runs, oldest first, while it has places. */
-  #pumpSource(source: string): void {
-    const queue = queueOf(this.#sourceQueues, source);
-    while (queue.length > 0 && this.running(source) < this.#placesOf(source)) {
-      const waiter = queue.shift() as Waiter;
-      this.#take(source);
+  /** Admits a source's waiting runs, oldest first, each when its class has room. */
+  #pumpSource(id: string): void {
+    const source = this.#sources.get(id);
+    if (!source) return;
+    let held = this.#held(source);
+    for (let index = 0; index < source.queue.length; ) {
+      const waiter = source.queue[index] as Waiter;
+      if (source.running[waiter.workClass] >= held[waiter.workClass]) {
+        index++;
+        continue;
+      }
+      source.queue.splice(index, 1);
+      source.running[waiter.workClass]++;
       this.#admit(waiter);
+      held = this.#held(source);
     }
-    if (queue.length === 0) this.#sourceQueues.delete(source);
+    if (source.queue.length === 0 && totalOf(source.running) === 0) {
+      // Tells the places nothing is wanted here any more, then forgets the source.
+      this.#held(source);
+      this.#sources.delete(id);
+    }
   }
 
   #admit(waiter: Waiter): void {
     this.#settle(waiter);
-    waiter.resolve(this.#releaser(waiter.user, waiter.source));
+    waiter.resolve(this.#releaser(waiter.user, waiter.source, waiter.workClass));
   }
 
   #settle(waiter: Waiter): void {
@@ -297,17 +409,27 @@ export class RunGate {
   }
 
   #leave(waiter: Waiter, error: NoviError): void {
-    const queues = waiter.holdsUser || waiter.user === null ? this.#sourceQueues : this.#userQueues;
-    const key = waiter.holdsUser || waiter.user === null ? waiter.source : (waiter.user as string);
-    const queue = queueOf(queues, key);
-    const index = queue.indexOf(waiter);
-    if (index < 0) return;
-    queue.splice(index, 1);
-    if (queue.length === 0) queues.delete(key);
-    this.#settle(waiter);
-    waiter.reject(error);
+    const atSource = waiter.holdsUser || waiter.user === null;
+    if (atSource) {
+      const source = this.#sources.get(waiter.source);
+      const index = source?.queue.indexOf(waiter) ?? -1;
+      if (!source || index < 0) return;
+      source.queue.splice(index, 1);
+      this.#settle(waiter);
+      waiter.reject(error);
+      // Runs behind it of another class may now go, and the places follow what is wanted.
+      this.#pumpSource(source.id);
+    } else {
+      const queue = queueOf(this.#userQueues, waiter.user as string);
+      const index = queue.indexOf(waiter);
+      if (index < 0) return;
+      queue.splice(index, 1);
+      if (queue.length === 0) this.#userQueues.delete(waiter.user as string);
+      this.#settle(waiter);
+      waiter.reject(error);
+    }
     // The person's place it held, if any, goes to their next run.
-    if (waiter.holdsUser && waiter.user !== null) this.#give(waiter.user);
+    if (waiter.holdsUser && waiter.user !== null) this.#giveUser(waiter.user);
   }
 
   /** The refusal for a run that found no place: its person's limit, or its source's. */
@@ -330,13 +452,14 @@ export class RunGate {
 
 type GateLimits = Pick<
   RunLimits,
-  | "perUser"
-  | "perSource"
-  | "backgroundPerSource"
-  | "queueWaitMs"
-  | "queueLength"
-  | "userQueueLength"
+  "perUser" | "maintenancePerSource" | "queueWaitMs" | "queueLength" | "userQueueLength"
 >;
+
+function totalOf(counts: ByClass): number {
+  let sum = 0;
+  for (const workClass of WORK_CLASSES) sum += counts[workClass];
+  return sum;
+}
 
 function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {
   let queue = queues.get(key);

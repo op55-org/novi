@@ -87,6 +87,33 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   Give Novi a database of its own; it creates its tables at startup.
 - Any number of Novi containers may share one database.
 
+**What several servers share.** Servers on one database share nothing but
+it, and through it they act as one installation:
+
+| Shared | So that |
+| --- | --- |
+| A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
+| Each data source's statement limit | The servers together never run more statements on a source at once than its limit, however many there are. |
+| Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
+| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
+
+Each server listens for the others' signals on one connection of its own,
+besides its pool; a connection pooler in front of PostgreSQL must let
+`LISTEN` through (session pooling), or the servers fall back to looking
+five times a second while they wait.
+
+**What an administrator sets per data source** (the admin form shows neither yet; set them through the API,
+`PATCH /api/v1/datasources/:id`):
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, every server together. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
+| `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+
+A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
+results it serves most; "Connections at most" in a source's connection
+form is still each server's pool.
+
 ## What data sources may reach
 
 The person running the server decides what Novi can open; an administrator

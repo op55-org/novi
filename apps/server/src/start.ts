@@ -71,6 +71,8 @@ async function runServer(
     throw error;
   }
 
+  // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
+  const signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
   const novi = createApp({
     config,
     db: runtime.database.db,
@@ -80,7 +82,9 @@ async function runServer(
     logger,
     secrets: createSecretBox(runtime.secretKeys),
     webDist: DEFAULT_WEB_DIST,
+    cluster: signals === null ? null : { signals },
   });
+  await novi.start();
   try {
     await ensureSampleDatasource(novi.services);
   } catch (error) {
@@ -118,6 +122,7 @@ async function runServer(
     }, 15_000).unref();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await novi.close();
+    await signals?.close();
     await runtime.close();
     logger.info("Novi stopped.");
     process.exit(0);

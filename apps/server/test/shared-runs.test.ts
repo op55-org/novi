@@ -1,0 +1,390 @@
+import {
+  type Query,
+  ResultAssembler,
+  type ResultSet,
+  type RunEvent,
+  resultRows,
+  routeUrl,
+  runEventSchema,
+  runRoutes,
+} from "@novi/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Cluster, type Person, startCluster } from "./support/cluster.ts";
+import { ORIGIN } from "./support/server.ts";
+
+/**
+ * Several servers on one application database, against one slow data
+ * source that counts what it receives: a statement runs once across
+ * servers, a source's limit holds for the installation however many
+ * servers come and go, a server that dies does not leave its waiters
+ * unanswered, cancelling reaches the statement only when nobody waits on
+ * it anywhere, kept results never cross row policies, and an entry about
+ * to expire is computed again once while it is still served.
+ *
+ * PGlite serves the database over the wire here: one backend, so its
+ * transactions run one at a time and `LISTEN` reaches no other connection.
+ * The servers therefore learn of others' work by polling, unless a test
+ * gives them a signal bus in the process.
+ */
+
+let cluster: Cluster | null = null;
+afterEach(async () => {
+  await cluster?.stop();
+  cluster = null;
+});
+
+/** Runs an ad-hoc query on a server as a person, and reads its stream to the end. */
+async function run(
+  on: Cluster,
+  server: number,
+  person: Person,
+  query: Query,
+  fresh = false,
+): Promise<{ result: ResultSet | null; error: { code: string; message: string } | null }> {
+  const client = on.client(server, person);
+  const response = await client.call(runRoutes.adHoc, {
+    body: { query, ...(fresh ? { fresh: true } : {}) },
+  });
+  if (response.status !== 200 || typeof response.body !== "string") {
+    throw new Error(`The run answered ${response.status}: ${JSON.stringify(response.body)}`);
+  }
+  const events = response.body
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => runEventSchema.parse(JSON.parse(line)) as RunEvent);
+  const assembler = new ResultAssembler();
+  let result: ResultSet | null = null;
+  let error: { code: string; message: string } | null = null;
+  for (const event of events) {
+    const assembled = assembler.add(event);
+    if (event.type === "result") result = assembled ?? null;
+    if (event.type === "error") error = event.error;
+  }
+  return { result, error };
+}
+
+/** Starts an ad-hoc run and reads its stream by hand, so the test can close it. */
+async function open(on: Cluster, server: number, person: Person, query: Query) {
+  const client = on.client(server, person);
+  const novi = on.servers[server]?.novi;
+  if (!novi) throw new Error("No such server.");
+  const response = await novi.app.request(
+    routeUrl(runRoutes.adHoc.path),
+    {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "x-novi-request": "1",
+        "content-type": "application/json",
+        cookie: client.cookie ?? "",
+      },
+      body: JSON.stringify({ query }),
+    },
+    { incoming: { socket: { remoteAddress: "203.0.113.5" } } },
+  );
+  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+  // The first line says the run started.
+  await reader.read();
+  return reader;
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > until) throw new Error("Timed out waiting.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** A promise and what resolves it. */
+function opening(): { promise: Promise<void>; open: () => void } {
+  let open = () => {};
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+/** A deterministic order of servers, so each statement's runs land on several of them. */
+function serverOf(index: number, servers: number): number {
+  return (index * 7 + Math.floor(index / 3)) % servers;
+}
+
+describe("one warehouse behind three servers", () => {
+  it.each([
+    { signals: "none" as const, how: "looking on their own" },
+    { signals: "bus" as const, how: "signalled" },
+  ])(
+    "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
+    {
+      timeout: 60_000,
+    },
+    async ({ signals }) => {
+      const LIMIT = 5;
+      cluster = await startCluster({
+        servers: 3,
+        statementLimit: LIMIT,
+        delayMs: 150,
+        signals,
+        runLimits: { perUser: 50, userQueueLength: 100, queueLength: 100, queueWaitMs: 30_000 },
+      });
+      const on = cluster;
+      const executedBy = on.servers.map(() => 0);
+      on.servers.forEach((server, index) => {
+        server.novi.services.pipeline.hooks.add("afterExecute", (view) => {
+          if (!view.cacheHit) executedBy[index] = (executedBy[index] ?? 0) + 1;
+          return undefined;
+        });
+      });
+      // Every statement waits until all 200 runs are waiting on one: then each starts once.
+      const gate = opening();
+      on.source.hold = () => gate.promise;
+      const peaks = on.servers.map(() => 0);
+      const sampler = setInterval(() => {
+        on.servers.forEach((server, index) => {
+          peaks[index] = Math.max(peaks[index] ?? 0, server.novi.services.pipeline.memory.held);
+        });
+      }, 5);
+      const runs = Array.from({ length: 200 }, (_, index) =>
+        run(on, serverOf(index, 3), "analyst", on.native(`select ${index % 30} as n`)),
+      );
+      const waiting = () =>
+        on.servers.reduce(
+          (sum, server) => sum + server.novi.services.pipeline.executions.waiters,
+          0,
+        );
+      let settled = 0;
+      for (const answer of runs) void answer.finally(() => settled++);
+      await waitFor(() => waiting() + settled >= 200, 30_000);
+      gate.open();
+      const answers = await Promise.all(runs);
+      expect(
+        answers.filter((answer) => answer.error !== null).map((answer) => answer.error),
+      ).toEqual([]);
+      clearInterval(sampler);
+      expect(answers.filter((answer) => answer.result !== null)).toHaveLength(200);
+      expect(on.source.received).toHaveLength(30);
+      expect(new Set(on.source.received.map((statement) => statement.text)).size).toBe(30);
+      expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+      expect(on.source.peak).toBe(LIMIT);
+      // Each run read its own statement's answer.
+      for (const [index, answer] of answers.entries()) {
+        const statement = on.source.received.findIndex(
+          (s) => s.text === `select ${index % 30} as n`,
+        );
+        expect(String(resultRows(answer.result as ResultSet)[0]?.c0)).toMatch(
+          new RegExp(`^${statement + 1}:`),
+        );
+      }
+      const budget = on.servers[0]?.novi.services.pipeline.limits.heldResultBytes ?? 0;
+      for (const peak of peaks) expect(peak).toBeLessThanOrEqual(budget);
+      // Several servers ran statements, and the runs of each shared the others' executions.
+      expect(executedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
+      expect(executedBy.reduce((sum, count) => sum + count, 0)).toBe(30);
+      console.info(
+        `200 runs, 30 statements, servers ${signals === "bus" ? "signalled" : "polling"}: the source received ${on.source.received.length}, at most ${on.source.peak} at once (limit ${LIMIT}); servers executed ${executedBy.join(", ")}; result memory held at most ${peaks.join(", ")} bytes per server (budget ${budget}).`,
+      );
+    },
+  );
+
+  it("keeps the limit while servers join and leave", { timeout: 60_000 }, async () => {
+    const LIMIT = 4;
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: LIMIT,
+      delayMs: 60,
+      runLimits: { perUser: 50, userQueueLength: 200, queueLength: 200, queueWaitMs: 30_000 },
+    });
+    const on = cluster;
+    let next = 0;
+    let stopping = false;
+    const answered: { server: number; ok: boolean }[] = [];
+    const load = async () => {
+      while (!stopping) {
+        const index = next++;
+        const live = on.servers
+          .map((server, at) => (server.dead ? -1 : at))
+          .filter((at) => at >= 0);
+        const server = live[index % live.length] as number;
+        const answer = await run(on, server, "analyst", on.native(`select ${index} as n`)).catch(
+          () => ({ result: null, error: null }),
+        );
+        answered.push({ server, ok: answer.result !== null });
+      }
+    };
+    const workers = Array.from({ length: 24 }, load);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const third = await on.add();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await on.retire(0);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await on.add();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await on.retire(third);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    stopping = true;
+    await Promise.all(workers);
+    expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+    expect(on.source.received.length).toBeGreaterThan(40);
+    // Runs on a server that stopped while they ran end with it; every other run is answered.
+    const failed = answered.filter((entry) => !entry.ok);
+    for (const entry of failed) expect(on.servers[entry.server]?.dead).toBe(true);
+    console.info(
+      `Servers joining and leaving: ${on.source.received.length} statements, at most ${on.source.peak} at once (limit ${LIMIT}); ${answered.length - failed.length} of ${answered.length} runs answered, the rest on the two servers that stopped.`,
+    );
+  });
+
+  it("answers the waiters of a server that died with a second execution after its lease", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 3, statementLimit: 5, delayMs: 50 });
+    const on = cluster;
+    const query = on.native("select 'slow' as n");
+    // The first execution never ends on its own: its server dies holding it.
+    let first = true;
+    on.source.hold = () => {
+      if (!first) return null;
+      first = false;
+      return new Promise<void>(() => {});
+    };
+    const starter = run(on, 0, "analyst", query);
+    await waitFor(() => on.source.received.length === 1);
+    const waiters = [run(on, 1, "analyst", query), run(on, 2, "analyst", query)];
+    await waitFor(
+      () =>
+        (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1 &&
+        (on.servers[2]?.novi.services.pipeline.executions.waiters ?? 0) === 1,
+    );
+    const killedAt = Date.now();
+    await on.kill(0);
+    const answers = await Promise.all(waiters);
+    const after = Date.now() - killedAt;
+    for (const answer of answers) expect(answer.result?.rowCount).toBe(1);
+    expect(on.source.received).toHaveLength(2);
+    // Not before its lease could have lapsed, which is at most one lease after its last heartbeat.
+    expect(after).toBeGreaterThanOrEqual(1_000);
+    void starter.catch(() => {});
+    console.info(
+      `A runner that died: its waiters were answered by a second execution ${after} ms after it died (lease 2,000 ms).`,
+    );
+  });
+});
+
+describe("cancelling a statement shared across servers", () => {
+  it.each([
+    { signals: "none" as const, how: "looking on their own" },
+    { signals: "bus" as const, how: "signalled" },
+  ])(
+    "goes on while anyone waits anywhere, and stops when the last one leaves, $how",
+    {
+      timeout: 30_000,
+    },
+    async ({ signals }) => {
+      cluster = await startCluster({ servers: 2, statementLimit: 5, delayMs: 50, signals });
+      const on = cluster;
+      const query = on.native("select 'shared' as n");
+      const released = opening();
+      on.source.hold = () => released.promise;
+      const starter = await open(on, 0, "analyst", query);
+      await waitFor(() => on.source.running === 1);
+      const elsewhere = await open(on, 1, "admin", query);
+      await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
+      // The run that started it leaves: a run on the other server still waits.
+      await starter.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(on.source.cancelled).toBe(0);
+      expect(on.source.running).toBe(1);
+      // The last one leaves: the statement is cancelled.
+      await elsewhere.cancel();
+      await waitFor(() => on.source.cancelled === 1);
+      expect(on.source.received).toHaveLength(1);
+      released.open();
+    },
+  );
+});
+
+describe("kept results across servers", () => {
+  it("are never served to someone whose row policy differs", { timeout: 30_000 }, async () => {
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: 5,
+      delayMs: 20,
+      cacheTtlSeconds: 300,
+    });
+    const on = cluster;
+    const question = on.byRegion();
+    const emea = await run(on, 0, "emea", question);
+    const apac = await run(on, 1, "apac", question);
+    const emeaAgain = await run(on, 2, "emea", question);
+    const apacAgain = await run(on, 0, "apac", question);
+    const everyone = await run(on, 1, "admin", question);
+    const rowsOf = (answer: { result: ResultSet | null }) =>
+      JSON.stringify(resultRows(answer.result as ResultSet));
+    expect(rowsOf(emea)).toContain("EMEA");
+    expect(rowsOf(apac)).toContain("APAC");
+    expect(rowsOf(apac)).not.toContain("EMEA");
+    expect(emea.result?.cachedAt).toBeNull();
+    expect(apac.result?.cachedAt).toBeNull();
+    // The same person on another server reads the kept result, with their own rows.
+    expect(emeaAgain.result?.cachedAt).not.toBeNull();
+    expect(rowsOf(emeaAgain)).toBe(rowsOf(emea));
+    expect(apacAgain.result?.cachedAt).not.toBeNull();
+    expect(rowsOf(apacAgain)).toBe(rowsOf(apac));
+    // Someone without a policy has a statement of their own.
+    expect(everyone.result?.cachedAt).toBeNull();
+    expect(rowsOf(everyone)).not.toContain("EMEA");
+    expect(on.source.received).toHaveLength(3);
+  });
+
+  it("are replaced for every server by a refresh", { timeout: 30_000 }, async () => {
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: 5,
+      delayMs: 20,
+      cacheTtlSeconds: 300,
+    });
+    const on = cluster;
+    const query = on.native("select 'kept' as n");
+    const first = await run(on, 0, "analyst", query);
+    expect(first.result?.cachedAt).toBeNull();
+    const read = await run(on, 1, "analyst", query);
+    expect(read.result?.cachedAt).not.toBeNull();
+    // Server 0 keeps it in memory; a refresh on server 2 replaces it for everyone.
+    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBe(read.result?.cachedAt);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const fresh = await run(on, 2, "analyst", query, true);
+    expect(fresh.result?.cachedAt).toBeNull();
+    const after = await run(on, 0, "analyst", query);
+    expect(after.result?.cachedAt).not.toBeNull();
+    expect(after.result?.cachedAt).not.toBe(read.result?.cachedAt);
+    expect(on.source.received).toHaveLength(2);
+  });
+
+  it("are computed again once, by one server, while still served when about to expire", {
+    timeout: 30_000,
+  }, async () => {
+    // A lifetime of 2 seconds is recomputed in its last second.
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: 5,
+      delayMs: 100,
+      cacheTtlSeconds: 2,
+    });
+    const on = cluster;
+    const query = on.native("select 'busy card' as n");
+    const first = await run(on, 0, "analyst", query);
+    expect(on.source.received).toHaveLength(1);
+    // Into the refresh window: everyone is served the kept result, and one refresh runs.
+    await new Promise((resolve) => setTimeout(resolve, 1_150));
+    const during = await Promise.all(
+      Array.from({ length: 30 }, (_, index) => run(on, index % 3, "analyst", query)),
+    );
+    for (const answer of during) expect(answer.result?.cachedAt).not.toBeNull();
+    await waitFor(() => on.source.received.length === 2 && on.source.running === 0);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(on.source.received).toHaveLength(2);
+    const later = await run(on, 1, "analyst", query);
+    expect(later.result?.cachedAt).not.toBe(first.result?.cachedAt);
+    expect(on.source.received).toHaveLength(2);
+  });
+});

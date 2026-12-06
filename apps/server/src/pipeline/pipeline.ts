@@ -1,17 +1,34 @@
 import { builtinFunctions, type FunctionRegistry } from "@novi/query";
 import { type Dialect, supportedFunctions } from "@novi/sql";
-import { ResultCache } from "./cache.ts";
+import type { Database } from "../db/database.ts";
+import type { Signals } from "../db/signals.ts";
+import type { Membership } from "../jobs/servers.ts";
+import type { Clock } from "../platform/clock.ts";
+import type { Logger } from "../platform/logger.ts";
+import type { SecretBox } from "../platform/secret-box.ts";
+import { MemoryResultStore, type ResultStore } from "./cache.ts";
+import { Claims } from "./claims.ts";
 import { Executions } from "./executions.ts";
 import type { HookResults, HookViews } from "./hooks.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
 import { ResultMemory } from "./memory.ts";
+import { LocalPlaces, type Places, SharedPlaces } from "./shares.ts";
 import { Stops } from "./stops.ts";
+import { DatabaseResultStore, TieredResultStore } from "./store.ts";
 
 /**
  * What every run of a server shares: its limits, the places for runs at
  * data sources, the statements executing, the stops sent to engines, the
- * bytes of results held, the result cache, and the hooks extensions add. One per server, made by
- * `createApp` and passed in `Services`.
+ * bytes of results held, where results are kept, and the hooks extensions
+ * add. One per server, made by `createApp` and passed in `Services`.
+ *
+ * Alone (embedded mode), a server divides each source's limit with no one,
+ * keeps results in its memory, and shares executions among its own runs.
+ * With others on one PostgreSQL database (`SharedDeps`), it divides each
+ * source's limit with the servers that are up (`shares.ts`), claims the
+ * statements it runs so no other server runs them again (`claims.ts`), and
+ * keeps results in the database for every server, the small ones also in
+ * its memory (`store.ts`).
  */
 
 /**
@@ -46,35 +63,85 @@ export interface PipelineHooks {
 export interface Pipeline {
   limits: RunLimits;
   gate: RunGate;
-  /** Statements executing, which identical ones join. */
+  /** Statements executing on this server, which identical ones join. */
   executions: Executions;
+  /** Statements claimed across servers; null for a server alone. */
+  claims: Claims | null;
   /** Stops sent to engines, and those not confirmed. */
   stops: Stops;
   /** Bytes of results held at once. */
   memory: ResultMemory;
-  cache: ResultCache;
+  /** Where results are kept for later runs. */
+  cache: ResultStore;
+  /** Aborted when the server stops: work no request waits for (refreshing a cached result) ends with it. */
+  lifetime: AbortSignal;
+  /** Cache keys this server is computing again before they expire, so each is computed once. */
+  refreshing: Set<string>;
   hooks: PipelineHooks;
   /** The functions queries may call. */
   functions: FunctionRegistry;
   /** The functions a dialect can run, worked out once per dialect. */
   supported(dialect: Dialect): ReadonlySet<string>;
+  /**
+   * Cancels what it executes, ends background work, and gives back what this
+   * server holds for others: its claims, then its places once its
+   * statements have ended.
+   */
+  stop(): Promise<void>;
+}
+
+/** What a server needs to share runs with the other servers on its database. */
+export interface SharedDeps {
+  db: Database;
+  membership: Membership;
+  signals: Signals;
+  secrets: SecretBox;
+  logger: Logger;
+  clock: Clock;
+  /** A source's statement limit: its own setting, else its engine's default. */
+  limitOf(engine: string, statementLimit: number | null): number;
 }
 
 /** A hook of any point, as stored: each is only ever called with its own point's view. */
 type AnyHook = (view: unknown) => unknown;
 
-export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
+/** Results in memory are at most this share of the memory tier when a shared store is behind it. */
+const SMALL_SHARE = 16;
+
+export function createPipeline(
+  limits: Partial<RunLimits> = {},
+  shared: SharedDeps | null = null,
+): Pipeline {
   const resolved = resolveRunLimits(limits);
   const functions = builtinFunctions();
   const hooks = new Map<HookPoint, AnyHook[]>();
   const supports = new Map<string, ReadonlySet<string>>();
+  const lifetime = new AbortController();
+  let places: Places;
+  let claims: Claims | null = null;
+  let cache: ResultStore;
+  if (shared === null) {
+    places = new LocalPlaces(resolved.maintenancePerSource);
+    cache = new MemoryResultStore(resolved.cacheBytes);
+  } else {
+    places = new SharedPlaces({ ...shared, maintenancePerSource: resolved.maintenancePerSource });
+    claims = new Claims(shared);
+    cache = new TieredResultStore(
+      new MemoryResultStore(resolved.cacheBytes, resolved.cacheBytes / SMALL_SHARE),
+      new DatabaseResultStore({ ...shared, maxBytes: resolved.sharedCacheBytes }),
+    );
+  }
+  const executions = new Executions(resolved.maxWaiters);
   return {
     limits: resolved,
-    gate: new RunGate(resolved),
-    executions: new Executions(resolved.maxWaiters),
+    gate: new RunGate(resolved, places),
+    executions,
+    claims,
     stops: new Stops(),
     memory: new ResultMemory(resolved.heldResultBytes, resolved.queueWaitMs),
-    cache: new ResultCache(resolved.cacheBytes),
+    cache,
+    lifetime: lifetime.signal,
+    refreshing: new Set(),
     functions,
     hooks: {
       add(point, hook) {
@@ -94,6 +161,13 @@ export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
         supports.set(dialect.id, set);
       }
       return set;
+    },
+    async stop() {
+      lifetime.abort();
+      // Its statements are cancelled; their places are given back once they have ended.
+      executions.cancelAll();
+      await claims?.stop();
+      await places.stop();
     },
   };
 }
