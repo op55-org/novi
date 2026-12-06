@@ -276,7 +276,8 @@ against one.
 - The server converts times to a named zone only within the range above.
   Outside it, a time shown in a report's zone (grouped by day, or shown
   as a wall-clock time) is missing, and charts count it as missing; a
-  report in UTC needs no conversion.
+  report in UTC needs no conversion. A time inside the range is read
+  however near its end it is.
 - A date that names no day is missing: the zero date (`0000-00-00`), a
   zero month or day (`2024-00-10`), a day the month does not have
   (`2024-02-31`, which `ALLOW_INVALID_DATES` stores), and year 0. It is

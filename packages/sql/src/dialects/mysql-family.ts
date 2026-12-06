@@ -77,6 +77,12 @@ export interface MysqlProduct {
    * times grows the statement by a step, not a multiple.
    */
   convertible(instant: Sql): Sql;
+  /**
+   * The last instant `CONVERT_TZ` converts with a named zone, to the
+   * second, as the server running the statement has it. Both products'
+   * range starts at `FIRST_CONVERTIBLE`.
+   */
+  lastConvertible: Sql;
   /** A `utf8mb4` collation that orders by code point and keeps trailing spaces. */
   binaryCollation: string;
   /** A `utf8mb4` collation whose `LOWER` and `UPPER` map case by fixed tables. */
@@ -101,6 +107,9 @@ export function regex(pattern: string): string {
 }
 
 const zone = (name: string): Sql => param(name, "zone");
+
+/** The first instant either product converts with a named zone (`CONVERT_TZ`). */
+const FIRST_CONVERTIBLE = raw("CAST('1970-01-01 00:00:01' AS DATETIME(6))");
 const datetime = (value: Sql): Sql => sql`CAST(${value} AS DATETIME(6))`;
 const EPOCH = raw("CAST('1970-01-01 00:00:00' AS DATETIME(6))");
 
@@ -182,17 +191,23 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * (`later`): each found with a conversion from UTC, the direction both
    * products document, so neither relies on what a conversion from a zone
    * gives at a clock change. Offsets are whole seconds in the time zone
-   * tables. Both are missing where an offset is outside the range the
-   * server converts, rather than read on UTC's clock.
+   * tables. A day before or after that is past an end of the range the
+   * server converts is probed at that end instead, which no change lies
+   * beyond for the server: a reading near an end is still read, and one
+   * past it is missing where it is read (`fromLocal`, `shownLocal`).
    */
   function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
     const at = zone(name);
-    const read = (day: Sql) => {
-      const probe = product.convertible(sql`(${local} ${day} INTERVAL 1 DAY)`);
+    const read = (probe: Sql) => {
       const offset = sql`TIMESTAMPDIFF(SECOND, ${probe}, CONVERT_TZ(${probe}, '+00:00', ${at}))`;
       return sql`(${local} - INTERVAL ${offset} SECOND)`;
     };
-    return { earlier: read(raw("-")), later: read(raw("+")) };
+    const before = product.convertible(sql`(${local} - INTERVAL 1 DAY)`);
+    const after = product.convertible(sql`(${local} + INTERVAL 1 DAY)`);
+    return {
+      earlier: read(sql`COALESCE(${before}, ${FIRST_CONVERTIBLE})`),
+      later: read(sql`COALESCE(${after}, ${product.lastConvertible})`),
+    };
   }
 
   /**
@@ -202,13 +217,16 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * reading again and the offset a day before does not (the reading is
    * after a change that day); otherwise the offset before stands, which
    * is the first instant of a reading shown twice and reads a skipped
-   * reading with the offset before the change.
+   * reading with the offset before the change. Missing where that instant
+   * is outside the range the server converts.
    */
   function fromLocal(local: Sql, name: string): Sql {
     if (name === "UTC") return local;
     const { earlier, later } = readWithOffsets(local, name);
     const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
-    return sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`;
+    return product.convertible(
+      sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`,
+    );
   }
 
   /**
@@ -221,8 +239,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    */
   function shownLocal(local: Sql, name: string): Sql {
     const { earlier, later } = readWithOffsets(local, name);
-    const at = zone(name);
-    return sql`(CASE WHEN CONVERT_TZ(${later}, '+00:00', ${at}) = ${local} THEN ${local} ELSE CONVERT_TZ(${earlier}, '+00:00', ${at}) END)`;
+    return sql`(CASE WHEN ${toLocal(later, name)} = ${local} THEN ${local} ELSE ${toLocal(earlier, name)} END)`;
   }
 
   /**

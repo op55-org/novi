@@ -5,6 +5,7 @@ import {
   bucketIsSpan,
   call,
   col,
+  formatLocal,
   lit,
   metadataFrom,
   parseTime,
@@ -588,6 +589,131 @@ describe("times outside the range a server converts", () => {
           converted[index] ? startOf(parseTime(wall, "UTC") as number, "day", NY, 1) : null,
         ]),
       });
+    }
+  });
+});
+
+describe("times near the ends of the range a server converts", () => {
+  const FIRST = Date.parse("1970-01-01T00:00:01Z");
+  /**
+   * The range each engine converts with a named zone: MariaDB 10.6's ends
+   * at 2038-01-19 03:14:07 UTC, MySQL's (8.0.28 and later, 64-bit) at
+   * 3001-01-18 23:59:59. Other engines convert every instant here, and are
+   * asked at MariaDB's ends (ClickHouse's times end in 2299).
+   */
+  const RANGES: Partial<Record<EngineId, [number, number]>> = {
+    mariadb: [FIRST, Date.parse("2038-01-19T03:14:07.999Z")],
+    mysql: [FIRST, Date.parse("3001-01-18T23:59:59.999Z")],
+  };
+  const ends = (engine: EngineId) =>
+    RANGES[engine] ?? [FIRST, Date.parse("2038-01-19T03:14:07.999Z")];
+  const HOUR = 3_600_000;
+  /** Within two days of an end, either side. */
+  const AROUND = [
+    -47 * HOUR,
+    -24 * HOUR,
+    -12 * HOUR,
+    -HOUR,
+    -1000,
+    0,
+    1000,
+    HOUR,
+    12 * HOUR,
+    24 * HOUR,
+    47 * HOUR,
+  ];
+  /** A data source's zone and a report's, west and east of UTC. */
+  const PAIRS: [string, string][] = [
+    [NY, "Europe/Berlin"],
+    ["Europe/Berlin", NY],
+    ["Asia/Tokyo", "Pacific/Honolulu"],
+    ["Pacific/Honolulu", "Asia/Tokyo"],
+  ];
+
+  it("read a reading inside the range as core does, and only one outside it as missing", async () => {
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      const range = RANGES[engine.id] ?? [-Infinity, Infinity];
+      const instants = [first, last].flatMap((end) => AROUND.map((step) => end + step));
+      const rows = PAIRS.flatMap(([source], pair) =>
+        instants.map((at, index) => [
+          pair * 100 + index + 1,
+          formatLocal(at, source).replace("T", " "),
+        ]),
+      );
+      const types = TYPES[engine.id];
+      await engine.create(
+        "edges",
+        [
+          ["id", types.id],
+          ["wall", types.wall],
+        ],
+        rows,
+      );
+      const metadata = metadataFrom([relation(engine.id, "edges", "wall")]);
+      for (const [pair, [source, report]] of PAIRS.entries()) {
+        const resolved = resolve(
+          {
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: SCHEMAS[engine.id], table: "edges" },
+            stages: [
+              {
+                ...byId,
+                filters: [call("between", [col("id"), lit(pair * 100 + 1), lit(pair * 100 + 99)])],
+                custom: [
+                  // The reading as an instant, read on the report zone's clock, and its day there.
+                  {
+                    name: "instant",
+                    expr: call("time-add", [col("wall"), lit(0)], { unit: "minute" }),
+                  },
+                  {
+                    name: "reading",
+                    expr: call("time-add", [col("wall"), lit(0)], { unit: "day" }),
+                  },
+                  { name: "day", expr: call("time-bucket", [col("wall")], { unit: "day" }) },
+                ],
+                fields: [
+                  col("id"),
+                  { type: "custom", name: "instant" },
+                  { type: "custom", name: "reading" },
+                  { type: "custom", name: "day" },
+                ],
+              },
+            ],
+          },
+          metadata,
+        );
+        expect(resolved.diagnostics).toEqual([]);
+        const settings = { reportTimeZone: report, sourceTimeZone: source, weekStart: 1 as const };
+        const compiled = compile(resolved, engine.dialect, settings);
+        const got = await run(engine, compiled.request, compiled.decoding, settings);
+        const expected = instants.map((at, index) => {
+          const inside = at >= (range[0] as number) && at <= (range[1] as number);
+          return [
+            pair * 100 + index + 1,
+            ...(inside
+              ? [iso(at), iso(at), iso(startOf(at, "day", report, 1))]
+              : [null, null, null]),
+          ];
+        });
+        expect({
+          engine: engine.id,
+          source,
+          report,
+          rows: got.map((row) =>
+            row.map((value, column) =>
+              column === 0 ? Number(value) : value === null ? null : iso(Number(value)),
+            ),
+          ),
+        }).toEqual({
+          engine: engine.id,
+          source,
+          report,
+          rows: expected,
+        });
+      }
     }
   });
 });
