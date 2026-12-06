@@ -1,6 +1,13 @@
 import { NoviError, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredRead,
+  TextMatch,
+} from "../dialect.ts";
 import { raw, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
@@ -236,6 +243,41 @@ const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
 /** `DATE_TRUNC` to a unit other than the week, whose start the dialect decides. */
 export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
   sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
+
+/**
+ * A double column read with its infinities and not-a-number values as
+ * missing (`Dialect.storedRead`), for an engine that stores them: `read` is
+ * the column so read, and `negative` and `positive` the infinities as the
+ * engine writes them. A comparison with a constant compares the column as
+ * stored, bounded on the far side by the infinity it could pass: not a
+ * number sorts above every number where the engine orders it (PostgreSQL,
+ * DuckDB) and compares false where it does not, so `< +∞` leaves it out.
+ * Equality with a constant, which is finite, is equality as stored.
+ * `constantAs` writes the constant as the engine compares it with the
+ * column best.
+ */
+export function finiteRead(
+  column: Sql,
+  read: Sql,
+  negative: Sql,
+  positive: Sql,
+  constantAs: (constant: Compiled) => Sql = (constant) => constant.sql,
+): StoredRead {
+  return {
+    sql: read,
+    column,
+    equalsAsStored: true,
+    compare: (operator, constant) => {
+      const compared = sql`${column} ${raw(operator)} ${constantAs(constant)}`;
+      if (operator === "=") return sql`(${compared})`;
+      const bound =
+        operator === "<" || operator === "<="
+          ? sql`${column} > ${negative}`
+          : sql`${column} < ${positive}`;
+      return sql`(${compared} AND ${bound})`;
+    },
+  };
+}
 
 /** The largest double, as SQL text. */
 const DOUBLE_MAX = "1.7976931348623157e308";

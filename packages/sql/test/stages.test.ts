@@ -166,7 +166,7 @@ describe("filters on a bin or a bucket a stage before made", () => {
     });
     // Moved: the first select compares x with the bin's edges, and the outer one has no filter.
     const range =
-      /WHERE \(\(t\d+\."x" >= CAST\(\$\d+ AS DOUBLE\)\) AND \(t\d+\."x" < CAST\(\$\d+ AS DOUBLE\)\)\)/;
+      /WHERE \(\(t\d+\."x" >= CAST\(\$\d+ AS DOUBLE\) AND t\d+\."x" < CAST\('Infinity' AS DOUBLE\)\) AND \(t\d+\."x" < CAST\(\$\d+ AS DOUBLE\) AND/;
     const outermost = (text: string) => text.split(/\) AS t\d+\n/).at(-1) ?? "";
     const moved = compiled(duckdb, [first(), { filters: [filter] }]).request.text;
     expect(moved).toMatch(range);
@@ -236,7 +236,7 @@ describe("filters on a bin or a bucket a stage before made", () => {
       // Through both of the question's stages into the one that bins, the table's.
       if (engine.id === "duckdb") {
         expect(moved.request.text).toMatch(
-          /FROM "main"\."staged" AS t\d+\nWHERE \(\(t\d+\."x" >= CAST\(\$\d+ AS DOUBLE\)\) AND \(t\d+\."x" < CAST\(\$\d+ AS DOUBLE\)\)\)/,
+          /FROM "main"\."staged" AS t\d+\nWHERE \(\(t\d+\."x" >= CAST\(\$\d+ AS DOUBLE\) AND t\d+\."x" < CAST\('Infinity' AS DOUBLE\)\) AND \(t\d+\."x" < CAST\(\$\d+ AS DOUBLE\) AND/,
         );
         expect(kept.request.text).not.toMatch(/"x" >= /);
       }

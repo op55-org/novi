@@ -431,7 +431,10 @@ export function compareBinned(
     ? exactCondition(operator, constant, binned, binned.of.type === "integer")
     : doubleCondition(operator, at, binned);
   if (condition === undefined) return undefined;
-  const compareNumber = (op: Comparison, bound: Sql) => sql`(${binned.of.sql} ${raw(op)} ${bound})`;
+  // The column as stored where it is read through an expression (`StoredRead`).
+  const compareNumber = (op: Comparison, bound: Sql) =>
+    binned.of.storedRead?.compare?.(op, { sql: bound, type: binned.of.type }) ??
+    sql`(${binned.of.sql} ${raw(op)} ${bound})`;
   switch (condition.kind) {
     case "none":
       return FALSE();

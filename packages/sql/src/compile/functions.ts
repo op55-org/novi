@@ -73,7 +73,22 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
     const stored = storedEquality(left, right) ?? storedEquality(right, left);
     if (stored !== undefined) return bool(stored);
   }
+  const stored =
+    storedComparison(left, right, operator) ?? storedComparison(right, left, FLIPPED[operator]);
+  if (stored !== undefined) return bool(stored);
   return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
+}
+
+/**
+ * A column read through an expression (`StoredRead`) compared with a
+ * constant, written on the column as stored where the dialect says how.
+ */
+function storedComparison(value: Compiled, other: Compiled, operator: Comparison): Sql | undefined {
+  const compare = value.storedRead?.compare;
+  if (compare === undefined || other.literal === undefined || other.literal.value === null) {
+    return undefined;
+  }
+  return compare(operator, other);
 }
 
 /**
@@ -133,10 +148,16 @@ const inList: FunctionWriter = (context) => {
       parts.push(storedEquality(subject, value) ?? sql`(${subject.sql} = ${value.sql})`);
     }
   } else {
+    // Constants are compared with a column as stored where that is the same (`StoredRead`).
+    const asStored =
+      subject.storedRead?.equalsAsStored === true &&
+      values.every((value) => value.literal !== undefined)
+        ? subject.storedRead.column
+        : subject.sql;
     const size = Math.max(1, context.dialect.maxInList);
     for (let start = 0; start < values.length; start += size) {
       const chunk = values.slice(start, start + size).map((value) => value.sql);
-      parts.push(sql`${subject.sql} IN (${join(chunk, ", ")})`);
+      parts.push(sql`${asStored} IN (${join(chunk, ", ")})`);
     }
   }
   if (missing) parts.push(sql`${subject.sql} IS NULL`);

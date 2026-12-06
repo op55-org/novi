@@ -7,6 +7,7 @@ import {
   doubleHolds,
   engineError,
   errorField,
+  finiteRead,
   fitsInt64,
   limitClause,
   nullsLast,
@@ -250,6 +251,16 @@ export const sqlite: Dialect = {
   },
   orderKey: nullsLast,
   // 9e999 is infinity to SQLite; it holds no NaN, which it makes missing.
+  // SQLite stores not-a-number as missing; an infinity is 9e999.
+  storedRead: (column, stored) =>
+    stored.baseType === "float"
+      ? finiteRead(
+          column,
+          sql`NULLIF(NULLIF(${column}, 9e999), -9e999)`,
+          raw("-9e999"),
+          raw("9e999"),
+        )
+      : undefined,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
   divide: (a, b) => sql`(CAST(${a} AS REAL) / NULLIF(${b}, 0))`,
   intDivide: (a, b) => sql`(CAST(${a} AS INTEGER) / CAST(${b} AS INTEGER))`,

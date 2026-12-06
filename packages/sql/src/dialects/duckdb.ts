@@ -18,6 +18,7 @@ import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
+  finiteRead,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
@@ -407,6 +408,16 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  storedRead: (column, stored) => {
+    if (stored.baseType !== "float") return undefined;
+    const read = sql`(CASE WHEN ISFINITE(${column}) THEN ${column} END)`;
+    return finiteRead(
+      column,
+      read,
+      raw("CAST('-Infinity' AS DOUBLE)"),
+      raw("CAST('Infinity' AS DOUBLE)"),
+    );
+  },
   // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
   // of the compiler's sharing (`share.ts`): nested, the copies multiply until
   // binding runs out of memory. So each value is written where it is used.

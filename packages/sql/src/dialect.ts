@@ -57,6 +57,31 @@ export interface StoredText {
   key?: string | undefined;
 }
 
+/**
+ * A column a data source stores read through an expression
+ * (`Dialect.storedRead`): a double that is infinite or not a number read as
+ * missing, for one. Every operation reads `sql`; a comparison with a
+ * constant compares the column as stored where `compare` says how, so the
+ * engine can still use its indexes, sort keys, and zone maps.
+ */
+export interface StoredRead {
+  /** The column as read. */
+  sql: Sql;
+  /** The column as stored. */
+  column: Sql;
+  /**
+   * The stored column compared with a constant: true exactly when the
+   * column as read compares so with it, and never an error. Undefined where
+   * that cannot be written; the column as read is compared then.
+   */
+  compare?: ((operator: Comparison, constant: Compiled) => Sql) | undefined;
+  /**
+   * Whether the stored column equals a constant exactly when the column as
+   * read does, so a list of constants is compared with it as stored.
+   */
+  equalsAsStored?: boolean | undefined;
+}
+
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
   sql: Sql;
@@ -105,6 +130,8 @@ export interface Compiled {
    * it as stored.
    */
   storedText?: StoredText | undefined;
+  /** A column read through an expression (`Dialect.storedRead`), and how to compare it as stored. */
+  storedRead?: StoredRead | undefined;
   /** For a constant: its value, so writers can work on it before binding (a `LIKE` pattern). */
   literal?:
     | {
@@ -318,6 +345,21 @@ export interface Dialect extends RenderTarget {
    * reported it; only the dialect reads it.
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
+  /**
+   * How a column a data source stores is read, where not as it is: given
+   * the column and what Novi knows of it, an expression every operation
+   * reads instead, and how a comparison with a constant still reads the
+   * column as stored (`StoredRead`). Asked on every path a stored column is
+   * read: a table's column, a hand-written question's, a saved question's,
+   * and each select that passes the column on. Undefined where the column
+   * is read as it is.
+   */
+  storedRead?:
+    | ((
+        column: Sql,
+        stored: { baseType: BaseType; databaseType: string | undefined },
+      ) => StoredRead | undefined)
+    | undefined;
   /**
    * A double made missing where it is infinite or not a number, for an
    * engine whose double arithmetic gives those past the largest double

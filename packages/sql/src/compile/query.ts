@@ -452,7 +452,8 @@ export class QueryCompiler {
     }
     if (!isTemporal(column.baseType)) {
       const widthUnknown = exactNumber(column.baseType) && databaseType === undefined;
-      return { sql: reference, type: column.baseType, databaseType, widthUnknown };
+      const value: Compiled = { sql: reference, type: column.baseType, databaseType, widthUnknown };
+      return this.storedRead(reference, value) ?? value;
     }
     const storage =
       info.temporalStorage ??
@@ -480,7 +481,21 @@ export class QueryCompiler {
       const text = this.storedText(reference, found.databaseType);
       if (text !== undefined) return text;
     }
-    return { sql: reference, ...carried(found) };
+    const value: Compiled = { sql: reference, ...carried(found) };
+    return (found.stored && found.time === undefined && this.storedRead(reference, value)) || value;
+  }
+
+  /**
+   * A stored column read as the dialect reads it (`Dialect.storedRead`), or
+   * undefined where it is read as it is. What is known of the value stays
+   * with it, so a select that passes the stored column on can read it again.
+   */
+  private storedRead(reference: Sql, value: Compiled): Compiled | undefined {
+    const read = this.statement.dialect.storedRead?.(reference, {
+      baseType: value.type,
+      databaseType: value.databaseType,
+    });
+    return read === undefined ? undefined : { ...value, sql: read.sql, storedRead: read };
   }
 
   /**
@@ -856,7 +871,8 @@ export class QueryCompiler {
       for (const column of columns) {
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
-        const stored = value.storedText?.column ?? value.stored?.column ?? value.sql;
+        const stored =
+          value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
         select.push(sql`${stored} AS ${raw(alias)}`);
       }
       for (const index of known.keys()) {
@@ -898,7 +914,9 @@ export class QueryCompiler {
           if (original.storedText !== undefined && original.databaseType !== undefined) {
             return this.storedText(reference, original.databaseType) ?? original;
           }
-          return { sql: reference, ...carried(original) };
+          const kept: Compiled = { sql: reference, ...carried(original) };
+          if (original.storedRead !== undefined) return this.storedRead(reference, kept) ?? kept;
+          return kept;
         },
         output: () => ({ sql: raw("NULL"), type: "unknown" }),
       };

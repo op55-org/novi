@@ -11,6 +11,7 @@ import {
   doubleDivide,
   doubleQuotient,
   extractPart,
+  finiteRead,
   guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
@@ -238,6 +239,13 @@ export const postgres: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  storedRead: (column, stored) => {
+    if (stored.baseType !== "float") return undefined;
+    const negative = raw("CAST('-Infinity' AS double precision)");
+    const positive = raw("CAST('Infinity' AS double precision)");
+    const read = sql`(CASE WHEN ${column} > ${negative} AND ${column} < ${positive} THEN ${column} END)`;
+    return finiteRead(column, read, negative, positive);
+  },
   divide: doubleDivide,
   quotient: doubleQuotient,
   intDivide: (a, b) => sql`DIV(${a}, ${b})`,

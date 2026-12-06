@@ -17,6 +17,7 @@ import {
   FOLD_FROM,
   FOLD_KEEP,
   FOLD_TO,
+  finiteRead,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -480,6 +481,22 @@ export const clickhouse: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  // ClickHouse uses a Float64 sort key only against a Float64: a whole
+  // number a double holds is bound as one.
+  storedRead: (column, stored) =>
+    stored.baseType === "float"
+      ? finiteRead(
+          column,
+          sql`ifNotFinite(${column}, NULL)`,
+          raw("-inf"),
+          raw("inf"),
+          (constant) =>
+            typeof constant.literal?.value === "number" &&
+            Number.isSafeInteger(constant.literal.value)
+              ? param(constant.literal.value, "number")
+              : constant.sql,
+        )
+      : undefined,
   finite: (value) => sql`ifNotFinite(${value}, NULL)`,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,

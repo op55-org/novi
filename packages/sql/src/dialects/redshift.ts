@@ -19,6 +19,7 @@ import {
   doubleQuotient,
   errorField,
   extractPart,
+  finiteRead,
   guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
@@ -532,6 +533,13 @@ export const redshift: Dialect = {
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch,
   storedText,
+  storedRead: (column, stored) => {
+    if (stored.baseType !== "float") return undefined;
+    const negative = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
+    const positive = raw("CAST('Infinity' AS DOUBLE PRECISION)");
+    const read = sql`(CASE WHEN ${column} > ${negative} AND ${column} < ${positive} THEN ${column} END)`;
+    return finiteRead(column, read, negative, positive);
+  },
   // IS TRUE is accepted only in a WHERE clause.
   definite: (condition, negate) =>
     negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,
