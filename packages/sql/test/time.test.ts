@@ -204,7 +204,7 @@ describe("ways of storing times", () => {
     }
   });
 
-  it("compares a date column with instants as midnights in the report zone", async () => {
+  it("compares a date column with an instant's day in the report zone (R4)", async () => {
     const ids = (filter: Expr) =>
       everywhere(
         engines,
@@ -216,35 +216,70 @@ describe("ways of storing times", () => {
           }),
         { reportTimeZone: NY },
       );
-    // Midnight of March 8th in New York is 05:00 UTC.
-    expect(await ids(call(">=", [col("day"), lit("2026-03-08T05:00:00Z", "datetime")]))).toEqual([
+    // 05:00 UTC is midnight of March 8th in New York; 06:00 UTC is 01:00 that day.
+    // Days: 1 is March 8th, 2 March 9th, 3 November 1st, 4 December 31st 2025, 5 missing.
+    const at = (iso: string) => lit(iso, "datetime");
+    expect(await ids(call(">=", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([
       [1],
       [2],
       [3],
     ]);
-    expect(await ids(call(">=", [col("day"), lit("2026-03-08T05:00:01Z", "datetime")]))).toEqual([
+    expect(await ids(call(">=", [col("day"), at("2026-03-08T05:00:01Z")]))).toEqual([
+      [1],
       [2],
       [3],
     ]);
-    expect(await ids(call(">", [col("day"), lit("2026-03-08T05:00:00Z", "datetime")]))).toEqual([
+    expect(await ids(call(">", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[2], [3]]);
+    expect(await ids(call(">", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[2], [3]]);
+    expect(await ids(call("<", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[4]]);
+    expect(await ids(call("<", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[4]]);
+    expect(await ids(call("<=", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[1], [4]]);
+    expect(await ids(call("=", [col("day"), at("2026-03-08T05:00:00Z")]))).toEqual([[1]]);
+    expect(await ids(call("=", [col("day"), at("2026-03-08T06:00:00Z")]))).toEqual([[1]]);
+    // 04:59 UTC is still March 7th in New York.
+    expect(await ids(call("=", [col("day"), at("2026-03-08T04:59:59Z")]))).toEqual([]);
+    expect(await ids(call("not", [call("=", [col("day"), at("2026-03-08T06:00:00Z")])]))).toEqual([
       [2],
       [3],
-    ]);
-    expect(await ids(call("<", [col("day"), lit("2026-03-08T05:00:00Z", "datetime")]))).toEqual([
       [4],
+      [5],
     ]);
-    expect(await ids(call("<=", [col("day"), lit("2026-03-08T05:00:00Z", "datetime")]))).toEqual([
-      [1],
-      [4],
-    ]);
-    expect(await ids(call("=", [col("day"), lit("2026-03-08T05:00:00Z", "datetime")]))).toEqual([
-      [1],
-    ]);
-    expect(await ids(call("=", [col("day"), lit("2026-03-08T06:00:00Z", "datetime")]))).toEqual([]);
     expect(
-      await ids(call("not", [call("=", [col("day"), lit("2026-03-08T06:00:00Z", "datetime")])])),
-    ).toEqual([[1], [2], [3], [4], [5]]);
+      await ids(
+        call("between", [col("day"), at("2026-03-08T06:00:00Z"), at("2026-03-09T04:00:00Z")]),
+      ),
+    ).toEqual([[1], [2]]);
     expect(await ids(call("=", [col("day"), lit("2026-03-09", "date")]))).toEqual([[2]]);
+  });
+
+  it("compares a date with an instant the same way when the instant is an expression", async () => {
+    // A constant is compared as a range of the stored column; the same instant behind
+    // an expression that changes nothing is compared as computed. Both read days (R4).
+    const ids = (filter: Expr) =>
+      everywhere(
+        engines,
+        (engine) =>
+          tableQuery(engine, "events", {
+            filters: [filter],
+            fields: [col("id")],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          }),
+        { reportTimeZone: NY },
+      );
+    const unchanged = (iso: string) =>
+      call("time-add", [lit(iso, "datetime"), lit(0)], { unit: "minute" });
+    for (const iso of [
+      "2026-03-08T04:59:59Z",
+      "2026-03-08T05:00:00Z",
+      "2026-03-08T06:00:00Z",
+      "2026-03-09T04:00:00Z",
+      "2026-11-01T05:30:00Z",
+    ]) {
+      for (const op of ["=", "<", "<=", ">", ">="]) {
+        const constant = await ids(call(op, [col("day"), lit(iso, "datetime")]));
+        expect(await ids(call(op, [col("day"), unchanged(iso)])), `${op} ${iso}`).toEqual(constant);
+      }
+    }
   });
 });
 

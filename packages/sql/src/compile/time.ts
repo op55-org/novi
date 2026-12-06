@@ -19,7 +19,8 @@ import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
  * Comparisons follow the rules of "Time" in docs/architecture.md:
  *
  * - A date and time compared with a date is compared by its day in the
- *   report zone (`created_at = 15 January` holds all that day).
+ *   report zone (`created_at = 15 January` holds all that day), and a date
+ *   compared with an instant is compared with the instant's day there.
  * - A bucket (`time-bucket`) compared with a constant is the range of times
  *   the bucket holds, as `startOf` and `shiftBucket` of `@novi/core` give it,
  *   so a filter on a bar selects exactly the rows the bar counts.
@@ -254,8 +255,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   /** A time compared with a date or time constant. */
   const compareConstant = (operator: Comparison, value: Compiled, constant: Compiled): Sql => {
     const literal = constant.literal as NonNullable<Compiled["literal"]>;
-    const at = instantOf(literal);
+    let at = instantOf(literal);
     if (at === null) return FALSE();
+    // A date compared with an instant is compared with the instant's day (R4).
+    if (value.time === "date" && literal.as === "datetime")
+      at = startOf(at, "day", report, weekStart);
     let condition: Condition;
     if (literal.as === "date" && value.time !== "date" && value.type !== "date") {
       // By the day: from its first moment to the next day's.
