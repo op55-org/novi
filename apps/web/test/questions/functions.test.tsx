@@ -1,6 +1,6 @@
 import { call, col, type StructuredQuery } from "@novi/core";
 import { builtinFunctions } from "@novi/query";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
@@ -51,9 +51,13 @@ describe("functions the data source's engine cannot run", () => {
       ...ordersQuery(),
       stages: [{ aggregations: [{ name: "median", expr: call("median", [col("total")]) }] }],
     };
-    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(median))}`);
+    const api = shop();
+    openQuestion(api, `/question/new?q=${encodeDraft(draftOf(median))}`);
     expect(await screen.findAllByText(/This data source cannot compute Median/)).not.toHaveLength(
       0,
     );
+    // The page says so itself: it asks the server for no run (which would refuse it with the same words).
+    await act(() => new Promise((done) => setTimeout(done, 300)));
+    expect(api.runs).toEqual([]);
   });
 });

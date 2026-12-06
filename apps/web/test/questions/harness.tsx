@@ -1,4 +1,5 @@
 import type {
+  CollectionNode,
   DatasourceSummary,
   FilterValues,
   Question,
@@ -7,24 +8,33 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
+import { hasErrors, requiredMetadata, resolve } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
-import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
+import { questionMetadata } from "../../src/features/questions/metadata.ts";
+import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { registry } from "../visualization/harness.tsx";
+import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
  * The app at a question, over a Novi API held in memory: the real router,
- * shell, and page. Runs stream as the server's do and can answer late;
- * saves are checked against the revision as the server checks them, and
- * someone else can save in between (`saveAsSomeoneElse`).
+ * shell, and page. It answers as the server does: saves are checked
+ * against the revision, someone else can save in between
+ * (`saveAsSomeoneElse`), and a run is refused when it reads what the
+ * person may not run, or uses a function the data source's engine lacks.
+ * Every change it accepts acts when it arrives and can be answered late,
+ * failed, and answered out of order (`wire.hold`, `wire.interrupt`,
+ * `wire.failWhile`); runs stream and can answer late (`runsGate`).
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
 export const COLLECTION_ID = "0193b000-0000-7000-8000-000000000002";
+/** Another collection the person may add to. */
+export const OTHER_COLLECTION_ID = "0193b000-0000-7000-8000-000000000003";
 
 /** A saved question on the sample shop at revision 1. */
 export function savedQuestion(id: string, name: string, query: StructuredQuery): Question {
@@ -56,26 +66,58 @@ export interface QuestionRunCall {
   fresh: boolean;
 }
 
+let made = 0;
+/** A fresh id for a question the fake makes. */
+function newQuestionId(): string {
+  made += 1;
+  return `0193b000-0000-7000-8000-${String(0xc000 + made).padStart(12, "0")}`;
+}
+
 export class FakeQuestionApi {
   questions = new Map<string, Question>();
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
+  collections: CollectionNode[] = [
+    {
+      id: COLLECTION_ID,
+      name: "Ana's personal collection",
+      parentId: null,
+      personalOwnerId: "01a24000-0000-7000-8000-000000000001",
+      canEdit: true,
+    },
+    {
+      id: OTHER_COLLECTION_ID,
+      name: "Sales",
+      parentId: null,
+      personalOwnerId: null,
+      canEdit: true,
+    },
+  ];
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
-  /** What a run answers: a result, or an error the server would send. */
+  /** What a run the server accepts answers: a result, or an error the server would send. */
   answer: (run: QuestionRunCall) => ResultSet | { code: string; message: string } = () =>
     resultOf([], []);
   /** Closed: runs answer once it is released. */
   runsGate = new Gate();
   /** What a run says at once, before its answer: a heartbeat waiting for a place, say. */
   heartbeats: RunEvent[] = [];
+  /** Every run asked for, the refused ones included. */
   runs: QuestionRunCall[] = [];
+  /** The bodies of every change of a question sent, in the order they arrived. */
   updates: Record<string, unknown>[] = [];
+  /** The bodies of every new question sent. */
+  created: Record<string, unknown>[] = [];
   downloads: { path: string; body: Record<string, unknown> | undefined }[] = [];
-  calls: Call[] = [];
+  /** Requests other than runs and downloads: hold, fail, and interrupt them here. */
+  readonly wire = new Wire((call) => this.route(call));
+  /** Every request but runs and downloads, as the wire saw it. */
+  get calls(): Call[] {
+    return this.wire.calls;
+  }
 
   callsTo(method: string, path: RegExp): Call[] {
-    return this.calls.filter((entry) => entry.method === method && path.test(entry.path));
+    return this.wire.callsTo(method, path);
   }
 
   /** Someone else saves a question: its next revision, with these changes. */
@@ -94,7 +136,6 @@ export class FakeQuestionApi {
       typeof init?.body === "string"
         ? (JSON.parse(init.body) as Record<string, unknown>)
         : undefined;
-    this.calls.push({ method, path: url.pathname + url.search, body });
     const route = `${method} ${url.pathname}`;
     const signal = init?.signal ?? null;
 
@@ -107,6 +148,13 @@ export class FakeQuestionApi {
         fresh: body?.fresh === true,
       };
       this.runs.push(run);
+      const refused = this.refusal(run);
+      if (refused) {
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       const events = (): RunEvent[] => {
         const answered = this.answer(run);
         return "code" in answered
@@ -122,33 +170,80 @@ export class FakeQuestionApi {
       this.downloads.push({ path: url.pathname, body });
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
-    const answer = this.route(route, url, body ?? {});
-    return new Response(JSON.stringify(answer.body), {
-      status: answer.status,
-      headers: { "Content-Type": "application/json" },
-    });
+    return this.wire.fetch(input, init);
   });
 
-  private route(route: string, url: URL, body: Record<string, unknown>): Answer {
+  /**
+   * Why the server would refuse a run before it starts: a question it does
+   * not know, data the person may not run this way (`view` for a question as
+   * saved, `query` for one the page composed), or a query that does not
+   * resolve, a function the engine lacks among its reasons.
+   */
+  private refusal(run: QuestionRunCall): Answer | null {
+    const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+    if (run.questionId !== null && !saved) {
+      return refuse(404, "not-found", "There is no such question.");
+    }
+    const query = saved?.query ?? run.query;
+    if (query?.type !== "structured") {
+      return refuse(400, "invalid-request", "The run names no query.");
+    }
+    const known = questionMetadata(
+      this.datasource,
+      this.tables.filter((table) => table.access.level !== "none"),
+      {},
+    );
+    for (const ref of requiredMetadata(query, known.provider).tables) {
+      const level = known.table(ref)?.access.level ?? "none";
+      const enough = saved ? level !== "none" : level === "query";
+      if (enough) continue;
+      return refuse(
+        403,
+        "forbidden",
+        level === "view"
+          ? "You may see saved questions on this data, but not build your own on it. Ask an administrator for query access."
+          : "You do not have access to the data this reads. Ask an administrator for access.",
+      );
+    }
+    const diagnostics = resolve(query, known.provider, { supports: known.supports }).diagnostics;
+    if (hasErrors(diagnostics)) {
+      return refuse(
+        400,
+        "invalid-query",
+        diagnostics.find((each) => each.severity === "error")?.message ?? "The query is not valid.",
+        { diagnostics: diagnostics as unknown as Record<string, unknown>[] },
+      );
+    }
+    return null;
+  }
+
+  private route(call: Call): Answer {
+    const route = `${call.method} ${call.path}`;
+    const body = call.body ?? {};
     if (route === "GET /api/v1/auth/status") {
       return ok({ setupRequired: false, signedIn: true, siteName: "Novi", methods: [] });
     }
     if (route === "GET /api/v1/me") return ok(me(false));
     if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
-      return ok({ datasourceId: DATASOURCE, tables: this.tables });
+      return ok({
+        datasourceId: DATASOURCE,
+        tables: this.tables.filter((table) => table.access.level !== "none"),
+      });
     }
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") return ok({ items: [] });
+    if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {
       const list = this.fieldValues.get(values[1]);
       if (!list) return refuse(404, "not-found", "No values for that field.");
-      const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+      const search = call.query?.get("search")?.toLowerCase() ?? "";
       return ok({
         ...list,
         values: list.values.filter((entry) => String(entry.value).toLowerCase().includes(search)),
       });
     }
+    if (route === "POST /api/v1/questions") return this.create(body);
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);
@@ -167,7 +262,56 @@ export class FakeQuestionApi {
       this.questions.set(next.id, next);
       return ok(next);
     }
+    const move = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
+    if (move?.[1]) {
+      const found = this.questions.get(move[1]);
+      if (!found) return refuse(404, "not-found", "There is no such question.");
+      const next = { ...found, collectionId: String(body.collectionId) };
+      this.questions.set(next.id, next);
+      return ok(next);
+    }
+    const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
+    if (trash?.[1]) {
+      const found = this.questions.get(trash[1]);
+      if (!found) return refuse(404, "not-found", "There is no such question.");
+      this.questions.set(found.id, { ...found, archived: true });
+      return ok({ ok: true });
+    }
+    const collection = /^GET \/api\/v1\/collections\/([^/]+)$/.exec(route);
+    if (collection?.[1]) {
+      const node = this.collections.find((each) => each.id === collection[1]);
+      if (!node) return refuse(404, "not-found", "There is no such collection.");
+      return ok({
+        id: node.id,
+        name: node.name,
+        description: null,
+        parentId: node.parentId,
+        personalOwnerId: node.personalOwnerId,
+        path: [],
+        archived: false,
+        canEdit: node.canEdit,
+        canManage: node.personalOwnerId === null,
+      });
+    }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  /** A new question, where the body puts it, at revision 1. */
+  private create(body: Record<string, unknown>): Answer {
+    this.created.push(body);
+    const query = body.query as StructuredQuery;
+    const question: Question = {
+      ...savedQuestion(newQuestionId(), String(body.name), query),
+      description: typeof body.description === "string" ? body.description : null,
+      collectionId: typeof body.collectionId === "string" ? body.collectionId : null,
+      dashboardId: typeof body.dashboardId === "string" ? body.dashboardId : null,
+      visualization: (body.visualization as Question["visualization"] | undefined) ?? {
+        type: "auto",
+        settings: {},
+      },
+    };
+    this.questions.set(question.id, question);
+    return ok(question);
   }
 }
 
