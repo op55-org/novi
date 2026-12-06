@@ -80,6 +80,7 @@ function clockRelation(engine: EngineId): RelationInfo {
     name,
     displayName: name,
     baseType,
+    databaseType: null,
     semanticType: null,
     temporalStorage: storage,
     primaryKey: name === "id",

@@ -307,9 +307,11 @@ export const dataSources = pgTable(
     lastSyncedAt: at("last_synced_at"),
     lastSyncError: text("last_sync_error"),
     /**
-     * Counts the source's syncs from start to finish. Each table records the
+     * The round of sync that may write: raised when a sync begins reading
+     * the source from the start, and when that round is over (it finished,
+     * or the connection or the schemas changed). Each table records the
      * round it was last read in, so a sync that takes several passes knows
-     * what it has read.
+     * what it has read, and a pass of a round that is over writes nothing.
      */
     syncRound: integer("sync_round").notNull().default(0),
     /** While a round is unfinished, what it has read; null once it finished. */
@@ -787,6 +789,11 @@ export const queryExecutions = pgTable(
     bytesRead: bigint("bytes_read", { mode: "number" }),
     /** Bytes the engine billed for, where it bills by data read. */
     bytesBilled: bigint("bytes_billed", { mode: "number" }),
+    /**
+     * Whether what the statement read is its totals (it had ended), rather
+     * than what it had read when the run ended; null where nothing was said.
+     */
+    readFinal: boolean("read_final"),
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),

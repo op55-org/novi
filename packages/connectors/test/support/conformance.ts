@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   type ColumnData,
   type FormValue,
@@ -7,7 +9,7 @@ import {
   valueAt,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BATCH_BYTES, valueBytes } from "../../src/batch-bytes.ts";
+import { BATCH_BYTES, READ_SLACK, valueBytes } from "../../src/batch-bytes.ts";
 import {
   type ConnectContext,
   type Connection,
@@ -17,6 +19,8 @@ import {
   type IntrospectedTable,
   type RunHandle,
   type RunOptions,
+  type RunRead,
+  type StopOutcome,
 } from "../../src/index.ts";
 
 /**
@@ -53,6 +57,12 @@ export interface Engine {
   /** One statement that returns `count` rows of `(number, text of `width` characters)`. */
   wideRows(count: number, width: number): string;
   /**
+   * One statement that returns `count` rows of one column of small whole
+   * numbers in the engine's widest integer type, which Novi counts in a few
+   * bytes and the engine in many.
+   */
+  denseRows(count: number): string;
+  /**
    * A statement that returns the engine's own time limit for the statement
    * running it, in milliseconds; absent where the engine has none.
    */
@@ -83,6 +93,18 @@ export interface Engine {
   }[];
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
+  /**
+   * False where the engine the test runs cannot confirm a stop (PGlite
+   * ignores cancel requests): its stops are waited out to the engine's own
+   * time limit, which the suite does not wait for.
+   */
+  confirmsStops?: false;
+  /**
+   * Where the engine says what a statement read (`RunOptions.reportRead`):
+   * a statement that reads many rows and then fails. Absent where the
+   * engine does not say.
+   */
+  failsAfterReading?: string;
   /**
    * The rows the engine says a statement of the run `runId` has read, while
    * it runs there; null once nothing of it runs. Read from the engine's own
@@ -156,6 +178,82 @@ async function stopped(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** V8's collector, so that what is measured is what is held, not what is left to collect. */
+function collector(): () => void {
+  setFlagsFromString("--expose-gc");
+  return runInNewContext("gc") as () => void;
+}
+
+/** What this thread holds: its heap, and the buffers outside it. */
+const held = () => {
+  const usage = process.memoryUsage();
+  return usage.heapUsed + usage.external;
+};
+
+/**
+ * The most this thread held, above what it held before, while `work` ran:
+ * measured every few milliseconds after two collections a turn apart (the
+ * collector gives back freed buffers' memory a little after it frees them).
+ */
+async function peakHeld(work: () => Promise<void>): Promise<number> {
+  const gc = collector();
+  const settled = async () => {
+    gc();
+    await new Promise((resolve) => setImmediate(resolve));
+    gc();
+    return held();
+  };
+  const before = await settled();
+  let peak = before;
+  let running = true;
+  const sampling = (async () => {
+    while (running) {
+      peak = Math.max(peak, await settled());
+      await sleep(10);
+    }
+  })();
+  try {
+    await work();
+  } finally {
+    running = false;
+    await sampling;
+  }
+  return Math.max(peak, await settled()) - before;
+}
+
+/** What a measure of `peakHeld` may show beyond what a driver holds: the test's own allocations. */
+const MEASURE_NOISE = 2 * 1024 * 1024;
+
+/**
+ * What a run's driver says about the stops it sends the engine: give
+ * `lingering` to the run, then `settled` says how each ended.
+ */
+function stops(): {
+  lingering: (stopped: Promise<StopOutcome>) => void;
+  sent: () => number;
+  settled: () => Promise<StopOutcome[]>;
+} {
+  const outcomes: Promise<StopOutcome>[] = [];
+  return {
+    lingering: (stopped) => outcomes.push(stopped),
+    sent: () => outcomes.length,
+    settled: () => Promise.all(outcomes),
+  };
+}
+
+/** What a run's driver reports it read: give `report` to the run. */
+function reads(): { report: (read: RunRead) => void; all: RunRead[] } {
+  const all: RunRead[] = [];
+  return { report: (read) => all.push(read), all };
+}
+
+/** The report of the statement's totals, waited for (an engine may record them after it ends). */
+async function totals(reported: { all: RunRead[] }): Promise<RunRead | undefined> {
+  const final = () => reported.all.find((read) => read.final);
+  await eventually(async () => final() !== undefined, 20_000);
+  return final();
+}
 
 /** Waits until `check` holds, for at most `ms`; true if it did. */
 async function eventually(check: () => Promise<boolean>, ms: number): Promise<boolean> {
@@ -342,6 +440,41 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(at(after.columns[0]?.data, 0)).toBe(4);
     });
 
+    it("ends a result complete, or saying it was cut, whatever bytes the engine counts", async () => {
+      // A budget the rows fit exactly, by Novi's measure, as the pipeline sets one.
+      const count = 1_000_000;
+      const text = engine.denseRows(count);
+      const unbounded = { ...limits, maxRows: count, maxBytes: Number.MAX_SAFE_INTEGER };
+      const whole = await collect(await run(connection, text), unbounded);
+      expect([whole.rowCount, whole.truncated]).toEqual([count, false]);
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        options({ maxRows: count + 1, maxBytes: whole.bytes }),
+      );
+      const result = await collect(handle, { ...unbounded, maxBytes: whole.bytes });
+      expect(result.rowCount).toBeLessThanOrEqual(count);
+      expect({ rows: result.rowCount, truncated: result.truncated }).toEqual({
+        rows: result.rowCount,
+        truncated: result.rowCount < count,
+      });
+    });
+
+    it("holds no more than its budget allows while it reads one large value", async () => {
+      const budget = 1024;
+      let result: { rowCount: number; truncated: boolean } | undefined;
+      const peak = await peakHeld(async () => {
+        const handle = await connection.run(
+          { kind: "sql", text: engine.wideRows(1, 16 * 1024 * 1024), params: [], kinds: [] },
+          options({ maxBytes: budget }),
+        );
+        result = await collect(handle, { ...limits, maxBytes: budget });
+      });
+      expect(result).toMatchObject({ rowCount: 0, truncated: true });
+      expect(peak).toBeLessThan(BATCH_BYTES + budget + READ_SLACK + MEASURE_NOISE);
+      const after = await rowsOf(await run(connection, "SELECT 5 AS five"));
+      expect(at(after.columns[0]?.data, 0)).toBe(5);
+    });
+
     it("binds parameters as values, never as SQL", async (context) => {
       if (!engine.driver.capabilities.binds) {
         const error = await failure(
@@ -467,12 +600,23 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(at(count.columns[1]?.data, 0)).toBe("Ann Okafor");
     });
 
+    /** Every stop a run sent settled, and was confirmed where the driver says it confirms. */
+    const accounted = async (sent: ReturnType<typeof stops>, expected: number) => {
+      expect(sent.sent()).toBeGreaterThanOrEqual(expected);
+      if (engine.confirmsStops === false) return;
+      const outcomes = await sent.settled();
+      if (engine.driver.capabilities.cancellation === "confirmed") {
+        for (const outcome of outcomes) expect(outcome).toEqual({ confirmed: true });
+      }
+    };
+
     it("cancels a slow query before its columns arrive, and stays usable", async () => {
       const controller = new AbortController();
       const id = runId();
+      const sent = stops();
       const started = connection.run(
         { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
-        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
       );
       started.catch(() => undefined);
       // Stopped while it reads in the engine, where the test can see that.
@@ -482,9 +626,13 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       } else {
         await sleep(200);
       }
+      const aborted = Date.now();
       controller.abort();
       const outcome = await stopped(() => started);
       expect(outcome).toMatchObject({ code: "query-cancelled", before: true });
+      // The caller is answered at once; the engine's confirmation comes through `lingering`.
+      expect(Date.now() - aborted).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 1);
       if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
         expect(await engine.running(id)).toBeNull();
       }
@@ -494,9 +642,11 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("cancels a query while its rows arrive", async () => {
       const controller = new AbortController();
+      const id = runId();
+      const sent = stops();
       const handle = await connection.run(
         { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-        { runId: runId(), signal: controller.signal, timeoutMs: 60_000 },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000, lingering: sent.lingering },
       );
       const started = Date.now();
       let code: string | undefined;
@@ -507,19 +657,25 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       }
       expect(code).toBe("query-cancelled");
       expect(Date.now() - started).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 1);
+      if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
+        expect(await engine.running(id)).toBeNull();
+      }
       const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
       expect(at(after.columns[0]?.data, 0)).toBe(1);
     });
 
     it("stops a slow query at its time limit", async () => {
+      const sent = stops();
       const outcome = await stopped(() =>
         connection.run(
           { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
-          options({ timeoutMs: 250 }),
+          options({ timeoutMs: 250, lingering: sent.lingering }),
         ),
       );
       expect(outcome.code).toBe("query-timeout");
       expect(outcome.ms).toBeLessThan(engine.stopWithinMs);
+      await accounted(sent, 0);
       const after = await rowsOf(await run(connection, "SELECT 2 AS two"));
       expect(at(after.columns[0]?.data, 0)).toBe(2);
     });
@@ -587,19 +743,20 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     it("releases the connection, and stops the work, when reading stops early", async () => {
       for (let i = 0; i < 3; i++) {
         const id = runId();
+        const sent = stops();
         const handle = await connection.run(
           { kind: "sql", text: engine.manyRows(endless()), params: [], kinds: [] },
-          { runId: id, signal: signal(), timeoutMs: 60_000 },
+          { runId: id, signal: signal(), timeoutMs: 60_000, lingering: sent.lingering },
         );
         expect(handle.columns).toHaveLength(2);
         for await (const batch of handle.batches) {
           expect(batch.length).toBeGreaterThan(0);
           break;
         }
+        // Where stopping early sent the engine a stop, the stop is accounted for.
+        await accounted(sent, 0);
         if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
-          expect(await eventually(async () => (await engine.running?.(id)) === null, 2000)).toBe(
-            true,
-          );
+          expect(await engine.running(id)).toBeNull();
         }
       }
       // A handle never read at all is released by return() too.
@@ -622,18 +779,53 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(whole.truncated).toBe(false);
     });
 
-    it("says what the engine calls a run, and what it read, where the engine says", async () => {
-      const handle = await run(connection, engine.manyRows(5000));
+    it("says what the engine calls a run, and what it read however it ends, where the engine says", async () => {
+      const sql = (text: string) => ({ kind: "sql", text, params: [], kinds: [] });
+      const whole = reads();
+      const handle = await connection.run(
+        sql(engine.manyRows(5000)),
+        options({ reportRead: whole.report }),
+      );
       expect(handle.engineId === null || typeof handle.engineId === "string").toBe(true);
       for await (const _ of handle.batches) {
         // Read everything.
       }
-      const read = handle.read?.();
-      if (read === undefined) return;
-      expect(read.final).toBe(true);
-      expect(read.rows).toBeGreaterThan(0);
-      expect(read.bytes).toBeGreaterThan(0);
-      if (!engine.driver.capabilities.billsByRead) expect(read.billedBytes).toBeNull();
+      if (engine.failsAfterReading === undefined) {
+        expect(whole.all).toEqual([]);
+        return;
+      }
+      const read = await totals(whole);
+      expect(read?.rows).toBeGreaterThan(0);
+      expect(read?.bytes).toBeGreaterThan(0);
+      if (!engine.driver.capabilities.billsByRead) expect(read?.billedBytes).toBeNull();
+      // A statement that fails after reading.
+      const failed = reads();
+      const error = await failure(
+        (async () => {
+          const failing = await connection.run(
+            sql(engine.failsAfterReading as string),
+            options({ reportRead: failed.report }),
+          );
+          for await (const _ of failing.batches) {
+            // Read until it fails.
+          }
+        })(),
+      );
+      expect(error.code).toBe("query-failed");
+      expect((await totals(failed))?.rows).toBeGreaterThan(0);
+      // A statement cancelled while its rows arrive.
+      const controller = new AbortController();
+      const cancelled = reads();
+      const endlessHandle = await connection.run(
+        sql(engine.manyRows(endless())),
+        options({ signal: controller.signal, reportRead: cancelled.report }),
+      );
+      await expect(
+        (async () => {
+          for await (const _ of endlessHandle.batches) controller.abort();
+        })(),
+      ).rejects.toMatchObject({ code: "query-cancelled" });
+      expect((await totals(cancelled))?.rows).toBeGreaterThan(0);
     });
 
     it("ends runs in flight when it is closed", async () => {

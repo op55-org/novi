@@ -144,18 +144,30 @@ function toyDriver(id: string, options: ToyOptions): Driver {
                   ? ("integer" as const)
                   : ("string" as const),
           }));
+          // It reads the whole table, and says so; a statement marked to fail
+          // fails after its first rows, and its totals are recorded a moment
+          // after it ended, as a warehouse records them.
+          const failing = request.text.includes("/* fail after reading */");
+          const read = (final: boolean) =>
+            run.reportRead?.({
+              rows: SALES.length,
+              bytes: SALES.length * 32,
+              billedBytes: SALES.length * 32,
+              final,
+            });
           return {
             columns,
             engineId: `toy-${run.runId}`,
             batches: (async function* () {
+              read(false);
               if (rows.length > 0) yield rows;
+              if (failing) {
+                setTimeout(() => read(true), 100);
+                throw new NoviError("query-failed", "The toy failed after reading, as asked.");
+              }
+              read(true);
+              return { complete: true } as const;
             })(),
-            read: () => ({
-              rows: SALES.length,
-              bytes: SALES.length * 32,
-              billedBytes: SALES.length * 32,
-              final: true,
-            }),
           };
         },
         async close() {
@@ -263,7 +275,45 @@ describe("an engine registered from outside", () => {
       .select()
       .from(queryExecutions)
       .where(eq(queryExecutions.id, native.runId));
-    expect(recorded).toMatchObject({ rowsRead: 4, bytesRead: 128, bytesBilled: 128 });
+    expect(recorded).toMatchObject({
+      rowsRead: 4,
+      bytesRead: 128,
+      bytesBilled: 128,
+      readFinal: true,
+    });
+  });
+
+  it("records what a failed run read, and its totals once the engine has them", async () => {
+    const { server, admin, source } = await withToy({
+      driver: toyDriver("toy", { binds: true, sessions: [] }),
+      dialect: toyDialect,
+    });
+    const failed = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: source.id,
+          text: "SELECT region FROM sales /* fail after reading */",
+          tags: [],
+        },
+      },
+    });
+    expect(failed.code).toBe("query-failed");
+    const recorded = async () => {
+      const rows = await server.services.db
+        .select()
+        .from(queryExecutions)
+        .where(eq(queryExecutions.errorCode, "query-failed"));
+      return rows[0];
+    };
+    // Recorded with what it had read when it failed.
+    expect(await recorded()).toMatchObject({ rowsRead: 4, bytesBilled: 128 });
+    // Then the totals the engine recorded after the statement ended.
+    for (let waited = 0; (await recorded())?.readFinal !== true && waited < 5000; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(await recorded()).toMatchObject({ rowsRead: 4, bytesBilled: 128, readFinal: true });
   });
 
   it("runs only SQL without tags on an engine that takes no bound values", async () => {

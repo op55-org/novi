@@ -101,6 +101,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
           reader.issues.push({
             key: "widths",
             column: name,
+            reason: "dropped",
             message: `The column "${name}" is no longer in the results, so the chart no longer uses it.`,
           });
         } else if (typeof width === "number" && Number.isFinite(width)) {

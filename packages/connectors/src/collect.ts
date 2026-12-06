@@ -66,7 +66,10 @@ export interface CollectedColumn {
 export interface Collected {
   columns: CollectedColumn[];
   rowCount: number;
-  /** Whether `maxRows` or `maxBytes` cut the rows short. */
+  /**
+   * Whether the rows were cut short: by `maxRows` or `maxBytes`, or by the
+   * driver, which ended them without the engine saying it reached the end.
+   */
   truncated: boolean;
   /** The bytes of its values, as `maxBytes` counts them. */
   bytes: number;
@@ -74,8 +77,9 @@ export interface Collected {
 
 /**
  * Reads a run's rows into columns. It stops at `maxRows` or `maxBytes` and
- * marks the result truncated, and always releases the handle: when the rows
- * run out, when it stops early, and when reading fails. Between batches it
+ * marks the result truncated, as it does when the driver says the rows were
+ * cut (`RunEnd`), and always releases the handle: when the rows run out,
+ * when it stops early, and when reading fails. Between batches it
  * checks the run's signal and deadline, and lets the event loop turn, so a
  * large result read from a fast source starves neither heartbeats nor
  * cancellation.
@@ -105,6 +109,8 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
       const next = await iterator.next();
       if (next.done) {
         finished = true;
+        // Only an end the driver says is complete is one.
+        if (next.value?.complete !== true) truncated = true;
         break;
       }
       await nextTurn();

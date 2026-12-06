@@ -18,11 +18,16 @@ import {
 const TLS_MODES = ["disable", "require", "verify"] as const;
 type TlsMode = (typeof TLS_MODES)[number];
 
+/**
+ * Every engine starts at encrypted and verified. A source saved without a
+ * choice before this was the default had one written for it when the
+ * application database was migrated, so it keeps what it was saved with.
+ */
+const DEFAULT_TLS: TlsMode = "verify";
+
 /** What differs between engines on the form: defaults and examples. */
 export interface ServerFormOptions {
   port: number;
-  /** The encryption chosen until an administrator chooses another; `require` when absent. */
-  tls?: TlsMode;
   /** An example host, shown in the empty field. */
   host?: string;
   /** An example database name, shown in the empty field. */
@@ -81,7 +86,7 @@ export function serverForm(options: ServerFormOptions): FormSpec {
               { value: "require", label: "Encrypted, certificate not checked" },
               { value: "disable", label: "Off (trusted networks only)" },
             ],
-            default: options.tls ?? "require",
+            default: DEFAULT_TLS,
           },
           {
             key: "caCertificate",
@@ -90,7 +95,7 @@ export function serverForm(options: ServerFormOptions): FormSpec {
             label: "CA certificate (PEM)",
             visibleWhen: { key: "tls", in: ["verify"] },
             // Needed only where the server's certificate is not signed by a public authority.
-            ...(options.tls === "verify" ? { advanced: true } : {}),
+            advanced: true,
           },
         ],
       },
@@ -136,7 +141,7 @@ export function readServerSettings(config: FormValue, options: ServerFormOptions
     database: requiredText(config, "database", "Enter the name of the database."),
     user: requiredText(config, "user", "Enter the user name Novi signs in with."),
     password: secretSetting(config, "password"),
-    tls: choiceSetting(config, "tls", TLS_MODES, options.tls ?? "require"),
+    tls: choiceSetting(config, "tls", TLS_MODES, DEFAULT_TLS),
     ca: textSetting(config, "caCertificate"),
     size: integerSetting(config, "maxConnections", options.connections ?? 5, {
       min: 1,

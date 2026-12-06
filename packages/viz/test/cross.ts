@@ -1,0 +1,155 @@
+import type { ResultSet } from "@novi/core";
+import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
+
+/**
+ * Results made as a cross of what a drawing can get wrong: each kind of
+ * grouping (a name, a time, a number, bins of a number) alone and in
+ * pairs, with one or two measures that add up or not, and each of those
+ * with a missing value in each column in turn, negative and zero values,
+ * a group on two rows, and the rows cut short.
+ */
+
+type Value = string | number | null;
+
+interface Grouping {
+  spec: ColumnSpec;
+  values: readonly Value[];
+}
+
+const MONTHS = periods({ year: 2026, month: 1 }, 3, "month");
+
+const GROUPINGS = {
+  name: {
+    spec: { name: "team", displayName: "Team", baseType: "string" },
+    values: ["A", "B", "C"],
+  },
+  other: {
+    spec: { name: "region", displayName: "Region", baseType: "string" },
+    values: ["East", "West"],
+  },
+  time: {
+    spec: { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+    values: MONTHS,
+  },
+  number: {
+    spec: { name: "size", displayName: "Size", baseType: "integer" },
+    values: [10, 20, 30],
+  },
+  bins: {
+    spec: {
+      name: "change_bins",
+      displayName: "Change: 10 bins",
+      baseType: "integer",
+      binning: { width: 10, origin: 0 },
+    },
+    values: [-10, 0, 10],
+  },
+} satisfies Record<string, Grouping>;
+
+const COUNT: ColumnSpec = {
+  name: "count",
+  displayName: "Count",
+  baseType: "integer",
+  kind: "aggregation",
+  additive: true,
+};
+const AVERAGE: ColumnSpec = {
+  name: "average",
+  displayName: "Average",
+  baseType: "float",
+  kind: "aggregation",
+  additive: false,
+};
+
+const SHAPES: readonly (readonly Grouping[])[] = [
+  [],
+  [GROUPINGS.name],
+  [GROUPINGS.time],
+  [GROUPINGS.number],
+  [GROUPINGS.bins],
+  [GROUPINGS.name, GROUPINGS.other],
+  [GROUPINGS.time, GROUPINGS.name],
+  [GROUPINGS.name, GROUPINGS.number],
+];
+
+const MEASURES: readonly (readonly ColumnSpec[])[] = [[COUNT], [COUNT, AVERAGE], [AVERAGE]];
+
+/** Every row of a grid of the groupings' values, with measures from a sequence. */
+function grid(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): Value[][] {
+  let rows: Value[][] = [[]];
+  for (const grouping of groupings) {
+    rows = rows.flatMap((row) => grouping.values.map((value) => [...row, value]));
+  }
+  return rows.map((row, index) => [
+    ...row,
+    ...measures.map((measure, which) =>
+      measure.additive ? 3 + ((index * 7 + which * 5) % 11) : 10.5 + ((index * 3 + which) % 5),
+    ),
+  ]);
+}
+
+/** A result's name in a failure: its groupings and measures. */
+function nameOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): string {
+  const by = groupings.map((grouping) => grouping.spec.name).join(" and ") || "nothing";
+  return `${measures.map((measure) => measure.name).join(" and ")} by ${by}`;
+}
+
+/** The base results: each shape with each set of measures, as they are. */
+export function crossBases(): { name: string; result: ResultSet }[] {
+  return SHAPES.flatMap((groupings) =>
+    MEASURES.map((measures) => ({
+      name: nameOf(groupings, measures),
+      result: makeResult(
+        [...groupings.map((grouping) => grouping.spec), ...measures],
+        grid(groupings, measures),
+      ),
+    })),
+  );
+}
+
+/** Every result of the cross: the bases, and each with what can go wrong. */
+export function crossResults(): { name: string; result: ResultSet }[] {
+  return SHAPES.flatMap((groupings) =>
+    MEASURES.flatMap((measures) => {
+      const specs = [...groupings.map((grouping) => grouping.spec), ...measures];
+      const rows = grid(groupings, measures);
+      const name = nameOf(groupings, measures);
+      const out = [{ name, result: makeResult(specs, rows) }];
+      const changed = (label: string, change: (copy: Value[][]) => Value[][]) =>
+        out.push({
+          name: `${name}, ${label}`,
+          result: makeResult(specs, change(rows.map((row) => [...row]))),
+        });
+      specs.forEach((spec, column) => {
+        changed(`${spec.name} missing in a row`, (copy) => {
+          const row = copy[Math.min(1, copy.length - 1)];
+          if (row) row[column] = null;
+          return copy;
+        });
+      });
+      measures.forEach((measure, which) => {
+        const column = groupings.length + which;
+        changed(`${measure.name} negative and zero`, (copy) => {
+          const first = copy[0];
+          const last = copy.at(-1);
+          if (first) first[column] = -4;
+          if (last && copy.length > 1) last[column] = 0;
+          return copy;
+        });
+      });
+      if (groupings.length > 0) {
+        changed("a group on two rows", (copy) => {
+          const first = copy[0];
+          return first
+            ? [...copy, first.map((value, index) => (index < groupings.length ? value : 2))]
+            : copy;
+        });
+      }
+      out.push({
+        name: `${name}, cut short`,
+        result: makeResult(specs, rows, { truncated: true }),
+      });
+      return out;
+    }),
+  );
+}

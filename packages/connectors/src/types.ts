@@ -30,20 +30,41 @@ import type {
  * - **Limits are stated, and the engine enforces what it can.** The time,
  *   row, and byte limits of `RunOptions` (and the most a statement may read)
  *   are also set as the engine's own where it has them
- *   (`capabilities.limits` says which). An engine's limit never cuts a
- *   result short of what Novi's limit would keep: a row limit is set above
- *   the rows asked for, a byte limit at a margin above Novi's measure.
- *   Whatever the engine does, `collect` enforces Novi's limits on what
- *   arrives.
+ *   (`capabilities.limits` says which). Novi's own measure is what cuts a
+ *   result; an engine's limit is a backstop, set no tighter than Novi's,
+ *   that either fails the run with an error the driver recognizes or ends
+ *   the rows saying they were cut (`RunEnd`). Whatever the engine does,
+ *   `collect` enforces Novi's limits on what arrives.
  * - **Cancelling works at every point**: before a run's columns have
  *   arrived (the promise of `run` rejects), while rows arrive, and when the
  *   caller stops reading early (`return()` on `batches`), which stops the
  *   rest of the work in the engine where the engine can be stopped.
  *   `capabilities.cancellation` says how firmly; nothing promises more.
- * - **A result cut short by an error never looks complete.** An error that
- *   arrives after rows did ends `batches` with that error.
- * - **What a run read** is reported where the engine says
- *   (`RunHandle.read`): while it runs, and its totals once it ends.
+ * - **A stop is answered at once and accounted for until it is done.** The
+ *   caller is answered as soon as it cancels; every stop the driver sends
+ *   the engine is handed to `RunOptions.lingering`, which settles once the
+ *   engine confirmed the statement ended or a stated bound passed, and says
+ *   which (`StopOutcome`). The request that stops a statement has capacity
+ *   of its own, apart from the connections statements hold, and a fixed
+ *   size.
+ * - **What a run may still read bounds what the driver holds.** A driver
+ *   holds at most the batch it builds (`BATCH_BYTES`), plus what the run
+ *   may still read (`RunOptions.maxBytes`), plus `READ_SLACK`, plus a
+ *   constant of its own: a row larger than the remaining budget plus
+ *   `READ_SLACK` is not taken in (the reader stops before holding it, and
+ *   the rows end cut by bytes), or is handed over as an `OversizeValue`
+ *   where that can be done without holding it. What arrives in pieces is
+ *   scanned once. (SQLite's worker thread reads a value before measuring
+ *   it, apart from the server's thread.)
+ * - **A result is complete only when the engine said it reached the end.**
+ *   `batches` ends with a `RunEnd`: complete when the engine said there are
+ *   no more rows, else why the rows were cut. There is no way to end them
+ *   early without saying so. An error that arrives after rows did ends
+ *   `batches` with that error.
+ * - **What a run read is reported however it ends**, where the engine
+ *   says (`RunOptions.reportRead`): before columns arrive, while rows
+ *   arrive, and its totals once the statement has ended, whether its rows
+ *   were complete, cut, stopped, or failed.
  * - **A listing says what it covered by its order.** `introspect` gives the
  *   tables of each schema together, in order of schema and then name as the
  *   engine sorts them, and ends only once it has listed every table of its
@@ -62,11 +83,20 @@ import type {
  *
  * | Value | Means |
  * | --- | --- |
- * | `confirmed` | The engine is told to stop the statement and confirms it stopped (the statement fails as cancelled, or the engine answers the request to stop it). |
+ * | `confirmed` | The engine is told to stop the statement and confirms it stopped (the statement fails as cancelled, or the engine answers the request to stop it). Every stop is confirmed, or reported as not (`StopOutcome`). |
  * | `disconnect` | The connection running it is destroyed, and the engine is expected to stop when it notices. |
  * | `abandon` | Novi stops waiting for the statement; the engine may run it to its end. |
  */
 export type Cancellation = "confirmed" | "disconnect" | "abandon";
+
+/**
+ * How a statement a run stopped ended in the engine, as the driver could
+ * tell: confirmed (the engine said it ended, or nothing of it was running),
+ * or not, with why in words for an administrator (the request to stop it
+ * failed, or went unanswered and the engine's own time limit for the
+ * statement was waited out).
+ */
+export type StopOutcome = { confirmed: true } | { confirmed: false; reason: string };
 
 /** The run limits an engine enforces itself, besides Novi's own on what arrives. */
 export interface EngineLimits {
@@ -74,7 +104,11 @@ export interface EngineLimits {
   time: boolean;
   /** A limit on the rows of the result (`RunOptions.maxRows`). */
   rows: boolean;
-  /** A limit on the bytes of the result (`RunOptions.maxBytes`). */
+  /**
+   * A limit on the bytes of the result (`RunOptions.maxBytes`) that the
+   * driver tells apart from the end of the rows: false where the engine's
+   * count of bytes cannot be related to Novi's.
+   */
   bytes: boolean;
   /** A limit on the data a statement reads (`RunOptions.maxReadBytes`). */
   read: boolean;
@@ -295,15 +329,17 @@ export interface RunOptions {
    * At most this many rows are wanted; unlimited when absent. Where the
    * engine has a result limit that stops rather than fails, the driver sets
    * it to at least this, so the engine stops producing rows Novi would not
-   * keep. Rows past it may still arrive: `collect` keeps only what it may.
+   * keep, and ends the rows as cut (`RunEnd`) once this many have arrived,
+   * since the engine does not say whether it stopped early. Rows past it
+   * may still arrive: `collect` keeps only what it may.
    */
   maxRows?: number | undefined;
   /**
    * About how many bytes (as `valueBytes` counts them) the run may still
    * read; unlimited when absent. A value larger than what remains is not
-   * handed over: an `OversizeValue` stands in for it, and the run's reader
-   * stops there. Each batch also ends at about `BATCH_BYTES`, whatever its
-   * row count.
+   * handed over: an `OversizeValue` stands in for it, and the rows end
+   * there, cut by bytes. Each batch also ends at about `BATCH_BYTES`,
+   * whatever its row count.
    */
   maxBytes?: number | undefined;
   /**
@@ -314,12 +350,24 @@ export interface RunOptions {
    */
   maxReadBytes?: number | undefined;
   /**
-   * Called when a stopped run's work goes on in the engine after the run has
-   * ended for the caller (SQLite finishes the step it is in): `stopped`
-   * settles once that work has really ended. The caller counts the run
-   * against its limits until then.
+   * Called once for each stop the driver sends the engine (a cancel, the
+   * time limit, the caller stopping early, closing) with how it ended:
+   * `stopped` settles once the engine confirmed the statement ended, or a
+   * stated bound passed (the engine's own time limit for the statement),
+   * and never rejects. The caller is answered at once and counts the run
+   * against its limits until `stopped` settles.
    */
-  lingering?: ((stopped: Promise<void>) => void) | undefined;
+  lingering?: ((stopped: Promise<StopOutcome>) => void) | undefined;
+  /**
+   * Told what the statement has read, by the engine's own account, however
+   * the run ends: before its columns arrive, while rows arrive, and after a
+   * stop, a limit, or an error. Each call replaces the one before. The last
+   * has `final: true` once the engine's totals are known, which may come
+   * after `batches` has ended, or after `run` failed (an engine that
+   * records a statement's totals only once it has ended). Never called
+   * where the engine does not say.
+   */
+  reportRead?: ReadReport | undefined;
 }
 
 /**
@@ -377,18 +425,32 @@ export interface RunRead {
   final: boolean;
 }
 
+/** Told what a statement has read (`RunOptions.reportRead`). */
+export type ReadReport = (read: RunRead) => void;
+
+/**
+ * How a run's rows ended: complete, or cut, and by what. A driver says it
+ * as the value `batches` ends with.
+ *
+ * | Value | Means |
+ * | --- | --- |
+ * | `{ complete: true }` | The engine said there are no more rows. |
+ * | `{ complete: false, cut: "rows" }` | A row limit ended them: `RunOptions.maxRows` rows arrived, or an engine's row limit set at it. |
+ * | `{ complete: false, cut: "bytes" }` | What the run may still read (`RunOptions.maxBytes`) ran out, or an engine's byte limit ended them. |
+ * | `{ complete: false, cut: "stopped" }` | The caller stopped reading (`return()` on `batches`). |
+ */
+export type RunEnd = { complete: true } | { complete: false; cut: "rows" | "bytes" | "stopped" };
+
 export interface RunHandle {
   columns: RunColumn[];
-  /** Rows in order, each an array in the columns' order. */
-  batches: AsyncIterable<DriverValue[][]>;
+  /**
+   * Rows in order, each an array in the columns' order. They end with how
+   * they ended (`RunEnd`), or with an error.
+   */
+  batches: AsyncIterable<DriverValue[][], RunEnd>;
   /**
    * What the engine calls the statement (its query id, statement id, or
    * the label it shows); null where it names none.
    */
   engineId: string | null;
-  /**
-   * What the statement has read so far, while it runs, and its totals once
-   * `batches` has ended (`final`). Absent where the engine does not say.
-   */
-  read?: (() => RunRead) | undefined;
 }

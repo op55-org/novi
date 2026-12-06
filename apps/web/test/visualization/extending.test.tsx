@@ -8,9 +8,11 @@ import {
   type ElementRenderer,
   family,
   fit,
+  IssueList,
   isNumber,
   misfit,
   readCommon,
+  rowsMeeting,
   SettingsReader,
   type StoredSettings,
   shapeOf,
@@ -120,14 +122,19 @@ const dotPlotImplementation: VisualizationImplementation<DotSettings> = {
     const { settings, table } = input;
     const x = settings.label ?? "";
     const y = settings.value ?? "";
+    // Herceg leaves out a dot with no number: count those rows, so the page
+    // and the description say how many and why.
+    const issues = new IssueList(input);
+    rowsMeeting(table, [{ column: y, need: "value" }], issues);
     return {
       kind: "chart",
       options: {
-        ...baseOptions(input, settings),
+        ...baseOptions(input, settings, { issues }),
         marks: [point(table, { id: "dots", x, y, radius: settings.large ? 8 : 4 })],
       },
       series: [],
       marks: { dots: { table, dimensions: [x], measures: [y] } },
+      issues: issues.issues,
       truncated: input.result.truncated,
     };
   },
@@ -413,6 +420,22 @@ describe("a visualization added by registering it", () => {
     const panel = within(screen.getByTestId("panel"));
     await userEvent.setup().click(await panel.findByRole("switch", { name: "Large dots" }));
     expect(stored()).toEqual({ large: true });
+  });
+
+  it("says how many rows it leaves out and why, as the built-in ones do", async () => {
+    const onRender = vi.fn<(rendered: VisualizationRendered) => void>();
+    const gap = fixtures.makeResult(byCategory.columns, [
+      ["Kitchen", 10],
+      ["Books", null],
+      ["Toys", 7],
+    ]);
+    withRegistry(
+      <Page type="dot-plot" run={{ status: "done", result: gap }} onRender={onRender} />,
+    );
+    await waitFor(() => expect(onRender).toHaveBeenCalledWith({ type: "dot-plot", kind: "chart" }));
+    expect(screen.getByRole("note").textContent).toBe(
+      "1 row has no Sum of Total and is not shown.",
+    );
   });
 
   it("has every state: its skeleton while loading, and a way out where it does not fit", async () => {

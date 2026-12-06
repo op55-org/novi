@@ -1,4 +1,4 @@
-import { type ResultSet, valueAt } from "@novi/core";
+import { valueAt } from "@novi/core";
 import {
   type CommonSettings,
   distinct,
@@ -6,9 +6,11 @@ import {
   type ElementRenderer,
   family,
   fit,
+  IssueList,
   isNumber,
   misfit,
   readCommon,
+  rowsMeeting,
   SettingsReader,
   shapeOf,
   titleSection,
@@ -27,7 +29,7 @@ interface RankedSettings extends CommonSettings {
   label: string | null;
   value: string | null;
   order: "descending" | "ascending";
-  /** Rows shown at most; the rest are summed into one line. */
+  /** Rows shown at most; the rest are counted on one line. */
   limit: number;
 }
 
@@ -36,7 +38,11 @@ interface Row {
   value: number;
 }
 
-/** The rows to draw: each name and its number, in order, the ones past the limit left out. */
+/**
+ * The rows to draw: each name and its number, in order, the ones past the
+ * limit left out. A row without a finite number is left out too, and
+ * counted by `build`.
+ */
 function rows({ result, settings }: ElementInput<RankedSettings>): { shown: Row[]; left: number } {
   const column = (name: string | null) =>
     result.data[result.columns.findIndex((candidate) => candidate.name === name)];
@@ -46,7 +52,7 @@ function rows({ result, settings }: ElementInput<RankedSettings>): { shown: Row[
   const all: Row[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const value = valueAt(values, row);
-    if (typeof value !== "number") continue;
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
     all.push({ label: String(valueAt(labels, row) ?? "–"), value });
   }
   const sign = settings.order === "ascending" ? 1 : -1;
@@ -214,11 +220,18 @@ const implementation: VisualizationImplementation<RankedSettings> = {
     };
     return { settings, issues: reader.issues };
   },
-  build: ({ result }: { result: ResultSet }) => ({
-    kind: "element",
-    renderer,
-    truncated: result.truncated,
-  }),
+  build(input) {
+    // The rows `rows` leaves out for having no number, counted: the page says how many.
+    const issues = new IssueList(input);
+    const value = input.settings.value;
+    if (value !== null) rowsMeeting(input.table, [{ column: value, need: "value" }], issues);
+    return {
+      kind: "element",
+      renderer,
+      truncated: input.result.truncated,
+      issues: issues.issues,
+    };
+  },
 };
 
 /** The example's definition: what the picker reads, and its implementation when used. */

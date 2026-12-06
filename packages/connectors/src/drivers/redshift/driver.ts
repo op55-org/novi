@@ -24,20 +24,14 @@ import {
   type ServerSettings,
   serverForm,
 } from "../server-settings.ts";
-import {
-  type CatalogContext,
-  type CatalogPage,
-  LATE_BINDING_COLUMNS,
-  MATERIALIZED_VIEWS,
-  readExternalPage,
-  readLocalPage,
-} from "./catalog.ts";
+import { readCatalog } from "./catalog.ts";
 import {
   redshiftBaseType,
   redshiftRowBytes,
   redshiftTypeName,
   redshiftTypeParser,
 } from "./types.ts";
+import { readRecorded } from "./usage.ts";
 
 /**
  * Amazon Redshift, provisioned or serverless, over its PostgreSQL wire
@@ -49,8 +43,9 @@ import {
  * with its label as the session's `query_group` (so an administrator finds
  * it in `SYS_QUERY_HISTORY.query_label` and can route Novi's runs to a WLM
  * queue) and `statement_timeout` a little above the run's own limit. Rows
- * are read through the protocol's cursor: Redshift materializes the whole
- * result on the leader node and hands it over a read at a time.
+ * are read a few at a time through the protocol's portal. Amazon says a
+ * `DECLARE` cursor's whole result is gathered on the leader node first;
+ * whether a portal's is has not been established.
  */
 
 /** The time limit for reading the catalog. */
@@ -62,11 +57,12 @@ const TEST_TIMEOUT_MS = 15_000;
  * The form's defaults. Redshift's certificates are issued by AWS
  * Certificate Manager, under Amazon's root authorities, which Node trusts,
  * so encryption is verified unless an administrator chooses otherwise.
- * Four connections leave a slot of the default WLM queue (five) to others.
+ * With manual workload management, the default queue has five slots, and
+ * four connections leave one to others; automatic workload management
+ * decides how many statements run at once itself.
  */
 const FORM_OPTIONS: ServerFormOptions = {
   port: 5439,
-  tls: "verify",
   host: "examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com",
   database: "dev",
   connections: 4,
@@ -311,6 +307,8 @@ export function redshiftDriver(): Driver {
         // Redshift ends a cancelled statement, or ends it at statement_timeout.
         cancelGraceMs: null,
         rowBytes: redshiftRowBytes,
+        // Redshift records what a statement read once it has ended.
+        recordedRead: readRecorded,
       };
       return new RedshiftConnection(new WirePool(settings, context, engine), refusal);
     },
@@ -346,52 +344,15 @@ class RedshiftConnection implements Connection {
     return { version: `Amazon ${redshift[0]}` };
   }
 
-  async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
+  introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     this.#check();
     const schemas =
       options.schemas === undefined || options.schemas.length === 0 ? null : [...options.schemas];
-    let late: Promise<Record<string, unknown>[]> | null = null;
-    let materialized: Promise<ReadonlySet<string>> | null = null;
-    const context: CatalogContext = {
-      lateBinding: () => {
-        late ??= this.#wire.session(INTROSPECT_TIMEOUT_MS, async (client) => {
-          return (await client.query<Record<string, unknown>>(LATE_BINDING_COLUMNS)).rows;
-        });
-        return late;
-      },
-      // A user who owns no materialized view, and may not see others' in
-      // SVV_MV_INFO, sees them as views.
-      materialized: () => {
-        materialized ??= this.#wire
-          .session(INTROSPECT_TIMEOUT_MS, async (client) => {
-            const rows = (await client.query<Record<string, unknown>>(MATERIALIZED_VIEWS)).rows;
-            return new Set(rows.map((row) => `${String(row.schema)}\u0000${String(row.name)}`));
-          })
-          .catch(() => new Set<string>());
-        return materialized;
-      },
-    };
-    const phases: ((after: [string, string]) => Promise<CatalogPage>)[] = [
-      (after) =>
-        this.#wire.session(INTROSPECT_TIMEOUT_MS, (client) =>
-          readLocalPage(client, schemas, after, context),
-        ),
-      (after) =>
-        this.#wire.session(INTROSPECT_TIMEOUT_MS, (client) =>
-          readExternalPage(client, schemas, after),
-        ),
-    ];
-    for (const readPage of phases) {
-      let after: [string, string] | null = ["", ""];
-      while (after !== null) {
-        if (options.signal?.aborted) {
-          throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-        }
-        const page: CatalogPage = await readPage(after);
-        if (page.tables.length > 0) yield page.tables;
-        after = page.next;
-      }
-    }
+    return readCatalog(
+      (work) => this.#wire.session(INTROSPECT_TIMEOUT_MS, work),
+      schemas,
+      options.signal,
+    );
   }
 
   run(request: RunRequest, options: RunOptions): Promise<RunHandle> {

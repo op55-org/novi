@@ -7,6 +7,7 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
+  derive,
   type Format,
   line,
   rule,
@@ -18,11 +19,11 @@ import { chosenColor, colorScale, emptyColor } from "../colors.ts";
 import {
   columnNamed,
   family,
+  isAdditive,
   isDimension,
   isMeasure,
   isNumber,
   isTemporal,
-  isTimeDimension,
   type VizColumn,
 } from "../columns.ts";
 import type {
@@ -57,7 +58,13 @@ import {
   titleSection,
 } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
-import { nestedNames } from "../suitability.ts";
+import {
+  axisGrouping,
+  barsAlong,
+  covering,
+  nestedNames,
+  ONE_ROW_PER_PLACE,
+} from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
@@ -70,6 +77,7 @@ import {
   valueAxisFormat,
   valueNames,
   withMeasureTitles,
+  withNames,
   withSeriesTitles,
 } from "./common.ts";
 
@@ -109,25 +117,6 @@ export const MAX_SERIES = 20;
 const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(column);
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
-/** The default x: a time grouping, else the first grouping, else the first time column. */
-function defaultX(
-  columns: readonly VizColumn[],
-  stats: ResultStats,
-  kind: CartesianKind,
-): string | null {
-  const dimensions = columns.filter(isDimension);
-  // Products within their categories: a bar per product.
-  const nested = kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
-  if (nested) return nested.inner.name;
-  if (kind !== "row") {
-    const timeDimension = dimensions.find(isTimeDimension);
-    if (timeDimension) return timeDimension.name;
-  }
-  const categorical = dimensions.find((column) => !isTemporal(column));
-  if (kind === "row" && categorical) return categorical.name;
-  return dimensions[0]?.name ?? columns.find(isTemporal)?.name ?? null;
-}
-
 export function resolveCartesian(
   kind: CartesianKind,
   columns: readonly VizColumn[],
@@ -136,7 +125,7 @@ export function resolveCartesian(
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
   const common = readCommon(reader);
-  const x = reader.column("x", xCandidate, () => defaultX(columns, stats, kind));
+  const x = reader.column("x", xCandidate, () => axisGrouping(columns, stats, kind)?.name ?? null);
   const measures = columns.filter((column) => yCandidate(column) && column.name !== x);
   const y = reader.columnList(
     "y",
@@ -184,14 +173,26 @@ export function resolveCartesian(
   const stacking = series !== null && x !== null && statsOf(stats, x).distinct < stats.rowCount;
 
   const stackOptions: readonly Stack[] = ["none", "stacked", "normalized"];
+  // A stack adds its parts up: only measures that add up stack.
+  const unstackable = yDrawn
+    .map((name) => columnNamed(columns, name))
+    .find((column) => column !== undefined && !isAdditive(column));
   let stack =
     kind === "area" || kind === "bar" || kind === "row"
       ? reader.choice(
           "stack",
           stackOptions,
-          kind === "area" && (stacking || yDrawn.length > 1) ? "stacked" : "none",
+          kind === "area" && (stacking || yDrawn.length > 1) && !unstackable ? "stacked" : "none",
         )
       : "none";
+  if (stack !== "none" && unstackable) {
+    reader.issues.push({
+      key: "stack",
+      column: unstackable.name,
+      message: `Stacking adds values up, and "${unstackable.displayName}" does not add up; the values are drawn ${kind === "area" ? "overlapping" : "side by side"}.`,
+    });
+    stack = "none";
+  }
   // Shares of a whole have no meaning for negative values: they stack signed.
   if (stack === "normalized" && yDrawn.some((name) => !nonNegativeStats(stats, name))) {
     reader.issues.push({
@@ -270,6 +271,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension" },
       min: 1,
       max: 1,
+      titles: [kind === "row" ? "yTitle" : "xTitle"],
     },
     {
       kind: "column",
@@ -278,6 +280,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "measure", families: ["number"] },
       min: kind === "combo" ? 2 : 1,
       max: 12,
+      titles: [kind === "row" ? "xTitle" : "yTitle"],
     },
   ];
   if (kind !== "combo") {
@@ -447,6 +450,40 @@ export function fillPeriods(
   return table(columns, { origin: source });
 }
 
+/** Why a chart whose rows share places, and that could split them, does not draw them. */
+const SPLIT_THEM =
+  "Its rows share places along the axis and would be drawn over each other: split them by a grouping in its settings.";
+
+/**
+ * Whether two rows drawn share a place: a value along the axis (a missing
+ * one too, on a category axis, where it is the empty group), and a series.
+ */
+function sharePlaces(source: HercegTable, x: string, series: string | undefined): boolean {
+  const seen = new Set<string>();
+  const category = source.kind(x) === "category";
+  for (let row = 0; row < source.length; row++) {
+    const at = source.value(x, row);
+    if (!category && (typeof at !== "number" || !Number.isFinite(at))) continue;
+    const key = JSON.stringify([at, series === undefined ? null : source.value(series, row)]);
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/** Whether rows are in the order of a field's numbers, rows without one last (as Herceg sorts). */
+function ascending(source: HercegTable, field: string): boolean {
+  const values = source.numbers(field);
+  let before = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    const at = Number.isNaN(value) ? Number.POSITIVE_INFINITY : value;
+    if (at < before) return false;
+    before = at;
+  }
+  return true;
+}
+
 /** Whether some value of a field is on more than one row. */
 function repeats(source: HercegTable, field: string): boolean {
   const seen = new Set<string | number | null>();
@@ -458,25 +495,41 @@ function repeats(source: HercegTable, field: string): boolean {
   return false;
 }
 
-/** The order of categories along their axis: as in the results, or by the first measure. */
+/**
+ * The order of categories along their axis by the first measure: by each
+ * category's total where the measure adds up, else by its largest value,
+ * which needs no adding.
+ */
 function sortedCategories(
   source: HercegTable,
   x: string,
-  measure: string,
+  measure: VizColumn,
   order: "descending" | "ascending",
 ): string[] {
   const { codes, dictionary } = source.categories(x);
   const totals = new Map<string, number>();
-  const values = source.numbers(measure);
+  const values = source.numbers(measure.name);
+  const adds = isAdditive(measure);
   for (let row = 0; row < source.length; row++) {
     const label = dictionary[codes[row] ?? -1];
     if (label === undefined) continue;
     const value = values[row] ?? Number.NaN;
-    totals.set(label, (totals.get(label) ?? 0) + (Number.isNaN(value) ? 0 : value));
+    const before = totals.get(label);
+    if (Number.isNaN(value)) {
+      if (before === undefined) totals.set(label, adds ? 0 : Number.NEGATIVE_INFINITY);
+    } else if (before === undefined) {
+      totals.set(label, value);
+    } else {
+      totals.set(label, adds ? before + value : Math.max(before, value));
+    }
   }
-  const sorted = [...totals.entries()].sort((a, b) =>
-    order === "descending" ? b[1] - a[1] : a[1] - b[1],
-  );
+  // Categories with no value at all (−∞) tie, after the others.
+  const sorted = [...totals.entries()].sort((a, b) => {
+    if (a[1] === b[1]) return 0;
+    if (a[1] === Number.NEGATIVE_INFINITY) return 1;
+    if (b[1] === Number.NEGATIVE_INFINITY) return -1;
+    return order === "descending" ? b[1] - a[1] : a[1] - b[1];
+  });
   return sorted.map(([label]) => label);
 }
 
@@ -511,20 +564,37 @@ export function buildCartesian(
   const seriesColumn = settings.series === null ? undefined : columnNamed(columns, settings.series);
   const timeX = isTemporal(x);
   const categoryX = family(x) === "string" || family(x) === "boolean";
+  const barred =
+    kind === "bar" ||
+    kind === "row" ||
+    (kind === "combo" &&
+      measures.some(
+        (column, index) =>
+          (settings.seriesSettings[column.name]?.display ?? (index === 0 ? "bar" : "line")) ===
+          "bar",
+      ));
+  const thin = barred ? barsAlong(x) : undefined;
+  if (thin) throw new NoviError("unsupported", thin);
 
-  // Series: a grouping's values, or the measures themselves.
+  // Series: a grouping's values (a number's or a time's as names), or the
+  // measures themselves.
+  const named = seriesColumn
+    ? withNames(input, input.table, seriesColumn)
+    : { table: input.table, fields: input.fields, titles: {} };
+  const source = named.table;
   const seriesKeys = seriesColumn
-    ? categoryValues(input.table, seriesColumn.name)
+    ? categoryValues(source, seriesColumn.name)
     : measures.map((column) => column.name);
   const overrides: Record<string, string | undefined> = {};
   const titles: Record<string, string> = {};
   for (const key of seriesKeys) {
     const own = settings.seriesSettings[key];
     if (own?.color) overrides[key] = own.color;
-    if (own?.title) titles[key] = own.title;
+    const title = own?.title ?? named.titles[key];
+    if (title !== undefined) titles[key] = title;
   }
   const fields = seriesColumn
-    ? withSeriesTitles(input.fields, seriesColumn.name, titles)
+    ? withSeriesTitles(named.fields, seriesColumn.name, titles)
     : withMeasureTitles(input.fields, titles);
   const single = !seriesColumn && measures.length === 1;
   const scale = colorScale(seriesKeys, context.theme, overrides);
@@ -544,10 +614,10 @@ export function buildCartesian(
   const needs: Needed[] = [];
   if (!categoryX) needs.push({ column: x.name, need: "value" });
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
-  rowsMeeting(input.table, needs, issues);
+  rowsMeeting(source, needs, issues);
 
   // Rows: missing periods filled where asked, along a time grouping.
-  let data = input.table;
+  let data = source;
   if (
     timeX &&
     settings.missing === "zero" &&
@@ -555,14 +625,30 @@ export function buildCartesian(
   ) {
     data =
       fillPeriods(
-        input.table,
+        source,
         x,
         seriesColumn?.name ?? null,
         measures.map((column) => column.name),
         0,
         result.timeZone,
         issues,
-      ) ?? input.table;
+      ) ?? source;
+  }
+  // Herceg joins a line's points, and an area's, in the order of its rows:
+  // along times and numbers they are handed in the axis' order, so a line
+  // never runs back over the points it passed.
+  if (!categoryX && !ascending(data, x.name)) data = derive(data).sort(x.name).table();
+  // Rows sharing a place along the axis (and a series) would be drawn over
+  // each other, unless they stack: then they add up, as they may.
+  if (settings.stack === "none" || kind === "line" || kind === "combo") {
+    if (sharePlaces(data, x.name, seriesColumn?.name)) {
+      const split =
+        seriesColumn === undefined && columns.some((column) => isDimension(column) && column !== x);
+      throw new NoviError(
+        "unsupported",
+        split ? SPLIT_THEM : (covering(columns, stats, x, kind !== "combo") ?? ONE_ROW_PER_PLACE),
+      );
+    }
   }
   const continuity =
     timeX && settings.missing === "gap" && x.unit !== undefined
@@ -605,6 +691,33 @@ export function buildCartesian(
   const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
 
+  // Axes. The value axis (the left one, of a combo) spans what is drawn
+  // along it; an end a person set is kept, and rows drawn past it counted.
+  const left =
+    kind === "combo"
+      ? measures.filter(
+          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
+        )
+      : measures;
+  const extents = valueExtents(
+    kind,
+    settings,
+    data,
+    x.name,
+    seriesColumn?.name,
+    seriesKeys,
+    left.map((column) => column.name),
+  );
+  const span = extentOf(extents);
+  const valueFormat =
+    settings.stack === "normalized"
+      ? { style: "percent" as const, maximumFractionDigits: 0 }
+      : valueAxisFormat(
+          left,
+          settings.columns,
+          stats,
+          settings.stack === "stacked" ? span : undefined,
+        );
   const drawn: Drawn = { marks: [], info: {} };
   const markInfo = (table: HercegTable, names: readonly string[]): MarkInfo => ({
     table,
@@ -627,8 +740,18 @@ export function buildCartesian(
     );
     drawn.info.line = markInfo(data, yNames);
   } else if (kind === "area") {
+    // A stack breaks where a series' continuity does, so it leaves the
+    // gaps lines leave; across a missing period it connects each series
+    // between its neighbors, as a line does, instead of dropping it to zero.
+    const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
     const stack =
-      settings.stack === "normalized" ? ("fill" as const) : settings.stack === "stacked";
+      settings.stack === "none"
+        ? undefined
+        : seriesColumn && settings.missing === "connect"
+          ? { offset, gaps: "interpolate" as const }
+          : offset === "fill"
+            ? ("fill" as const)
+            : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -637,8 +760,8 @@ export function buildCartesian(
         ...seriesOption,
         ...singleColor,
         curve,
-        ...(stack !== false ? { stack } : {}),
-        ...(continuity && stack === false ? { continuity } : {}),
+        ...(stack !== undefined ? { stack } : {}),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
@@ -649,9 +772,11 @@ export function buildCartesian(
         : settings.stack === "stacked"
           ? true
           : undefined;
+    // Values on bars are written as their axis writes them ("1.5M" beside
+    // an axis of "1M", "2M"); tooltips and the table give them in full.
     const labels = settings.labels
-      ? stack === "fill"
-        ? { format: { style: "percent" as const, maximumFractionDigits: 0 } }
+      ? valueFormat !== undefined && typeof valueFormat !== "function"
+        ? { format: valueFormat }
         : true
       : undefined;
     if (kind === "bar") {
@@ -693,7 +818,13 @@ export function buildCartesian(
         text(data, {
           x: x.name,
           y: { field: name, offset: -10 },
-          label: { field: name, overlap: "hide" },
+          label: {
+            field: name,
+            overlap: "hide",
+            ...(valueFormat !== undefined && typeof valueFormat !== "function"
+              ? { format: valueFormat }
+              : {}),
+          },
           pick: false,
           inspect: false,
         }),
@@ -715,35 +846,25 @@ export function buildCartesian(
     );
   }
 
-  // Axes.
-  const valueFormat =
-    settings.stack === "normalized"
-      ? { style: "percent" as const, maximumFractionDigits: 0 }
-      : valueAxisFormat(
-          kind === "combo"
-            ? measures.filter(
-                (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
-              )
-            : measures,
-          settings.columns,
-          stats,
-          settings.stack === "stacked" ? stackedExtent(data, x.name, yNames) : undefined,
-        );
+  let domain: [number, number] | undefined;
+  if (settings.yMin !== null || settings.yMax !== null) {
+    const set = valueDomain(settings, span);
+    domain = set;
+    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, data, source, set));
+  }
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
-    ...(settings.yMin !== null || settings.yMax !== null
-      ? { domain: valueDomain(settings, data, yNames) }
-      : {}),
+    ...(domain ? { domain } : {}),
   };
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
   };
-  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && yNames[0]) {
-    groupAxis.domain = sortedCategories(data, x.name, yNames[0], settings.sort);
+  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
+    groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
   }
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
@@ -799,52 +920,140 @@ export function buildCartesian(
   };
 }
 
-/** The extent of stacked totals, for choosing the axis' format. */
-function stackedExtent(
-  source: HercegTable,
-  x: string,
-  measures: readonly string[],
-): readonly [number, number] {
-  const totals = new Map<string, number>();
-  const kind = source.kind(x);
-  for (let row = 0; row < source.length; row++) {
-    const at = String(kind === "category" ? source.value(x, row) : source.numbers(x)[row]);
-    let sum = totals.get(at) ?? 0;
-    for (const measure of measures) {
-      const value = source.numbers(measure)[row] ?? 0;
-      if (Number.isFinite(value) && value > 0) sum += value;
-    }
-    totals.set(at, sum);
-  }
-  let largest = 0;
-  for (const total of totals.values()) largest = Math.max(largest, total);
-  return [0, largest];
+/** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
+interface Extents {
+  low: Float64Array;
+  high: Float64Array;
 }
 
-/** The value axis' fixed ends, filling an end left open from the data. */
-function valueDomain(
+/**
+ * Where each row is drawn along the value axis, as the chart draws it: a
+ * bar or an area from zero to its value, a line's point at its value, and
+ * a stack's segment from the rows below it to its top (positive values up,
+ * negative down), layered as Herceg layers stacks (series in legend order,
+ * then measures in order), as a share of its position's whole where
+ * stacked to 100%. `measures` are those along the axis.
+ */
+function valueExtents(
+  kind: CartesianKind,
   settings: CartesianSettings,
-  source: HercegTable,
+  data: HercegTable,
+  x: string,
+  series: string | undefined,
+  seriesOrder: readonly string[],
   measures: readonly string[],
-): [number, number] {
-  let low = Number.POSITIVE_INFINITY;
-  let high = Number.NEGATIVE_INFINITY;
-  for (const measure of measures) {
-    const values = source.numbers(measure);
-    for (let row = 0; row < source.length; row++) {
-      const value = values[row] ?? Number.NaN;
-      if (Number.isNaN(value)) continue;
-      low = Math.min(low, value);
-      high = Math.max(high, value);
+): Extents {
+  const low = new Float64Array(data.length).fill(Number.NaN);
+  const high = new Float64Array(data.length).fill(Number.NaN);
+  const widen = (row: number, from: number, to: number) => {
+    low[row] = Number.isNaN(low[row] ?? Number.NaN) ? from : Math.min(low[row] ?? from, from);
+    high[row] = Number.isNaN(high[row] ?? Number.NaN) ? to : Math.max(high[row] ?? to, to);
+  };
+  const values = measures.map((name) => data.numbers(name));
+  const stacked =
+    settings.stack !== "none" && (kind === "bar" || kind === "row" || kind === "area");
+  if (!stacked) {
+    measures.forEach((name, index) => {
+      const own = values[index];
+      const display = settings.seriesSettings[name]?.display ?? (index === 0 ? "bar" : "line");
+      const point = kind === "line" || (kind === "combo" && display === "line");
+      for (let row = 0; own && row < data.length; row++) {
+        const value = own[row] ?? Number.NaN;
+        if (!Number.isFinite(value)) continue;
+        widen(row, point ? value : Math.min(0, value), point ? value : Math.max(0, value));
+      }
+    });
+    return { low, high };
+  }
+  const position = (row: number) => String(data.value(x, row));
+  const rank = new Map(seriesOrder.map((key, index) => [key, index]));
+  const layer = (row: number) =>
+    series === undefined ? 0 : (rank.get(String(data.value(series, row))) ?? seriesOrder.length);
+  const rows = Array.from({ length: data.length }, (_, row) => row).sort(
+    (a, b) => layer(a) - layer(b) || a - b,
+  );
+  const wholes = new Map<string, number>();
+  if (settings.stack === "normalized") {
+    for (const row of rows) {
+      for (const own of values) {
+        const value = own[row] ?? Number.NaN;
+        if (Number.isFinite(value) && value > 0) {
+          wholes.set(position(row), (wholes.get(position(row)) ?? 0) + value);
+        }
+      }
     }
   }
-  if (!Number.isFinite(low)) {
-    low = 0;
-    high = 1;
+  const up = new Map<string, number>();
+  const down = new Map<string, number>();
+  for (const row of rows) {
+    const at = position(row);
+    const whole = settings.stack === "normalized" ? wholes.get(at) || 1 : 1;
+    for (const own of values) {
+      const value = (own[row] ?? Number.NaN) / whole;
+      if (!Number.isFinite(value)) continue;
+      if (value >= 0) {
+        const base = up.get(at) ?? 0;
+        up.set(at, base + value);
+        widen(row, base, base + value);
+      } else {
+        const base = down.get(at) ?? 0;
+        down.set(at, base + value);
+        widen(row, base + value, base);
+      }
+    }
   }
+  return { low, high };
+}
+
+/** The lowest and highest point drawn, or none. */
+function extentOf(extents: Extents): readonly [number, number] | undefined {
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < extents.low.length; row++) {
+    const from = extents.low[row] ?? Number.NaN;
+    const to = extents.high[row] ?? Number.NaN;
+    if (Number.isNaN(from) || Number.isNaN(to)) continue;
+    low = Math.min(low, from);
+    high = Math.max(high, to);
+  }
+  return Number.isFinite(low) ? [low, high] : undefined;
+}
+
+/**
+ * The value axis' ends where a person set one or both: the ends set, and
+ * an end left open at what is drawn there (never inside zero, which bars
+ * and areas stand on).
+ */
+function valueDomain(
+  settings: Pick<CartesianSettings, "yMin" | "yMax">,
+  span: readonly [number, number] | undefined,
+): [number, number] {
+  const [low, high] = span ?? [0, 1];
   const from = settings.yMin ?? Math.min(0, low);
-  const to = settings.yMax ?? high;
+  const to = settings.yMax ?? Math.max(0, high);
   return from < to ? [from, to] : [from, from + 1];
+}
+
+/**
+ * The rows drawn past the axis' ends. Rows of zero a chart filled in for
+ * missing periods are not the result's, and are not counted.
+ */
+function rowsCut(
+  extents: Extents,
+  data: HercegTable,
+  source: HercegTable,
+  [from, to]: readonly [number, number],
+): number {
+  const slack = (to - from) * 1e-9;
+  let count = 0;
+  for (let row = 0; row < data.length; row++) {
+    const low = extents.low[row] ?? Number.NaN;
+    const high = extents.high[row] ?? Number.NaN;
+    if (Number.isNaN(low) || Number.isNaN(high)) continue;
+    if (data !== source && low === 0 && high === 0) continue;
+    if (low < from - slack || high > to + slack) count++;
+  }
+  return count;
 }
 
 function drawCombo(

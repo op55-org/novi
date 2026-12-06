@@ -1,25 +1,48 @@
 // A real ClickHouse server for the tests of the packages that run SQL on it
 // (`packages/sql`, `packages/connectors`): their Vitest configurations name
 // this file as a global setup. It starts `clickhouse server` from the binary
-// in NOVI_TEST_CLICKHOUSE (or tmp/engines/clickhouse) on ports of its own,
+// in NOVI_TEST_CLICKHOUSE (or tmp/engines/clickhouse of this checkout, or of
+// the main checkout when this one is a worktree of it) on ports of its own,
 // with its data and configuration in a temporary directory, hands the tests
 // its address, and stops it by its process id and deletes the directory
 // when they end.
 //
 // Without the binary, tests are given the reason instead and skip.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Where the binary is looked for when NOVI_TEST_CLICKHOUSE is not set: the
- * repository's own scratch folder, which git ignores.
+ * Where the binary is looked for when NOVI_TEST_CLICKHOUSE is not set: this
+ * checkout's scratch folder, which git ignores, then the main checkout's
+ * when this one is a worktree of it, so one download serves every worktree.
  */
-const DEFAULT_BINARY = fileURLToPath(new URL("../tmp/engines/clickhouse", import.meta.url));
+function defaultBinary() {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const own = join(root, "tmp/engines/clickhouse");
+  if (existsSync(own)) return own;
+  try {
+    // The directory worktrees share is the main checkout's `.git`.
+    const shared = execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+    const main = join(dirname(shared), "tmp/engines/clickhouse");
+    if (existsSync(main)) return main;
+  } catch {
+    // Not a git checkout: only this folder is looked in.
+  }
+  return own;
+}
 
 /**
  * The server's own zone: not UTC, so a statement whose answer depends on the
@@ -120,7 +143,7 @@ let running;
 
 /** Vitest's global setup: provides `clickhouse` to the tests. */
 export async function setup(project) {
-  const binary = process.env.NOVI_TEST_CLICKHOUSE || DEFAULT_BINARY;
+  const binary = process.env.NOVI_TEST_CLICKHOUSE || defaultBinary();
   if (!existsSync(binary)) {
     project.provide("clickhouse", {
       url: null,

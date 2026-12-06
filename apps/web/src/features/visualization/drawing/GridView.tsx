@@ -14,7 +14,14 @@ import {
 import { rowView } from "herceg";
 import { createGridModel, type GridEvents, type GridModelOptions } from "herceg/grid";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { t } from "../../../i18n/index.ts";
 import type { ColumnSort, HeaderSort, ScreenRect, VisualizationClickEvent } from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
@@ -29,6 +36,33 @@ interface GridViewProps<D> {
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
+  /**
+   * The id of the notice beside the drawing (what it does not show, and
+   * settings drawn otherwise), which describes a drawing that writes no
+   * description of its own.
+   */
+  describedBy?: string | undefined;
+}
+
+/**
+ * Adds the notice beside the drawing to the description of the grid
+ * Herceg draws in `box`, after the one it writes of its keys: a grid takes
+ * a name from its options, but no description. Herceg sets its own once,
+ * when the grid is made (for each `model`).
+ */
+function useNotice(
+  box: RefObject<HTMLDivElement | null>,
+  describedBy: string | undefined,
+  model: object,
+): void {
+  useEffect(() => {
+    const grid = box.current?.querySelector("[role=grid], [role=treegrid]");
+    if (!grid || describedBy === undefined) return;
+    const own = (grid.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    if (own.includes(describedBy)) return;
+    grid.setAttribute("aria-describedby", [...own, describedBy].join(" "));
+    return () => grid.setAttribute("aria-describedby", own.join(" "));
+  }, [box, describedBy, model]);
 }
 
 /**
@@ -61,6 +95,7 @@ export function GridView({
   onClick,
   onRender,
   headerSort,
+  describedBy,
 }: GridViewProps<GridDrawing> & { headerSort?: HeaderSort | undefined }) {
   const table = toHercegTable(result);
   const view = useMemo(() => rowView(table), [table]);
@@ -86,6 +121,7 @@ export function GridView({
   useHeaderSort(model, headerSort);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
+  useNotice(box, describedBy, model);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event);
@@ -192,6 +228,7 @@ export function PivotView({
   label,
   onClick,
   onRender,
+  describedBy,
 }: GridViewProps<PivotDrawing>) {
   const table = toHercegTable(result);
   const options = useMemo(() => pivotModelOptions(drawing, table), [drawing, table]);
@@ -209,6 +246,7 @@ export function PivotView({
   }, [options]);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
+  useNotice(box, describedBy, model);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = pivotCellClick(options.data, model, event);

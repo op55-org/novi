@@ -75,7 +75,7 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 
 **The automatic choice.** A question draws as "automatic" until someone
@@ -115,14 +115,18 @@ export const implementation: VisualizationImplementation<DotSettings> = {
   },
   build(input) {
     const { settings, table } = input;
+    // Herceg leaves out a dot with no number: count those rows.
+    const issues = new IssueList(input);
+    rowsMeeting(table, [{ column: settings.value, need: "value" }], issues);
     return {
       kind: "chart",
       options: {
-        ...baseOptions(input, settings),
+        ...baseOptions(input, settings, { issues }),
         marks: [point(table, { id: "dots", x: settings.label, y: settings.value })],
       },
       series: [],
       marks: { dots: { table, dimensions: [settings.label], measures: [settings.value] } },
+      issues: issues.issues,
       truncated: input.result.truncated,
     };
   },
@@ -135,7 +139,7 @@ app renders it, so a visualization writes no UI for its settings.
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, and semantic type. |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type, and `additive` (numbers that add up). `titles` names the text settings written for the column it chooses (an axis title), which go with that column. |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -151,8 +155,12 @@ sections: `titleSection()`, `axesSection()`, `columnsSection()`,
 
 **`resolve(columns, stats, stored)`** returns complete settings: what was
 stored and still makes sense, the rest chosen from the result. It never
-throws for stale settings: `SettingsReader` drops a stored column the
-result no longer has and adds an issue saying so. `readCommon` reads the
+throws for stale settings: `SettingsReader` leaves out a stored column the
+result no longer has, with an issue. Where the setting chose what a part
+shows (`gone`), the visualization is not drawn, since drawing another
+column would draw something it was not saved as: the page says which and
+offers to choose again. Where it was one of a list that keeps the rest
+(`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
 **`build(input)`** returns a drawing from the result, its Herceg table
@@ -182,6 +190,13 @@ the input:
   `issues: issues.issues` with the drawing. Give the list to
   `baseOptions(input, settings, { issues })` so the description says it
   too. The page shows the issues under the drawing.
+- Only measures that add up (sums and counts) are added in the browser:
+  stacked, taken as shares, binned, totalled, or summed where several
+  rows meet. Offer only those (`accepts: { additive: true }`,
+  `isAdditiveMeasure`), and refuse others in `build` (`"unsupported"`
+  with `NEEDS_ADDITIVE`). Draw a measure that does not add up side by side.
+- No mark covers another: rows that would share a place are refused
+  with the reason `covering` gives, or stacked where they add up.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
@@ -267,9 +282,48 @@ this visualization" in its place.
 
 ### Tests
 
-Every visualization runs the conformance tests in
-`packages/viz/test/conformance.ts`. A visualization's test file gives its
-case:
+Every visualization in a registry is held to one suite without a test of
+its own: `describeEveryVisualization(registry)` in
+`packages/viz/test/every.ts`. Over the fixtures (`@novi/viz/fixtures`, the
+sample shop's results) and a cross of what goes wrong (`test/cross.ts`:
+names, times, numbers, and bins as groupings, alone and in pairs; one or
+two measures that add up or not; a value missing in each column in turn;
+negative and zero values; a group on two rows; a result cut short), for
+every result it says it fits, a visualization:
+
+- draws, as Herceg's static renderer (or its renderer's `toSVG`) accepts;
+- draws every row or counts it in its issues (`test/accounting.ts`, by
+  what each mark hands Herceg and Herceg's documented rules);
+- draws what the numbers are, read from the SVG Herceg draws
+  (`test/drawn.ts`): one bar for each value, their sum along the value
+  axis where the measure adds up, no bar over another or past the plot,
+  no line running back along its axis, each slice its share, and each
+  issue in the chart's description in the notice's words;
+- is refused naming the column, or drawn without it in a list, when a
+  column it was saved with is gone; never drawn with another, or under a
+  title written for the one gone.
+
+And every result draws as its automatic choice. For that, a definition
+declares:
+
+| Declare | So the suite can |
+| --- | --- |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures` | Read what each mark draws, and of which rows |
+| Rows left out, in `issues` (`IssueList`), and `baseOptions(input, settings, { issues })` | Count them, and find them in the description |
+| `truncated` from the result | See a result cut short said |
+| Column pickers in `panel`, with `titles` | Save each chosen column with a title, then take it away |
+| An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
+
+A mark the accounting's rules do not cover fails until `accounting.ts`
+learns what it draws. A visualization registered from outside the package
+runs the suite in one line, as `test/extending.test.ts` does:
+
+```ts
+describeEveryVisualization(registry, ["ranked-list"]);
+```
+
+Each built-in visualization also has a case for the conformance tests
+(`test/conformance.ts`), which `definitions.test.ts` requires:
 
 ```ts
 import * as fixtures from "../../src/fixtures.ts";
@@ -287,35 +341,26 @@ describeVisualization(pie, {
 
 They check that it fits the result it is for and says why it does not fit
 another; resolves complete settings from none without issues, keeps stored
-settings that make sense, and drops a column the result no longer has;
-draws with its defaults, the stored settings, and stale ones, as Herceg's
-static renderer (or the renderer's `toSVG`) accepts, in the page's colors
-and an export's; and accounts for every row. The accounting
-(`test/accounting.ts`) draws the result with missing values in each
-column in turn, every value of each column missing, infinite, negative,
-and zero values in each number column, and one row; reads what each mark
-it hands Herceg draws, by Herceg's documented rules (a missing category,
-a missing position, a negative slice, a repeated radar spoke...); and
-fails where what is drawn and what the issues count do not add up to the
-result's rows, or where a key such as `EMPTY` is written as text. A mark
-those rules do not cover fails until `accounting.ts` learns what it draws.
-`definitions.test.ts` fails if a built-in visualization has no test file.
-Fixtures (`@novi/viz/fixtures`) are the sample shop's results.
+settings that make sense, and refuses a stored column the result no longer
+has; draws with its defaults and the stored settings, in the page's colors
+and an export's; and accounts for every row over its own result with
+missing, infinite, negative, and zero values in each column in turn, and
+one row.
 
 The web app's tests draw every registered visualization in happy-dom
 without console errors or warnings, each on its gallery sample: the one
 `EVERY_VISUALIZATION` names, or else the sample it fits best.
 
 ```sh
-pnpm --filter @novi/viz test     # the conformance tests, and the rest of viz
+pnpm --filter @novi/viz test     # the suite, the conformance tests, and the rest of viz
 pnpm --filter @novi/web test     # every visualization drawn, clicks, panel, picker
 ```
 
 To see it, `pnpm dev` and open `/dev/visualizations`: every registered
 visualization at a card's size and a page's, the picker and the settings
-panel live, every state, and an added visualization.
-`apps/web/scripts/screenshot.mjs --strict` shoots the gallery a section at
-a time and fails on console errors and warnings.
+panel live, every state, the cases drawn exactly ("Drawn exactly"), and an
+added visualization. `apps/web/scripts/screenshot.mjs --strict` shoots the
+gallery a section at a time and fails on console errors and warnings.
 
 ### The example
 
@@ -324,8 +369,8 @@ public API, and registered:
 
 | Where | What it shows |
 | --- | --- |
-| `apps/web/test/visualization/extending.test.tsx` | A dot plot (Herceg options) and a ranked list (draws itself), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, every state, the table view, and clicks. |
-| `packages/viz/test/extending.test.ts` | The ranked list through the conformance tests, ranked and grouped by the registry, drawn as SVG for exports, and its clicks read. |
+| `apps/web/test/visualization/extending.test.tsx` | A dot plot (Herceg options) and a ranked list (draws itself), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, the rows the dot plot leaves out said beside it, every state, the table view, and clicks. |
+| `packages/viz/test/extending.test.ts` | The ranked list through the conformance tests and the suite, ranked and grouped by the registry, drawn as SVG for exports with a bar for each number it can draw and the other rows counted, and its clicks read. |
 | `apps/web/src/features/dev/rankedList.ts` | The ranked list in the developer gallery ("An added visualization"). |
 
 ### What still takes shared code
@@ -397,25 +442,50 @@ In short:
   statement's id, label, or comment, and `RunHandle.engineId` saying what
   the engine called it.
 - **Limits are stated, and the engine enforces what it can**, never
-  cutting a result short of what Novi's own limit keeps. A limit the
-  engine applies by cutting the result silently must be replaced with
-  Novi's; one that fails the statement may be left to the administrator.
-- **Cancelling works at every point**, and `capabilities.cancellation`
-  says how firmly: `confirmed` only when the engine is told to stop the
-  statement and answers. The request to stop goes on a connection of its
-  own, not one a statement holds, and a stopped run keeps its place until
-  the engine says the statement ended: hand that moment to
-  `RunOptions.lingering`. Where the driver had to cut the connection
-  instead, nothing says it ended; keep the place until the engine's own
-  time limit for the statement has passed.
-- **Memory is bounded while a row is read, not only after.** A client
-  that holds whole rows holds a read's worth of them: size each read by
-  the bytes that could arrive (the most the columns' types allow, where
-  they say), not only by a row count, and say what bound that gives.
+  cutting a result short of what Novi's own limit keeps. Novi's measure is
+  what cuts a result; an engine's limit is a backstop that fails the run
+  with an error the driver recognizes, or ends the rows saying they were
+  cut. A limit that cuts silently is either one whose cut the driver can
+  infer exactly (a row limit that always returns at least its rows: fewer
+  rows means the end was reached) or is not set, and a profile's own is
+  overridden.
+- **The rows end saying how.** `BatchSource.read` returns a batch or a
+  `RunEnd`: `COMPLETE` only when the engine said there are no more rows,
+  `cutBy("rows")` or `cutBy("bytes")` otherwise. There is no silent early
+  end: rows that end without a `RunEnd` are taken as cut.
+- **Cancelling works at every point, answers at once, and is accounted
+  for.** `capabilities.cancellation` says how firmly: `confirmed` only
+  when the engine is told to stop the statement and every stop is
+  confirmed or reported as not. The caller is answered as soon as it
+  cancels; the stop goes on to the engine. Hand every stop you send the
+  engine (a cancel, the time limit, the caller stopping early, `close`)
+  to `RunOptions.lingering`, once, as a promise that never rejects and
+  settles with a `StopOutcome`: `CONFIRMED` when the engine said the
+  statement ended, `unconfirmed(reason)` otherwise, waited out to the
+  engine's own time limit for the statement (`waitedOut`). The request to
+  stop goes on a connection of its own, not one a statement holds, and
+  of a fixed number the source's form or docs state.
+- **What a run may still read bounds what the driver holds.** At most the
+  batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
+  `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
+  much of one row the reader may take in now: a row past it is not built
+  (stop reading, and end the rows with `cutBy("bytes")`), or is handed
+  over as an `OversizeValue` where its size is known without holding it.
+  What arrives in pieces is scanned once, not joined and split again. A
+  client library that reads whole rows or messages before handing them
+  over holds what it reads: watch its stream (`row-gate.ts`), or measure
+  where the engine keeps a value (DuckDB's vectors), and say what is left
+  that the driver cannot bound. The conformance suite measures this with
+  a 16 MB value and a 1 KB budget.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
-- **What a run read** comes from the engine (`RunHandle.read`); leave it
-  out where the engine records it only later.
+- **What a run read is reported however it ends** (`RunOptions.reportRead`),
+  where the engine says: progress as it arrives, and the totals with
+  `final: true` once the statement has ended, whether its rows were
+  complete, cut, stopped, or failed. Where the engine records totals only
+  after the statement ended, ask its record then, by the run's label, and
+  report them late: the pipeline updates the run's record. Say nothing
+  where the engine does not.
 - **Errors come from the protocol's own error messages**, never from
   searching rows or text for words that look like one.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine
@@ -431,6 +501,68 @@ In short:
 - **Errors in words a person can act on**: a `NoviError` with a code, a
   message that says what to do, and the database's own message in
   `details`, never a password.
+
+#### One run, from request to last batch
+
+For an engine whose client streams rows from a cursor and stops a
+statement by its label; the helpers are in `run-control.ts` and
+`batch-bytes.ts`.
+
+1. **Start.** `new RunControl(options)` watches the cancel signal and the
+   time limit. The statement is labelled `runLabel(options.runId)`, and
+   the connection is taken with `untilStopped(acquire, control)`, so a
+   cancel while waiting answers at once. Every stop is handed over as it
+   is sent: `control.onStop(() => options.lingering?.(stop(label)))`,
+   where `stop` settles with `CONFIRMED` when the engine says the
+   statement ended, or with `unconfirmed(reason)` through
+   `waitedOut(deadline, …)` at the engine's own limit for the statement
+   (`RunControl.engineLimit`), and never rejects.
+2. **Columns.** The statement is sent and its columns awaited. A failure
+   here gives the connection back and throws
+   `control.settle(translate(error))`: the stop's error if the run was
+   stopped, the engine's otherwise.
+3. **Batches.** `batches` is a `BatchStream` over a `BatchSource` whose
+   `read` frames rows by bytes and returns how they ended once they have:
+
+   ```ts
+   const meter = new ByteMeter(options.maxBytes);
+   let end: RunEnd | null = null;
+   async function read(): Promise<DriverValue[][] | RunEnd> {
+     if (end !== null) return end;
+     meter.begin();
+     const rows: DriverValue[][] = [];
+     for (;;) {
+       // The client takes in no row longer than the run may still read.
+       const row = await cursor.next(meter.rowLimit);
+       if (row === null) end = COMPLETE; // the engine said there are no more
+       else if (row === TOO_LONG) end = cutBy("bytes");
+       if (end !== null) return rows.length > 0 ? rows : end;
+       rows.push(row);
+       // False once the batch holds about BATCH_BYTES, or a value was replaced
+       // by an OversizeValue: the stream then ends cut by bytes.
+       if (!meter.add(row)) return rows;
+     }
+   }
+   ```
+
+   Where the engine's row limit is set at `maxRows`, rows that reach it
+   end with `cutBy("rows")`.
+4. **End.** `BatchStream` calls `release(complete)` once, whatever ended
+   the rows: the cursor closes, a statement still running is stopped (and
+   that stop handed to `lingering`), and the connection goes back, or is
+   destroyed if it cannot be reset.
+5. **Usage.** `reportRead` gets the engine's progress with `final: false`
+   while rows arrive, and its totals with `final: true` once the
+   statement has ended, however it ended. An engine that records totals
+   only afterwards is asked then, by the label.
+
+| The rows end by | `batches` ends with | `lingering` gets | The last `reportRead` |
+| --- | --- | --- | --- |
+| The last row | `{ complete: true }` | nothing | the totals |
+| `maxBytes` or `maxRows` | `{ complete: false, cut: "bytes" }` or `"rows"` | the stop of what still runs | the totals |
+| The caller's `return()` | `{ complete: false, cut: "stopped" }` | the stop of what still runs | the totals |
+| A cancel or the time limit | the error `query-cancelled` or `query-timeout` | the stop | the totals, once the engine has them |
+| An error from the engine | that error, translated | nothing | the totals, where the engine records them for failed statements |
 
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
@@ -450,13 +582,26 @@ covers. What most often needs care:
   cannot write that way is left out.
 - **Time** (`time`): how each way of storing time reads (`time.read`),
   which of them sort as their times do (`time.ordered`, so filters stay
-  ranges of the stored column), truncation and arithmetic in a zone, and
+  ranges of the stored column), truncation and arithmetic in a zone,
   `nativeTime` when the engine's type names do not say which hold
-  instants.
+  instants, and `instantAs` when a column of a type without a zone holds
+  instants and an instant must be bound as its reading to compare with it
+  as stored.
 - **Settings the meaning depends on** (`session.settings`): the driver
   sends them with every statement or sets them on every connection, so a
   user's profile cannot change what an answer means. The driver knows the
   names it can set and refuses any other, in `test` and in `run`.
+- **Text stored as something else** (`storedText`): a type the driver
+  offers as text whose values do not behave as text (an enum sorts by its
+  declaration, a UUID or an address by its bits, padded text keeps its
+  padding, and text functions may refuse it). Read it as text, so sorting,
+  smallest and largest, comparison, and text functions mean what they
+  mean for text. Keep equality on the stored column where text converts
+  to it exactly, guarded so text the type cannot hold is unequal rather
+  than an error; say which columns stored alike compare as stored (`key`)
+  so joins on them stay on the stored columns. Add the engine's types to
+  `packages/sql/test/stored-text.test.ts`, which works out every answer
+  from the values' text.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -470,10 +615,17 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
-- **Whole numbers**: an engine that keeps arithmetic in the operands' type
-  overflows, or wraps, where others give the number. Test with columns of
-  each of the engine's number types at their smallest and largest values,
-  not only with literals, which engines type wider.
+- **Exact numbers never wrap or narrow silently.** An engine that keeps
+  arithmetic in the operands' type fails where others give the number, or
+  wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,
+  `FLOOR` of a `bigint` in PostgreSQL) loses digits. Compute in a type
+  that holds the result, or in one whose arithmetic fails past its range;
+  where neither exists, refuse with `context.unsupported`. A column's
+  database type (`Compiled.databaseType`) says its width; record what you
+  worked out on your own results (`Compiled.digits`). Add the engine's
+  number types to `packages/sql/test/typed-vectors.test.ts`, which runs
+  every number function over real columns at each type's smallest and
+  largest values, around zero, and at halves.
 
 ### Differences to look for
 
@@ -484,12 +636,13 @@ with ClickHouse's answer and what Novi does about it.
 | --- | --- | --- |
 | What fills the missing side of an outer join? | The type's default (0, empty text) | `join_use_nulls = 1` |
 | What does an aggregate give over no rows? | 0 for a sum | The `-OrNull` forms, and `aggregate_functions_null_for_empty = 0` so the profile cannot change it |
-| Do integers wrap? | `Int64` wraps | Sums and differences in `Int128`, products in `Int256` |
+| Do integers wrap? | Every whole-number and decimal type wraps, `Decimal` too (`decimal_check_overflow` does not help); `%` is wrong for decimals | Each result is computed in the narrowest of `Int64`, `Int128`, `Int256` or `Decimal64` to `Decimal256` that holds every value it can have, worked out from the operands' digits (`clickhouse-exact.ts`); past 76 digits it is refused |
 | How are halves rounded? | Floats half to even | Floats rounded through `Decimal128`, half away from zero |
 | What does dividing by zero give? | Infinity or an error | `divide` returns missing |
 | Does `NULL` match in `IN`? | Depends on `transform_null_in` | Set to 0 |
 | Which case mappings? | `upperUTF8` differs from Unicode's simple mappings on some letters | `translateUTF8` with a table built from Unicode's simple mappings |
 | Is length in bytes or characters? | `length` counts bytes | `lengthUTF8`, `substringUTF8` |
+| Is every type offered as text text? | An enum sorts by its numbers, a UUID and an address by their bits, a `FixedString` keeps its zero bytes, and text functions refuse all but the last; an enum compared with text it does not name gives no rows, a UUID or address fails | Read as text (`storedText`); one value compared as stored: an enum directly, a UUID or IPv4 address through its `-OrNull` conversion after its text is checked, a `FixedString` padded to its size |
 | Which text parses as a number? | `toFloat64OrNull` takes forms other engines refuse | The grammar checked with `match` first |
 | Is variance numerically stable? | `varSamp` is not | `varSampStable`, missing below two values |
 | Is an exact distinct count exact? | `count(DISTINCT)` follows `count_distinct_implementation` | `uniqExact` for exact, `uniq` for approximate |
@@ -501,10 +654,10 @@ with ClickHouse's answer and what Novi does about it.
 | How are parameters written? | `{p1:Type}`, with `Nullable(T)` for a missing value | `kinds` gives each its type |
 | How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
 | Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
-| Can an error arrive after rows? | Yes, inside a successful response | The driver reads it from the stream and fails the result |
-| How is a statement stopped? | `KILL QUERY` by query id | Sent on cancel; the run's id is the query id |
+| Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
+| How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the run's id is the query id |
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
-| Which limits cut silently? | Result limits with `break` | Novi's limits replace the profile's for results |
+| Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |
 
 What Redshift taught, beside ClickHouse's answers:
@@ -521,12 +674,12 @@ What Redshift taught, beside ClickHouse's answers:
 | Are backslashes escapes? | In every string | The dialect writes no backslash; the lexer reads them as escapes |
 | What does a time zone conversion give at a clock change? | Not documented from a zone; from UTC it is a reading | Conversions from UTC only, checked a day before and after |
 | What is `TEXT`? | `VARCHAR(256)`, lengths in bytes | Bound values are `VARCHAR(65535)` |
-| How are doubles written as text? | 15 significant digits (`extra_float_digits = 0`) | Kept, so text and rounding agree with what Redshift shows |
+| How are doubles written as text? | 15 significant digits (`extra_float_digits = 0`), which do not read back as the stored double | `extra_float_digits = 2`, so a double arrives as stored; `round` rounds its 15 significant digits, worked out by magnitude, as Redshift shows it |
 | Is a decimal cast to an integer rounded? | Truncated unless `enable_numeric_rounding` | Set on |
 | Are keys enforced? | Primary, unique, and foreign keys are declared only | `declaredPrimaryKey`, foreign keys `enforced: false` |
 | Is variance stable? | No promise; results vary between clusters | Not offered |
-| How many sort-based aggregates in a statement? | Only of one value (`ORDER BY` must match) | Explained when Redshift refuses |
-| How are rows streamed? | A cursor's whole result is gathered on the leader first | Read a few at a time through the protocol's cursor; reads bounded by type sizes |
+| How are rows streamed? | Amazon says a `DECLARE` cursor's whole result is gathered on the leader first; whether the protocol's portals do the same is not established | Read a few at a time through the protocol's portal; what the driver holds is bounded by the run's budget |
+| What may share a statement with a median? | Only sort-based aggregates of the same value, and no distinct count | Refused before it runs, naming both measures (`aggregateConflict`) |
 | How is a statement stopped? | The protocol's cancel request; `statement_timeout` counts queue time | Cancel request, waited on; `statement_timeout` above the run's limit |
 | How is a statement found? | `query_group`, as `query_label` | The run's label as its query group |
 | Which interface? | The PostgreSQL protocol, or the Data API (polled, capped, text parameters) | The protocol |
@@ -555,6 +708,7 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 | --- | --- | --- |
 | Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
+| Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
 | Text | `packages/sql/test/text.test.ts` | Case, matching that ignores case, and variance, alike everywhere. |
 | Time | `packages/sql/test/time.test.ts`, `clock.test.ts` | Buckets on the report zone's calendar, every way of storing time, week starts, and clock changes against `time.ts`. |

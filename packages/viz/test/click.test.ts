@@ -38,6 +38,29 @@ describe("clickedValues", () => {
     ]);
   });
 
+  it("reads a point of a series split by a number as the number, not its name", async () => {
+    const result = fixtures.revenueByMonthAndYearNumber();
+    const drawing = chart((await draw("line", result)).drawing);
+    const mark = drawing.marks.line;
+    if (!mark) throw new Error("no line mark");
+    // The years are names in the chart's table, so Herceg splits by them.
+    expect(mark.table.kind("created_at_year")).toBe("category");
+    expect(drawing.series.map((entry) => [entry.key, entry.label])).toEqual([
+      ["2025", "2025"],
+      ["2026", "2026"],
+    ]);
+    const row = rowWhere(mark.table, { created_at_year: "2026", sum_total: 1450 });
+    const click = itemClick(mark.table, {
+      markId: "line",
+      row,
+      series: "2026",
+      groups: [{ field: "created_at_year", value: "2026" }],
+    });
+    const values = clickedValues(click, { result, drawing });
+    expect(values).toContainEqual({ column: "created_at_year", value: 2026 });
+    expect(values).toContainEqual({ column: "sum_total", value: 1450 });
+  });
+
   it("reads a point of a month as the month's range in the result's time zone", async () => {
     const result = fixtures.revenueByMonthAndCategory(BERLIN);
     const drawing = chart((await draw("line", result, {}, { ...staticBerlin() })).drawing);
@@ -197,6 +220,27 @@ describe("clickedValues", () => {
     // Bars along names have no time to brush.
     const bars = chart((await draw("bar", fixtures.ordersByStatus())).drawing);
     expect(bars.brush).toBeUndefined();
+  });
+
+  it("reads a pivot's cell of several rows as its groupings, never one row's number", async () => {
+    const result = fixtures.averageByTeamAndRegion();
+    const { drawing } = await draw("pivot", result, { rows: "team", pivot: "region" });
+    const context = { result, drawing };
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "A", pivot: "East", measure: "avg_total" },
+        context,
+      ),
+    ).toEqual([
+      { column: "team", value: "A" },
+      { column: "region", value: "East" },
+    ]);
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "A", pivot: "West", measure: "avg_total" },
+        context,
+      ),
+    ).toContainEqual({ column: "avg_total", value: 30 });
   });
 
   it("reads a pivot's cell as its row's and column's groupings and its measure", async () => {

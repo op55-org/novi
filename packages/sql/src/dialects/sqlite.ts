@@ -1,6 +1,6 @@
 import type { TimeUnit } from "@novi/core";
 import { SQLITE_FUNCTIONS } from "@novi/core";
-import { likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
@@ -54,8 +54,46 @@ const TRUNC_FORMATS: Record<Exclude<TimeUnit, "week" | "quarter">, string> = {
 
 const milliseconds = (seconds: Sql): Sql => sql`CAST(ROUND(${seconds} * 1000) AS INTEGER)`;
 
+/**
+ * Whole-number arithmetic through Novi's own functions (`novi_add` and the
+ * others in `@novi/core`'s SQLite functions), which fail past 64 bits:
+ * SQLite's own operators turn such a result into a double without a word.
+ * Other numbers keep SQLite's operators.
+ */
+const checked = {
+  "+": "NOVI_ADD",
+  "-": "NOVI_SUB",
+  "*": "NOVI_MUL",
+} as const;
+
+const minus = (left: Sql, right: Sql): Sql => sql`NOVI_SUB(${left}, ${right})`;
+
+/** `operator` over `values`, checked where every value is a whole number. */
+function arithmetic(operator: keyof typeof checked, values: readonly Compiled[]): Sql {
+  if (!values.every((value) => value.type === "integer")) {
+    return sql`(${join(
+      values.map((value) => value.sql),
+      ` ${operator} `,
+    )})`;
+  }
+  const [head, ...rest] = values.map((value) => value.sql) as [Sql, ...Sql[]];
+  return rest.reduce((total, next) => sql`${raw(checked[operator])}(${total}, ${next})`, head);
+}
+
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
+  "+": (context) => ({ sql: arithmetic("+", context.args), type: context.call.type }),
+  "*": (context) => ({ sql: arithmetic("*", context.args), type: context.call.type }),
+  "-": (context) => {
+    const [value, other] = context.args as [Compiled, Compiled | undefined];
+    if (other !== undefined) {
+      return { sql: arithmetic("-", context.args), type: context.call.type };
+    }
+    const negated = value.type === "integer" ? sql`NOVI_NEG(${value.sql})` : sql`(- ${value.sql})`;
+    return { sql: negated, type: context.call.type };
+  },
+  // SQLite's `%` makes a fractional number whole first, so only whole numbers are binned by it.
+  bin: binWriter((left, right) => minus(left, right), undefined, ["integer"]),
   concat: (context) => ({
     sql: sql`(${join(
       context.args.map((arg) => sql`COALESCE(${arg.sql}, '')`),

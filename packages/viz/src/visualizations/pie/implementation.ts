@@ -16,11 +16,16 @@ import {
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { defaultMeasure, isNameGrouping, partRows } from "../../charts/parts.ts";
+import {
+  defaultMeasure,
+  isNameGrouping,
+  isPartMeasure,
+  partRows,
+  requireAdditive,
+} from "../../charts/parts.ts";
 import { writeValue } from "../../charts/single.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
-import { fieldKind } from "../../fields.ts";
 import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -87,7 +92,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             kind: "column",
             key: "value",
             label: "Sized by",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], additive: true },
             min: 1,
             max: 1,
           },
@@ -147,11 +152,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       isNameGrouping,
       () => columns.find(isNameGrouping)?.name ?? null,
     );
-    const value = reader.column(
-      "value",
-      (column) => column.role === "measure" && fieldKind(column) === "number",
-      () => defaultMeasure(columns),
-    );
+    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
     const maxSlices = Math.round(reader.number("maxSlices", 8) ?? 8);
     const minShare = reader.number("minShare", 0.02) ?? 0.02;
     return {
@@ -179,6 +180,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       "a grouping of names for the slices",
     );
     const measure = requireColumn(result.columns, settings.value, "a number to size the slices");
+    requireAdditive(measure);
     const issues = new IssueList(input);
     const rows = partRows(input.table, [dimension.name], measure.name, issues);
     const say = wordsOf(context);

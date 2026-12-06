@@ -1,5 +1,5 @@
 {
-  "id": "c8d41006-9091-409d-a2bb-4c8f192e8467",
+  "id": "c63766e0-8fc3-48ba-8e80-aeec46ef8ca6",
   "prevId": "6b92aad4-fc4d-4d9d-a2e8-cc646879df82",
   "version": "7",
   "dialect": "postgresql",
@@ -1808,6 +1808,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "read_final": {
+          "name": "read_final",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3051,13 +3057,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
         },
         "created_at": {
           "name": "created_at",

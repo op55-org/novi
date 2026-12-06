@@ -222,6 +222,7 @@ export function ResultArea({
         onRetry={onRetry}
         onDownload={onDownload && current ? downloadCsv : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
+        onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
       />

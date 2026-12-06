@@ -427,7 +427,11 @@ arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
 `IS TRUE` is not accepted (`definite`); limit and offset syntax; `LIKE`
 escaping and case-insensitive matching by simple case folding; a `fence`
-that keeps a subquery from being merged; the functions it needs registered
+that keeps a subquery from being merged; how a column offered as text
+whose stored type is not text reads as text, so it sorts, compares, and
+takes text functions as text, and how a filter for one value still
+compares it as stored (`storedText`, which reads the column's database
+type; shared code never does); the functions it needs registered
 on each connection (`session`, with the settings its SQL's meaning depends
 on); limits on list lengths; and how its errors map to Novi's error codes.
 
@@ -435,11 +439,11 @@ Engine requirements the dialects rely on:
 
 | Engine | Needs |
 | --- | --- |
-| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, and the aggregates `novi_var_samp` and `novi_stddev_samp`. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
-| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. |
-| MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
-| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; integer sums and differences are widened to `Int128` and products to `Int256`, so they do not wrap; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
-| Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 0 (a double is written and read with its 15 significant digits, as Redshift shows it), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, and products are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement. An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
+| SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
+| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
+| MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. `ENUM` and `SET` columns are read as text (`CAST(… AS CHAR)`), which sorts by the connection's collation rather than by the declaration; a filter for one value compares an `ENUM` as stored. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
@@ -575,8 +579,14 @@ written in, registered with the server as one entry
   tighter than Novi's: a time limit a little above the run's time left (at
   least 2 seconds, or 5%, more), so Novi's limit stops the run first and
   says why and a statement Novi lost track of does not run on; a row limit
-  above the rows asked for; a byte limit at a margin above Novi's measure.
-  What the engine cannot enforce, Novi enforces on what arrives.
+  at the rows asked for. Novi's own measure is what cuts a result: an
+  engine's limit is a backstop that fails the run with an error the driver
+  recognizes, or ends the rows saying they were cut. A byte limit whose
+  count the driver cannot relate to Novi's measure is not set (ClickHouse
+  counts a `FixedString`'s padding that Novi does not).
+- The rows end saying how (`RunEnd`): complete only when the engine said
+  there are no more, else cut by rows or by bytes. `collect` marks such a
+  result truncated, so it is neither cached nor downloaded as whole.
 - Cancelling works before a run's columns have arrived (the promise of
   `run` rejects) as well as after (the batches end with the error), and a
   caller that stops reading early (`return()` on the batches) releases the
@@ -584,9 +594,15 @@ written in, registered with the server as one entry
 - An error the engine reports after rows began to arrive ends the batches
   with that error: a result cut short never looks complete.
 - What a statement read (rows and bytes, and the bytes billed where the
-  engine bills by data read) is given by the handle while it runs, where
-  the engine says, and as totals once it ends. The pipeline records the
-  totals on the run's `query_executions` row.
+  engine bills by data read) is reported to `RunOptions.reportRead` where
+  the engine says, however the run ends: while it runs, and as totals
+  once the statement has ended, completed, cut, stopped, or failed. An
+  engine that records totals only after the statement ended reports them
+  then: ClickHouse from `system.query_log` when the rows did not reach
+  their end, Redshift from `SYS_QUERY_HISTORY` and `SYS_QUERY_DETAIL`
+  after every run. The pipeline records the last report on the run's
+  `query_executions` row, with whether it is the totals (`read_final`),
+  and updates the row when totals arrive after it was written.
 - Keys are reported as the engine keeps them. A primary key the engine
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
@@ -600,21 +616,38 @@ written in, registered with the server as one entry
 - Connections return to the pool with their session state reset.
 - Rows arrive in batches that end at a row count or at about 4 MB. A run
   says how many bytes it may still read; a value larger than that is not
-  handed over (its size stands in for it, and reading stops there), and a
-  binary value is handed over as its length only. Bytes are counted one
-  way everywhere: the value's JSON text in UTF-8. PostgreSQL, MySQL,
-  DuckDB, and ClickHouse read a value off the wire before it can be
-  measured; SQLite measures it in its worker thread, so the server's
-  thread never holds it. Redshift's types bound every value's size, so its
-  driver reads first one row, then as many rows as fit 16 MiB at the most
-  their types allow: the server holds at most that, or one row where a row
-  may be larger (a `SUPER` value can be 16 MiB).
-- A stopped run keeps its places until the engine says its statement has
-  ended. The PostgreSQL and Redshift drivers send the protocol's cancel
-  request on a connection of its own and wait for the statement to fail as
-  cancelled; PostgreSQL's connection is cut if that takes more than 1.5
-  seconds, and the run then keeps its places until the engine's own time
-  limit for the statement has passed.
+  handed over (its size stands in for it, and the rows end there, cut),
+  and a binary value is handed over as its length only. Bytes are counted
+  one way everywhere: the value's JSON text in UTF-8.
+- What a run may still read bounds what a driver holds while it reads: at
+  most the batch it builds (4 MB), plus the run's budget, plus 64 KB
+  (`READ_SLACK`), plus a constant of its own; the conformance suite
+  measures it with a 16 MB value and a 1 KB budget. ClickHouse's driver
+  stops reading a line past that without building it. PostgreSQL's and
+  Redshift's watch the protocol's messages as they arrive and pass a row
+  too large on as missing values, dropping its bytes unheld, so the
+  connection stays usable; their declared sizes only decide how many rows
+  each read asks for. DuckDB's reads a text's length from DuckDB's own
+  vector before it makes a string of it (lists and structs are converted
+  first). MySQL's client library reads one whole protocol packet (a row,
+  up to the server's `max_allowed_packet`) before the driver can measure
+  it; past that it reads ahead at most 64 KB. SQLite measures a value in
+  its worker thread, so the server's thread never holds it.
+- A stopped run ends at once for its caller, and keeps its places until
+  the engine confirms its statement ended or a bound passes: the driver
+  hands each stop it sends to `RunOptions.lingering`, which settles with
+  a `StopOutcome` saying which. The request to stop goes on a connection
+  of its own, apart from those statements hold, of a fixed number.
+  PostgreSQL and Redshift send the protocol's cancel request and wait for
+  the statement to fail as cancelled (PostgreSQL's connection is cut if
+  that takes more than 1.5 seconds). ClickHouse sends `KILL QUERY … SYNC`,
+  which answers once the statement has ended. MySQL destroys the run's
+  connection, sends `KILL QUERY`, and reads the process list until the
+  thread is idle or gone. DuckDB interrupts the query in its own process.
+  A stop not confirmed within 5 seconds, or whose connection was cut,
+  keeps the places until the engine's own time limit for the statement
+  has passed; the pipeline counts stops (`Pipeline.stops`) and logs each
+  that was not confirmed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -647,7 +680,7 @@ says how to add one.
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
 | `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
-| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release, experimental until a result cut short by the engine's own limits is always reported as cut short |
+| `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
@@ -705,7 +738,12 @@ After a source is added, and on a schedule, Novi:
      not read stays as it was. One that could not read anything is
      `failed`.
    - An administrator may limit a source to chosen schemas (`schemas`, for
-     engines whose tables live in schemas). Changing them starts a sync.
+     engines whose tables live in schemas).
+   - A sync reads one database, once. Changing a source's connection or
+     its schemas ends the sync under way: a pass that was reading records
+     nothing more, the source waits for a sync, and the next one reads
+     every table through the connection as it now is. A pass still running
+     after its sync finished records nothing either.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a
@@ -789,8 +827,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
    rows, whether the cache answered, the error code, and what the engine
-   says the statement read (rows, bytes, and bytes billed; nothing for a
-   run the cache or another run answered). It holds a hash of the
+   says the statement read (rows, bytes, bytes billed, and whether those
+   are its totals; nothing for a run the cache or another run answered),
+   whether the run succeeded, failed, or was cancelled. It holds a hash of the
    statement's text, never parameter values, SQL with values in it, or
    rows.
 
@@ -1063,7 +1102,7 @@ says how.
 | `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
-| `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with references to columns that no longer exist dropped. |
+| `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
 | `build(input)` | What to draw, and how to read a click on it. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -1078,6 +1117,28 @@ says how.
   SVG for exports where it can be). Definitions call Herceg's own
   functions (`line`, `bar`, ...), so anything Herceg can draw, a
   definition can, and anything else it can draw itself.
+- **A visualization is never drawn as something it was not saved as.**
+  Where a column a setting chose is gone from the result, it is not drawn:
+  the page says which setting and column ("Y axis: “sum_total” is no
+  longer in the results.") and offers to choose again where it can edit.
+  A column in a table's lists (its order, hidden columns, bars) is
+  dropped and the rest kept. A title written for a column goes
+  with it (`ColumnControl.titles`). Any other setting drawn otherwise than
+  set is said beside the drawing.
+- **The browser adds up only measures that add up**: sums and counts
+  (`isAdditive`). Stacks, shares (pie, funnel, treemap, sunburst, Sankey),
+  a histogram's bins, a pivot's totals and its cells of several rows, and
+  a sort by total take only those. A measure that does not add up (an
+  average, a distinct count) is drawn side by side instead of stacked,
+  sorted by its largest value, and a part of a whole does not fit it
+  ("Needs a number that adds up").
+- **No mark covers another.** A chart along an axis fits where each row
+  has a place of its own along it, or one place and one more grouping (not
+  a time) that splits one number into series; otherwise it does not fit,
+  says why, and the automatic choice draws a pivot or a table. Lines and
+  areas are drawn in the axis's order whatever the rows' order. Bars along
+  times need times grouped by a unit: Herceg makes bars as wide as the two
+  closest times allow.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -1110,10 +1171,12 @@ worse than no chart.
 | Case | Rule |
 | --- | --- |
 | A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value. A real "(empty)" stays a group of its own. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
-| A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and a chart's description says them. |
+| A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted. |
+| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted. |
+| Rows past an end a person set for the value axis | Drawn to the edge and cut off, counted. |
 
 How each visualization draws a missing measure:
 
@@ -1121,27 +1184,28 @@ How each visualization draws a missing measure:
 | --- | --- |
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
-| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stacked area leaves the gap a missing period leaves a line, or connects each series across it. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
-| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted |
+| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, counted |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells |
+| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values" (or the column's missing text, where single cells of it are missing too) |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
-Herceg's own rules and checks every visualization accounts for every row,
-over results with missing, infinite, negative, and zero values in each
-column in turn ([Tests](extending.md#tests)).
+Herceg's own rules, and the SVG Herceg draws of it, and checks every
+visualization in the registry accounts for every row and draws what the
+numbers are, over the fixtures and a cross of what goes wrong
+([Tests](extending.md#tests)).
 
 | Group | Visualizations |
 | --- | --- |

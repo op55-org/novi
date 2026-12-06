@@ -22,7 +22,13 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
-import { type BatchSource, BatchStream, RunControl } from "../../run-control.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  COMPLETE,
+  CONFIRMED,
+  RunControl,
+} from "../../run-control.ts";
 import { lex, SQLITE_LEXER } from "../../sql-lexer.ts";
 import type {
   ConnectContext,
@@ -34,6 +40,7 @@ import type {
   RunOptions,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
@@ -429,7 +436,19 @@ class DuckdbSource implements Connection {
       control.dispose();
       throw control.settle(error);
     }
-    control.onStop(() => connection.interrupt());
+    // The connection goes back once its query has ended: that is the stop's confirmation.
+    let giveBack: () => void = () => undefined;
+    const given = new Promise<StopOutcome>((resolve) => {
+      giveBack = () => resolve(CONFIRMED);
+    });
+    const release = () => {
+      this.#pool.release(connection, true);
+      giveBack();
+    };
+    control.onStop(() => {
+      connection.interrupt();
+      options.lingering?.(given);
+    });
     let prepared: DuckDBPreparedStatement | null = null;
     let result: DuckDBResult | null = null;
     const cleanUp = () => {
@@ -453,7 +472,7 @@ class DuckdbSource implements Connection {
     } catch (error) {
       control.dispose();
       cleanUp();
-      this.#pool.release(connection, true);
+      release();
       throw control.settle(translate(error));
     }
     const columns = result.columnNames().map((name, index) => {
@@ -475,15 +494,15 @@ class DuckdbSource implements Connection {
     };
     const firstRows = chunk === null ? [] : fromChunk(chunk);
     const open = result;
-    const pool = this.#pool;
     const source: BatchSource = {
       async read() {
         if (chunk !== null) return fromChunk(chunk);
-        if (done) return null;
+        if (done) return COMPLETE;
         const fetched = await open.fetchChunk();
+        // An empty chunk is DuckDB's end of the result.
         if (fetched === null || fetched.rowCount === 0) {
           done = true;
-          return null;
+          return COMPLETE;
         }
         chunk = fetched;
         next = 0;
@@ -491,7 +510,7 @@ class DuckdbSource implements Connection {
       },
       async release() {
         cleanUp();
-        pool.release(connection, true);
+        release();
       },
       translate,
     };

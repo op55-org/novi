@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
+import * as fixtures from "../src/fixtures.ts";
 import {
   builtinVisualizations,
   type ChartClick,
@@ -36,6 +37,16 @@ export function interactiveContext(): VizContext {
 }
 
 export const registry = createVisualizationRegistry(builtinVisualizations());
+
+/** Every fixture that makes a result from nothing, by its name. */
+export function fixtureResults(): { name: string; result: ResultSet }[] {
+  const helpers = new Set<string>(["makeResult", "random", "periods"]);
+  return Object.entries(fixtures).flatMap(([name, make]) =>
+    typeof make === "function" && make.length === 0 && !helpers.has(name)
+      ? [{ name, result: (make as () => ResultSet)() }]
+      : [],
+  );
+}
 
 /** A result drawn as a visualization, with stored settings. */
 export function draw(

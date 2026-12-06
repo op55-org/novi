@@ -1,0 +1,391 @@
+import type { ColumnInfo, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import { call, col, lit, metadataFrom } from "@novi/core";
+import { resolve } from "@novi/query";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Dialect } from "../src/index.ts";
+import { compile, mysql, postgres } from "../src/index.ts";
+import { type Engine, openEngines } from "./engines.ts";
+import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+
+/**
+ * Columns offered as text whose stored type is not text (an enum, a UUID,
+ * an address, padded text) mean what text means in every operation:
+ * sorting, smallest and largest, comparison, and text functions, with
+ * every expected answer worked out here from the values' text. A filter
+ * for one value still compares the stored column where the dialect can
+ * write it so, and gives no rows, not an error, for text the type cannot
+ * hold.
+ */
+
+type Column = {
+  name: string;
+  /** The engine's type. */
+  type: string;
+  /** A statement that makes the type, where the engine needs one. */
+  before?: string;
+  /** One value a row, rows 1 to 4, as text. */
+  values: readonly (string | null)[];
+  /** Text that is no value's text, though the type may read some of it as one. */
+  foreign: readonly string[];
+  /** Whether a filter for one value compares the stored column. */
+  stored: boolean;
+};
+
+const TABLE = "texts";
+const UUIDS = [
+  "ffffffff-0000-0000-0000-000000000000",
+  "00000000-0000-0000-0000-0000000000ff",
+  "0000ffff-0000-0000-0000-000000000000",
+  null,
+];
+const LOUD_UUID = (UUIDS[0] as string).toUpperCase();
+const IPV4 = ["10.0.0.10", "10.0.0.2", "9.0.0.1", null];
+const MOODS = ["z", "a", "m", null];
+
+const COLUMNS: Partial<Record<EngineId, Column[]>> = {
+  clickhouse: [
+    {
+      name: "mood",
+      type: "Enum8('z' = 1, 'a' = 2, 'm' = 3)",
+      values: MOODS,
+      foreign: ["q"],
+      stored: true,
+    },
+    { name: "uid", type: "UUID", values: UUIDS, foreign: ["nope", LOUD_UUID], stored: true },
+    { name: "ip4", type: "IPv4", values: IPV4, foreign: ["nope", "010.0.0.2"], stored: true },
+    {
+      name: "ip6",
+      type: "IPv6",
+      values: ["2001:db8::1", "::1", "fe80::1", null],
+      foreign: ["nope"],
+      stored: false,
+    },
+    {
+      name: "code",
+      type: "FixedString(4)",
+      values: ["ab", "abc", "b", null],
+      foreign: ["abcde"],
+      stored: true,
+    },
+  ],
+  duckdb: [
+    { name: "mood", type: "ENUM('z', 'a', 'm')", values: MOODS, foreign: ["q"], stored: true },
+    { name: "uid", type: "UUID", values: UUIDS, foreign: ["nope", LOUD_UUID], stored: true },
+  ],
+  postgres: [
+    {
+      name: "mood",
+      type: "mood",
+      before: "CREATE TYPE mood AS ENUM ('z', 'a', 'm')",
+      values: MOODS,
+      foreign: ["q"],
+      stored: false,
+    },
+    { name: "uid", type: "uuid", values: UUIDS, foreign: ["nope", LOUD_UUID], stored: true },
+    { name: "ip", type: "inet", values: IPV4, foreign: ["nope", "10.0.0.2/32"], stored: false },
+    {
+      name: "code",
+      type: "character(4)",
+      values: ["ab", "abc", "b", null],
+      foreign: ["ab ", "abcde"],
+      stored: true,
+    },
+    {
+      name: "doc",
+      type: "xml",
+      values: ["<b/>", "<a/>", "<c/>", null],
+      foreign: ["<d/>"],
+      stored: false,
+    },
+  ],
+};
+
+const info = (
+  name: string,
+  baseType: ColumnInfo["baseType"],
+  databaseType: string,
+): ColumnInfo => ({
+  name,
+  displayName: name,
+  baseType,
+  databaseType,
+  semanticType: null,
+  temporalStorage: null,
+  primaryKey: false,
+  foreignKey: null,
+  visibility: "visible",
+  display: null,
+  fingerprint: null,
+});
+
+const integer = (engine: EngineId) => (engine === "clickhouse" ? "Int32" : "integer");
+
+function relation(engine: EngineId): RelationInfo {
+  return {
+    schema: SCHEMAS[engine],
+    name: TABLE,
+    displayName: TABLE,
+    columns: [
+      info("id", "integer", integer(engine)),
+      ...(COLUMNS[engine] ?? []).map((column) => info(column.name, "string", column.type)),
+    ],
+  };
+}
+
+function compileFor(dialect: Dialect, relations: RelationInfo[], query: StructuredQuery) {
+  const resolved = resolve(query, metadataFrom(relations));
+  expect(resolved.diagnostics).toEqual([]);
+  return compile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 }).request;
+}
+
+const tableQuery = (schema: string | null, table: string, stage: Stage): StructuredQuery => ({
+  type: "structured",
+  version: 1,
+  datasourceId: DATASOURCE,
+  source: { type: "table", schema, table },
+  stages: [stage],
+});
+
+const compiled = (engine: Engine, stage: Stage) =>
+  compileFor(engine.dialect, [relation(engine.id)], tableQuery(SCHEMAS[engine.id], TABLE, stage));
+
+const text = (value: unknown): string | null =>
+  value === null || value === undefined ? null : String(value);
+
+/** The statement's rows, as text. */
+async function rows(engine: Engine, stage: Stage): Promise<(string | null)[][]> {
+  const request = compiled(engine, stage);
+  const result = await engine.raw(request.text, request.params, request.kinds);
+  return result.map((row) => row.map(text));
+}
+
+/** The statement's last column, as text. */
+const last = async (engine: Engine, stage: Stage) =>
+  (await rows(engine, stage)).map((row) => row[row.length - 1] ?? null);
+
+let engines: Engine[] = [];
+beforeAll(async () => {
+  engines = (await openEngines()).filter((engine) => COLUMNS[engine.id] !== undefined);
+  for (const engine of engines) {
+    const columns = COLUMNS[engine.id] ?? [];
+    for (const column of columns) if (column.before) await engine.raw(column.before, []);
+    await engine.create(
+      TABLE,
+      [
+        ["id", integer(engine.id)],
+        ...columns.map((column): [string, string] => [column.name, column.type]),
+      ],
+      [0, 1, 2, 3].map((row) => [row + 1, ...columns.map((column) => column.values[row] ?? null)]),
+    );
+  }
+}, 60_000);
+afterAll(async () => {
+  for (const engine of engines) await engine.close();
+});
+
+const byId = { by: col("id"), direction: "asc" } as const;
+
+/** Text in code-point order (ASCII here, so every collation agrees). */
+const textOrder = (values: readonly (string | null)[]) =>
+  values
+    .filter((value): value is string => value !== null)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+const cases = Object.entries(COLUMNS).flatMap(([engine, columns]) =>
+  (columns ?? []).map((column) => ({ engine: engine as EngineId, column })),
+);
+
+describe.each(cases)("$column.type on $engine", ({ engine: id, column }) => {
+  const engine = () => engines.find((each) => each.id === id);
+  const name = column.name;
+  const sorted = textOrder(column.values);
+  const present = (keep: (value: string) => boolean) =>
+    column.values.filter((value): value is string => value !== null && keep(value));
+  const filtered = (on: Engine, filter: ReturnType<typeof call>) =>
+    last(on, { filters: [filter], fields: [col("id"), col(name)], orderBy: [byId] });
+
+  it("sorts as text, missing last", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const order = (direction: "asc" | "desc") =>
+      last(on, { fields: [col(name)], orderBy: [{ by: col(name), direction }] });
+    expect(await order("asc")).toEqual([...sorted, null]);
+    expect(await order("desc")).toEqual([...[...sorted].reverse(), null]);
+  });
+
+  it("takes its smallest and largest as text", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const extreme = (fn: string) =>
+      last(on, { aggregations: [{ name: "v", expr: call(fn, [col(name)]) }] });
+    expect(await extreme("min")).toEqual([sorted[0]]);
+    expect(await extreme("max")).toEqual([sorted[sorted.length - 1]]);
+  });
+
+  it("compares by order as text", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const pivot = sorted[1] as string;
+    expect(await filtered(on, call("<", [col(name), lit(pivot)]))).toEqual(
+      present((value) => value < pivot),
+    );
+    expect(await filtered(on, call(">=", [col(name), lit(pivot)]))).toEqual(
+      present((value) => value >= pivot),
+    );
+  });
+
+  it("finds one value, and none for text the type cannot hold", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const one = column.values[1] as string;
+    expect(await filtered(on, call("=", [col(name), lit(one)]))).toEqual([one]);
+    // A missing value is not the value.
+    expect(await filtered(on, call("!=", [col(name), lit(one)]))).toEqual(
+      column.values.filter((value) => value !== one),
+    );
+    for (const foreign of column.foreign) {
+      expect(await filtered(on, call("=", [col(name), lit(foreign)]))).toEqual([]);
+    }
+    const list = [lit(one), ...column.foreign.map((value) => lit(value))];
+    expect(await filtered(on, call("in", [col(name), ...list]))).toEqual([one]);
+    // Two columns stored alike, compared as stored where the dialect can.
+    expect(await filtered(on, call("=", [col(name), col(name)]))).toEqual(present(() => true));
+  });
+
+  it("compares the stored column for one value where it can", () => {
+    const on = engine();
+    if (on === undefined) return;
+    const request = compiled(on, {
+      filters: [call("=", [col(name), lit("x")])],
+      fields: [col(name)],
+    });
+    const where = (request.text.split("WHERE")[1] ?? "").trimStart();
+    const quoted = id === "clickhouse" ? `t0.\`${name}\`` : `t0."${name}"`;
+    expect(where.startsWith(`(${quoted} = `)).toBe(column.stored);
+  });
+
+  it("is text to text functions", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const scalar = (fn: string) =>
+      last(on, {
+        custom: [{ name: "f", expr: call(fn, [col(name)]) }],
+        fields: [col("id"), { type: "custom", name: "f" }],
+        orderBy: [byId],
+      });
+    expect(await scalar("upper")).toEqual(
+      column.values.map((value) => value?.toUpperCase() ?? null),
+    );
+    expect(await scalar("length")).toEqual(
+      column.values.map((value) => (value === null ? null : String([...value].length))),
+    );
+    const needle = (sorted[0] as string).slice(0, 2).toUpperCase();
+    expect(await filtered(on, call("contains", [col(name), lit(needle)]))).toEqual(
+      present((value) => value.toUpperCase().includes(needle)),
+    );
+  });
+
+  it("groups by its text", async () => {
+    const on = engine();
+    if (on === undefined) return;
+    const groups = await rows(on, {
+      breakouts: [{ name: "g", expr: col(name) }],
+      aggregations: [{ name: "n", expr: call("count", []) }],
+    });
+    expect(groups.map((row) => row[0] ?? null)).toEqual([...sorted, null]);
+  });
+});
+
+describe("text on engines with no server here", () => {
+  const where = (dialect: Dialect, type: string, operator: "=" | "<") =>
+    compileFor(
+      dialect,
+      [{ schema: "shop", name: TABLE, displayName: TABLE, columns: [info("v", "string", type)] }],
+      tableQuery("shop", TABLE, {
+        filters: [call(operator, [col("v"), lit("n")])],
+        fields: [col("v")],
+        orderBy: [{ by: col("v"), direction: "asc" }],
+      }),
+    ).text;
+
+  it("reads MySQL's ENUM and SET as text, and compares one value of an ENUM as stored", () => {
+    for (const type of ["enum('z','a','m')", "set('z','a','m')"]) {
+      const ordered = where(mysql, type, "<");
+      expect(ordered).toContain("(CAST(t0.`v` AS CHAR) < ?)");
+      expect(ordered).toMatch(/ORDER BY \(CAST\(t0\.`v` AS CHAR\) IS NULL\)/);
+    }
+    expect(where(mysql, "enum('z','a','m')", "=")).toContain("(t0.`v` = ?)");
+    expect(where(mysql, "set('z','a','m')", "=")).toContain("(CAST(t0.`v` AS CHAR) = ?)");
+    expect(where(mysql, "varchar(20)", "<")).not.toContain("CAST(t0");
+  });
+
+  it("leaves PostgreSQL's text types as they are and reads citext as text", () => {
+    for (const type of ["text", "character varying(20)", "character varying", '"char"', "name"]) {
+      expect(where(postgres, type, "<")).toContain('(t0."v" < ');
+    }
+    expect(where(postgres, "citext", "<")).toContain('(CAST(t0."v" AS text) < ');
+  });
+});
+
+describe("a foreign key stored as a UUID", () => {
+  it("joins on the stored columns", async () => {
+    const on = engines.find((engine) => engine.id === "postgres");
+    if (on === undefined) return;
+    const [ada, nobody] = [UUIDS[1] as string, UUIDS[0] as string];
+    await on.create(
+      "owners",
+      [
+        ["id", "uuid"],
+        ["name", "text"],
+      ],
+      [[ada, "Ada"]],
+    );
+    await on.create(
+      "pets",
+      [
+        ["id", "integer"],
+        ["owner_id", "uuid"],
+      ],
+      [
+        [1, ada],
+        [2, nobody],
+      ],
+    );
+    const schema = SCHEMAS.postgres;
+    const owners: RelationInfo = {
+      schema,
+      name: "owners",
+      displayName: "owners",
+      columns: [
+        { ...info("id", "string", "uuid"), primaryKey: true },
+        info("name", "string", "text"),
+      ],
+    };
+    const pets: RelationInfo = {
+      schema,
+      name: "pets",
+      displayName: "pets",
+      columns: [
+        info("id", "integer", "integer"),
+        {
+          ...info("owner_id", "string", "uuid"),
+          foreignKey: { schema, table: "owners", column: "id" },
+        },
+      ],
+    };
+    const request = compileFor(
+      on.dialect,
+      [owners, pets],
+      tableQuery(schema, "pets", {
+        fields: [col("id"), col("name", { via: ["owner_id"] })],
+        orderBy: [byId],
+      }),
+    );
+    expect(request.text).toMatch(/ON t0\."owner_id" = t\d+\."id"/);
+    const result = await on.raw(request.text, request.params, request.kinds);
+    expect(result.map((row) => row.map(text))).toEqual([
+      ["1", "Ada"],
+      ["2", null],
+    ]);
+  });
+});

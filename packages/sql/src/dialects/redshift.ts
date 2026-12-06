@@ -1,5 +1,12 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
+import {
+  binWriter,
+  likePattern,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+  widenedArithmetic,
+  without,
+} from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
@@ -10,7 +17,6 @@ import {
   extractPart,
   ISO_LOCAL,
   ISO_ZONED,
-  likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
@@ -53,8 +59,9 @@ import {
  *
  * - `timezone`: `TIMESTAMP` and `TIMESTAMPTZ` convert without moving an
  *   instant.
- * - `extra_float_digits`: a double written as text has its 15 significant
- *   digits, as Redshift shows it; `round` rounds that text.
+ * - `extra_float_digits`: a double arrives as it is stored (17 significant
+ *   digits; a `REAL`'s 8 nearly always read back as it). How a number
+ *   shows and what `round` means do not depend on it.
  * - `enable_numeric_rounding`: a decimal cast to an integer or a smaller
  *   scale is rounded, as on other engines, not truncated.
  * - `enable_case_sensitive_identifier`: a quoted name is the name exactly as
@@ -62,7 +69,7 @@ import {
  */
 const SETTINGS = {
   timezone: "UTC",
-  extra_float_digits: 0,
+  extra_float_digits: 2,
   enable_numeric_rounding: "on",
   enable_case_sensitive_identifier: "true",
 } as const;
@@ -136,15 +143,21 @@ const translate = (text: Sql, table: CharTable): Sql =>
 /** Unicode's simple case folding, by Node's tables (Redshift's own are not documented). */
 const fold = (text: Sql): Sql => translate(text, foldTable());
 
+/** Text as a case-sensitive `VARCHAR`, which drops the padding of a `CHAR`. */
+const caseSensitive = (text: Sql): Sql =>
+  sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+
 /**
- * Whether `text` holds `needle` where asked. Matching with case compares
- * case-sensitively whatever the column's or database's collation; text is
- * made `VARCHAR` first, which drops the padding of a `CHAR`.
+ * Whether `text` holds `needle` where asked, compared case-sensitively
+ * whatever the column's or database's collation: both sides under the
+ * same collation (Redshift refuses to compare a case-sensitive operand
+ * with a case-insensitive one), and, when case is to be ignored, after
+ * both are folded here, so the database folds nothing of its own.
  */
-function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
-  if (!caseSensitive) return likeMatch(redshift, fold, text, needle, where, false);
-  const exact = sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
-  return likeMatch(redshift, (value) => value, exact, needle, where, true);
+function textMatch(text: Sql, needle: Compiled, where: TextMatch, withCase: boolean): Sql {
+  const side = withCase ? caseSensitive : (value: Sql) => caseSensitive(fold(value));
+  const pattern = likePattern(needle, where, redshift);
+  return sql`(${side(text)} LIKE ${side(pattern)} ESCAPE '!')`;
 }
 
 /** A value as text, as Redshift writes it; Redshift does not cast a boolean to text. */
@@ -152,6 +165,11 @@ function asText(value: Compiled): Sql {
   if (value.type === "string") return value.sql;
   if (value.type === "boolean") {
     return sql`(CASE WHEN ${value.sql} THEN 'true' WHEN NOT ${value.sql} THEN 'false' END)`;
+  }
+  if (value.type === "float") {
+    // As Redshift shows a double, its 15 significant digits, not the 17 it is sent with.
+    const shown = sql`RTRIM(RTRIM(CAST(${fifteenDigits(value.sql)} AS VARCHAR(64)), '0'), '.')`;
+    return sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN ${shown} ELSE CAST(${value.sql} AS VARCHAR(65535)) END)`;
   }
   return sql`CAST(${value.sql} AS VARCHAR(65535))`;
 }
@@ -205,32 +223,30 @@ function percentile(fraction: number): FunctionWriter {
 const wide = (value: Compiled): Sql =>
   value.type === "integer" ? sql`CAST(${value.sql} AS BIGINT)` : value.sql;
 
-/** Arithmetic with whole numbers widened first (`wide`). */
-const widened =
-  (operator: string): FunctionWriter =>
-  (context) => ({
-    sql: sql`(${join(
-      context.args.map((arg) => wide(arg as Compiled)),
-      ` ${operator} `,
-    )})`,
-    type: context.call.type,
-  });
+/**
+ * A double from 0.0001 up to 10^15 as a decimal of its 15 significant
+ * digits, as Redshift shows it: rounded to as many places as leave 15
+ * digits, by its magnitude, whatever `extra_float_digits` says.
+ */
+function fifteenDigits(value: Sql): Sql {
+  const exact = sql`CAST(${value} AS DECIMAL(38, 18))`;
+  const branches: Sql[] = [];
+  for (let power = 14; power >= -4; power--) {
+    const places = 14 - power;
+    branches.push(
+      sql`WHEN ABS(${value}) >= ${raw(`1e${power}`)} THEN ROUND(${exact}, ${raw(String(places))})`,
+    );
+  }
+  return sql`(CASE ${join(branches, " ")} END)`;
+}
 
 const functions: Record<string, FunctionWriter> = {
   // Redshift's VAR_SAMP and STDDEV_SAMP make no promise of a numerically
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
-  "+": widened("+"),
-  "*": widened("*"),
-  "-": (context) => {
-    const [value, other] = context.args as [Compiled, Compiled | undefined];
-    return {
-      sql: other === undefined ? sql`(- ${wide(value)})` : sql`(${wide(value)} - ${wide(other)})`,
-      type: context.call.type,
-    };
-  },
-  abs: (context) => ({ sql: sql`ABS(${wide(first(context))})`, type: context.call.type }),
+  ...widenedArithmetic(wide),
+  bin: binWriter(undefined, wide),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
   length: (context) => ({ sql: sql`CHAR_LENGTH(${first(context).sql})`, type: "integer" }),
@@ -271,7 +287,7 @@ const functions: Record<string, FunctionWriter> = {
     const type = context.call.type;
     let rounded: Sql;
     if (value.type === "float") {
-      const written = sql`CAST(CAST(${value.sql} AS VARCHAR(64)) AS DECIMAL(38, 18))`;
+      const written = fifteenDigits(value.sql);
       rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) ELSE ROUND(${value.sql}, ${digits}) END)`;
     } else if (value.type === "integer") {
       rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;
@@ -300,13 +316,31 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** Aggregates Redshift computes by sorting the value (`WITHIN GROUP`). */
+const SORTED = ["median", "percentile"];
+/** Aggregates of distinct values. */
+const DISTINCT = ["count-distinct", "approx-distinct"];
+
+/** Redshift refuses a statement with a sorted aggregate and an aggregate of distinct values. */
+function aggregateConflict(functions: ReadonlySet<string>): [string, string] | undefined {
+  const sorted = SORTED.find((name) => functions.has(name));
+  const distinct = DISTINCT.find((name) => functions.has(name));
+  return sorted !== undefined && distinct !== undefined ? [sorted, distinct] : undefined;
+}
+
+/** The largest digits, without the point, a `DECIMAL` of 19 digits holds: Redshift keeps it in 64 bits. */
+const INT64_MAX = 9_223_372_036_854_775_807n;
+
 /** Digits as text (`-12.50`) as the precision and scale of the `DECIMAL` that holds them exactly. */
 function decimalOf(text: string): { precision: number; scale: number } | null {
   const match = /^[-+]?([0-9]+)(?:[.]([0-9]+))?$/.exec(text.trim());
   if (match === null) return null;
-  const whole = (match[1] as string).replace(/^0+/, "").length;
-  const scale = (match[2] ?? "").length;
-  const precision = Math.max(1, whole + scale);
+  const whole = (match[1] as string).replace(/^0+/, "");
+  const fraction = match[2] ?? "";
+  const scale = fraction.length;
+  let precision = Math.max(1, whole.length + scale);
+  // Up to 19 digits are a 64-bit whole number, which 19 digits can exceed.
+  if (precision === 19 && BigInt(whole + fraction) > INT64_MAX) precision = 20;
   // Redshift holds 38 digits, at most 37 of them after the point.
   return precision > 38 || scale > 37 ? null : { precision, scale };
 }
@@ -404,6 +438,9 @@ export const redshift: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // A TIMESTAMP holding UTC readings is compared with readings, not converted to TIMESTAMPTZ.
+    instantAs: (type) =>
+      /^timestamp(?:\(\d+\))?(?: without time zone)?$/i.test(type) ? "local" : "instant",
     toLocal: (instant, name) =>
       name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
     fromLocal,
@@ -425,6 +462,7 @@ export const redshift: Dialect = {
     // Instants reach the driver as TIMESTAMPTZ, with their offset.
     output: (value, time) => (time === "instant" ? sql`CAST(${value} AS TIMESTAMPTZ)` : value),
   },
+  aggregateConflict,
   orderKey: nullsLast,
   divide: doubleDivide,
   // DIV() is not in Redshift; whole numbers divided are truncated toward zero.

@@ -54,10 +54,14 @@ export function redshiftTypeParser(oid: number): (value: string) => unknown {
 }
 
 /**
- * The most bytes a value of type `oid` with modifier `modifier` can take as
- * text. Lengths of `VARCHAR` and `CHAR` are in bytes in Redshift; a type
- * whose modifier does not say (`-1`, as for an expression's result) takes
- * the most its type holds.
+ * About how many bytes a value of type `oid` with modifier `modifier` takes
+ * as text, to size reads (`WireEngine.rowBytes`). Lengths of `VARCHAR` and
+ * `CHAR` are in bytes in Redshift. A type whose modifier does not say
+ * (`-1`, as for an expression's result) is sized at what a column of it
+ * holds by default (65,535 bytes for text), though an expression may hold
+ * up to 16,000,000 with `enable_large_strings_opt_in`: sizing by that would
+ * read one row a round trip, and what the client holds is bounded by the
+ * run's budget whatever a size says.
  */
 export function redshiftValueBytes(oid: number, modifier: number): number {
   const own = OWN[oid];

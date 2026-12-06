@@ -14,6 +14,7 @@
   "dependencies": {
     "@clickhouse/client": "^1.25.0",
     "@duckdb/node-api": "2.0.1-r.1",
+    "@duckdb/node-bindings": "2.0.1-r.1",
     "@novi/core": "workspace:*",
     "mysql2": "^3.26.1",
     "pg": "catalog:",

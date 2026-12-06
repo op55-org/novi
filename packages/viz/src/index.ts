@@ -77,6 +77,7 @@ export type {
   Resolved,
   SeriesInfo,
   SettingIssue,
+  SettingIssueReason,
   SkeletonShape,
   StoredSettings,
   Suitability,
@@ -97,6 +98,8 @@ export {
   drawsAsImage,
   drawVisualization,
   drawWith,
+  type StaleSetting,
+  staleSettings,
   type VisualizationChoice,
 } from "./draw.ts";
 export {
@@ -151,9 +154,14 @@ export {
 } from "./settings.ts";
 export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from "./stats.ts";
 export {
+  type AxisChart,
+  axisGrouping,
+  covering,
   distinct,
   fit,
+  isAdditiveMeasure,
   misfit,
+  NEEDS_ADDITIVE,
   NEEDS_GROUPING,
   NEEDS_NUMBER,
   type Shape,

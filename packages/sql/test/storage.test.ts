@@ -34,6 +34,7 @@ const column = (
   name,
   displayName: name,
   baseType,
+  databaseType: null,
   semanticType: null,
   temporalStorage: storage,
   primaryKey: false,

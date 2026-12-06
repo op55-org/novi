@@ -14,7 +14,7 @@ import {
 import { chosenColor, colorScale } from "../../colors.ts";
 import { columnNamed, isDimension, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -72,6 +72,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["xTitle"],
           },
           {
             kind: "column",
@@ -80,6 +81,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["yTitle"],
           },
           {
             kind: "column",
@@ -230,18 +232,25 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     const series: SeriesInfo[] = name
       ? keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }))
       : [];
-    // A point needs both numbers, and a size where bubbles are sized;
-    // Herceg draws no point missing one.
+    // A point needs both numbers, and a size of zero or more where bubbles
+    // are sized: rows without are counted and not handed to Herceg, which
+    // would draw a negative size at its smallest.
     const issues = new IssueList(input);
     const needs: Needed[] = [
       { column: x.name, need: "value" },
       { column: y.name, need: "value" },
     ];
     if (size) needs.push({ column: size.name, need: "zero-or-more" });
-    rowsMeeting(table, needs, issues);
+    const rows = keptRows(table, rowsMeeting(table, needs, issues), [
+      x.name,
+      y.name,
+      ...(size ? [size.name] : []),
+      ...(color ? [color.name] : []),
+      ...names.map((column) => column.name),
+    ]);
 
     const marks: ChartMark[] = [
-      point(table, {
+      point(rows, {
         id: "points",
         x: x.name,
         y: y.name,
@@ -301,7 +310,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       series,
       marks: {
         points: {
-          table,
+          table: rows,
           dimensions,
           measures: [x.name, y.name, ...(size ? [size.name] : [])].filter(
             (name) => !dimensions.includes(name),

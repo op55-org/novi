@@ -616,3 +616,167 @@ export function revenueTrend(): ResultSet {
     ]),
   );
 }
+
+// Small results of shapes a drawing can get wrong, each the smallest of its
+// kind: what the accounting tests and the galleries draw every
+// visualization with.
+
+const AVERAGE: ColumnSpec = {
+  name: "avg_total",
+  displayName: "Average of Total",
+  baseType: "float",
+  kind: "aggregation",
+  semanticType: "currency",
+  additive: false,
+};
+const TEAM: ColumnSpec = { name: "team", displayName: "Team", baseType: "string" };
+const REGION: ColumnSpec = { name: "region", displayName: "Region", baseType: "string" };
+const amount = (name: string, displayName: string): ColumnSpec => ({
+  name,
+  displayName,
+  baseType: "integer",
+  kind: "aggregation",
+  additive: true,
+});
+
+/** Counts in bins 10 wide, two of them below the bins' origin of 0. */
+export function binsAroundOrigin(): ResultSet {
+  return makeResult(
+    [
+      {
+        name: "change_bins",
+        displayName: "Change: 10 bins",
+        baseType: "integer",
+        binning: { width: 10, origin: 0 },
+      },
+      ORDERS,
+    ],
+    [
+      [-20, 1],
+      [-10, 2],
+      [0, 3],
+      [10, 4],
+    ],
+  );
+}
+
+/** An average by team: numbers that do not add up. */
+export function averageByTeam(): ResultSet {
+  return makeResult(
+    [TEAM, AVERAGE],
+    [
+      ["A", 10],
+      ["B", 20],
+      ["C", 30],
+    ],
+  );
+}
+
+/** Two counts by team and region: two groupings and two measures. */
+export function twoCountsByTeamAndRegion(): ResultSet {
+  return makeResult(
+    [TEAM, REGION, amount("open", "Open"), amount("closed", "Closed")],
+    [
+      ["A", "East", 10, 4],
+      ["A", "West", 6, 8],
+      ["B", "East", 7, 3],
+      ["B", "West", 9, 5],
+    ],
+  );
+}
+
+/** Two counts by group whose sums are larger than either. */
+export function twoCountsByGroup(): ResultSet {
+  return makeResult(
+    [
+      { name: "group", displayName: "Group", baseType: "string" },
+      amount("a", "A"),
+      amount("b", "B"),
+    ],
+    [
+      ["A", 60, 70],
+      ["B", 30, 40],
+    ],
+  );
+}
+
+/** A count by month and kind, with no row for February. */
+export function countsWithMissingMonth(): ResultSet {
+  const [january, , march] = periods({ year: 2026, month: 1 }, 3, "month");
+  return makeResult(
+    [MONTH, { name: "kind", displayName: "Kind", baseType: "string" }, ORDERS],
+    [
+      [january ?? 0, "Online", 5],
+      [january ?? 0, "In store", 3],
+      [march ?? 0, "Online", 6],
+      [march ?? 0, "In store", 4],
+    ],
+  );
+}
+
+/** Revenue by month and year, the year a number. */
+export function revenueByMonthAndYearNumber(): ResultSet {
+  const months = periods({ year: 2026, month: 1 }, 3, "month");
+  const rows: Value[][] = [];
+  for (const year of [2025, 2026]) {
+    months.forEach((month, index) => {
+      rows.push([month, year, 1000 + index * 150 + (year - 2025) * 300]);
+    });
+  }
+  return makeResult(
+    [
+      MONTH,
+      { name: "created_at_year", displayName: "Created at: Year", baseType: "integer" },
+      REVENUE,
+    ],
+    rows,
+  );
+}
+
+/** Revenue by month and by week: two time groupings, so a month has several rows. */
+export function revenueByMonthAndWeek(): ResultSet {
+  const [january, february] = periods({ year: 2026, month: 1 }, 2, "month");
+  const weeks = periods({ year: 2026, month: 1, day: 5 }, 6, "week");
+  return makeResult(
+    [
+      MONTH,
+      {
+        name: "created_at_week",
+        displayName: "Created at: Week",
+        baseType: "datetime",
+        unit: "week",
+      },
+      REVENUE,
+    ],
+    weeks.map((week, index) => [
+      index < 4 ? (january ?? 0) : (february ?? 0),
+      week,
+      900 + index * 70,
+    ]),
+  );
+}
+
+/** An average by team and region where one team and region has two rows. */
+export function averageByTeamAndRegion(): ResultSet {
+  return makeResult(
+    [TEAM, REGION, AVERAGE],
+    [
+      ["A", "East", 10],
+      ["A", "East", 20],
+      ["A", "West", 30],
+      ["B", "East", 40],
+      ["B", "West", 50],
+    ],
+  );
+}
+
+/** Revenue by month, the rows sorted by revenue, largest first, as a question may sort them. */
+export function revenueByMonthSortedByRevenue(): ResultSet {
+  const months = periods({ year: 2026, month: 1 }, 6, "month");
+  const revenue = [3_200, 5_400, 4_100, 6_800, 2_900, 5_900];
+  const rows = months.map((month, index) => [month, revenue[index] ?? 0]);
+  return makeResult(
+    [MONTH, REVENUE],
+    rows.sort((a, b) => Number(b[1]) - Number(a[1])),
+  );
+}

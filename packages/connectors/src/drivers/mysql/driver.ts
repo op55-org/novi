@@ -1,7 +1,7 @@
-import type { Readable } from "node:stream";
+import type { EventEmitter } from "node:events";
 import { NoviError } from "@novi/core";
 import mysql from "mysql2";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, READ_SLACK, valueBytes } from "../../batch-bytes.ts";
 import {
   errorField,
   messageOf,
@@ -17,9 +17,13 @@ import { connectChecked } from "../../net.ts";
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
+  CONFIRMED,
   RunControl,
   runLabel,
+  unconfirmed,
   untilStopped,
+  waitedOut,
 } from "../../run-control.ts";
 import { MYSQL_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -35,6 +39,7 @@ import type {
   RunOptions,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import {
   readServerSettings,
@@ -46,9 +51,16 @@ import { type MysqlField, mysqlColumnType, mysqlFieldType, mysqlValue } from "./
 
 const FORM_OPTIONS: ServerFormOptions = { port: 3306 };
 const BATCH_SIZE = 2000;
-/** Rows the result stream reads ahead of the batch being made. */
-const READ_AHEAD = 64;
 const PAGE_SIZE = 100;
+/** How long the server has to say a statement it was asked to stop has ended. */
+const KILL_GRACE_MS = 5000;
+/** How often the process list is read while a stopped statement ends. */
+const KILL_POLL_MS = 50;
+/**
+ * The connections that carry `KILL QUERY`, besides the pool's: a stop
+ * never waits for a place among the statements it stops.
+ */
+const KILL_CONNECTIONS = 1;
 const SYSTEM_SCHEMAS = ["mysql", "information_schema", "performance_schema", "sys"];
 
 const READS = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"]);
@@ -137,7 +149,7 @@ export function mysqlDriver(): Driver {
       native: true,
       schemas: true,
       foreignKeys: true,
-      // `KILL QUERY` from a connection of its own; the statement then fails as interrupted.
+      // `KILL QUERY` from a connection of its own; the process list then says the statement ended.
       cancellation: "confirmed",
       readOnly: "transaction",
       binds: true,
@@ -160,6 +172,10 @@ class MysqlConnection implements Connection {
   readonly #pool: mysql.Pool;
   readonly #where: string;
   #mariadb: boolean | null = null;
+  /** The connections that stop statements (`KILL_CONNECTIONS`), opened on first use. */
+  #killers: mysql.Pool | null = null;
+  /** Stops still waiting for the server to say how they ended. */
+  readonly #kills = new Set<Promise<StopOutcome>>();
 
   constructor(settings: ServerSettings, context: ConnectContext) {
     this.#settings = settings;
@@ -177,7 +193,7 @@ class MysqlConnection implements Connection {
     });
   }
 
-  /** The options of one connection: the pool's, and the one-off connection that sends `KILL QUERY`. */
+  /** The options of one connection: the pool's, and those that send `KILL QUERY`. */
   #options(): mysql.ConnectionOptions {
     const settings = this.#settings;
     const ssl: mysql.SslOptions | undefined =
@@ -302,20 +318,54 @@ class MysqlConnection implements Connection {
   }
 
   /**
-   * Stops the statement on `connection` with `KILL QUERY` from a connection of
-   * its own, then destroys `connection`: its result is cut off midway, so it
-   * cannot be reused.
+   * Stops the statement on `connection`, which the server ends by `deadline`
+   * (epoch milliseconds) at the latest. The connection is destroyed at once:
+   * its result is cut off midway, so it cannot be reused. The server is
+   * asked to stop the statement from a connection of the driver's own
+   * (`stopThread`), and how that ended goes to `lingering`; a stop the
+   * server did not confirm counts until `deadline`.
    */
-  #kill(connection: PoolConnection): void {
+  #kill(connection: PoolConnection, deadline: number, lingering: RunOptions["lingering"]): void {
     const threadId = connection.threadId;
-    const killer = mysql.createConnection(this.#options());
-    killer.on("error", ignore);
-    if (Number.isInteger(threadId)) {
-      killer.query(`KILL QUERY ${Number(threadId)}`, () => killer.destroy());
-    } else {
-      killer.destroy();
-    }
     connection.destroy();
+    const attempt = this.#stopThread(threadId);
+    this.#kills.add(attempt);
+    void attempt.then(() => this.#kills.delete(attempt));
+    lingering?.(
+      attempt.then((outcome) => (outcome.confirmed ? outcome : waitedOut(deadline, outcome))),
+    );
+  }
+
+  /** `stopThread` on one of the connections that stop statements; never rejects. */
+  async #stopThread(threadId: unknown): Promise<StopOutcome> {
+    if (typeof threadId !== "number" || !Number.isInteger(threadId)) {
+      return unconfirmed(
+        "Novi did not know which connection ran the statement, so it could not ask the database to stop it. Novi waited out the statement's own time limit.",
+      );
+    }
+    this.#killers ??= mysql.createPool({
+      ...this.#options(),
+      connectionLimit: KILL_CONNECTIONS,
+      maxIdle: KILL_CONNECTIONS,
+      idleTimeout: 30_000,
+      waitForConnections: true,
+    });
+    const killers = this.#killers;
+    let held: Promise<PoolConnection> | null = null;
+    const ask: Ask = async (sql, values) => {
+      held ??= new Promise((resolve, reject) =>
+        killers.getConnection((error, connection) => (error ? reject(error) : resolve(connection))),
+      );
+      return query(await held, sql, values);
+    };
+    const describe = (error: unknown) => messageOf(this.#translate(error));
+    const outcome = await stopThread(ask, threadId, { describe });
+    // A connection with a request still unanswered is not reused.
+    void (held as Promise<PoolConnection> | null)?.then(
+      (connection) => (outcome.confirmed ? connection.release() : connection.destroy()),
+      ignore,
+    );
+    return outcome;
   }
 
   async test(): Promise<{ version: string }> {
@@ -373,46 +423,46 @@ class MysqlConnection implements Connection {
       control.dispose();
       throw control.settle(error);
     }
+    // The server's own time limit ends the statement by this time at the latest.
+    const limit = RunControl.engineLimit(options, startedAt);
+    const deadline = startedAt + limit;
     let destroyed = false;
     control.onStop(() => {
       destroyed = true;
-      this.#kill(connection);
+      this.#kill(connection, deadline, options.lingering);
     });
-    let rows: AsyncIterator<unknown>;
+    let rows: RowQueue;
     let fields: MysqlField[];
     let first: DriverValue[][];
     let done: boolean;
     let instants: boolean[] = [];
     const meter = new ByteMeter(options.maxBytes);
     try {
-      const limit = RunControl.engineLimit(options, startedAt);
       const mariadb = await untilStopped(this.#isMariadb(connection), control);
       // Set on the session (the reset on release undoes it).
       await untilStopped(query(connection, sessionSettings(mariadb, limit)), control);
       await untilStopped(query(connection, "START TRANSACTION READ ONLY"), control);
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
+      // Fields arrive before the first row (or the statement's error), maybe
+      // in the same read, so what converting a row needs is set as they do.
       const fieldsReady = new Promise<MysqlField[]>((resolve, reject) => {
-        command.on("fields", (received: MysqlField[]) => resolve(received ?? []));
+        command.on("fields", (received: MysqlField[]) => {
+          instants = (received ?? []).map((field) => mysqlFieldType(field).instant);
+          resolve(received ?? []);
+        });
         command.on("end", () => resolve([]));
         command.on("error", reject);
       });
-      const stream: Readable = command.stream({ highWaterMark: READ_AHEAD });
-      rows = stream[Symbol.asyncIterator]();
-      // Fields arrive before the first row (or the statement's error), so
-      // rows are converted, and measured, as they are read.
+      rows = new RowQueue(command, connection, (row) => convert(row, instants));
       fields = await untilStopped(fieldsReady, control);
-      instants = fields.map((field) => mysqlFieldType(field).instant);
-      const batch = await untilStopped(
-        readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
-        control,
-      );
+      const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
       first = batch.rows;
       done = batch.done;
     } catch (error) {
       control.dispose();
       if (!destroyed) {
         if (control.reason === null) await finish(connection);
-        else this.#kill(connection);
+        else this.#kill(connection, deadline, options.lingering);
       }
       throw control.settle(this.#translate(error));
     }
@@ -425,16 +475,14 @@ class MysqlConnection implements Connection {
         baseType: type.baseType,
       };
     });
-    const kill = (target: PoolConnection) => this.#kill(target);
+    const kill = (target: PoolConnection) => this.#kill(target, deadline, options.lingering);
     const source: BatchSource = {
       read: async () => {
-        if (done) return null;
-        const batch = await untilStopped(
-          readRows(rows, BATCH_SIZE, meter, (row) => convert(row, instants)),
-          control,
-        );
+        // The result's stream ends at the server's end-of-rows packet.
+        if (done) return COMPLETE;
+        const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
         done = batch.done;
-        if (batch.rows.length === 0) return null;
+        if (batch.rows.length === 0) return COMPLETE;
         return batch.rows;
       },
       release: async (complete) => {
@@ -453,7 +501,86 @@ class MysqlConnection implements Connection {
   }
 
   async close(): Promise<void> {
+    // Stops on their way are answered (or time out) before their connections close.
+    await Promise.all(this.#kills);
     await new Promise<void>((resolve) => this.#pool.end(() => resolve()));
+    const killers = this.#killers;
+    if (killers !== null) await new Promise<void>((resolve) => killers.end(() => resolve()));
+  }
+}
+
+/** Runs a statement of Novi's own on the connection that stops statements, and returns its rows. */
+export type Ask = (sql: string, values: unknown[]) => Promise<unknown[][]>;
+
+const TIMED_OUT = Symbol("timed out");
+
+/** `work`, or `TIMED_OUT` once `until` (epoch milliseconds) has passed. */
+function within<T>(work: Promise<T>, until: number): Promise<T | typeof TIMED_OUT> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, until - Date.now()));
+    timer.unref();
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Stops the statement on the server thread `threadId` and says how that
+ * ended. `KILL QUERY` sets the thread's kill flag and is answered at once;
+ * the statement fails at its next check of the flag, so the process list
+ * is read until the thread is idle or gone. A thread the server does not
+ * know has ended. A request that fails or goes unanswered, or a statement
+ * still running after `graceMs`, is not confirmed; `describe` words a
+ * failure for an administrator.
+ */
+export async function stopThread(
+  ask: Ask,
+  threadId: number,
+  options: { graceMs?: number; pollMs?: number; describe?: (error: unknown) => string } = {},
+): Promise<StopOutcome> {
+  const graceMs = options.graceMs ?? KILL_GRACE_MS;
+  const pollMs = options.pollMs ?? KILL_POLL_MS;
+  const describe = (error: unknown) =>
+    (options.describe ?? messageOf)(error).replace(/[.\s]*$/, ".");
+  const until = Date.now() + graceMs;
+  const waited = "Novi waited out the statement's own time limit.";
+  const late = unconfirmed(
+    `The database did not say the statement stopped within ${graceMs / 1000} seconds. ${waited}`,
+  );
+  try {
+    // The id is the driver's own integer, which `KILL` takes only as a literal.
+    if ((await within(ask(`KILL QUERY ${threadId}`, []), until)) === TIMED_OUT) return late;
+  } catch (error) {
+    if (errorField(error, "code") === "ER_NO_SUCH_THREAD") return CONFIRMED;
+    return unconfirmed(
+      `The database refused the request to stop the statement: ${describe(error)} ${waited}`,
+    );
+  }
+  for (;;) {
+    let rows: unknown[][] | typeof TIMED_OUT;
+    try {
+      rows = await within(
+        ask("SELECT COMMAND FROM information_schema.PROCESSLIST WHERE ID = ?", [threadId]),
+        until,
+      );
+    } catch (error) {
+      return unconfirmed(
+        `Novi could not read whether the statement stopped: ${describe(error)} ${waited}`,
+      );
+    }
+    if (rows === TIMED_OUT) return late;
+    // Gone, or idle: the statement has ended.
+    if (rows.length === 0 || rows[0]?.[0] === "Sleep") return CONFIRMED;
+    if (Date.now() + pollMs > until) return late;
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
@@ -462,23 +589,104 @@ function convert(row: unknown, instants: readonly boolean[]): DriverValue[] {
   return values.map((value, index) => mysqlValue(value, instants[index] === true));
 }
 
+/** What `RowQueue` pauses and resumes: the connection a statement's rows arrive on. */
+export interface Pausable {
+  pause(): void;
+  resume(): void;
+}
+
 /**
- * Up to `size` rows from the stream, converted, and whether it ended. The
- * batch also ends at about `BATCH_BYTES`, or after a value too large for
- * what the run may still read (`ByteMeter`).
+ * A statement's rows as they arrive, converted and measured (`valueBytes`),
+ * read ahead of the driver by at most `READ_SLACK` bytes: past that the
+ * connection is paused until the driver takes rows. `mysql2` reads a whole
+ * protocol packet before it decodes a row, so one row (up to the server's
+ * `max_allowed_packet`) is held before the driver can measure it; the
+ * driver holds no more than that, the read-ahead, and the batch it builds.
+ */
+export class RowQueue {
+  readonly #rows: { row: DriverValue[]; bytes: number }[] = [];
+  #bytes = 0;
+  #ended = false;
+  #error: unknown = null;
+  #wake: (() => void) | null = null;
+  readonly #connection: Pausable;
+  #paused = false;
+
+  constructor(
+    command: EventEmitter,
+    connection: Pausable,
+    convert: (row: unknown) => DriverValue[],
+  ) {
+    this.#connection = connection;
+    command.on("result", (raw: unknown) => {
+      const row = convert(raw);
+      let bytes = 0;
+      for (const value of row) bytes += valueBytes(value);
+      this.#rows.push({ row, bytes });
+      this.#bytes += bytes;
+      if (this.#bytes > READ_SLACK && !this.#paused) {
+        this.#paused = true;
+        connection.pause();
+      }
+      this.#notify();
+    });
+    command.on("end", () => {
+      this.#ended = true;
+      this.#notify();
+    });
+    command.on("error", (error: unknown) => {
+      this.#error = error;
+      this.#notify();
+    });
+  }
+
+  /** The next row; null once the statement's rows have ended. */
+  async next(): Promise<DriverValue[] | null> {
+    for (;;) {
+      const first = this.#rows.shift();
+      if (first !== undefined) {
+        this.#bytes -= first.bytes;
+        if (this.#paused && this.#bytes <= READ_SLACK) {
+          this.#paused = false;
+          this.#connection.resume();
+        }
+        return first.row;
+      }
+      if (this.#error !== null) throw this.#error;
+      if (this.#ended) return null;
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+    }
+  }
+
+  /** Bytes of rows read ahead and not yet taken. */
+  get bytes(): number {
+    return this.#bytes;
+  }
+
+  #notify(): void {
+    const wake = this.#wake;
+    this.#wake = null;
+    wake?.();
+  }
+}
+
+/**
+ * Up to `size` rows from the queue, and whether they ended. The batch also
+ * ends at about `BATCH_BYTES`, or after a value too large for what the run
+ * may still read (`ByteMeter`).
  */
 export async function readRows(
-  rows: AsyncIterator<unknown>,
+  rows: RowQueue,
   size: number,
   meter: ByteMeter,
-  convertRow: (row: unknown) => DriverValue[],
 ): Promise<{ rows: DriverValue[][]; done: boolean }> {
   const batch: DriverValue[][] = [];
   meter.begin();
   while (batch.length < size) {
-    const next = await rows.next();
-    if (next.done) return { rows: batch, done: true };
-    const row = convertRow(next.value);
+    const row = await rows.next();
+    if (row === null) return { rows: batch, done: true };
     batch.push(row);
     if (!meter.add(row)) break;
   }

@@ -1,0 +1,1 @@
+ALTER TABLE "query_executions" ADD COLUMN "read_final" boolean;

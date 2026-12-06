@@ -260,6 +260,179 @@ describe("choosing schemas", () => {
   });
 });
 
+describe("a round and the connection it reads", () => {
+  /** The same six tables in another database, each with one more column. */
+  const MOVED = SIX.map((each) => ({
+    ...each,
+    columns: [...each.columns, { name: "region", baseType: "string" as const }],
+  }));
+
+  async function addSourceAt(name: string, host: string): Promise<string> {
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name,
+        engine: "fake",
+        settings: { host, database: "d", password: "pw" },
+        access: "query",
+      },
+    });
+    await server.services.db.delete(jobs);
+    return source.id;
+  }
+
+  /** Points a source at another host, as an administrator does on its page. */
+  async function moveTo(id: string, host: string): Promise<void> {
+    const current = await admin.ok(datasourceRoutes.get, { params: { id } });
+    await admin.ok(datasourceRoutes.update, {
+      params: { id },
+      body: {
+        settings: { host, database: "d" },
+        settingsVersion: current.settingsVersion,
+      },
+    });
+  }
+
+  /** The tables that have a field of a name. */
+  async function tablesWith(id: string, field: string): Promise<string[]> {
+    const answer = await admin.ok(metadataRoutes.tables, { params: { id } });
+    return answer.tables
+      .filter((each: TableMetadata) => each.fields.some((found) => found.name === field))
+      .map((each: TableMetadata) => `${each.schema}.${each.name}`)
+      .sort();
+  }
+
+  const ALL = ["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3"];
+
+  it("reads every table again when the connection changes before a round finished", async () => {
+    server.fake.databases = { before: [...SIX], after: MOVED };
+    server.fake.pageSize = 2;
+    try {
+      const id = await addSourceAt("Moved between passes", "before");
+      await syncDatasource(server.services, id);
+      // A round reads one page of the first database and runs out of time.
+      await shortPass(id);
+      expect(await sync(id)).toMatchObject({ status: "incomplete", progress: { tables: 2 } });
+
+      await moveTo(id, "after");
+      expect(await sync(id)).toMatchObject({ status: "pending", progress: null });
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({ status: "ok", progress: null });
+      expect(await tablesWith(id, "region")).toEqual(ALL);
+    } finally {
+      delete server.fake.databases;
+    }
+  });
+
+  it("ends a pass under way when the connection changes, and syncs from the new one", async () => {
+    server.fake.databases = { before: [...SIX], after: MOVED };
+    server.fake.pageSize = 2;
+    try {
+      const id = await addSourceAt("Moved during a pass", "before");
+      await syncDatasource(server.services, id);
+      // A pass has read its first page when the source is pointed at another database.
+      let moved = false;
+      server.fake.beforePage = async (page) => {
+        if (page !== 1 || moved) return;
+        moved = true;
+        await moveTo(id, "after");
+        // The change queued nothing here; in production the pass's own job holds the key.
+        await server.services.db.delete(jobs);
+      };
+      await syncDatasource(server.services, id);
+      delete server.fake.beforePage;
+
+      // The pass read the first database to its end, and said nothing of it.
+      expect(await sync(id)).toMatchObject({ status: "pending", progress: null });
+      expect(await tablesWith(id, "region")).toEqual([]);
+
+      // The next look for syncs that are due finds it at once.
+      await queueDueSyncs(server.services);
+      const queued = await server.services.db.select().from(jobs).where(eq(jobs.kind, "sync"));
+      expect(queued.map((job) => job.payload.datasourceId)).toContain(id);
+      await server.services.db.delete(jobs);
+
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({ status: "ok", progress: null });
+      expect(await tablesWith(id, "region")).toEqual(ALL);
+    } finally {
+      delete server.fake.databases;
+      delete server.fake.beforePage;
+    }
+  });
+
+  it("ends a pass under way when the schemas to read change", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    try {
+      const id = await addSource("Schemas during a pass");
+      await syncDatasource(server.services, id);
+      let chosen = false;
+      server.fake.beforePage = async (page) => {
+        if (page !== 1 || chosen) return;
+        chosen = true;
+        await admin.ok(datasourceRoutes.update, { params: { id }, body: { schemas: ["b"] } });
+        await server.services.db.delete(jobs);
+      };
+      await syncDatasource(server.services, id);
+      delete server.fake.beforePage;
+
+      // The pass was reading every schema; it does not finish the round for the one chosen.
+      expect(await sync(id)).toMatchObject({ status: "pending", progress: null });
+      await syncDatasource(server.services, id);
+      expect(await sync(id)).toMatchObject({ status: "ok", progress: null });
+      expect(await shown(id)).toEqual([
+        "a.t1 (gone)",
+        "a.t2 (gone)",
+        "a.t3 (gone)",
+        "b.t1",
+        "b.t2",
+        "b.t3",
+      ]);
+    } finally {
+      delete server.fake.beforePage;
+    }
+  });
+
+  it("records nothing for a round another pass has finished", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    try {
+      const id = await addSource("Two passes of one round");
+      await syncDatasource(server.services, id);
+      // A pass that outlived its job reads on while the job's next run finishes the round.
+      let finished = false;
+      server.fake.beforePage = async (page) => {
+        if (page !== 1 || finished) return;
+        finished = true;
+        await syncDatasource(server.services, id);
+        expect(await sync(id)).toMatchObject({ status: "ok", progress: null });
+      };
+      await shortPass(id);
+      delete server.fake.beforePage;
+      expect(await sync(id)).toMatchObject({ status: "ok", progress: null, lastError: null });
+    } finally {
+      delete server.fake.beforePage;
+    }
+  });
+
+  it("stops quietly when its source is deleted under it", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    try {
+      const id = await addSource("Deleted during a pass");
+      let deleted = false;
+      server.fake.beforePage = async (page) => {
+        if (page !== 1 || deleted) return;
+        deleted = true;
+        await admin.ok(datasourceRoutes.delete, { params: { id } });
+      };
+      await expect(syncDatasource(server.services, id)).resolves.toBeUndefined();
+    } finally {
+      delete server.fake.beforePage;
+    }
+  });
+});
+
 describe("an administrator's edits during a sync", () => {
   it("keeps both of two edits to one field made at once, so sync keeps the semantic type", async () => {
     const { database, gate } = await openGatedDatabase();

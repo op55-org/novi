@@ -51,6 +51,15 @@ export interface FakeState {
   pageSize?: number;
   /** The schemas each listing was asked for, newest last. */
   listings: (readonly string[] | undefined)[];
+  /**
+   * The tables of each database by the host a connection was opened with,
+   * for sources that move from one database to another; a host not named
+   * here has `tables`. A connection keeps listing its own host's tables
+   * after the source's settings change, as a pool still open does.
+   */
+  databases?: Record<string, FakeTable[]>;
+  /** Called before each page of a listing is given, with the page's number from 0: a listing can be made to wait. */
+  beforePage?: (page: number) => void | Promise<void>;
 }
 
 export function fakeState(tables: FakeTable[] = []): FakeState {
@@ -104,7 +113,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
           }
           const chosen = options.schemas;
           // Each schema's tables together, in order of schema and name, as the contract says.
-          const listed = state.tables
+          const listed = (state.databases?.[String(config.host)] ?? state.tables)
             .filter((table) => chosen === undefined || chosen.includes(table.schema ?? ""))
             .sort(
               (a, b) =>
@@ -139,6 +148,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             if (state.introspectError && page === state.introspectFailAfter) {
               throw state.introspectError;
             }
+            await state.beforePage?.(page);
             yield tables.slice(start, start + size);
           }
         },

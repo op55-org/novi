@@ -50,6 +50,8 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   cycle: "{count} rows flow back to where they came from and are not shown.",
   "beyond-first": "Only the first of {count} rows is shown.",
   "shown-as-zero": "{count} cells have no {column} and show 0.",
+  "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
+  shared: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
 };
 
 /**
@@ -76,10 +78,11 @@ export class IssueList {
     else this.#found.push({ reason, column, rows });
   }
 
-  /** How many rows are counted, those drawn as zero aside. */
+  /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
   get left(): number {
     return this.#found.reduce(
-      (sum, entry) => sum + (entry.reason === "shown-as-zero" ? 0 : entry.rows),
+      (sum, entry) =>
+        sum + (entry.reason === "shown-as-zero" || entry.reason === "cut-off" ? 0 : entry.rows),
       0,
     );
   }

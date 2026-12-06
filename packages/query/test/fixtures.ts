@@ -30,6 +30,7 @@ export function column(
       .replace(/^./, (c) => c.toUpperCase())
       .replace(/\bid$/i, "ID"),
     baseType,
+    databaseType: null,
     semanticType: null,
     temporalStorage,
     primaryKey: false,

@@ -337,8 +337,19 @@ export async function updateDatasource(
             ? { syncIntervalMinutes: fields.syncIntervalMinutes }
             : {}),
           ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
-          // Other schemas mean another round: the one under way is not finished for them.
-          ...(schemasChanged ? { schemas: fields.schemas ?? null, syncProgress: null } : {}),
+          ...(schemasChanged ? { schemas: fields.schemas ?? null } : {}),
+          // A round reads one database through one choice of schemas: a change to either ends
+          // the round under way, whose pass then records nothing more (`sync.ts`), and the
+          // source waits for a sync, which the queue below or the next look for due ones starts.
+          ...(changesConnection || schemasChanged
+            ? {
+                syncRound: sql`${dataSources.syncRound} + 1`,
+                syncProgress: null,
+                syncStatus: "pending" as const,
+                syncStartedAt: null,
+                lastSyncError: null,
+              }
+            : {}),
           ...(connection ?? {}),
           ...(changesConnection
             ? { settingsVersion: sql`${dataSources.settingsVersion} + 1` }

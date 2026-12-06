@@ -314,8 +314,14 @@ describe("with the server's own limits", () => {
       const gate = world.server.services.pipeline.gate;
       expect(gate.running(`user:${adminId}`)).toBe(1);
       expect(gate.running(`source:${world.ids.source}`)).toBe(1);
+      const stops = world.server.services.pipeline.stops;
+      expect(stops.open).toBeGreaterThan(0);
       await waitFor(async () => gate.running(`user:${adminId}`) === 0, 60_000);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
+      // The stop was counted until the thread exited, which confirms it.
+      expect(stops.open).toBe(0);
+      expect(stops.sent).toBeGreaterThan(0);
+      expect(stops.unconfirmed).toBe(0);
     }, 90_000);
   });
 
@@ -556,11 +562,17 @@ describe("with the server's own limits", () => {
       });
       expect(row?.queryHash).toMatch(/^[0-9a-f]{64}$/);
       // SQLite does not say what a statement read.
-      expect(row).toMatchObject({ rowsRead: null, bytesRead: null, bytesBilled: null });
+      expect(row).toMatchObject({
+        rowsRead: null,
+        bytesRead: null,
+        bytesBilled: null,
+        readFinal: null,
+      });
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
           "bytesBilled",
           "bytesRead",
+          "readFinal",
           "rowsRead",
           "cacheHit",
           "context",

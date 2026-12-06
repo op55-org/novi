@@ -15,6 +15,7 @@ import type { TileDrawing, VisualizationImplementation } from "../../contracts.t
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { paletteColor, themeFor } from "../../theme.ts";
+import { ONE_ROW_PER_PERIOD } from "./definition.ts";
 
 /**
  * A number, its change against the period before, and a line of every
@@ -100,6 +101,12 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
     const rows = Array.from({ length: table.length }, (_, row) => row)
       .filter((row) => kept[row] === 1)
       .sort((a, b) => (times[a] ?? 0) - (times[b] ?? 0));
+    // A period on several rows would be compared with itself.
+    for (let index = 1; index < rows.length; index++) {
+      if (times[rows[index] ?? 0] === times[rows[index - 1] ?? 0]) {
+        throw new NoviError("unsupported", ONE_ROW_PER_PERIOD);
+      }
+    }
     const last = rows.at(-1);
     if (last === undefined) {
       throw new NoviError(

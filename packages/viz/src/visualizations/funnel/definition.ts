@@ -1,4 +1,5 @@
 import type { VizColumn } from "../../columns.ts";
+import { isAdditive } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
@@ -6,13 +7,22 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import type { ResultStats } from "../../stats.ts";
-import { fit, misfit, NEEDS_NUMBER, shapeOf, zeroOrMore } from "../../suitability.ts";
+import {
+  fit,
+  misfit,
+  NEEDS_ADDITIVE,
+  NEEDS_NUMBER,
+  shapeOf,
+  zeroOrMore,
+} from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
-  const measure = shape.measures[0];
-  if (!measure) return misfit(NEEDS_NUMBER);
+  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
+  // Each step is written as a share of the first: the measure adds up.
+  const measure = shape.measures.find(isAdditive);
+  if (!measure) return misfit(NEEDS_ADDITIVE);
   if (!shape.names[0])
     return misfit("Needs a grouping of steps, such as the stages of a checkout.");
   if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");

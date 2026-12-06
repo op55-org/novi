@@ -103,6 +103,10 @@ export function valueReader(type: string): (value: unknown) => DriverValue {
   if (family === "FixedString") {
     return (value) => (typeof value === "string" ? withoutPadding(value) : plain(value));
   }
+  if (family === "Float32") {
+    // As the double that is exactly the 32-bit float, not the shortest text of it read as a double.
+    return (value) => (typeof value === "number" ? Math.fround(value) : plain(value));
+  }
   return plain;
 }
 

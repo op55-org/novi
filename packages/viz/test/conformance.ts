@@ -6,10 +6,18 @@ import {
   drawWith,
   resultStats,
   type StoredSettings,
+  staleSettings,
   type VisualizationDefinition,
   type VizContext,
 } from "../src/index.ts";
-import { account, drawnOrUnsupported, PRIVATE_KEY, readText, variants } from "./accounting.ts";
+import {
+  account,
+  drawnFaults,
+  drawnOrUnsupported,
+  PRIVATE_KEY,
+  readText,
+  variants,
+} from "./accounting.ts";
 import { interactiveContext, render, staticContext } from "./helpers.ts";
 
 /**
@@ -106,14 +114,36 @@ export function describeVisualization(
       expect(resolved.issues).toContainEqual({
         key: expect.any(String),
         column: GONE,
+        reason: expect.stringMatching(/^(gone|dropped)$/),
         message: expect.stringContaining(`"${GONE}" is no longer in the results`),
       });
       expect(JSON.stringify(resolved.settings)).not.toContain(GONE);
     });
 
+    it("is not drawn as something it was not saved as: a column chosen for a part of it is gone", async () => {
+      const result = testCase.fits();
+      const implementation = await definition.load();
+      const resolved = implementation.resolve(result.columns, resultStats(result), testCase.gone);
+      const gone = resolved.issues.filter((issue) => issue.column === GONE);
+      if (gone.every((issue) => issue.reason === "dropped")) {
+        // A list that keeps the rest (a table's columns) draws without it.
+        const drawn = await draw(result, testCase.gone);
+        expect(drawn.changed.filter((issue) => issue.column === GONE)).toEqual([]);
+        return;
+      }
+      const refused = await draw(result, testCase.gone).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(staleSettings(refused)).toContainEqual(
+        expect.objectContaining({ column: GONE, reason: "gone" }),
+      );
+      expect(refused).toMatchObject({ message: expect.stringContaining(`“${GONE}”`) });
+    });
+
     it("draws with its defaults and with stored settings, as Herceg accepts them", async () => {
       const result = testCase.fits();
-      for (const settings of [{}, testCase.stored, testCase.gone]) {
+      for (const settings of [{}, testCase.stored]) {
         const drawn = await draw(result, settings);
         expect(drawn.type).toBe(id);
         const shown = render(drawn.drawing, result, drawn.settings);
@@ -146,6 +176,8 @@ export function describeVisualization(
             );
           }
         }
+        // What the drawing itself shows, read from what Herceg draws.
+        for (const fault of drawnFaults(drawn.drawing, result)) failures.push(`${name}: ${fault}`);
       }
       expect(failures).toEqual([]);
     });

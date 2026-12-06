@@ -1,7 +1,6 @@
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
 import { colorScale } from "../colors.ts";
 import type { VizColumn } from "../columns.ts";
-import { isMeasure, isNumber } from "../columns.ts";
 import type {
   BuildInput,
   ChartDrawing,
@@ -29,7 +28,14 @@ import {
   valueNames,
   withSeriesTitles,
 } from "./common.ts";
-import { defaultMeasure, isNameGrouping, nameGroupings, partRows } from "./parts.ts";
+import {
+  defaultMeasure,
+  isNameGrouping,
+  isPartMeasure,
+  nameGroupings,
+  partRows,
+  requireAdditive,
+} from "./parts.ts";
 
 /**
  * Funnels, treemaps, and sunbursts: groupings of names (one for a funnel,
@@ -72,7 +78,7 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             kind: "column",
             key: "value",
             label: "Sized by",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], additive: true },
             min: 1,
             max: 1,
           },
@@ -123,12 +129,7 @@ export function resolveHierarchy(
     levels.min,
     levels.max,
   );
-  const value = reader.column(
-    "value",
-    (column) => isNumber(column) && column.role === "measure",
-    () =>
-      defaultMeasure(columns.filter((column) => isMeasure(column) || column.role === "measure")),
-  );
+  const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
   return {
     settings: {
       ...readCommon(reader),
@@ -152,6 +153,7 @@ export function buildHierarchy(
   );
   if (levels.length === 0) requireColumn(result.columns, null, "a grouping of names");
   const measure = requireColumn(result.columns, settings.value, "a number to size the parts");
+  requireAdditive(measure);
   const names = levels.map((column) => column.name);
   // A missing grouping is the empty group, at any level; a missing or
   // negative amount has no size, and is counted.

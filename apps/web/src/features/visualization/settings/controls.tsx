@@ -4,6 +4,7 @@ import {
   type ColumnControl,
   type ColumnFilter,
   family,
+  isAdditive,
   PALETTE_SIZE,
   paletteColor,
   SERIES_PALETTE,
@@ -215,6 +216,7 @@ export function fittingColumns(
       role: column.role,
       family: family(column),
       semanticType: column.semanticType,
+      additive: isAdditive(column),
     }),
   );
 }

@@ -1,11 +1,18 @@
 import "./visualization.css";
 import type { Json, ResultSet } from "@novi/core";
-import type { DrawingIssue, StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
+import type {
+  DrawingIssue,
+  SettingIssue,
+  StoredSettings,
+  VisualizationDefinition,
+  VizContext,
+} from "@novi/viz";
 import {
   memo,
   type ReactNode,
   type RefObject,
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -52,6 +59,11 @@ export interface VisualizationProps {
   /** Downloads every row, offered where the result was cut short. */
   onDownload?: () => void;
   /**
+   * Opens the settings, offered where a column the visualization was saved
+   * with is gone, to choose again. Without it the state only says which.
+   */
+  onEditSettings?: () => void;
+  /**
    * How a table's headers sort: the order shown, and whether a click asks
    * the page (see `HeaderSort`). Without it a table sorts what it shows.
    * Give one object per change.
@@ -87,12 +99,14 @@ export const Visualization = memo(function Visualization({
   onRetry,
   onTypeChange,
   onDownload,
+  onEditSettings,
   headerSort,
   emptyDescription,
   onRender,
   className,
 }: VisualizationProps) {
   const registry = useVisualizationRegistry();
+  const noticeId = useId();
   // Shown from the misfit state when the page gives no way to store a type: this view only.
   const [shown, setShown] = useState<{ instead: string; type: string } | null>(null);
   const chosen = shown !== null && shown.instead === type ? shown.type : type;
@@ -170,6 +184,7 @@ export const Visualization = memo(function Visualization({
   let content: ReactNode;
   let truncated = false;
   let issues: readonly DrawingIssue[] = [];
+  let changed: readonly SettingIssue[] = [];
   switch (state.kind) {
     case "loading":
       content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
@@ -226,6 +241,20 @@ export const Visualization = memo(function Visualization({
         );
       } else if (outcome === null) {
         content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
+      } else if (outcome.status === "stale") {
+        content = (
+          <div className="viz-state">
+            <EmptyState
+              size="compact"
+              title={outcome.reason}
+              action={
+                onEditSettings ? (
+                  <Button onClick={onEditSettings}>{t("Choose again")}</Button>
+                ) : null
+              }
+            />
+          </div>
+        );
       } else if (outcome.status === "unsupported") {
         const definition = registry.get(state.type);
         content = (
@@ -252,8 +281,10 @@ export const Visualization = memo(function Visualization({
         const { DrawingView } = module.value;
         truncated = outcome.drawn.drawing.truncated;
         issues = outcome.drawn.drawing.issues ?? [];
+        changed = outcome.drawn.changed;
         content = (
           <DrawingView
+            describedBy={issues.length > 0 || changed.length > 0 ? noticeId : undefined}
             drawn={outcome.drawn}
             result={state.result}
             label={label}
@@ -279,7 +310,9 @@ export const Visualization = memo(function Visualization({
       <div className="viz__body" ref={body}>
         {content}
       </div>
-      {issues.length > 0 ? <RowsNotShown issues={issues} /> : null}
+      {issues.length > 0 || changed.length > 0 ? (
+        <RowsNotShown id={noticeId} issues={issues} changed={changed} />
+      ) : null}
       {truncated && result !== null ? <Truncated result={result} onDownload={onDownload} /> : null}
     </div>
   );
@@ -312,12 +345,24 @@ function Truncated({
 
 /**
  * What the drawing does not show of the result, and why, in the drawing's
- * words: "3 rows have no Created at and are not shown." A chart never
- * leaves part of an answer out without saying so.
+ * words ("3 rows have no Created at and are not shown."), and the stored
+ * settings it could not draw as they were set. A chart never leaves part
+ * of an answer out, or draws otherwise than it was set, without saying so.
  */
-function RowsNotShown({ issues }: { issues: readonly DrawingIssue[] }) {
+function RowsNotShown({
+  id,
+  issues,
+  changed,
+}: {
+  id: string;
+  issues: readonly DrawingIssue[];
+  changed: readonly SettingIssue[];
+}) {
   return (
-    <p className="viz__footer" role="note">
+    <p className="viz__footer" role="note" id={id}>
+      {changed.map((issue, index) => (
+        <span key={`setting-${issue.key}-${issue.column ?? ""}-${index}`}>{t(issue.message)}</span>
+      ))}
       {issues.map((issue) => (
         <span key={`${issue.reason}-${issue.column}`}>{issue.message}</span>
       ))}

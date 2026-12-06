@@ -12,6 +12,16 @@ import type { DriverValue } from "./types.ts";
 export const BATCH_BYTES = 4 * 1024 * 1024;
 
 /**
+ * How far past what a run may still read a driver may take in one row
+ * before it knows the row's size: a read off the wire, a frame's header.
+ * A row larger than the run's remaining budget plus this is not taken in.
+ * So a driver holds at most `BATCH_BYTES` (the batch it builds), plus the
+ * run's budget (`RunOptions.maxBytes`), plus this, plus a constant of its
+ * own (a socket's read); the conformance suite measures it.
+ */
+export const READ_SLACK = 64 * 1024;
+
+/**
  * The most bytes a value can take in a result as sent: its JSON text in
  * UTF-8, with the comma after it. Text is measured exactly (escapes and
  * multi-byte characters included); a number counts as the longest a double
@@ -120,6 +130,14 @@ export class ByteMeter {
   /** Whether a value of `bytes` would fit what remains. */
   fits(bytes: number): boolean {
     return bytes <= this.#remaining;
+  }
+
+  /**
+   * The most bytes of one row a reader may take in now, as the engine
+   * sends it: what remains plus `READ_SLACK`. A row past it is not read.
+   */
+  get rowLimit(): number {
+    return this.#remaining + READ_SLACK;
   }
 
   /** About how many bytes the batch holds so far. */
