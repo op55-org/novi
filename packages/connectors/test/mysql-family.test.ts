@@ -12,11 +12,11 @@ import {
 import { READ_AHEAD_ROWS, RowQueue, readRows } from "../src/drivers/mysql-family/rows.ts";
 import { type Ask, stopThread } from "../src/drivers/mysql-family/stop.ts";
 import {
-  incompleteDate,
   mysqlColumnType,
   mysqlDatabaseType,
   mysqlFieldType,
   mysqlValue,
+  namesADay,
 } from "../src/drivers/mysql-family/types.ts";
 import { createConnectContext, mariadbDriver, mysqlDriver } from "../src/index.ts";
 import { RunControl } from "../src/run-control.ts";
@@ -281,13 +281,21 @@ describe("types", () => {
     expect(mysqlValue(Buffer.alloc(8, 0xff), "bits")).toBe("18446744073709551615");
   });
 
-  it("reads a date that names no day as missing, and leaves text that looks like one", () => {
+  it("reads a date that names no day as missing, never as another day, and leaves text that looks like one", () => {
     for (const reading of ["date", "local", "instant"] as const) {
       for (const empty of [
         "0000-00-00",
         "0000-00-00 00:00:00",
         "2024-00-10",
         "2024-05-00 10:00:00",
+        // Days the month does not have, which ALLOW_INVALID_DATES stores.
+        "2024-02-31",
+        "2024-02-30 10:00:00",
+        "2023-02-29",
+        "2100-02-29 00:00:00",
+        "2024-04-31",
+        // Year 0, before the first year Novi reads.
+        "0000-01-01",
       ]) {
         expect({ reading, empty, value: mysqlValue(empty, reading) }).toEqual({
           reading,
@@ -296,7 +304,9 @@ describe("types", () => {
         });
       }
     }
-    expect(incompleteDate("0000-01-01")).toBe(false);
+    for (const day of ["2024-02-29", "2000-02-29", "0001-01-01", "9999-12-31", "2024-12-31"]) {
+      expect({ day, names: namesADay(day) }).toEqual({ day, names: true });
+    }
     // Text is text, whatever it holds.
     for (const text of ["0000-00-00", "0000-00-00 is not a date", "2024-00-10"]) {
       expect(mysqlValue(text, "as-is")).toBe(text);

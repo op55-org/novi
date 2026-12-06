@@ -321,6 +321,10 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
            (1, '0000-00-00', '0000-00-00 00:00:00', '0000-00-00 00:00:00', '0000-00-00'),
            (2, '2024-00-10', '2024-05-00 10:00:00', NULL, '2024-00-10 is text'),
            (3, '2024-05-10', '2024-05-10 10:00:00', '2024-05-10 10:00:00', 'plain')`,
+        // Days the month does not have, which ALLOW_INVALID_DATES stores as written.
+        "SET SESSION sql_mode = 'ALLOW_INVALID_DATES'",
+        `INSERT INTO odd_dates VALUES
+           (4, '2024-02-31', '2023-02-29 10:00:00', NULL, '2024-02-31')`,
         "SET SESSION sql_mode = DEFAULT",
         `CREATE TABLE oddities (id INT PRIMARY KEY, bit1 BIT(1), bit12 BIT(12), tiny TINYINT(1),
            doc JSON, place POINT, mood ENUM('z', 'a', 'm'), moods SET('z', 'a', 'm'),
@@ -375,15 +379,30 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect((await connection.test()).version).toMatch(new RegExp(`^${target.name} \\d+\\.\\d+`));
     });
 
-    it("reads a date that names no day as missing, by the column's type, and leaves text alone", async () => {
+    it("reads a date that names no day as missing, never as another day, by the column's type, and leaves text alone", async () => {
       const { column } = await rowsOf(
         connection,
         "SELECT day, local_ts, instant, label FROM odd_dates ORDER BY id",
       );
-      expect(column("day").values).toEqual([null, null, Date.parse("2024-05-10T00:00:00Z")]);
-      expect(column("local_ts").values).toEqual([null, null, Date.parse("2024-05-10T10:00:00Z")]);
-      expect(column("instant").values).toEqual([null, null, Date.parse("2024-05-10T10:00:00Z")]);
-      expect(column("label").values).toEqual(["0000-00-00", "2024-00-10 is text", "plain"]);
+      expect(column("day").values).toEqual([null, null, Date.parse("2024-05-10T00:00:00Z"), null]);
+      expect(column("local_ts").values).toEqual([
+        null,
+        null,
+        Date.parse("2024-05-10T10:00:00Z"),
+        null,
+      ]);
+      expect(column("instant").values).toEqual([
+        null,
+        null,
+        Date.parse("2024-05-10T10:00:00Z"),
+        null,
+      ]);
+      expect(column("label").values).toEqual([
+        "0000-00-00",
+        "2024-00-10 is text",
+        "plain",
+        "2024-02-31",
+      ]);
     });
 
     it("names a TIMESTAMP's column as one, so a native question reads it as an instant", async () => {

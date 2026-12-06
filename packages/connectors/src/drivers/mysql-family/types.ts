@@ -45,7 +45,7 @@ const BINARY_CHARSET = 63;
  * | Reading | Values |
  * | --- | --- |
  * | `as-is` | numbers, text, and JSON as the client gives them |
- * | `date`, `local`, `instant` | a `DATE`, `DATETIME`, or `TIMESTAMP`; a zero date, or one with a zero month or day, is missing |
+ * | `date`, `local`, `instant` | a `DATE`, `DATETIME`, or `TIMESTAMP`; one that names no day (`namesADay`) is missing |
  * | `flag` | a `BIT(1)`, as true or false |
  * | `bits` | a wider `BIT`, as a whole number |
  * | `binary` | binary text, blobs, and geometry: their length only |
@@ -236,16 +236,27 @@ export function mysqlDatabaseType(
 }
 
 /** A date as the server writes it: its year, month, and day. */
-const DATE_PARTS = /^\d{4}-(\d{2})-(\d{2})/;
+const DATE_PARTS = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/** The days of each month of a year that is not a leap year. */
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /**
- * Whether a date the server wrote is its zero date (`0000-00-00`) or has a
- * zero month or day (`2024-00-00`, `2024-05-00`), which servers store where
- * their SQL mode lets them and which name no day.
+ * Whether a date the server wrote names a day: a year from 1, a month, and
+ * a day the month has, leap years by the Gregorian rule. Where its SQL mode
+ * lets it, a server holds the zero date (`0000-00-00`), a zero month or day
+ * (`2024-00-10`, `2024-05-00`), and, with `ALLOW_INVALID_DATES`, a day the
+ * month does not have (`2024-02-31`); none of them is a day, and none may
+ * become another. The family's dialect checks the same in SQL, so a
+ * question reads them as the driver does.
  */
-export function incompleteDate(text: string): boolean {
+export function namesADay(text: string): boolean {
   const found = DATE_PARTS.exec(text);
-  return found !== null && (found[1] === "00" || found[2] === "00");
+  if (found === null) return false;
+  const [year, month, day] = [Number(found[1]), Number(found[2]), Number(found[3])];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = month === 2 && leap ? 29 : MONTH_DAYS[month - 1];
+  return year >= 1 && days !== undefined && day >= 1 && day <= days;
 }
 
 /**
@@ -261,7 +272,7 @@ export function mysqlValue(value: unknown, reading: Reading): DriverValue {
     case "local":
     case "instant":
       if (typeof value !== "string") break;
-      if (incompleteDate(value)) return null;
+      if (!namesADay(value)) return null;
       return reading === "instant" ? `${value}Z` : value;
     case "flag":
       if (value instanceof Uint8Array) return value.some((byte) => byte !== 0);

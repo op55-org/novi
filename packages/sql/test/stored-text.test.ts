@@ -583,6 +583,69 @@ describe("a foreign key stored as a UUID", () => {
   });
 });
 
+describe("MySQL's and MariaDB's text under a binary collation without padding", () => {
+  it("joins on the stored columns, and text under other collations by its characters", async () => {
+    for (const on of engines.filter((engine) => engine.id === "mariadb" || engine.id === "mysql")) {
+      const exact =
+        on.id === "mariadb"
+          ? "varchar(10) character set utf8mb4 collate utf8mb4_nopad_bin"
+          : "varchar(10) character set utf8mb4 collate utf8mb4_0900_bin";
+      const loose = "varchar(10) character set utf8mb4 collate utf8mb4_unicode_ci";
+      const codes = ["a", "A", "a ", "b"];
+      for (const [name, type] of [
+        ["left_codes", exact],
+        ["right_codes", exact],
+        ["loose_codes", loose],
+      ] as const) {
+        await on.create(
+          name,
+          [
+            ["id", "int"],
+            ["code", type],
+          ],
+          codes.map((code, index) => [index + 1, code]),
+        );
+      }
+      const schema = SCHEMAS[on.id];
+      const table = (name: string, type: string): RelationInfo => ({
+        schema,
+        name,
+        displayName: name,
+        columns: [info("id", "integer", "int"), info("code", "string", type)],
+      });
+      const joined = async (right: string) => {
+        const request = compileFor(
+          on.dialect,
+          [table("left_codes", exact), table("right_codes", exact), table("loose_codes", loose)],
+          tableQuery(schema, "left_codes", {
+            joins: [
+              {
+                alias: "r",
+                source: { type: "table", schema, table: right },
+                strategy: "inner",
+                on: call("=", [col("code"), col("code", { join: "r" })]),
+              },
+            ],
+            fields: [col("id"), col("id", { join: "r" })],
+            orderBy: [byId, { by: col("id", { join: "r" }), direction: "asc" }],
+          }),
+        );
+        const rows = await on.raw(request.text, request.params, request.kinds);
+        return { text: request.text, pairs: rows.map((row) => row.map(Number)) };
+      };
+      // Equal exactly when the characters are: no case, no trailing spaces.
+      const pairs = codes.map((_, index) => [index + 1, index + 1]);
+      const stored = await joined("right_codes");
+      expect(stored.text).toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+      expect({ engine: on.id, pairs: stored.pairs }).toEqual({ engine: on.id, pairs });
+      // A collation that ignores case and trailing spaces is not compared as stored.
+      const read = await joined("loose_codes");
+      expect(read.text).not.toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+      expect({ engine: on.id, pairs: read.pairs }).toEqual({ engine: on.id, pairs });
+    }
+  });
+});
+
 describe("ClickHouse reads only the granules one value or a list of them needs", () => {
   it("on a sorted IPv4 column", async (context) => {
     const all = await openEngines();

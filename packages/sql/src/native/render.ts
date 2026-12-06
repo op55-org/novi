@@ -382,8 +382,11 @@ function fieldFilter(
   const compiler = new ExprCompiler(statement, {
     column: (column) => {
       const storage = info.temporalStorage;
+      // Read as a table's column of its type is read (`Dialect.storedRead`).
+      const databaseType = info.databaseType ?? undefined;
+      const through = dialect.storedRead?.(reference, { baseType: column.baseType, databaseType });
       if (storage && (column.baseType === "date" || column.baseType === "datetime")) {
-        const read = dialect.time.read(reference, storage, {
+        const read = dialect.time.read(through?.sql ?? reference, storage, {
           sourceZone: settings.sourceTimeZone,
           type: column.baseType,
         });
@@ -392,9 +395,13 @@ function fieldFilter(
           type: column.baseType,
           time: read.time,
           stored: { storage, column: reference },
+          databaseType,
+          storedRead: through,
         };
       }
-      return { sql: reference, type: column.baseType };
+      return through === undefined
+        ? { sql: reference, type: column.baseType }
+        : { sql: through.sql, type: column.baseType, databaseType, storedRead: through };
     },
     output: () => ({ sql: raw("NULL"), type: "unknown" }),
   });

@@ -277,14 +277,18 @@ against one.
   Outside it, a time shown in a report's zone (grouped by day, or shown
   as a wall-clock time) is missing, and charts count it as missing; a
   report in UTC needs no conversion.
-- A zero date (`0000-00-00`), and a date with a zero month or day
-  (`2024-00-10`), which a server stores where its SQL mode allows, are
-  missing. Text is never read as a date, whatever it holds.
+- A date that names no day is missing: the zero date (`0000-00-00`), a
+  zero month or day (`2024-00-10`), a day the month does not have
+  (`2024-02-31`, which `ALLOW_INVALID_DATES` stores), and year 0. It is
+  missing wherever a question reads it: shown, counted, filtered,
+  grouped, and found by "is missing". Text is never read as a date,
+  whatever it holds.
 - Text is compared, grouped, and sorted by its characters, with trailing
   spaces, whatever the column's collation; `ENUM` and `SET` values sort as
   text. A filter for one value still uses the column's index.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
-  true; a filter for true finds only 1.
+  true: a column holding -1, 1, and 2 is one group of true, and a filter
+  for true finds all three.
 - Median and percentiles are not offered: neither server has them as an
   aggregate.
 - Row counts are not shown in the data model: reading them makes the

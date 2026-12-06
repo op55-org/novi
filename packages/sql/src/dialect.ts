@@ -60,9 +60,11 @@ export interface StoredText {
 /**
  * A column a data source stores read through an expression
  * (`Dialect.storedRead`): a double that is infinite or not a number read as
- * missing, for one. Every operation reads `sql`; a comparison with a
- * constant compares the column as stored where `compare` says how, so the
- * engine can still use its indexes, sort keys, and zone maps.
+ * missing, a number offered as true or false read as "not zero", or a date
+ * that names no day read as missing, for some. Every operation reads `sql`;
+ * a comparison with a constant compares the column as stored where
+ * `compare` or `present` says how, so the engine can still use its
+ * indexes, sort keys, and zone maps.
  */
 export interface StoredRead {
   /** The column as read. */
@@ -80,6 +82,19 @@ export interface StoredRead {
    * read does, so a list of constants is compared with it as stored.
    */
   equalsAsStored?: boolean | undefined;
+  /**
+   * Stored columns read with the same key are equal exactly when they are
+   * as read, so a join or comparison of two of them compares the stored
+   * columns.
+   */
+  key?: string | undefined;
+  /**
+   * For a time: a condition on the stored column that holds exactly where
+   * the column as read is present. A comparison of a time column as stored
+   * with a constant (`TimeDialect.ordered`), which `compare` does not
+   * write, holds only where it does too.
+   */
+  present?: Sql | undefined;
 }
 
 /** An expression written for a dialect, with what the compiler knows of its value. */
@@ -366,8 +381,9 @@ export interface Dialect extends RenderTarget {
    * reads instead, and how a comparison with a constant still reads the
    * column as stored (`StoredRead`). Asked on every path a stored column is
    * read: a table's column, a hand-written question's, a saved question's,
-   * and each select that passes the column on. Undefined where the column
-   * is read as it is.
+   * a field filter's, and each select that passes the column on. A time
+   * column is asked too, and `time.read` then reads the column as read.
+   * Undefined where the column is read as it is.
    */
   storedRead?:
     | ((

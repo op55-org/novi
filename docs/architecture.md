@@ -371,18 +371,33 @@ on every engine, and their sum is missing.
 
 **Stored values read as missing.** A dialect may read a stored column
 through an expression (`Dialect.storedRead`), on every path a column is
-read: a table's, a hand-written question's, a saved question's, and each
-subquery that passes the column on. A double stored as an infinity or as
-not a number is read as missing on every engine that stores one
-(PostgreSQL, Redshift, DuckDB, ClickHouse; SQLite stores not a number as
-missing): counted as missing, found by "is missing", left out of sums and
-comparisons, and grouped with the missing. A comparison with a constant
-compares the column as stored, bounded by the infinity on the far side
-(`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps still
-apply. Every double a statement computes from stored columns is therefore
-finite or missing; only a hand-written question run on its own returns
-what the database holds, and its driver reports a value that is not finite
-as missing (`nonFinite`).
+read: a table's, a hand-written question's, a saved question's, a field
+filter's, and each subquery that passes the column on. A double stored as
+an infinity or as not a number is read as missing on every engine that
+stores one (PostgreSQL, Redshift, DuckDB, ClickHouse; SQLite stores not a
+number as missing): counted as missing, found by "is missing", left out of
+sums and comparisons, and grouped with the missing. A comparison with a
+constant compares the column as stored, bounded by the infinity on the far
+side (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
+still apply. Every double a statement computes from stored columns is
+therefore finite or missing; only a hand-written question run on its own
+returns what the database holds, and its driver reports a value that is
+not finite as missing (`nonFinite`).
+
+The same hook reads MySQL's and MariaDB's other stored values as they
+are shown:
+
+| Stored | Read as | A filter on it |
+| --- | --- | --- |
+| A number offered as true or false (`TINYINT(1)`, `BIT(1)`) holding -1 or 2 | True: not zero | For false, the stored column equal to 0; for true, not 0 (an index range of two intervals) |
+| A `DATE`, `DATETIME`, or `TIMESTAMP` that names no day: the zero date, a zero month or day, a day the month does not have (`2024-02-31`), or year 0 | Missing, whatever the SQL mode let the server store | A range of the stored column, and the day checked beside it (`StoredRead.present`) |
+| Text of any character set and collation | `utf8mb4` by code point | The stored column first, then the text exactly; two columns under one binary collation without padding are compared as stored (`StoredRead.key`) |
+
+Times are read through the hook before `time.read`, rather than inside
+it, because the hook is the one place every path asks: a hand-written
+question's columns never pass through `time.read`, and a filter compares
+the stored column, where only `present` can reach. The driver checks the
+same of a hand-written question's values run on its own.
 
 Whole-number arithmetic never wraps, and never fails or narrows on a result
 the widest type the dialect computes it in holds:
@@ -582,7 +597,7 @@ escaping and case-insensitive matching by simple case folding; a `fence`
 that keeps a subquery from being merged; how a column offered as text
 whose stored type is not text reads as text, so it sorts, compares, and
 takes text functions as text, and how a filter for one value, or a list
-of them, still compares it as stored (`storedText`, which reads the column's database
+of them, still compares it as stored (`storedText`, or `storedRead`, which read the column's database
 type; shared code never does); the functions it needs registered
 on each connection (`session`, with the settings its SQL's meaning depends
 on); limits on list lengths; and how its errors map to Novi's error codes.

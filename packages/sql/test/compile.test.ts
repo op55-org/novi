@@ -33,6 +33,11 @@ const mysqlMetadata = metadataFrom(
 );
 const pgMetadata = metadataFrom(relations("postgres"));
 
+/** Whether a stored MySQL date or time names a day, and the column read as missing where not. */
+const namesADay = (column: string) =>
+  `(YEAR(${column}) >= 1 AND MONTH(${column}) >= 1 AND DAY(${column}) >= 1 AND DAY(${column}) <= DAY(LAST_DAY(${column})))`;
+const dated = (column: string) => `(CASE WHEN ${namesADay(column)} THEN ${column} END)`;
+
 const summary = (schema: string | null): StructuredQuery =>
   ({
     ...tableQuery("postgres", "orders", {
@@ -99,7 +104,8 @@ describe("the SQL each dialect writes", () => {
     // A named zone converts only within the server's range; outside it, missing.
     const convertible = (value: string) =>
       `(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${value}), 0)) + INTERVAL '3:14:08' HOUR_SECOND), 0)) - INTERVAL '3:14:08' HOUR_SECOND)`;
-    const month = `CAST(DATE_FORMAT(CONVERT_TZ(${convertible("t0.`created_at`")}, '+00:00', ?), '%Y-%m-01') AS DATETIME(6))`;
+    // A date that names no day is missing, read and filtered alike.
+    const month = `CAST(DATE_FORMAT(CONVERT_TZ(${convertible(dated("t0.`created_at`"))}, '+00:00', ?), '%Y-%m-01') AS DATETIME(6))`;
     // Text by code point, whatever the column's collation.
     const category = "(CONVERT(t1.`category` USING utf8mb4) COLLATE utf8mb4_0900_bin)";
     expect(compiled.request.text).toBe(
@@ -108,7 +114,7 @@ describe("the SQL each dialect writes", () => {
         "FROM `shop`.`orders` AS t0",
         "LEFT JOIN `shop`.`products` AS t1 ON t0.`product_id` = t1.`id`",
         // The stored column first, so its index serves the filter, then the text exactly.
-        "WHERE (t0.`status` = ? AND (CONVERT(t0.`status` USING utf8mb4) COLLATE utf8mb4_0900_bin) = ?) AND ((t0.`created_at` >= CAST(? AS DATETIME(6))))",
+        `WHERE (t0.\`status\` = ? AND (CONVERT(t0.\`status\` USING utf8mb4) COLLATE utf8mb4_0900_bin) = ?) AND (((t0.\`created_at\` >= CAST(? AS DATETIME(6))) AND ${namesADay("t0.`created_at`")}))`,
         "GROUP BY 1, 2",
         // Outputs by their expressions: inside one, an alias names an input's column first.
         // Missing values sort last descending already.
@@ -126,7 +132,7 @@ describe("the SQL each dialect writes", () => {
     ]);
   });
 
-  it("MySQL: instants reach the driver as ISO text, and booleans as numbers", () => {
+  it("MySQL: instants reach the driver as ISO text, and booleans stored as numbers are not zero", () => {
     const query = {
       ...tableQuery("postgres", "orders", {
         filters: [call("=", [col("active", { via: ["user_id"] }), lit(true)])],
@@ -137,17 +143,17 @@ describe("the SQL each dialect writes", () => {
     const compiled = compile(resolve(query, mysqlMetadata), mysql, { ...options, maxRows: 5 });
     expect(compiled.request.text).toBe(
       [
-        "SELECT DATE_FORMAT(t0.`created_at`, '%Y-%m-%dT%H:%i:%s.%fZ') AS c0, t0.`total` AS c1",
+        `SELECT DATE_FORMAT(${dated("t0.`created_at`")}, '%Y-%m-%dT%H:%i:%s.%fZ') AS c0, t0.\`total\` AS c1`,
         "FROM `shop`.`orders` AS t0",
         "LEFT JOIN `shop`.`people` AS t1 ON t0.`user_id` = t1.`id`",
-        // Every whole number as one: the client sends numbers as doubles.
-        "WHERE (t1.`active` = CAST(? AS SIGNED))",
+        // True is any number but zero, as it is shown; a range of the stored column.
+        "WHERE (t1.`active` <> 0)",
         // Rows cut by a limit come in the order of the table's key.
         "ORDER BY (t0.`id` IS NULL), t0.`id` ASC",
         "LIMIT 5",
       ].join("\n"),
     );
-    expect(compiled.request.params).toEqual([1]);
+    expect(compiled.request.params).toEqual([]);
     expect(compiled.decoding[0]).toEqual({ baseType: "datetime", time: "instant" });
   });
 
@@ -174,8 +180,9 @@ describe("the SQL each dialect writes", () => {
       reportTimeZone: "UTC",
     });
     const [select, from, where, order, limit] = compiled.request.text.split("\n");
+    const day = dated("t0.`day`");
     expect(select).toBe(
-      "SELECT (CASE WHEN ABS(CAST(t0.`count` AS DOUBLE)) > LEAST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 1.7976931348623157e308 THEN NULL WHEN ABS(CAST(t0.`amount` AS DOUBLE)) > 1 AND ABS(CAST(t0.`count` AS DOUBLE)) <= GREATEST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 4.9406564584124654e-324 THEN CAST(t0.`count` AS DOUBLE) * 0 ELSE CAST(t0.`count` AS DOUBLE) / NULLIF(CAST(t0.`amount` AS DOUBLE), 0) END) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - CAST(? AS SIGNED), 7) DAY) AS DATETIME(6))) AS c1",
+      `SELECT (CASE WHEN ABS(CAST(t0.\`count\` AS DOUBLE)) > LEAST(ABS(CAST(t0.\`amount\` AS DOUBLE)), 1) * 1.7976931348623157e308 THEN NULL WHEN ABS(CAST(t0.\`amount\` AS DOUBLE)) > 1 AND ABS(CAST(t0.\`count\` AS DOUBLE)) <= GREATEST(ABS(CAST(t0.\`amount\` AS DOUBLE)), 1) * 4.9406564584124654e-324 THEN CAST(t0.\`count\` AS DOUBLE) * 0 ELSE CAST(t0.\`count\` AS DOUBLE) / NULLIF(CAST(t0.\`amount\` AS DOUBLE), 0) END) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(${day} AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(${day} AS DATETIME(6))) - 1 + 7 - CAST(? AS SIGNED), 7) DAY) AS DATETIME(6))) AS c1`,
     );
     expect(from).toBe("FROM `shop`.`events` AS t0");
     // Both sides are case-folded by fixed case tables and compared by code point.
