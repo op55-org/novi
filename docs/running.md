@@ -249,7 +249,7 @@ port 3306.
 | Status | Experimental: not yet run against a MySQL server | Tested against MariaDB 10.6 |
 | Times converted to a report's zone | 1970-01-01 to 3001-01-18 (UTC) | 1970-01-01 to 2038-01-19 (UTC) on 10.6; later releases may cover more |
 | Exact numbers in a question | Up to 30 digits after the point | Up to 38 digits after the point |
-| Case of letters | Unicode 9.0's tables | Unicode 5.2's tables |
+| Case of letters | Unicode 9.0's tables: a letter given a case later keeps its own (`upper('ა')` is `ა`), unlike other engines | Unicode 5.2's tables: likewise, so `contains('Ɦ', 'ɦ')` ignoring case is false |
 
 **An account that can only read.** It needs nothing more to
 [stop its own statements](#stopping-queries):
