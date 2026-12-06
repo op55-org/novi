@@ -39,8 +39,13 @@ export interface QuestionCardProps {
   saved: boolean;
   /** A required filter wired to it that has no value: the card asks for one instead of running. */
   missing: { id: string; name: string } | null;
-  /** The filters with values that are wired to it, in words, for "No rows match". */
+  /** The filters with values that filter its answer, in words, for "No rows match". */
   filtered: string;
+  /**
+   * A filter holds a value it would take once the dashboard is saved, and
+   * its answer is not filtered by it now: it says so.
+   */
+  unfiltered: boolean;
   /**
    * The key the page plans for it now (`PlannedCard.key`), or null when it
    * is not planned: an answer asked with another key is out of date.
@@ -64,6 +69,7 @@ export const QuestionCard = memo(function QuestionCard({
   saved,
   missing,
   filtered,
+  unfiltered,
   planned,
   onPlace,
 }: QuestionCardProps) {
@@ -274,9 +280,18 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
+  const running = state.startedAt !== null && run.status === "running" && !missing;
+  const notFiltered = unfiltered && !missing;
   const status =
-    state.startedAt !== null && run.status === "running" && !missing ? (
-      <RunStatus startedAt={state.startedAt} phase={state.phase} />
+    running || notFiltered ? (
+      <>
+        {notFiltered ? (
+          <p className="dash-card__note">{t("Not filtered until the dashboard is saved.")}</p>
+        ) : null}
+        {running && state.startedAt !== null ? (
+          <RunStatus startedAt={state.startedAt} phase={state.phase} />
+        ) : null}
+      </>
     ) : null;
 
   return (

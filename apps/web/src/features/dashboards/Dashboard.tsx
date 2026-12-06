@@ -16,7 +16,7 @@ import {
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import { applyParameters, type Drill, drills, type ParameterWiring } from "@novi/query";
+import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -987,9 +987,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const emptyDashboard = draft.cards.length === 0;
+  // A card runs with the dashboard's filters only as the dashboard saved it: one whose question
+  // the draft made or changed, or that was added since the save, runs without them.
+  const filteredNow = (card: QuestionCardData) => routeOf(card).kind === "card";
+  /** The filters with values that filter the card's answer, in words; none when nothing does. */
   const filtered = (card: QuestionCardData) => {
     const saved = savedCards.get(card.id);
-    const wiring = saved?.kind === "question" ? saved.wiring : [];
+    const wiring = filteredNow(card) && saved?.kind === "question" ? saved.wiring : [];
     return wiring
       .flatMap((wire) => {
         const parameter = parametersById.get(wire.parameterId);
@@ -999,6 +1003,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       })
       .join(" · ");
   };
+  /** Whether a filter holds a value the card would take once saved, which it does not take now. */
+  const unfiltered = (card: QuestionCardData) =>
+    !filteredNow(card) &&
+    card.wiring.some((wire) => {
+      const parameter = draft.parameters.find((each) => each.id === wire.parameterId);
+      return parameter !== undefined && hasValue(currentValue(parameter, values));
+    });
 
   const renderCard = (id: string): ReactNode => {
     const card = shown.find((each) => each.id === id);
@@ -1012,6 +1023,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             saved={routeOf(card).kind === "card"}
             missing={missingFor(card)}
             filtered={filtered(card)}
+            unfiltered={unfiltered(card)}
             planned={plannedKeys.get(card.id) ?? null}
             onPlace={onPlace}
           />

@@ -1559,7 +1559,9 @@ scheduled reports use.
   saved document. While editing, a card added since the last save runs as
   its question alone, one whose question the draft made or changed runs
   that question's query, and a filter added or rewired since then filters
-  once saved; its default is chosen from the values of the first column it
+  once saved. Such a card, run without the dashboard's filters, says "Not
+  filtered until the dashboard is saved." while a filter it is wired to
+  holds a value, and shows no filter as applied to it. A filter's default is chosen from the values of the first column it
   is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
