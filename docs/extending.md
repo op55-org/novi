@@ -457,6 +457,68 @@ In short:
   message that says what to do, and the database's own message in
   `details`, never a password.
 
+#### One run, from request to last batch
+
+For an engine whose client streams rows from a cursor and stops a
+statement by its label; the helpers are in `run-control.ts` and
+`batch-bytes.ts`.
+
+1. **Start.** `new RunControl(options)` watches the cancel signal and the
+   time limit. The statement is labelled `runLabel(options.runId)`, and
+   the connection is taken with `untilStopped(acquire, control)`, so a
+   cancel while waiting answers at once. Every stop is handed over as it
+   is sent: `control.onStop(() => options.lingering?.(stop(label)))`,
+   where `stop` settles with `CONFIRMED` when the engine says the
+   statement ended, or with `unconfirmed(reason)` through
+   `waitedOut(deadline, …)` at the engine's own limit for the statement
+   (`RunControl.engineLimit`), and never rejects.
+2. **Columns.** The statement is sent and its columns awaited. A failure
+   here gives the connection back and throws
+   `control.settle(translate(error))`: the stop's error if the run was
+   stopped, the engine's otherwise.
+3. **Batches.** `batches` is a `BatchStream` over a `BatchSource` whose
+   `read` frames rows by bytes and returns how they ended once they have:
+
+   ```ts
+   const meter = new ByteMeter(options.maxBytes);
+   let end: RunEnd | null = null;
+   async function read(): Promise<DriverValue[][] | RunEnd> {
+     if (end !== null) return end;
+     meter.begin();
+     const rows: DriverValue[][] = [];
+     for (;;) {
+       // The client takes in no row longer than the run may still read.
+       const row = await cursor.next(meter.rowLimit);
+       if (row === null) end = COMPLETE; // the engine said there are no more
+       else if (row === TOO_LONG) end = cutBy("bytes");
+       if (end !== null) return rows.length > 0 ? rows : end;
+       rows.push(row);
+       // False once the batch holds about BATCH_BYTES, or a value was replaced
+       // by an OversizeValue: the stream then ends cut by bytes.
+       if (!meter.add(row)) return rows;
+     }
+   }
+   ```
+
+   Where the engine's row limit is set at `maxRows`, rows that reach it
+   end with `cutBy("rows")`.
+4. **End.** `BatchStream` calls `release(complete)` once, whatever ended
+   the rows: the cursor closes, a statement still running is stopped (and
+   that stop handed to `lingering`), and the connection goes back, or is
+   destroyed if it cannot be reset.
+5. **Usage.** `reportRead` gets the engine's progress with `final: false`
+   while rows arrive, and its totals with `final: true` once the
+   statement has ended, however it ended. An engine that records totals
+   only afterwards is asked then, by the label.
+
+| The rows end by | `batches` ends with | `lingering` gets | The last `reportRead` |
+| --- | --- | --- | --- |
+| The last row | `{ complete: true }` | nothing | the totals |
+| `maxBytes` or `maxRows` | `{ complete: false, cut: "bytes" }` or `"rows"` | the stop of what still runs | the totals |
+| The caller's `return()` | `{ complete: false, cut: "stopped" }` | the stop of what still runs | the totals |
+| A cancel or the time limit | the error `query-cancelled` or `query-timeout` | the stop | the totals, once the engine has them |
+| An error from the engine | that error, translated | nothing | the totals, where the engine records them for failed statements |
+
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
 where a wrong value does harm; settings most people never change are
