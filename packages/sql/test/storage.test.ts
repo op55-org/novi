@@ -350,6 +350,9 @@ describe("on the engines", () => {
       "2026-01-01T23:59:59.999999999Z",
       "2026-01-01T23:59:59.9995Z",
       "2026-03-08T01:30:00.123456789",
+      // A line's end after the text: not ISO text (a pattern's `$` may match before it).
+      "2026-03-08T06:30:00Z\n",
+      "2026-03-08\n",
     ];
     for (const engine of engines) {
       const schema = SCHEMAS[engine.id];

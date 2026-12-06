@@ -16,7 +16,7 @@
     "@duckdb/node-api": "2.0.1-r.1",
     "@duckdb/node-bindings": "2.0.1-r.1",
     "@novi/core": "workspace:*",
-    "mysql2": "^3.26.1",
+    "mysql2": "catalog:",
     "pg": "catalog:",
     "pg-cursor": "^2.22.1"
   },

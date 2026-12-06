@@ -26,7 +26,7 @@ const cube: SqlFunction = {
     returns: "float",
   }),
   writers: Object.fromEntries(
-    ["postgres", "sqlite", "duckdb", "clickhouse", "redshift"].map((id) => [
+    ["postgres", "sqlite", "duckdb", "clickhouse", "redshift", "mariadb"].map((id) => [
       id,
       (context: { args: readonly (Compiled | undefined)[] }) => {
         const value = (context.args[0] as Compiled).sql;
@@ -47,7 +47,7 @@ afterAll(async () => {
 describe("a function added by registration", () => {
   it("resolves, compiles, and runs on every engine it has SQL for", async () => {
     const functions = createFunctions([cube]);
-    for (const engine of engines) {
+    for (const engine of engines.filter((each) => Object.hasOwn(cube.writers ?? {}, each.id))) {
       expect(supportedFunctions(engine.dialect, functions).has("cube")).toBe(true);
       const query = tableQuery(engine.id, "orders", {
         custom: [{ name: "v", expr: call("cube", [col("quantity")]) }],

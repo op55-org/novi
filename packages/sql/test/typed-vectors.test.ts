@@ -220,6 +220,40 @@ const TYPES: Record<EngineId, NumberType[]> = {
     float("Float32", FLOAT32),
     float("Float64", FLOAT64),
   ],
+  mariadb: [
+    int("tinyint", 8, true),
+    int("smallint", 16, true),
+    int("mediumint", 24, true),
+    int("int", 32, true),
+    int("bigint", 64, true),
+    int("tinyint unsigned", 8, false),
+    int("smallint unsigned", 16, false),
+    int("mediumint unsigned", 24, false),
+    int("int unsigned", 32, false),
+    int("bigint unsigned", 64, false),
+    decimal("decimal(4,1)", 4, 1),
+    decimal("decimal(38,10)", 38, 10),
+    decimal("decimal(65,30)", 65, 30),
+    float("float", FLOAT32),
+    float("double", FLOAT64),
+  ],
+  mysql: [
+    int("tinyint", 8, true),
+    int("smallint", 16, true),
+    int("mediumint", 24, true),
+    int("int", 32, true),
+    int("bigint", 64, true),
+    int("tinyint unsigned", 8, false),
+    int("smallint unsigned", 16, false),
+    int("mediumint unsigned", 24, false),
+    int("int unsigned", 32, false),
+    int("bigint unsigned", 64, false),
+    decimal("decimal(4,1)", 4, 1),
+    decimal("decimal(38,10)", 38, 10),
+    decimal("decimal(65,30)", 65, 30),
+    float("float", FLOAT32),
+    float("double", FLOAT64),
+  ],
 };
 
 // ---------------------------------------------------------------------------
@@ -494,6 +528,8 @@ const TEXT: Record<EngineId, (column: string) => string> = {
   redshift: (c) => `CAST(${c} AS VARCHAR(400))`,
   duckdb: (c) => `CAST(${c} AS VARCHAR)`,
   clickhouse: (c) => `toString(${c})`,
+  mariadb: (c) => `CAST(${c} AS CHAR)`,
+  mysql: (c) => `CAST(${c} AS CHAR)`,
 };
 
 type Outcome = { value: unknown; text: unknown } | { failed: string } | { refused: string };

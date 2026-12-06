@@ -69,6 +69,8 @@ const TYPES: Record<EngineId, { id: string; at: string; wall: string; ms: string
     ms: "Int64",
   },
   redshift: { id: "integer", at: "timestamptz", wall: "timestamp", ms: "bigint" },
+  mariadb: { id: "int", at: "timestamp(3)", wall: "datetime(3)", ms: "bigint" },
+  mysql: { id: "int", at: "timestamp(3)", wall: "datetime(3)", ms: "bigint" },
 };
 
 function clockRelation(engine: EngineId): RelationInfo {

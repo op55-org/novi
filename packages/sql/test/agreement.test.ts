@@ -67,6 +67,8 @@ const TYPES: Record<EngineId, Record<"int" | "bigint" | "double", string>> = {
   postgres: { int: "integer", bigint: "bigint", double: "double precision" },
   clickhouse: { int: "Int32", bigint: "Int64", double: "Float64" },
   redshift: { int: "integer", bigint: "bigint", double: "double precision" },
+  mariadb: { int: "int", bigint: "bigint", double: "double" },
+  mysql: { int: "int", bigint: "bigint", double: "double" },
 };
 
 const COLUMNS: [keyof Row, "int" | "bigint" | "double", BaseType][] = [
@@ -113,6 +115,8 @@ const TEXT: Record<EngineId, (column: string) => string> = {
   redshift: (c) => `CAST(${c} AS VARCHAR(400))`,
   duckdb: (c) => `CAST(${c} AS VARCHAR)`,
   clickhouse: (c) => `toString(${c})`,
+  mariadb: (c) => `CAST(${c} AS CHAR)`,
+  mysql: (c) => `CAST(${c} AS CHAR)`,
 };
 
 /** What a result is, compared: exact digits for a whole number, the double for another. */

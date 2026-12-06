@@ -2,6 +2,7 @@ import {
   clickhouse,
   type Dialect,
   duckdb,
+  mariadb,
   mysql,
   postgres,
   redshift,
@@ -14,7 +15,15 @@ import {
  * joins with one entry here, and with one in `engines.ts` to run the suites
  * that execute SQL.
  */
-export const DIALECTS: readonly Dialect[] = [postgres, sqlite, duckdb, mysql, clickhouse, redshift];
+export const DIALECTS: readonly Dialect[] = [
+  postgres,
+  sqlite,
+  duckdb,
+  mysql,
+  mariadb,
+  clickhouse,
+  redshift,
+];
 
 /** A dialect of the list, by id. */
 export function dialect(id: string): Dialect {

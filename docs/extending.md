@@ -728,7 +728,7 @@ What Redshift taught, beside ClickHouse's answers:
 | Do integers overflow? | `SMALLINT + SMALLINT` is a `SMALLINT`, and fails past it | Whole-number arithmetic in `BIGINT` |
 | What is `AVG` of whole numbers? | A whole number | `AVG` of the value as a double |
 | What does dividing whole numbers give? | Whole-number division; there is no `DIV()` | `divide` casts to doubles; `intDivide` to `BIGINT`s |
-| Do trailing spaces count? | Not when text is compared, grouped, or sorted | Documented, as MySQL's collation is |
+| Do trailing spaces count? | Not when text is compared, grouped, or sorted | Documented |
 | Does the collation change answers? | A database or column may be `CASE_INSENSITIVE` | Matching and case mapping do not depend on it; equality and sorting follow it, documented |
 | Are backslashes escapes? | In every string | The dialect writes no backslash; the lexer reads them as escapes |
 | What does a time zone conversion give at a clock change? | Not documented from a zone; from UTC it is a reading | Conversions from UTC only, checked a day before and after |
@@ -742,6 +742,24 @@ What Redshift taught, beside ClickHouse's answers:
 | How is a statement stopped? | The protocol's cancel request; `statement_timeout` counts queue time | Cancel request, waited on; `statement_timeout` above the run's limit |
 | How is a statement found? | `query_group`, as `query_label` | The run's label as its query group |
 | Which interface? | The PostgreSQL protocol, or the Data API (polled, capped, text parameters) | The protocol |
+
+What MySQL and MariaDB taught, first run against a server:
+
+| Ask | MySQL, MariaDB | Novi |
+| --- | --- | --- |
+| Is one dialect enough for two products on one protocol? | No: functions (`REGEXP_LIKE`), limits (a `DECIMAL`'s 30 or 38 places), case tables, the range of `CONVERT_TZ`, and error numbers differ | One family module; each product its own file, dialect, and driver; the connection test refuses the other product's server |
+| Where may an alias appear in `ORDER BY`? | MariaDB reads an alias inside an expression (`(c0 IS NULL)`) as the input's column of that name, and refuses an aggregate's | Outputs by their expressions (`orderByOutputs`) |
+| What does a pattern's `$` match? | The end, or just before a final newline (PCRE, ICU) | `(?!(?s:.))` in its place |
+| Does a regular expression keep case? | MariaDB's follows the collation | `(?-i)` before the pattern |
+| What does a column's collation change? | Equality, grouping, sorting, trailing spaces, case tables; mixing character sets is an error | Text read as `utf8mb4` under a binary collation, the session's the same; for the stored comparison the value is converted to the column's character set |
+| Can the shared case tables be written into the statement? | No `TRANSLATE`; nested `REPLACE` overflows MariaDB's stack near 500 levels, and costs about 45 ms a level for a million rows | The case tables of a collation fixed by name, documented |
+| What does a conversion give outside its range? | Its input, unchanged | Missing, checked once on the instant so moved times grow by a step |
+| How is a statement's time limited? | MySQL's `max_execution_time` in milliseconds; MariaDB's `max_statement_time` in seconds | Each product's setting, beside the dialect's |
+| Does the process list say what a statement read? | MariaDB 10.6 updates `EXAMINED_ROWS` only when it ends | The tests check that a stopped statement has left the process list |
+| How many small rows fit a read-ahead bounded by bytes? | Hundreds of thousands, and taking each from the front of an array moved the rest | The read-ahead bounded by rows too, taken by index |
+| What is a zero date? | `0000-00-00`, and a zero month or day, where the SQL mode lets them be stored | Missing, by the column's type; text is never looked at |
+| How does the client check a certificate for an address? | `mysql2` names no server to TLS for an IP address, so checks against "localhost" | Verified TLS needs a host name |
+| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table for `TABLE_ROWS` and keys | One `SELECT` a table by equality, joined by `UNION ALL`, a page at a time; no row estimates |
 
 An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
@@ -758,8 +776,13 @@ Every suite runs on every engine it can start. Embedded engines (SQLite,
 DuckDB, PGlite for PostgreSQL) start in the test process; ClickHouse
 starts from its single-file binary (`scripts/clickhouse-test-server.mjs`,
 the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
-`tmp/engines/clickhouse`. Without it, its tests are skipped with a message
-saying so. Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
+`tmp/engines/clickhouse`. MariaDB starts from an unpacked installation
+(`scripts/mariadb-test-server.mjs`, the same packages' global setup),
+found at `NOVI_TEST_MARIADB` or `tmp/engines/mariadb`, with a data
+directory of its own under `tmp/`, the time zone tables loaded, and a
+certificate for TLS. Without either, its tests are skipped with a message
+saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`.
+Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
 
@@ -781,6 +804,8 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 
 ```sh
 export NOVI_TEST_CLICKHOUSE=/path/to/clickhouse    # optional: ClickHouse's suites
+export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from an unpacked installation
+export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
@@ -788,9 +813,9 @@ pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one d
 pnpm --filter @novi/server exec vitest run test/engines.test.ts          # registration
 ```
 
-An engine that cannot run here (MySQL) is checked as SQL text only, or on
-stand-ins (Redshift), and says so in its status until it runs against a
-server.
+An engine that cannot run here is checked as SQL text, through the code
+it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
+(Redshift), and says so in its status until it runs against a server.
 
 ### What to document
 

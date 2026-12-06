@@ -4,7 +4,14 @@ import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CompileOptions, compile, type NestedQuestion, renderNative } from "../src/index.ts";
 import { type Engine, openEngines, run, tidy } from "./engines.ts";
-import { DATASOURCE, type EngineId, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
+import {
+  DATASOURCE,
+  type EngineId,
+  nativeTable,
+  relations,
+  SCHEMAS,
+  tableQuery,
+} from "./fixtures.ts";
 import { everywhere } from "./harness.ts";
 
 /** Whole queries on every engine: joins, stages, saved questions, row policies, sorting, limits. */
@@ -121,7 +128,8 @@ describe("joins", () => {
           {
             alias: "people",
             source: { type: "table", schema: SCHEMAS[engine.id], table: "people" },
-            strategy: "full",
+            // Where the engine has no full join, a left join names its columns alike.
+            strategy: engine.dialect.joinStrategies.has("full") ? "full" : "left",
             on: call("=", [col("user_id"), col("id", { join: "people" })]),
           },
         ],
@@ -250,7 +258,7 @@ describe("saved questions as sources", () => {
 
   it("inlines a native question, renaming its columns by position", async () => {
     for (const engine of engines) {
-      const table = SCHEMAS[engine.id] === null ? '"people"' : `"${SCHEMAS[engine.id]}"."people"`;
+      const table = nativeTable(engine, "people");
       const native: NativeQuery = {
         type: "native",
         version: 1,
@@ -465,7 +473,7 @@ describe("native questions built on", () => {
         .find((relation) => relation.name === "events")
         ?.columns.find((column) => column.name === "at_ms");
       expect(info?.temporalStorage).toBe("epoch-ms");
-      const table = SCHEMAS[engine.id] === null ? '"events"' : `"${SCHEMAS[engine.id]}"."events"`;
+      const table = nativeTable(engine, "events");
       const native = nativeQuery(`select id from ${table} e where {{at}};`, [
         {
           name: "at",

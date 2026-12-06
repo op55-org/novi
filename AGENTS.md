@@ -156,11 +156,15 @@ These hold on every screen; each was a real defect found in review.
   the cases that must be refused.
 - A bug fix comes with the test that would have caught it.
 - This machine has no Docker and no database servers. Tests use embedded
-  engines (SQLite, DuckDB, PGlite), and a server engine's own single-file
-  binary where it has one: ClickHouse's is looked for in `tmp/engines/` of
-  the main checkout or at the path in `NOVI_TEST_CLICKHOUSE`, and its tests
-  skip without it. Say plainly in your report what was not exercised
-  against a live server, and which tests were skipped.
+  engines (SQLite, DuckDB, PGlite), and a server engine's own binaries
+  where it has them, started by the tests on a port of their own:
+  ClickHouse's single file is looked for in `tmp/engines/` of the main
+  checkout or at the path in `NOVI_TEST_CLICKHOUSE`, and MariaDB's
+  unpacked installation in `tmp/engines/mariadb` or at `NOVI_TEST_MARIADB`
+  ([how to unpack one](docs/running.md#mysql-and-mariadb)); their tests
+  skip without them. MySQL's run only against a server named by
+  `NOVI_TEST_MYSQL_URL`. Say plainly in your report what was not
+  exercised against a live server, and which tests were skipped.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code: `pnpm build`,
   `pnpm start` on a scratch data directory, and the walkthroughs in

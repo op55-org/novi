@@ -199,7 +199,7 @@ cast by the dialect to an exact type, so no digit is lost to a double. A
 dialect binds a number as it is written or the question is refused with a
 message that says the limit: nothing is rounded, saturated, or wrapped on
 the way in (SQLite holds whole numbers within 64 bits and doubles that read
-back as written; MySQL holds 30 digits after the point).
+back as written; MySQL holds 30 digits after the point, MariaDB 38).
 
 **References and scopes.**
 
@@ -306,7 +306,7 @@ missing to every later step: reading text (`to-number`), division, powers,
 and exponentials give missing there on every engine (a result too small to
 hold is zero), and on engines that hold infinity (DuckDB, ClickHouse,
 SQLite) so does every other arithmetic and aggregate of doubles
-(`Dialect.finite`). PostgreSQL, Redshift, and MySQL fail a sum, product, or
+(`Dialect.finite`). PostgreSQL, Redshift, MySQL, and MariaDB fail a sum, product, or
 aggregate of doubles past the range instead. Whole-number arithmetic never
 wraps, fails, or narrows on a value the engine's widest whole-number type
 holds; past that it fails with one message on every engine
@@ -490,12 +490,14 @@ Engine requirements the dialects rely on:
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. The average of doubles is their sum over their count: PostgreSQL's `AVG` also sums their squares, which overflows at a double's extremes where the average does not. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
-| MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. `ENUM` and `SET` columns are read as text (`CAST(… AS CHAR)`), which sorts by the connection's collation rather than by the declaration; a filter for one value compares an `ENUM` as stored. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
+| MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` refuses the other product's server (naming the engine to choose), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name (MySQL's `utf8mb4_0900_bin`, Unicode 9.0; MariaDB's `utf8mb4_unicode_520_ci`, Unicode 5.2), plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as `DECIMAL(65, s)` up to the product's scale (30, 38) and refused past it; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step). A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
-with. They agree on every letter that has another case except letters
+with; MySQL and MariaDB by those of a collation fixed by name (above),
+which leave letters given case after Unicode 9.0 (MySQL) and 5.2 (MariaDB)
+as they are. They agree on every letter that has another case except letters
 added in Unicode 13 and later and symbols with a case such as circled
 letters, which PostgreSQL leaves alone and DuckDB maps. ClickHouse maps
 with `lowerUTF8` and with a table of Unicode's simple uppercase mappings
@@ -570,7 +572,7 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL | SQLite | ClickHouse | Redshift |
+| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift |
 | --- | --- | --- | --- | --- | --- | --- |
 | instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
 | local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
@@ -693,9 +695,10 @@ written in, registered with the server as one entry
   connection stays usable; their declared sizes only decide how many rows
   each read asks for. DuckDB's reads a text's length from DuckDB's own
   vector before it makes a string of it (lists and structs are converted
-  first). MySQL's client library reads one whole protocol packet (a row,
-  up to the server's `max_allowed_packet`) before the driver can measure
-  it; past that it reads ahead at most 64 KB. SQLite measures a value in
+  first). MySQL's and MariaDB's client library reads one whole protocol
+  packet (a row, up to the server's `max_allowed_packet`) before the
+  driver can measure it; past that it reads ahead at most 64 KB, and
+  8,192 rows. SQLite measures a value in
   its worker thread, so the server's thread never holds it.
 - A stopped run ends at once for its caller, and keeps its places until
   the engine confirms its statement ended or a bound passes: the driver
@@ -705,9 +708,9 @@ written in, registered with the server as one entry
   PostgreSQL and Redshift send the protocol's cancel request and wait for
   the statement to fail as cancelled (PostgreSQL's connection is cut if
   that takes more than 1.5 seconds). ClickHouse sends `KILL QUERY … SYNC`,
-  which answers once the statement has ended. MySQL destroys the run's
-  connection, sends `KILL QUERY`, and reads the process list until the
-  thread is idle or gone. DuckDB interrupts the query in its own process.
+  which answers once the statement has ended. MySQL and MariaDB destroy
+  the run's connection, send `KILL QUERY`, and read the process list
+  until the thread is idle or gone. DuckDB interrupts the query in its own process.
   A stop not confirmed within 5 seconds, or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
   has passed; the pipeline counts stops (`Pipeline.stops`) and logs each
@@ -743,7 +746,8 @@ says how to add one.
 | `postgres` | PostgreSQL and wire-compatible engines | First release |
 | `sqlite` | SQLite files | First release |
 | `duckdb` | DuckDB files; CSV, Parquet, and JSON files through it | First release |
-| `mysql` | MySQL, MariaDB | First release, experimental until tested against a server in CI |
+| `mysql` | MySQL 8.0.28 and later | First release, experimental: not yet run against a MySQL server |
+| `mariadb` | MariaDB 10.6 and later | First release, tested against a MariaDB 10.6 server |
 | `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
@@ -1821,7 +1825,10 @@ packages named in configuration is on the [roadmap](roadmap.md).
   main flows.
 - Engines without an embedded form (MySQL, and PostgreSQL's own driver
   behaviour: TLS, pooling, cancellation) need a database server, which
-  continuous integration provides. ClickHouse needs only its binary
-  (`NOVI_TEST_CLICKHOUSE`, [Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
-  without it, its tests are skipped with a message saying so. Redshift's
+  continuous integration provides; MySQL's suites run against one named
+  by `NOVI_TEST_MYSQL_URL`. ClickHouse needs only its binary
+  (`NOVI_TEST_CLICKHOUSE`), and MariaDB an unpacked installation
+  (`NOVI_TEST_MARIADB`), which the tests start on a port of their own
+  ([Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
+  without one, its tests are skipped with a message saying so. Redshift's
   conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)).

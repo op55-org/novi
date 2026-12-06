@@ -3,12 +3,15 @@ import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
 import { parseTime, SQLITE_FUNCTIONS } from "@novi/core";
+import mysql2 from "mysql2/promise";
 import pg from "pg";
 import { inject } from "vitest";
 import {
   clickhouse,
   type Dialect,
   duckdb,
+  mariadb,
+  mysql,
   type ParamKind,
   postgres,
   redshift,
@@ -24,7 +27,9 @@ import { onPostgres, POSTGRES_SETTINGS, STAND_INS } from "./redshift-stand-ins.t
  * for the run (`scripts/clickhouse-test-server.mjs`) when its binary is here,
  * and Redshift: a real cluster when `NOVI_TEST_REDSHIFT_URL` names one, or
  * else PGlite with stand-ins for Redshift's functions
- * (`redshift-stand-ins.ts`). Each holds the fixture tables. Results are decoded the way a driver and
+ * (`redshift-stand-ins.ts`), MariaDB, a real server started for the run
+ * (`scripts/mariadb-test-server.mjs`) when an installation is here, and
+ * MySQL when `NOVI_TEST_MYSQL_URL` names a server. Each holds the fixture tables. Results are decoded the way a driver and
  * the result normalizer would, from the decoding the compiler returns, so
  * engines can be compared value by value.
  *
@@ -343,6 +348,109 @@ async function openClickhouse(): Promise<Engine | null> {
 
 let skipNoted = false;
 
+/** A server of the MySQL family the tests reach: MariaDB's, started for the run, or a MySQL one. */
+type MysqlServer = mysql2.ConnectionOptions;
+
+let mariadbNoted = false;
+
+/**
+ * An engine of the MySQL family in a database of this process's own,
+ * dropped when it closes. Statements run as the drivers run them: prepared,
+ * with the dialect's session settings, times and large numbers as text.
+ */
+async function openMysqlFamily(
+  id: "mariadb" | "mysql",
+  dialect: Dialect,
+  server: MysqlServer,
+): Promise<Engine> {
+  const connection = await mysql2.createConnection({
+    ...server,
+    charset: "utf8mb4",
+    dateStrings: true,
+    supportBigNumbers: true,
+    bigNumberStrings: true,
+    decimalNumbers: false,
+    jsonStrings: true,
+    timezone: "Z",
+    rowsAsArray: true,
+    maxPreparedStatements: 64,
+  });
+  const settings = Object.entries(dialect.session?.settings ?? {});
+  await connection.query(
+    `SET ${settings.map(([name]) => `${name} = ?`).join(", ")}`,
+    settings.map(([, value]) => value),
+  );
+  const database = SCHEMAS[id] as string;
+  const name = (identifier: string) => `\`${identifier.replaceAll("`", "``")}\``;
+  await connection.query(`DROP DATABASE IF EXISTS ${name(database)}`);
+  await connection.query(`CREATE DATABASE ${name(database)}`);
+  // ISO 8601 instants as the server reads them: UTC readings, the session being in UTC.
+  const instant = /^(\d{4}-\d\d-\d\d)T([0-9:.]+)Z$/;
+  const create = async (
+    table: string,
+    columns: [string, string][],
+    rows: readonly SqlParam[][],
+  ) => {
+    const full = `${name(database)}.${name(table)}`;
+    // NULL, or a TIMESTAMP would take the current time for a missing value.
+    await connection.query(
+      `CREATE TABLE ${full} (${columns.map(([c, t]) => `${name(c)} ${t} NULL`).join(", ")})`,
+    );
+    if (rows.length === 0) return;
+    const tuples = rows.map(() => `(${columns.map(() => "?").join(", ")})`);
+    const times = columns.map(([, type]) => /^(?:timestamp|datetime)/i.test(type));
+    const values = rows.flatMap((row) =>
+      row.map((value, index) =>
+        typeof value === "string" && times[index] ? value.replace(instant, "$1 $2") : value,
+      ),
+    );
+    await connection.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, values);
+  };
+  for (const table of TABLES) {
+    await create(
+      table.name,
+      table.columns.map((column) => [column.name, column.sql[id]]),
+      table.rows as SqlParam[][],
+    );
+  }
+  return {
+    id,
+    dialect,
+    standIn: false,
+    create,
+    async raw(text, params) {
+      const [rows] = await connection.execute({
+        sql: text,
+        values: [...params],
+        rowsAsArray: true,
+      });
+      return Array.isArray(rows) ? (rows as unknown[][]) : [];
+    },
+    async close() {
+      await connection.query(`DROP DATABASE IF EXISTS ${name(database)}`);
+      await connection.end();
+    },
+  };
+}
+
+/** MariaDB, on the server started for the run; null without one (the reason is printed once). */
+async function openMariadb(): Promise<Engine | null> {
+  const started = inject("mariadb");
+  if (started.server === null) {
+    if (!mariadbNoted) console.warn(started.reason);
+    mariadbNoted = true;
+    return null;
+  }
+  return openMysqlFamily("mariadb", mariadb, started.server);
+}
+
+/** MySQL, on the server `NOVI_TEST_MYSQL_URL` names; null without one. */
+async function openMysql(): Promise<Engine | null> {
+  const url = process.env.NOVI_TEST_MYSQL_URL;
+  if (url === undefined || url === "") return null;
+  return openMysqlFamily("mysql", mysql, { uri: url });
+}
+
 const asText = (value: string) => value;
 /** PostgreSQL's types as the PostgreSQL and Redshift drivers read them. */
 const parsers: Record<number, (value: string) => unknown> = {
@@ -470,7 +578,10 @@ async function openRedshift(): Promise<Engine> {
   };
 }
 
-/** Opens every engine with the fixture data: the embedded ones, ClickHouse when it is here, and Redshift. */
+/**
+ * Opens every engine with the fixture data: the embedded ones, ClickHouse
+ * and MariaDB when they are here, Redshift, and MySQL when a server is named.
+ */
 export async function openEngines(): Promise<Engine[]> {
   const engines = await Promise.all([
     openSqlite(),
@@ -478,6 +589,8 @@ export async function openEngines(): Promise<Engine[]> {
     openPostgres(),
     openClickhouse(),
     openRedshift(),
+    openMariadb(),
+    openMysql(),
   ]);
   return engines.filter((engine): engine is Engine => engine !== null);
 }
@@ -544,5 +657,10 @@ declare module "vitest" {
   export interface ProvidedContext {
     /** The ClickHouse server of the run (`scripts/clickhouse-test-server.mjs`), or why there is none. */
     clickhouse: { url: string | null; reason: string | null };
+    /** The MariaDB server of the run (`scripts/mariadb-test-server.mjs`), or why there is none. */
+    mariadb: {
+      server: { host: string; port: number; user: string; password: string } | null;
+      reason: string | null;
+    };
   }
 }

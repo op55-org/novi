@@ -30,6 +30,8 @@ const TYPES: Record<EngineId, Record<"x" | "d" | "i", string>> = {
   sqlite: { x: "REAL", d: "REAL", i: "INTEGER" },
   clickhouse: { x: "Float64", d: "Decimal(18, 6)", i: "Int64" },
   redshift: { x: "double precision", d: "numeric(18,6)", i: "bigint" },
+  mariadb: { x: "double", d: "decimal(18,6)", i: "bigint" },
+  mysql: { x: "double", d: "decimal(18,6)", i: "bigint" },
 };
 const BASE: Record<"x" | "d" | "i", BaseType> = { x: "float", d: "decimal", i: "integer" };
 

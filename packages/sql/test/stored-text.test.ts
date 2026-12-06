@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Dialect } from "../src/index.ts";
 import { compile, mysql, postgres } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 
 /**
  * Columns offered as text whose stored type is not text (an enum, a UUID,
@@ -36,6 +36,12 @@ type Column = {
   foreign: readonly string[];
   /** Whether a filter for one value compares the stored column. */
   stored: boolean;
+  /**
+   * The type a driver reports for the column of a native question, and
+   * whether a filter for one value compares it as stored, where they
+   * differ from the table's.
+   */
+  native?: { type: string; stored: boolean };
 };
 
 const TABLE = "texts";
@@ -48,6 +54,49 @@ const UUIDS = [
 const LOUD_UUID = (UUIDS[0] as string).toUpperCase();
 const IPV4 = ["10.0.0.10", "10.0.0.2", "9.0.0.1", null];
 const MOODS = ["z", "a", "m", null];
+
+/**
+ * The MySQL family's text columns: an `ENUM` and a `SET`, and text in older
+ * character sets under collations that ignore case, accents, and trailing
+ * spaces, all compared by code point. A driver names a table column's type
+ * with its character set and collation; a native question's result column
+ * has no such name, so a filter compares its text.
+ */
+const MYSQL_FAMILY: Column[] = [
+  {
+    name: "mood",
+    type: "enum('z','a','m') character set utf8mb4 collate utf8mb4_unicode_ci",
+    values: MOODS,
+    foreign: ["q", "Z", "z "],
+    stored: true,
+    native: { type: "text", stored: false },
+  },
+  {
+    name: "moods",
+    type: "set('z','a','m') character set utf8mb4 collate utf8mb4_unicode_ci",
+    values: MOODS,
+    foreign: ["q", "A", "a,z"],
+    stored: true,
+    native: { type: "text", stored: false },
+  },
+  {
+    name: "old",
+    type: "varchar(20) character set latin1 collate latin1_swedish_ci",
+    values: ["Ab", "ab", "?", null],
+    // An emoji is "?" in latin1, and the collation ignores case and trailing spaces.
+    foreign: ["\u{1F600}", "AB", "ab "],
+    stored: true,
+    native: { type: "text", stored: false },
+  },
+  {
+    name: "three",
+    type: "varchar(20) character set utf8mb3 collate utf8mb3_general_ci",
+    values: ["\u00c9a", "\u00e9a", "e", null],
+    foreign: ["ea", "\u{1F600}"],
+    stored: true,
+    native: { type: "text", stored: false },
+  },
+];
 
 const COLUMNS: Partial<Record<EngineId, Column[]>> = {
   clickhouse: [
@@ -79,6 +128,8 @@ const COLUMNS: Partial<Record<EngineId, Column[]>> = {
     { name: "mood", type: "ENUM('z', 'a', 'm')", values: MOODS, foreign: ["q"], stored: true },
     { name: "uid", type: "UUID", values: UUIDS, foreign: ["nope", LOUD_UUID], stored: true },
   ],
+  mariadb: MYSQL_FAMILY,
+  mysql: MYSQL_FAMILY,
   postgres: [
     {
       name: "mood",
@@ -125,7 +176,12 @@ const info = (
   fingerprint: null,
 });
 
-const integer = (engine: EngineId) => (engine === "clickhouse" ? "Int32" : "integer");
+const integer = (engine: EngineId) =>
+  engine === "clickhouse"
+    ? "Int32"
+    : engine === "mariadb" || engine === "mysql"
+      ? "int"
+      : "integer";
 
 function relation(engine: EngineId): RelationInfo {
   return {
@@ -166,25 +222,27 @@ type Through = "table" | "native question";
 const NATIVE = "texts";
 
 /** The test table as a native question, its columns with the driver's type names. */
-function nativeOf(engine: EngineId): { columns: QueryColumn[]; query: NativeQuery } {
-  const schema = SCHEMAS[engine];
+function nativeOf(engine: Engine): { columns: QueryColumn[]; query: NativeQuery } {
+  const native = (name: string) =>
+    (COLUMNS[engine.id] ?? []).find((column) => column.name === name)?.native;
   return {
-    columns: relation(engine).columns.map((column) => ({
+    columns: relation(engine.id).columns.map((column) => ({
       name: column.name,
       displayName: column.displayName,
       baseType: column.baseType,
       kind: "raw",
       role: "dimension",
       databaseType:
-        engine === "clickhouse" && column.name !== "id"
+        native(column.name)?.type ??
+        (engine.id === "clickhouse" && column.name !== "id"
           ? `Nullable(${column.databaseType})`
-          : (column.databaseType ?? undefined),
+          : (column.databaseType ?? undefined)),
     })),
     query: {
       type: "native",
       version: 1,
       datasourceId: DATASOURCE,
-      text: `select * from ${schema === null ? "" : `"${schema}".`}"${TABLE}"`,
+      text: `select * from ${nativeTable(engine, TABLE)}`,
       tags: [],
     },
   };
@@ -215,7 +273,7 @@ const compiled = (engine: Engine, stage: Stage, through: Through = "table") =>
           source: { type: "question", questionId: NATIVE },
           stages: [stage],
         },
-        nativeOf(engine.id),
+        nativeOf(engine),
       );
 
 const text = (value: unknown): string | null =>
@@ -372,18 +430,15 @@ describe.each(cases)(
       const quoted =
         through === "native question"
           ? `t\\d+\\.c${position}`
-          : id === "clickhouse"
-            ? `t0\\.\\\`${name}\\\``
-            : `t0\\."${name}"`;
+          : `t0\\.${on.dialect.quoteIdentifier(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+      const stored =
+        through === "native question" ? (column.native?.stored ?? column.stored) : column.stored;
       const one = whereOf(call("=", [col(name), lit("x")]));
-      expect({ one, stored: new RegExp(`^\\(${quoted} = `).test(one) }).toEqual({
-        one,
-        stored: column.stored,
-      });
+      expect({ one, stored: new RegExp(`^\\(${quoted} = `).test(one) }).toEqual({ one, stored });
       const list = whereOf(call("in", [col(name), lit("x"), lit("y"), lit(null)]));
       expect({ list, stored: new RegExp(`^\\(\\(${quoted} = `).test(list) }).toEqual({
         list,
-        stored: column.stored,
+        stored,
       });
     });
 
@@ -440,15 +495,21 @@ describe("text on engines with no server here", () => {
       }),
     ).text;
 
-  it("reads MySQL's ENUM and SET as text, and compares one value of an ENUM as stored", () => {
-    for (const type of ["enum('z','a','m')", "set('z','a','m')"]) {
+  it("reads MySQL's text by code point, and compares one value as stored where its character set is known", () => {
+    const text = "(CONVERT(t0.`v` USING utf8mb4) COLLATE utf8mb4_0900_bin)";
+    for (const type of ["enum('z','a','m')", "set('z','a','m')", "varchar(20)", "text"]) {
       const ordered = where(mysql, type, "<");
-      expect(ordered).toContain("(CAST(t0.`v` AS CHAR) < ?)");
-      expect(ordered).toMatch(/ORDER BY \(CAST\(t0\.`v` AS CHAR\) IS NULL\)/);
+      expect(ordered).toContain(`(${text} < ?)`);
+      expect(ordered).toContain(`ORDER BY (${text} IS NULL), ${text} ASC`);
+      expect(where(mysql, type, "=")).toContain(`(${text} = ?)`);
     }
-    expect(where(mysql, "enum('z','a','m')", "=")).toContain("(t0.`v` = ?)");
-    expect(where(mysql, "set('z','a','m')", "=")).toContain("(CAST(t0.`v` AS CHAR) = ?)");
-    expect(where(mysql, "varchar(20)", "<")).not.toContain("CAST(t0");
+    expect(
+      where(mysql, "enum('z','a','m') character set utf8mb4 collate utf8mb4_0900_ai_ci", "="),
+    ).toContain(`(t0.\`v\` = ? AND ${text} = ?)`);
+    expect(
+      where(mysql, "varchar(20) character set latin1 collate latin1_swedish_ci", "="),
+    ).toContain(`(t0.\`v\` = (CONVERT(? USING latin1) COLLATE latin1_swedish_ci) AND ${text} = ?)`);
+    expect(where(mysql, "int", "<")).not.toContain("CONVERT");
   });
 
   it("leaves PostgreSQL's text types as they are and reads citext as text", () => {
