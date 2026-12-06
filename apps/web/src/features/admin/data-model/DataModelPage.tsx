@@ -1,6 +1,6 @@
 import "./dataModel.css";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -27,6 +27,7 @@ import {
   tablesQuery,
   useSyncEnd,
 } from "../datasources/index.ts";
+import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
 
@@ -90,6 +91,19 @@ export function DataModelSourcesPage() {
         </LinkList>
       )}
     </AdminDataPage>
+  );
+}
+
+/**
+ * One source's data model, around its pages: its saves outlive the table
+ * shown and the rows opened.
+ */
+export function DataModelSource() {
+  const { datasourceId = "" }: { datasourceId?: string } = useParams({ strict: false });
+  return (
+    <ModelSavesProvider key={datasourceId} datasourceId={datasourceId}>
+      <Outlet />
+    </ModelSavesProvider>
   );
 }
 

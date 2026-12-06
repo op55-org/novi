@@ -229,15 +229,22 @@ const adminDataModelRoute = createRoute({
   component: lazyRouteComponent(dataModel, "DataModelSourcesPage"),
 });
 
+/** One source's data model: what is not saved yet lives here, above the table shown. */
 const adminSourceModelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "data-model/$datasourceId",
+  component: lazyRouteComponent(dataModel, "DataModelSource"),
+});
+
+const adminSourceModelIndexRoute = createRoute({
+  getParentRoute: () => adminSourceModelRoute,
+  path: "/",
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
 const adminTableModelRoute = createRoute({
-  getParentRoute: () => adminRoute,
-  path: "data-model/$datasourceId/$tableId",
+  getParentRoute: () => adminSourceModelRoute,
+  path: "$tableId",
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
@@ -366,8 +373,7 @@ const routeTree = rootRoute.addChildren([
       adminNewDatasourceRoute,
       adminDatasourceRoute,
       adminDataModelRoute,
-      adminSourceModelRoute,
-      adminTableModelRoute,
+      adminSourceModelRoute.addChildren([adminSourceModelIndexRoute, adminTableModelRoute]),
       adminPeopleRoute,
       adminPersonRoute,
       adminGroupsRoute,

@@ -4,6 +4,7 @@ import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { IconButton, Link, TextField } from "../../../ui/index.ts";
+import { usePendingSaves } from "./saves.tsx";
 import { databaseName, rowEstimateText } from "./words.ts";
 
 /**
@@ -45,6 +46,11 @@ export interface TableListProps {
 
 export function TableList({ datasourceId, tables, grouped, selectedId }: TableListProps) {
   const navigate = useNavigate();
+  const pending = usePendingSaves();
+  const unsaved = useMemo(
+    () => new Set(pending.filter((save) => save.status === "failed").map((save) => save.tableId)),
+    [pending],
+  );
   const [query, setQuery] = useState("");
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(
@@ -268,6 +274,9 @@ export function TableList({ datasourceId, tables, grouped, selectedId }: TableLi
                     <span className="dm-table-link__name">
                       <span>{table.displayName}</span>
                       {table.visible ? null : <span className="dm-hidden-mark">{t("Hidden")}</span>}
+                      {unsaved.has(table.id) ? (
+                        <span className="dm-unsaved-mark">{t("Not saved")}</span>
+                      ) : null}
                     </span>
                     <span className="dm-table-link__meta">
                       <code>{databaseName(table)}</code>

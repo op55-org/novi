@@ -1,0 +1,222 @@
+import type { Field } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { engine } from "./engines.ts";
+import { FakeNovi, field, openApp, refuse, savedSource, table } from "./harness.tsx";
+
+/**
+ * Saves of the data model: one at a time for each table or field, in
+ * order; each answer changes only what it saved; a failed change, and its
+ * Retry, stay until it is saved or given up, whatever rows close or which
+ * table is shown; and leaving with one asks first.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function shop() {
+  const api = new FakeNovi();
+  const source = savedSource(engine("postgres"), { name: "Shop" });
+  const orders = table(
+    source.id,
+    "orders",
+    [
+      field("id", { displayName: "ID", primaryKey: true, semanticType: "key" }),
+      field("status", {
+        displayName: "Status",
+        baseType: "string",
+        databaseType: "text",
+        semanticType: "category",
+      }),
+    ],
+    { schema: "public", displayName: "Orders" },
+  );
+  const customers = table(source.id, "customers", [field("id", { displayName: "ID" })], {
+    schema: "public",
+    displayName: "Customers",
+  });
+  api.seed(source, [orders, customers]);
+  return { api, source, orders, customers };
+}
+
+const fieldOf = (api: FakeNovi, sourceId: string, name: string): Field | undefined =>
+  api.tables
+    .get(sourceId)
+    ?.flatMap((each) => each.fields)
+    .find((candidate) => candidate.name === name);
+
+const fieldPatches = (api: FakeNovi) => api.callsTo("PATCH", /^\/api\/v1\/fields\//);
+
+const meaning = () => screen.getByRole("button", { name: "Meaning of Status" });
+const shown = () => screen.getByRole("combobox", { name: "Where Status is shown" });
+
+async function chooseMeaning(user: ReturnType<typeof userEvent.setup>, option: string) {
+  await user.click(meaning());
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+async function chooseShown(user: ReturnType<typeof userEvent.setup>, option: RegExp | string) {
+  await user.click(shown());
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+describe("saves of one field", () => {
+  it("go one at a time, in order, and each answer changes only what it saved", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("button", { name: "Meaning of Status" });
+
+    await chooseMeaning(user, "Email address");
+    await chooseShown(user, "Hidden");
+    await waitFor(() => expect(held.count()).toBe(1));
+    // The second waits for the first.
+    expect(fieldPatches(api).map((call) => call.body)).toEqual([{ semanticType: "email" }]);
+    expect(meaning().textContent).toContain("Email address");
+    expect(shown().textContent).toContain("Hidden");
+
+    held.release();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(fieldPatches(api).map((call) => call.body)).toEqual([
+      { semanticType: "email" },
+      { visibility: "hidden" },
+    ]);
+    held.end();
+    // Each save says so once it is done.
+    await waitFor(() => expect(screen.getAllByText("Saved")).toHaveLength(2));
+    expect(fieldOf(api, source.id, "status")?.visibility).toBe("hidden");
+    expect(meaning().textContent).toContain("Email address");
+    expect(shown().textContent).toContain("Hidden");
+  });
+
+  it("are not undone by an older answer for its table", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    const tables = api.wire.hold("PATCH", /^\/api\/v1\/tables\//);
+    const fields = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+
+    // The table's answer is made before the field changes, and arrives after.
+    const description = await screen.findByRole("textbox", { name: "Description of Orders" });
+    await user.type(description, "One row per checkout.{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(tables.count()).toBe(1));
+    await chooseMeaning(user, "Email address");
+    await waitFor(() => expect(fields.count()).toBe(1));
+    fields.end();
+    await waitFor(() => expect(fieldOf(api, source.id, "status")?.semanticType).toBe("email"));
+    tables.end();
+    await waitFor(() => expect(screen.queryByText("Saving")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(meaning().textContent).toContain("Email address");
+    expect((description as HTMLTextAreaElement).value).toBe("One row per checkout.");
+  });
+
+  it("keep a failed change with its Retry while other changes save, and Retry sends it again", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    api.fieldFailures.push(refuse(503, "unavailable", "Novi's server is restarting. Try again."));
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("button", { name: "Meaning of Status" });
+
+    await chooseMeaning(user, "Email address");
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+    // What was chosen stays chosen, not saved.
+    expect(meaning().textContent).toContain("Email address");
+
+    await chooseShown(user, "Hidden");
+    await waitFor(() => expect(fieldOf(api, source.id, "status")?.visibility).toBe("hidden"));
+    expect(screen.getByText("Novi's server is restarting. Try again.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fieldOf(api, source.id, "status")?.semanticType).toBe("email"));
+    expect(fieldPatches(api).at(-1)?.body).toEqual({ semanticType: "email" });
+    await waitFor(() =>
+      expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+    );
+  });
+});
+
+describe("two saves of one property that cross", () => {
+  it("leave the newer value, and no error whose Retry does nothing", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    api.wire.interrupt("PATCH", /^\/api\/v1\/fields\//, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("button", { name: "Meaning of Status" });
+
+    await chooseMeaning(user, "Email address");
+    await waitFor(() => expect(held.count()).toBe(1));
+    await chooseMeaning(user, "Name");
+    // The first fails; the second, chosen after it, is what stands.
+    held.release();
+    await waitFor(() => expect(fieldPatches(api)).toHaveLength(2));
+    held.end();
+    await waitFor(() => expect(fieldOf(api, source.id, "status")?.semanticType).toBe("name"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull();
+    expect(meaning().textContent).toContain("Name");
+  });
+});
+
+describe("a change that failed to save", () => {
+  it("stays, with Retry, when its row is closed or another table is shown", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders, customers } = shop();
+    api.fieldFailures.push(refuse(503, "unavailable", "Novi's server is restarting. Try again."));
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+
+    await user.click(await screen.findByRole("button", { name: "More about Status" }));
+    const description = screen.getByRole("textbox", { name: "Description of Status" });
+    await user.type(description, "Where the order is{Control>}{Enter}{/Control}");
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+
+    // Closed and opened again: still there.
+    await user.click(screen.getByRole("button", { name: "Less about Status" }));
+    await user.click(screen.getByRole("button", { name: "More about Status" }));
+    expect(
+      (screen.getByRole("textbox", { name: "Description of Status" }) as HTMLTextAreaElement).value,
+    ).toBe("Where the order is");
+    expect(screen.getByText("Novi's server is restarting. Try again.")).toBeTruthy();
+
+    // Another table, and back; the list marks the one with a change not saved.
+    const list = screen.getByRole("list", { name: "Tables" });
+    expect(within(list).getByRole("link", { name: /Orders/ }).textContent).toContain("Not saved");
+    await user.click(within(list).getByRole("link", { name: /Customers/ }));
+    await screen.findByRole("textbox", { name: "Display name of the table public.customers" });
+    await user.click(within(list).getByRole("link", { name: /Orders/ }));
+    await user.click(await screen.findByRole("button", { name: "More about Status" }));
+    expect(
+      (screen.getByRole("textbox", { name: "Description of Status" }) as HTMLTextAreaElement).value,
+    ).toBe("Where the order is");
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(fieldOf(api, source.id, "status")?.description).toBe("Where the order is"),
+    );
+    expect(customers.id).not.toBe(orders.id);
+  });
+
+  it("asks before the page is left with it", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    api.fieldFailures.push(refuse(503, "unavailable", "Novi's server is restarting. Try again."));
+    const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("button", { name: "Meaning of Status" });
+    await chooseMeaning(user, "Email address");
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+
+    act(() => {
+      void app.router.navigate({ to: "/admin/datasources" });
+    });
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(app.router.state.location.pathname).toBe(`/admin/data-model/${source.id}/${orders.id}`);
+    expect(screen.getByText("Novi's server is restarting. Try again.")).toBeTruthy();
+  });
+});

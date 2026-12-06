@@ -4,12 +4,14 @@ import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Link, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
-import { useMetadataEdits, useSaving } from "./edits.ts";
+import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
+import { useModelSaves, usePendingSave } from "./saves.tsx";
 import { databaseName, hidingNote, rowEstimateText } from "./words.ts";
 
 export interface TableDetailProps {
   datasourceId: string;
+  /** The table as last read; what is not saved yet comes from the source's saves. */
   table: TableMetadata;
   tables: readonly TableMetadata[];
 }
@@ -33,20 +35,28 @@ function kindLabel(kind: TableMetadata["kind"]): string {
  * it, and its fields in the database's order.
  */
 export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
-  const { saveTable, saveField } = useMetadataEdits(datasourceId);
+  const saves = useModelSaves();
+  const thing = `table:${table.id}`;
+  const name = usePendingSave(thing, "displayName");
+  const description = usePendingSave(thing, "description");
+  const visible = usePendingSave(thing, "visible");
   const id = useId();
   const edited = (key: TableEdit) => table.edited?.includes(key) === true;
   const of = (what: string) => t("{what} of {table}", { what, table: table.displayName });
+  const save = (
+    property: TableEdit,
+    change: TableChange,
+    what: string,
+    value: { shown: unknown } | null,
+    note?: string,
+  ) => saves.saveTable(table, property, change, what, { value, note });
   const putBack = (key: TableEdit, what: string) => () =>
-    saveTable(table, { reset: [key] }, t("{what} put back to what sync found", { what }));
-  const visible = useSaving(table.visible, (next) =>
-    saveTable(
-      table,
-      { visible: next },
-      t("Whether people see {table}", { table: table.displayName }),
-      next ? undefined : hidingNote(),
-    ),
-  );
+    save(key, { reset: [key] }, t("{what} put back to what sync found", { what }), null);
+  const whetherSeen = t("Whether people see {table}", { table: table.displayName });
+  const shownVisible =
+    visible?.value && typeof visible.value.shown === "boolean"
+      ? visible.value.shown
+      : table.visible;
   const estimate = rowEstimateText(table.rowEstimate);
   const fields = [...table.fields].sort((a, b) => a.position - b.position);
 
@@ -67,12 +77,15 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         </h2>
         <InlineText
           value={table.displayName}
+          pending={name}
           label={t("Display name of the table {name}", { name: databaseName(table) })}
           look="title"
           requiredMessage={t("A table needs a name people read.")}
           maxLength={255}
           describedBy={`${id}-db`}
-          onSave={(text) => saveTable(table, { displayName: text }, of(t("Display name")))}
+          onSave={(text) =>
+            save("displayName", { displayName: text }, of(t("Display name")), { shown: text })
+          }
         />
         <p className="dm-table__db" id={`${id}-db`}>
           <span>{kindLabel(table.kind)}</span>
@@ -82,6 +95,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         <EditedMark
           edited={edited("displayName")}
           what={of(t("Display name"))}
+          busy={name !== undefined && name.status !== "failed"}
           onPutBack={putBack("displayName", of(t("Display name")))}
         />
       </header>
@@ -94,37 +108,46 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
           <EditedMark
             edited={edited("description")}
             what={of(t("Description"))}
+            busy={description !== undefined && description.status !== "failed"}
             onPutBack={putBack("description", of(t("Description")))}
           />
         </div>
         <InlineText
           value={table.description ?? ""}
+          pending={description}
           label={of(t("Description"))}
           multiline
           placeholder={t("What one row of this table is, and what it is for")}
           onSave={(text) =>
-            saveTable(table, { description: text === "" ? null : text }, of(t("Description")))
+            save("description", { description: text === "" ? null : text }, of(t("Description")), {
+              shown: text,
+            })
           }
         />
       </div>
 
       <div className="dm-property">
-        <Switch checked={visible.shown} onCheckedChange={(next) => void visible.commit(next)}>
+        <Switch
+          checked={shownVisible}
+          onCheckedChange={(next) =>
+            save(
+              "visible",
+              { visible: next },
+              whetherSeen,
+              { shown: next },
+              next ? undefined : hidingNote(),
+            )
+          }
+        >
           {t("People see this table")}
         </Switch>
         <EditedMark
           edited={edited("visible")}
-          what={t("Whether people see {table}", { table: table.displayName })}
-          onPutBack={putBack(
-            "visible",
-            t("Whether people see {table}", { table: table.displayName }),
-          )}
+          what={whetherSeen}
+          busy={visible !== undefined && visible.status !== "failed"}
+          onPutBack={putBack("visible", whetherSeen)}
         />
-        <SaveError
-          error={visible.error}
-          onRetry={() => void visible.retry()}
-          onDiscard={visible.discard}
-        />
+        <SaveError save={visible} />
       </div>
 
       <section className="dm-fields" aria-labelledby={`${id}-fields`}>
@@ -144,7 +167,7 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         ) : (
           <ul className="dm-fields__list">
             {fields.map((field) => (
-              <FieldItem key={field.id} field={field} tables={tables} save={saveField} />
+              <FieldItem key={field.id} field={field} tableId={table.id} tables={tables} />
             ))}
           </ul>
         )}

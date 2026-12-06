@@ -1,20 +1,25 @@
 import { CircleAlert, RotateCcw } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
+import { type PendingSave, useModelSaves } from "./saves.tsx";
 
 /**
  * The controls of the data model screen: text edited in place, the mark of
  * an administrator's edit with its way back to what sync found, and the
- * message of a save that failed.
+ * message of a save that failed. What is not saved yet, and why, comes
+ * from the source's saves (`saves.tsx`), not from the control.
  */
 
 export interface InlineTextProps {
+  /** What is saved. */
   value: string;
+  /** The change of this text not saved yet, if any. */
+  pending: PendingSave | undefined;
   /** Names the control for assistive technology: "Display name of Created at". */
   label: string;
-  /** Saves the text; rejects with what went wrong, and the text stays as typed. */
-  onSave: (text: string) => Promise<unknown>;
+  /** Saves the text. */
+  onSave: (text: string) => void;
   multiline?: boolean;
   /** Empty text is refused with this message; without it, empty text saves as none. */
   requiredMessage?: string;
@@ -26,13 +31,21 @@ export interface InlineTextProps {
   maxLength?: number;
 }
 
+/** The text a change not saved yet shows, or the saved text. */
+function textOf(value: string, pending: PendingSave | undefined): string {
+  if (!pending?.value) return value;
+  const shown = pending.value.shown;
+  return typeof shown === "string" ? shown : "";
+}
+
 /**
  * Text that reads as text and is edited where it is: Enter or leaving it
- * saves, Escape puts it back and saves nothing. A save that fails keeps
- * what was typed and says why, under it.
+ * saves, Escape puts back what it showed and saves nothing. A save that
+ * fails keeps what was typed and says why, under it, with Retry.
  */
 export function InlineText({
   value,
+  pending,
   label,
   onSave,
   multiline = false,
@@ -42,78 +55,63 @@ export function InlineText({
   describedBy,
   maxLength,
 }: InlineTextProps) {
-  const [draft, setDraft] = useState(value);
-  const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const errorId = useId();
+  const shown = textOf(value, pending);
+  const failed = pending?.status === "failed";
+  const busy = pending !== undefined && !failed;
 
-  // What the server says wins while nobody is typing here and nothing typed is unsaved.
-  useEffect(() => {
-    if (!editing && !busy && error === null) setDraft(value);
-  }, [value, editing, busy, error]);
-
-  const save = async (typed: string) => {
-    setEditing(false);
+  const save = (typed: string) => {
+    setDraft(null);
     const text = typed.trim();
-    if (text === value.trim()) {
-      setError(null);
-      setDraft(value);
+    if (text === shown.trim() && !failed) {
+      setRefused(null);
       return;
     }
     if (text === "" && requiredMessage) {
-      setError(requiredMessage);
+      setDraft(typed);
+      setRefused(requiredMessage);
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave(text);
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : t("Novi could not save this. Try again."),
-      );
-    } finally {
-      setBusy(false);
-    }
+    setRefused(null);
+    onSave(text);
   };
 
+  const invalid = refused !== null || failed;
   return (
     <div className="dm-inline" data-look={look}>
       <div className="dm-inline__control">
         <InlineTextField
-          value={draft}
+          value={draft ?? shown}
           aria-label={label}
           aria-describedby={
-            [error ? errorId : null, describedBy].filter(Boolean).join(" ") || undefined
+            [invalid ? errorId : null, describedBy].filter(Boolean).join(" ") || undefined
           }
-          invalid={error !== null}
+          invalid={invalid}
           aria-busy={busy || undefined}
           placeholder={placeholder}
           maxLength={maxLength}
           multiline={multiline}
           autoComplete={multiline ? undefined : "off"}
           spellCheck={multiline ? undefined : look === "text"}
-          onFocus={() => setEditing(true)}
-          onChange={(text) => {
-            setEditing(true);
-            setDraft(text);
-          }}
-          onSave={(text) => void save(text)}
+          onChange={setDraft}
+          onSave={save}
           onDrop={() => {
-            setDraft(value);
-            setError(null);
-            setEditing(false);
+            setDraft(null);
+            setRefused(null);
           }}
         />
         {busy ? <Spinner className="dm-inline__busy" label={t("Saving")} /> : null}
       </div>
-      {error ? (
+      {refused ? (
         <p className="dm-error" id={errorId} role="alert">
           <CircleAlert aria-hidden />
-          <span>{error}</span>
+          <span>{refused}</span>
         </p>
-      ) : null}
+      ) : (
+        <SaveError save={pending} id={errorId} />
+      )}
     </div>
   );
 }
@@ -122,35 +120,18 @@ export interface EditedMarkProps {
   edited: boolean;
   /** What was edited, for the button's label: "Display name of Created at". */
   what: string;
-  onPutBack: () => Promise<unknown>;
+  /** Whether a change of this property is on its way. */
+  busy?: boolean;
+  onPutBack: () => void;
 }
 
 /**
  * Says that an administrator changed this value, which sync then leaves
- * alone, and puts it back to what sync found.
+ * alone, and puts it back to what sync found. A putting back that fails
+ * says so where the property's other failures do.
  */
-export function EditedMark({ edited, what, onPutBack }: EditedMarkProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
+export function EditedMark({ edited, what, busy = false, onPutBack }: EditedMarkProps) {
   if (!edited) return null;
-  const putBack = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onPutBack();
-    } catch (caught) {
-      if (mounted.current) setError(caught instanceof Error ? caught.message : t("Try again."));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
   return (
     <span className="dm-edited">
       <span className="dm-edited__mark">
@@ -159,43 +140,31 @@ export function EditedMark({ edited, what, onPutBack }: EditedMarkProps) {
       </span>
       <LinkButton
         className="dm-edited__back"
-        onClick={() => void putBack()}
+        onClick={onPutBack}
         disabled={busy}
         aria-label={t("Put back what sync found for {what}", { what })}
       >
         <RotateCcw aria-hidden />
         {t("Put back")}
       </LinkButton>
-      {error ? (
-        <span className="dm-error" role="alert">
-          <CircleAlert aria-hidden />
-          {error}
-        </span>
-      ) : null}
     </span>
   );
 }
 
-/** Why a value was not saved, with a way to try again or give it up. */
-export function SaveError({
-  error,
-  onRetry,
-  onDiscard,
-}: {
-  error: unknown;
-  onRetry: () => void;
-  onDiscard: () => void;
-}) {
-  if (!error) return null;
+/** Why a change was not saved, with a way to try again or keep what was saved. */
+export function SaveError({ save, id }: { save: PendingSave | undefined; id?: string }) {
+  const saves = useModelSaves();
+  if (save?.status !== "failed") return null;
+  const error = save.error;
   return (
-    <div className="dm-error" role="alert">
+    <div className="dm-error" role="alert" id={id}>
       <CircleAlert aria-hidden />
       <span>
         {error instanceof Error ? error.message : t("Novi could not save this.")}{" "}
-        <Button size="compact" variant="quiet" onClick={onRetry}>
+        <Button size="compact" variant="quiet" onClick={() => saves.retry(save)}>
           {t("Try again")}
         </Button>
-        <Button size="compact" variant="quiet" onClick={onDiscard}>
+        <Button size="compact" variant="quiet" onClick={() => saves.discard(save)}>
           {t("Keep what was saved")}
         </Button>
       </span>

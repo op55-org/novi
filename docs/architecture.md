@@ -1511,6 +1511,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   read them again just before saving and compare. A save sends only what
   changed. A test and the save after it act on what the form held when
   the button was pressed; a change before the save is sent ends that try.
+- The data model saves a property at a time through one store per data
+  source (`features/admin/data-model/saves.tsx`), held above the rows and
+  the table shown: a table's or field's changes go one at a time in
+  order, each answer sets only the properties its change set, and a
+  change that failed keeps its value and Retry until it is saved or given
+  up; leaving the source's data model with one asks first.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
