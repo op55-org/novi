@@ -6,6 +6,7 @@ import {
   type UserDetail,
   userRoutes,
 } from "@novi/core";
+import { markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
@@ -34,7 +35,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
-import { type AttributeRow, attributeErrors, emptyAttributeRow } from "./attributes.ts";
+import { type AttributeRow, attributeErrors, emptyAttributeRow, typedEntry } from "./attributes.ts";
 import {
   groupsQuery,
   invalidatePeople,
@@ -43,20 +44,13 @@ import {
   personQuery,
   statusOf,
 } from "./data.ts";
+import { keepFieldChangesSince } from "./drafts.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
-import { addMembership, isAdministrator, membershipsOf, removeMembership } from "./memberships.ts";
+import { isAdministrator, membershipsOf } from "./memberships.ts";
 import { statusWords } from "./PeoplePage.tsx";
 import { usePersonActions } from "./personActions.tsx";
-import {
-  changedBetween,
-  changesOf,
-  draftOf,
-  hasChanges,
-  type PersonChanges,
-  type PersonDraft,
-  rebaseDraft,
-} from "./personDraft.ts";
+import { changesOf, draftOf, hasChanges, type PersonDraft, rebaseDraft } from "./personDraft.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** One person: what is known of them in the title row, their details as a form, and what can be done to them. */
@@ -125,7 +119,7 @@ export function PersonPage() {
 
 /** The person's name, what is known of them, and their actions. */
 function PersonHeader({ person }: { person: UserDetail }) {
-  const actions = usePersonActions({ includeLink: false });
+  const actions = usePersonActions({ includeLink: false, people: [person] });
   const status = statusOf(person);
   const facts = [
     isAdministrator(person) ? t("Administrator") : null,
@@ -169,32 +163,18 @@ function PersonHeader({ person }: { person: UserDetail }) {
   );
 }
 
-/** Sends what a draft changes, one request at a time; nothing more once `signal` aborts. */
-async function sendChanges(id: string, changes: PersonChanges, signal: AbortSignal) {
-  if (Object.keys(changes.update).length > 0) {
-    await call(userRoutes.update, { params: { id }, body: changes.update }, { signal });
-  }
-  for (const groupId of changes.add) {
-    signal.throwIfAborted();
-    await addMembership(groupId, id, signal);
-  }
-  for (const groupId of changes.remove) {
-    signal.throwIfAborted();
-    await removeMembership(groupId, id, signal);
-  }
-}
-
 /**
  * A person's name, email, whether they administer Novi, their groups, and
- * their attributes, saved together. Being an administrator is offered
- * neither for oneself nor for the last administrator.
+ * their attributes, saved together in one request that succeeds or fails
+ * whole. Being an administrator is offered neither for oneself nor for the
+ * last administrator.
  *
  * The form keeps the read of the person it was started from while it holds
- * changes; without changes it follows newer reads. Saving first reads the
- * person again: when someone else changed them meanwhile, the person
- * chooses whose changes to keep. What is saved is what was sent; changes
- * made while it was on its way stay changes, and leaving ends what is not
- * sent yet.
+ * changes; without changes it follows newer reads. Saving names that read's
+ * revision: when someone else changed the person since, the server refuses,
+ * and the person chooses whose changes to keep. What is saved is what was
+ * sent; changes made while it was on its way stay changes, and leaving ends
+ * a save not answered yet.
  */
 function PersonForm({ person, groups }: { person: UserDetail; groups: readonly GroupDetail[] }) {
   const me = useMe();
@@ -211,19 +191,19 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
 
   const changes = changesOf(base, draft);
-  const dirty = hasChanges(changes);
+  const rowErrors = attributeErrors(draft.attributes);
+  // An attribute without a name or a value yet is an edit too, though it is not sent.
+  const dirty = hasChanges(changes) || rowErrors.size > 0;
   if (!dirty && !saving && person !== base) {
     setBase(person);
     setDraft((current) => rebaseDraft(base, current, person));
   }
-  const rowErrors = attributeErrors(draft.attributes);
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
-  /** Reads the person again, into the page's cache, and gives the cached copy. */
-  const readPerson = async (signal: AbortSignal) => {
-    const key = personQuery(person.id).queryKey;
-    const read = await call(userRoutes.get, { params: { id: person.id } }, { signal });
+  const key = personQuery(person.id).queryKey;
+  /** Puts an answer in the page's cache and gives the cached copy. */
+  const cache = (read: UserDetail) => {
     queryClient.setQueryData(key, read);
     return queryClient.getQueryData(key) ?? read;
   };
@@ -238,20 +218,34 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       setError(null);
       const signal = leaving();
       try {
-        const now = await readPerson(signal);
-        if (changedBetween(from, now)) {
-          setTheirs(now);
-          return;
-        }
-        await sendChanges(person.id, changesOf(from, sent), signal);
-        moveTo(from, await readPerson(signal));
+        const saved = await call(
+          userRoutes.update,
+          {
+            params: { id: person.id },
+            body: { revision: from.revision, ...changesOf(from, sent) },
+          },
+          { signal },
+        );
+        // What was sent is saved; what changed since it was sent stays a change.
+        const now = cache(saved);
+        setBase(now);
+        setDraft((current) => keepFieldChangesSince(sent, current, draftOf(now)));
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
         if (isAbort(caught)) return;
+        // A conflict is someone else's save when the person is at a newer revision now;
+        // otherwise it is about this change (an email in use, the last administrator).
+        if (isNoviError(caught) && caught.code === "conflict") {
+          const now = await call(userRoutes.get, { params: { id: person.id } }, { signal }).catch(
+            () => null,
+          );
+          if (signal.aborted) return;
+          if (now && now.revision !== from.revision) {
+            setTheirs(cache(now));
+            return;
+          }
+        }
         setError(caught);
-        // Part of it may have been saved: what was not stays a change.
-        const after = await readPerson(signal).catch(() => null);
-        if (after) moveTo(from, after);
       } finally {
         if (!signal.aborted) void invalidatePeople(queryClient);
       }
@@ -262,7 +256,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       ? serverFieldErrors(error.details, "body")
       : {};
   const emailTaken =
-    isNoviError(error) && error.code === "conflict" && changes.update.email !== undefined
+    isNoviError(error) && error.code === "conflict" && changes.email !== undefined
       ? error.message
       : undefined;
   const nameError = tried && nameMissing ? t("A name is needed.") : server.name;
@@ -364,7 +358,12 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   );
 }
 
-/** The values row policies read: a name and a value per row, several values with commas between them. */
+/**
+ * The values row policies read: a name per row, and each of its values an
+ * entry of its own, shown with blanks at either end marked. Enter makes
+ * what is typed an entry, to type another; what is typed counts as a value
+ * without it.
+ */
 function AttributesField({
   rows,
   errors,
@@ -411,15 +410,53 @@ function AttributesField({
                     }
                   }}
                 />
-                <TextField
-                  aria-label={t("Value of {attribute}", { attribute: label })}
-                  placeholder={t("Value")}
-                  value={row.text}
-                  onChange={(event) => update(row.key, { text: event.target.value })}
-                  autoComplete="off"
-                  invalid={rowError !== undefined && row.name.trim() !== ""}
-                  aria-describedby={[rowError ? errorId : null, helpId].filter(Boolean).join(" ")}
-                />
+                <div className="people-values">
+                  {row.entries.length > 0 ? (
+                    <ul
+                      className="people-values__list"
+                      aria-label={t("Values of {attribute}", { attribute: label })}
+                    >
+                      {row.entries.map((entry) => (
+                        <li key={entry.key} className="people-value">
+                          <span className="people-value__text">{markBlanks(entry.text)}</span>
+                          <IconButton
+                            size="compact"
+                            variant="quiet"
+                            label={t("Remove {value} from {attribute}", {
+                              value: entry.text,
+                              attribute: label,
+                            })}
+                            icon={<X />}
+                            onClick={() =>
+                              update(row.key, {
+                                entries: row.entries.filter((each) => each.key !== entry.key),
+                              })
+                            }
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <TextField
+                    aria-label={t("Value of {attribute}", { attribute: label })}
+                    placeholder={row.entries.length > 0 ? t("Another value") : t("Value")}
+                    value={row.typing}
+                    onChange={(event) => update(row.key, { typing: event.target.value })}
+                    onKeyDown={(event) => {
+                      // Enter makes what is typed an entry; with nothing typed, it saves the form.
+                      if (event.key !== "Enter" || row.typing.trim() === "") return;
+                      event.preventDefault();
+                      update(row.key, {
+                        entries: [...row.entries, typedEntry(row.typing)],
+                        typing: "",
+                      });
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                    invalid={rowError !== undefined && row.name.trim() !== ""}
+                    aria-describedby={[rowError ? errorId : null, helpId].filter(Boolean).join(" ")}
+                  />
+                </div>
                 <IconButton
                   label={t("Remove {attribute}", { attribute: label })}
                   icon={<X />}
@@ -437,7 +474,7 @@ function AttributesField({
       ) : null}
       {rows.length > 0 ? (
         <p className="ui-field__help" id={helpId}>
-          {t("Separate several values with commas.")}
+          {t("Enter adds another value.")}
         </p>
       ) : null}
       <Button

@@ -15,10 +15,15 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   type StructuredQuery,
-  userRoutes,
 } from "@novi/core";
 import type { FakeTable } from "./fake-driver.ts";
-import { createTestServer, makeGroup, type TestClient, type TestServer } from "./server.ts";
+import {
+  changePerson,
+  createTestServer,
+  makeGroup,
+  type TestClient,
+  type TestServer,
+} from "./server.ts";
 
 /**
  * A small organization for access and content tests, built through the API:
@@ -130,10 +135,7 @@ export async function buildWorld(): Promise<World> {
   });
   const viewer = await server.addUser(admin, { email: "viewer@example.com", name: "Vic Viewer" });
   const sellerId = (await seller.me()).user.id;
-  await admin.ok(userRoutes.update, {
-    params: { id: sellerId },
-    body: { attributes: { region: "EMEA" } },
-  });
+  await changePerson(admin, sellerId, { attributes: { region: "EMEA" } });
   const viewerMe = await viewer.me();
 
   server.fake.tables = TABLES;

@@ -1,5 +1,6 @@
 import {
   attr,
+  authRoutes,
   call,
   col,
   collectionRoutes,
@@ -7,6 +8,7 @@ import {
   dashboardRoutes,
   EVERYONE_GROUP_ID,
   lit,
+  meRoutes,
   metadataRoutes,
   permissionRoutes,
   type Query,
@@ -14,7 +16,7 @@ import {
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { TestClient } from "./support/server.ts";
+import { changePerson, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -424,9 +426,11 @@ describe("data permissions", () => {
       params: { id: world.ids.source, userId: world.ids.seller },
     });
     const orders = before.tables.find((table) => table.tableId === world.ids.orders)!;
-    // Everyone gives orders unrestricted (view), so the Sales policy limits nothing.
-    expect(orders).toMatchObject({ level: "query", rows: "all", limitedBy: [] });
-    expect(orders.unrestrictedBy.map((group) => group.name)).toEqual(["Everyone"]);
+    // Sales lets them build; Everyone gives orders unrestricted (view), so the Sales policy
+    // limits nothing. Each part names the group behind it.
+    expect(orders).toMatchObject({ level: "query", rows: "all" });
+    expect(orders.levelBy.map((group) => group.name)).toEqual(["Sales"]);
+    expect(orders.rowsBy.map((group) => group.name)).toEqual(["Everyone"]);
     expect(before.tables.find((table) => table.tableId === world.ids.salaries)).toMatchObject({
       level: "none",
       rows: "none",
@@ -465,8 +469,9 @@ describe("data permissions", () => {
       params: { id: world.ids.source, userId: world.ids.seller },
     });
     const limited = after.tables.find((table) => table.tableId === world.ids.orders)!;
-    expect(limited).toMatchObject({ level: "query", rows: "limited", unrestrictedBy: [] });
-    expect(limited.limitedBy.map((group) => group.name)).toEqual(["Sales"]);
+    expect(limited).toMatchObject({ level: "query", rows: "limited" });
+    expect(limited.levelBy.map((group) => group.name)).toEqual(["Sales"]);
+    expect(limited.rowsBy.map((group) => group.name)).toEqual(["Sales"]);
     const metadata = await world.seller.ok(metadataRoutes.tables, {
       params: { id: world.ids.source },
     });
@@ -484,10 +489,34 @@ describe("data permissions", () => {
     const asAdmin = await world.admin.ok(permissionRoutes.explain, {
       params: { id: world.ids.source, userId: (await world.admin.me()).user.id },
     });
-    expect(asAdmin.user.isAdmin).toBe(true);
+    expect(asAdmin.user).toMatchObject({ isAdmin: true, active: true });
     expect(asAdmin.tables.every((table) => table.level === "query" && table.rows === "all")).toBe(
       true,
     );
+  });
+
+  it("says a deactivated person can use nothing their groups give", async () => {
+    const pat = await world.server.addUser(world.admin, {
+      email: "pat@example.com",
+      name: "Pat Analyst",
+      groupIds: [world.ids.analysts],
+    });
+    const id = (await pat.me()).user.id;
+    await changePerson(world.admin, id, { active: false });
+    const explained = await world.admin.ok(permissionRoutes.explain, {
+      params: { id: world.ids.source, userId: id },
+    });
+    // What Analysts give is listed, and said to be out of their reach.
+    expect(explained.user.active).toBe(false);
+    expect(explained.source).toEqual({ level: "query", native: true });
+    await pat.fails(meRoutes.get, {}, "unauthenticated");
+    await world.server
+      .client()
+      .fails(
+        authRoutes.signIn,
+        { body: { email: "pat@example.com", password: "a good password" } },
+        "unauthenticated",
+      );
   });
 
   it("keeps the permissions screens to administrators", async () => {

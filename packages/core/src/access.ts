@@ -142,10 +142,32 @@ export interface TableAccess {
 
 const SPECIFICITY = { table: 2, schema: 1, source: 0 } as const;
 
-function appliesTo(scope: DataScope, table: { tableId: string; schema: string | null }): boolean {
+/** A table, or a schema as a place without a table of its own (`tableId` null). */
+interface Place {
+  tableId: string | null;
+  schema: string | null;
+}
+
+function appliesTo(scope: DataScope, place: Place): boolean {
   if (scope.kind === "source") return true;
-  if (scope.kind === "schema") return table.schema !== null && scope.schema === table.schema;
-  return scope.tableId === table.tableId;
+  if (scope.kind === "schema") return place.schema !== null && scope.schema === place.schema;
+  return scope.tableId === place.tableId;
+}
+
+/** The grant that decides a group's access to a place: the most specific that covers it. */
+function decidingGrant(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  place: Place,
+): DataGrant | undefined {
+  let best: DataGrant | undefined;
+  for (const grant of grants) {
+    if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
+    if (!appliesTo(grant.scope, place)) continue;
+    if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
+  }
+  return best;
 }
 
 /**
@@ -170,12 +192,7 @@ export function resolveTableAccess(
   let unrestricted = false;
   const policies: Expr[] = [];
   for (const groupId of groupIds) {
-    let best: DataGrant | undefined;
-    for (const grant of grants) {
-      if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
-      if (!appliesTo(grant.scope, table)) continue;
-      if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
-    }
+    const best = decidingGrant(grants, groupId, datasourceId, table);
     if (!best || best.level === "none") continue;
     level = dataLevels.max(level, best.level);
     if (best.rowPolicy === undefined) unrestricted = true;
@@ -183,6 +200,84 @@ export function resolveTableAccess(
   }
   if (level === "none") return { level, rows: [] };
   return { level, rows: unrestricted ? "all" : policies };
+}
+
+/**
+ * The level a group's wider grants give a schema or a table: what it would
+ * have there without its own grant. A table follows its schema's grant,
+ * else the source's; a schema follows the source's. `none` without either.
+ */
+export function widerLevel(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  scope: Exclude<DataScope, { kind: "source" }>,
+  /** The table's schema, for a table. */
+  schema: string | null,
+): DataLevel {
+  const place: Place =
+    scope.kind === "table"
+      ? { tableId: scope.tableId, schema }
+      : { tableId: null, schema: scope.schema };
+  const wider = grants.filter(
+    (grant) => grant.scope.kind !== scope.kind || !appliesTo(grant.scope, place),
+  );
+  return decidingGrant(wider, groupId, datasourceId, place)?.level ?? "none";
+}
+
+/**
+ * Whether a group's grant on a schema or a table changes nothing now: it
+ * has no row policy, and the group's wider grants give the same level
+ * without it. It still matters later, since it keeps its level when a
+ * wider grant changes; the admin screens mark it, and never drop it.
+ */
+export function grantChangesNothing(
+  grants: readonly DataGrant[],
+  grant: DataGrant,
+  /** The table's schema, for a table grant. */
+  schema: string | null,
+): boolean {
+  if (grant.scope.kind === "source" || grant.rowPolicy !== undefined) return false;
+  return grant.level === widerLevel(grants, grant.groupId, grant.datasourceId, grant.scope, schema);
+}
+
+/** A person's access to one table, and which of their groups make it so. */
+export interface ExplainedTableAccess extends TableAccess {
+  /** Their groups that each give `level` on their own. Empty when it is `none`. */
+  levelBy: string[];
+  /**
+   * Their groups that decide the rows. When they see every row: the groups
+   * that give the table without a row policy, which lift any other group's.
+   * When rows are limited: the groups whose policies limit them. Empty when
+   * `level` is `none`.
+   */
+  rowsBy: string[];
+}
+
+/**
+ * A person's access to a table, as `resolveTableAccess` decides it, with
+ * the groups behind its two parts: the level, and the rows. The admin
+ * screens explain one person's access with this, so the explanation is
+ * the decision.
+ */
+export function explainTableAccess(
+  grants: readonly DataGrant[],
+  groupIds: ReadonlySet<string>,
+  datasourceId: string,
+  table: { tableId: string; schema: string | null },
+): ExplainedTableAccess {
+  const access = resolveTableAccess(grants, groupIds, datasourceId, table);
+  const levelBy: string[] = [];
+  const rowsBy: string[] = [];
+  if (access.level === "none") return { ...access, levelBy, rowsBy };
+  for (const groupId of groupIds) {
+    const own = resolveTableAccess(grants, new Set([groupId]), datasourceId, table);
+    if (own.level === "none") continue;
+    if (own.level === access.level) levelBy.push(groupId);
+    // Every row comes from a group without a policy; limited rows from every group that gives any.
+    if (access.rows !== "all" || own.rows === "all") rowsBy.push(groupId);
+  }
+  return { ...access, levelBy, rowsBy };
 }
 
 /** A person's access to a whole data source, which native queries need. */
@@ -193,12 +288,47 @@ export interface SourceAccess {
   native: boolean;
 }
 
+/** What one group gives on a whole data source, and what lowers it. */
+export interface GroupSourceAccess extends SourceAccess {
+  /**
+   * The group's narrower grants that keep it from giving the whole source
+   * what its grant on the source says: one at a lower level, or one with a
+   * row policy. Empty when nothing lowers it.
+   */
+  loweredBy: DataGrant[];
+}
+
 /**
- * A person's access to a whole data source: what one of their groups gives on
- * the source itself, lowered by that group's own narrower grants (a schema or
- * table at a lower level, or any row policy, means the group does not give
- * the whole source). Native queries cannot be limited to tables or rows, so
- * running one needs `view` here, and writing one needs `query` and `native`.
+ * What one group gives on a whole data source: its grant on the source
+ * itself, lowered by its own narrower grants (a schema or table at a lower
+ * level, or any row policy, means it does not give the whole source).
+ * Writing native queries needs `query` here and the source grant's
+ * `native`. The admin screens say a group's sentence with this.
+ */
+export function resolveGroupSourceAccess(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+): GroupSourceAccess {
+  const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
+  const source = own.find((g) => g.scope.kind === "source");
+  if (!source) return { level: "none", native: false, loweredBy: [] };
+  let level = source.level;
+  const loweredBy: DataGrant[] = [];
+  for (const grant of own) {
+    if (grant.scope.kind === "source") continue;
+    const gives = grant.rowPolicy === undefined ? grant.level : "none";
+    if (!dataLevels.allows(gives, source.level)) loweredBy.push(grant);
+    level = dataLevels.min(level, gives);
+  }
+  return { level, native: level === "query" && source.native === true, loweredBy };
+}
+
+/**
+ * A person's access to a whole data source: what one of their groups gives
+ * on it (`resolveGroupSourceAccess`). Native queries cannot be limited to
+ * tables or rows, so running one needs `view` here, and writing one needs
+ * `query` and `native`.
  *
  * It is deliberately conservative: two groups that together cover a source
  * but neither alone do not count.
@@ -211,16 +341,9 @@ export function resolveSourceAccess(
   let level: DataLevel = "none";
   let native = false;
   for (const groupId of groupIds) {
-    const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
-    const source = own.find((g) => g.scope.kind === "source");
-    if (!source) continue;
-    let whole = source.level;
-    for (const grant of own) {
-      if (grant.scope.kind === "source") continue;
-      whole = dataLevels.min(whole, grant.rowPolicy === undefined ? grant.level : "none");
-    }
-    level = dataLevels.max(level, whole);
-    if (whole === "query" && source.native === true) native = true;
+    const whole = resolveGroupSourceAccess(grants, groupId, datasourceId);
+    level = dataLevels.max(level, whole.level);
+    if (whole.native) native = true;
   }
   return { level, native };
 }

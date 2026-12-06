@@ -7,7 +7,7 @@ import {
   type SignInMethod,
   userRoutes,
 } from "@novi/core";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
 import type { Config } from "../config.ts";
@@ -181,7 +181,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       const now = services.clock.now();
       await tx
         .update(users)
-        .set({ name: body.name, updatedAt: now })
+        .set({ name: body.name, revision: sql`${users.revision} + 1`, updatedAt: now })
         .where(eq(users.id, subject.userId));
       await renamePersonalCollection(tx, now, { id: subject.userId, name: body.name });
       await audit(services, tx, actor, {

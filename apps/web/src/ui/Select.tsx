@@ -24,6 +24,12 @@ export interface SelectProps {
   options: readonly SelectOption[];
   /** Shown while nothing is chosen. */
   placeholder?: string;
+  /**
+   * What the closed select says in place of the chosen option's label, when
+   * what it comes to differs from what was chosen. The list still marks
+   * the chosen option.
+   */
+  shown?: string | undefined;
   disabled?: boolean;
   required?: boolean;
   invalid?: boolean;
@@ -43,6 +49,7 @@ export function Select({
   onValueChange,
   options,
   placeholder,
+  shown,
   disabled,
   required,
   invalid,
@@ -70,7 +77,7 @@ export function Select({
         className={cx("ui-input", "ui-input--trigger", className)}
         data-size={size}
       >
-        <Primitive.Value placeholder={placeholder} />
+        <Primitive.Value placeholder={placeholder}>{shown}</Primitive.Value>
         <ChevronDown aria-hidden />
       </Primitive.Trigger>
       <Primitive.Portal container={container}>

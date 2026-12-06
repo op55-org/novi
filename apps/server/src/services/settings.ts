@@ -3,9 +3,11 @@ import {
   type InstanceSettings,
   instanceSettingsSchema,
   type Json,
+  NoviError,
+  type SettingsRead,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
 
 /**
@@ -23,6 +25,9 @@ const KEYS: Record<keyof InstanceSettings, string> = {
 /** Bumped each time the content grants are replaced (see the permissions screens). */
 export const CONTENT_GRANTS_REVISION = "content-grants-revision";
 
+/** Bumped each time an administrator changes the instance settings. */
+export const SETTINGS_REVISION = "settings-revision";
+
 export async function readInstanceSettings(executor: Executor): Promise<InstanceSettings> {
   const rows = await executor
     .select()
@@ -36,6 +41,40 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
   }
   const parsed = instanceSettingsSchema.safeParse(merged);
   return parsed.success ? parsed.data : DEFAULT_INSTANCE_SETTINGS;
+}
+
+/**
+ * The settings with the revision they are at, read as of one moment (a
+ * read-only transaction at repeatable read), so an update naming that
+ * revision cannot undo a change its reader never saw.
+ */
+export function readSettings(db: Database): Promise<SettingsRead> {
+  return db.transaction(
+    async (tx) => ({
+      ...(await readInstanceSettings(tx)),
+      revision: await readCounter(tx, SETTINGS_REVISION),
+    }),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+/**
+ * Changes the settings given, naming the revision they were read at, and
+ * raises it. Refused with `conflict` when someone changed them since.
+ */
+export async function updateSettings(
+  executor: Executor,
+  input: { revision: number } & Partial<InstanceSettings>,
+  by: { userId: string | null; at: Date },
+): Promise<void> {
+  const { revision, ...changes } = input;
+  if (!(await bumpCounter(executor, SETTINGS_REVISION, revision, by.at))) {
+    throw new NoviError(
+      "conflict",
+      "Someone changed the settings while you were editing. Reload them and make your changes again.",
+    );
+  }
+  await writeInstanceSettings(executor, changes, by);
 }
 
 export async function writeInstanceSettings(

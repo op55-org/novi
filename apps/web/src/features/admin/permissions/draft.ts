@@ -1,4 +1,5 @@
 import type { ContentGrant, ContentLevel, DataGrant, DataLevel, DataScope } from "@novi/core";
+import { sameValue } from "../people/drafts.ts";
 
 /**
  * Grants being changed on a permissions screen: what was read, what the
@@ -7,20 +8,9 @@ import type { ContentGrant, ContentLevel, DataGrant, DataLevel, DataScope } from
  * combining rules are `@novi/core`'s, which the screens use to explain.
  */
 
-/** A value as JSON with its objects' keys sorted, so equal values are equal text. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_, inner: unknown) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : inner,
-  );
-}
-
 /** Whether two grants say the same, whatever order their properties were written in. */
 export function sameGrant(a: unknown, b: unknown): boolean {
-  return canonical(a) === canonical(b);
+  return sameValue(a, b);
 }
 
 /** A set of grants by key: one grant per group and thing. */
@@ -170,32 +160,6 @@ export function withRowPolicy(
   return next;
 }
 
-/** A table as the permissions screens place it: its id and schema. */
-export interface TablePlace {
-  tableId: string;
-  schema: string | null;
-}
-
-/**
- * The level a group's grants give a table or schema from wider grants only:
- * the schema's for a table, else the source's.
- */
-export function inheritedLevel(
-  grants: GrantMap<DataGrant>,
-  groupId: string,
-  scope: Exclude<DataScope, { kind: "source" }>,
-  schemaOf: (tableId: string) => string | null,
-): DataLevel {
-  if (scope.kind === "table") {
-    const schema = schemaOf(scope.tableId);
-    if (schema !== null) {
-      const schemaGrant = grants.get(dataKey({ groupId, scope: { kind: "schema", schema } }));
-      if (schemaGrant) return schemaGrant.level;
-    }
-  }
-  return grants.get(dataKey({ groupId, scope: { kind: "source" } }))?.level ?? "none";
-}
-
 // ---------------------------------------------------------------------------
 // Content grants
 // ---------------------------------------------------------------------------
@@ -217,20 +181,4 @@ export function withContentLevel(
   if (level === null) next.delete(key);
   else next.set(key, { groupId, collectionId, level });
   return next;
-}
-
-/**
- * The level a group has on a collection from its ancestors' grants only:
- * the nearest ancestor's with a grant, else none. `ancestors` is nearest first.
- */
-export function inheritedContentLevel(
-  grants: GrantMap<ContentGrant>,
-  groupId: string,
-  ancestors: readonly string[],
-): ContentLevel {
-  for (const id of ancestors) {
-    const grant = grants.get(contentKey({ groupId, collectionId: id }));
-    if (grant) return grant.level;
-  }
-  return "none";
 }

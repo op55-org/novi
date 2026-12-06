@@ -24,12 +24,17 @@
   |click=role=button[name="Actions for Mia Horvat"]|expect=role=menuitem[name="Deactivate"]|shot=row-actions
   |click=role=menuitem[name="Deactivate"]|expect=role=alertdialog|shot=deactivate
   |click=role=alertdialog >> role=button[name="Deactivate"]|expect=text=Deactivated Mia Horvat|wait=300|shot=deactivated
+# What a deactivated person may do leads with their being deactivated.
+  |click=role=button[name="Actions for Mia Horvat"]|click=role=menuitem[name="What can they do?"]
+  |expect=role=note|shot=deactivated-access
+  |goto=/admin/people|fill=role=searchbox[name="Search people"]::Mia|expect-none=role=link[name="Lena Kovač"]
   |click=role=button[name="Actions for Mia Horvat"]|click=role=menuitem[name="Reactivate"]|expect=text=Reactivated Mia Horvat
 
 # One person: their details, groups, and attributes, saved together; a reset link.
 /admin/people|click=role=link[name="Lena Kovač"]|expect=role=heading[name="Lena Kovač"]|shot=person
   |click=role=button[name="Add an attribute"]
-  |fill=role=textbox[name="Name of attribute 2"]::team|fill=role=textbox[name="Value of team"]::north, south
+  |fill=role=textbox[name="Name of attribute 2"]::team|fill=role=textbox[name="Value of team"]::North, East
+  |press=Enter|fill=role=textbox[name="Value of team"]:: South |press=Enter|expect=text=␣South␣
   |shot=person-changed
   |click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=person-saved
   |click=role=button[name="Remove team"]|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
@@ -52,6 +57,7 @@
   |click=role=alertdialog >> role=button[name="Cancel"]
   |goto=/admin/groups/00000000-0000-7000-8000-000000000001|expect=text=Every active person|shot=everyone
   |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox::support
+  |expect-error=**/api/v1/groups
   |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
 
 # Permissions on data: each group's sentence, changing one, an exception, a row policy, saving.
@@ -78,8 +84,21 @@
   |click=role=dialog >> role=button[name="Remove"]
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
   |click=role=dialog >> role=button[name="Save changes"]|expect-none=role=region[name="Changes not saved"]
+# An exception that takes SQL away, and one that gives what the wider grant gives; then discarded.
+/admin/permissions|expect=role=list[name="Groups on Sample data"]
+  |click=role=button[name="Add an exception for Analysts"]|expect=role=dialog[name="An exception for Analysts"]
+  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Orders"]
+  |click=role=dialog[name="An exception for Analysts"] >> role=button[name="Add"]
+  |expect=text=An exception takes away SQL.|shot=sql-taken
+  |click=role=button[name="Add an exception for Analysts"]|expect=role=dialog[name="An exception for Analysts"]
+  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
+  |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
+  |click=role=dialog[name="An exception for Analysts"] >> role=button[name="Add"]
+  |expect=text=Redundant|shot=redundant
+  |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
 # A save someone else got ahead of: another save lands between reading and saving.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]
+  |expect-error=**/api/v1/permissions/data/*
   |click=role=combobox[name="What Support may do on Sample data"]|click=role=option[name="can see saved questions"]
   |eval=fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}").then((r) => r.json()).then((p) => fetch("/api/v1/permissions/data/${NOVI_WALKTHROUGH_SOURCE}", { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: p.revision, grants: p.grants }) }))
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]

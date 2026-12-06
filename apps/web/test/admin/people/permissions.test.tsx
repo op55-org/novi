@@ -32,6 +32,127 @@ describe("data permissions", () => {
     );
   });
 
+  it("does not claim SQL where an exception or a row policy takes it away, and keeps the choice", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, orders, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Support may write SQL on the source, but sees only saved questions of orders.
+    held.grants = [
+      ...held.grants.filter((grant) => grant.groupId !== support.id),
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "source" },
+        level: "query",
+        native: true,
+      },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: orders },
+        level: "view",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
+    expect(level.textContent).toBe("can build questions");
+    expect(within(list).getByText("An exception takes away SQL.")).toBeTruthy();
+    // What was chosen is still what the list marks, and can be changed.
+    await user.click(level);
+    expect(
+      (
+        await screen.findByRole("option", { name: "can build questions and write SQL" })
+      ).getAttribute("aria-selected"),
+    ).toBe("true");
+    await user.keyboard("{Escape}");
+
+    // Without the exception, the sentence says SQL again.
+    await user.click(
+      within(list).getByRole("button", { name: "Remove the exception for Support on Orders" }),
+    );
+    expect(level.textContent).toBe("can build questions and write SQL");
+    expect(within(list).queryByText(/takes away SQL/)).toBeNull();
+
+    // A row policy takes it away too.
+    await user.click(within(list).getByRole("button", { name: "Add an exception for Support" }));
+    const panel = await screen.findByRole("dialog", { name: "An exception for Support" });
+    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(await screen.findByRole("option", { name: "Customers" }));
+    await choose(user, "What Support may do there", "can build questions");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await user.click(
+      within(list).getByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
+    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+    expect(await within(list).findByText("A row policy takes away SQL.")).toBeTruthy();
+    expect(level.textContent).toBe("can build questions");
+    expect(customers).toBeTruthy();
+  });
+
+  it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, orders } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Everyone's own grant on orders gives what its grant on the source gives.
+    held.grants = [
+      ...held.grants,
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: orders },
+        level: "view",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const exceptions = within(list).getByRole("list", { name: "Exceptions for Everyone" });
+    const ordersRow = within(exceptions)
+      .getByRole("combobox", { name: "What Everyone may do on Orders" })
+      .closest("li");
+    if (!ordersRow) throw new Error("No row for orders");
+    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+    expect(
+      within(exceptions)
+        .getByRole("combobox", { name: "What Everyone may do on Customers" })
+        .closest("li")?.textContent,
+    ).not.toContain("Redundant");
+
+    // Lowering the source leaves it giving what it gave: no longer the same.
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
+    expect(within(ordersRow).queryByText("Redundant")).toBeNull();
+    expect(
+      within(exceptions).getByRole("combobox", { name: "What Everyone may do on Orders" })
+        .textContent,
+    ).toBe("can see saved questions");
+    await choose(user, "What Everyone may do on Warehouse", "can see saved questions");
+    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+
+    // Removing it is the administrator's choice, saved like any other.
+    await user.click(
+      within(exceptions).getByRole("button", {
+        name: "Remove the exception for Everyone on Orders",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    expect(within(review).getByText("Everyone follows the wider grant on Orders.")).toBeTruthy();
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+    expect(
+      grantsSent(api).some(
+        (grant) => grant.scope.kind === "table" && grant.scope.tableId === orders,
+      ),
+    ).toBe(false);
+    expect(support).toBeTruthy();
+  });
+
   it("changes levels on the source, a table, and SQL, lists them, and saves them together", async () => {
     const user = userEvent.setup();
     const { api, analysts, source, orders } = warehouse();
@@ -386,6 +507,33 @@ describe("collection permissions", () => {
       level: "edit",
     });
   });
+
+  it("shows a collection's grant that gives what it would inherit, marked, and removable", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const reports = "01a24000-0000-7000-8000-00000000d001";
+    api.collections.push(collection(reports, "Finance reports"));
+    api.content.grants = [
+      { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "view" },
+      { groupId: EVERYONE_GROUP_ID, collectionId: reports, level: "view" },
+    ];
+    openApp("/admin/permissions/collections", api);
+    const row = (
+      await screen.findByRole("combobox", { name: "What Everyone may do in Finance reports" })
+    ).closest("li");
+    if (!row) throw new Error("No row for Finance reports");
+    expect(within(row).getByText("Redundant")).toBeTruthy();
+    await choose(user, "What Everyone may do in Our analytics", "cannot see");
+    expect(within(row).queryByText("Redundant")).toBeNull();
+    await user.click(
+      within(row).getByRole("button", {
+        name: "Remove the exception for Everyone on Finance reports",
+      }),
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "What Everyone may do in Finance reports" }),
+    ).toBeNull();
+  });
 });
 
 describe("what one person may do", () => {
@@ -419,10 +567,74 @@ describe("what one person may do", () => {
     });
     const row = (name: string) =>
       within(table).getByRole("rowheader", { name }).closest("tr")?.textContent;
-    expect(row("Orders")).toBe("Orderscan see saved questionsAllEveryone");
-    expect(row("Customers")).toBe("Customerscan see saved questionsLimited by SupportSupport");
+    expect(row("Orders")).toBe("Orderscan see saved questionsthrough EveryoneAllthrough Everyone");
+    expect(row("Customers")).toBe(
+      "Customerscan see saved questionsthrough SupportLimitedby Support",
+    );
     expect(screen.getByText("On all of Warehouse: cannot see anything.")).toBeTruthy();
     expect(screen.getByText("In Everyone and Support")).toBeTruthy();
+    expect(screen.queryByText(/is deactivated/)).toBeNull();
+  });
+
+  it("names the group that lets them build apart from the one that lifts its rows", async () => {
+    const { api, support, source, customers } = warehouse();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Support"]);
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Everyone sees every row of customers; Support builds on them, only on its rows.
+    held.grants = [
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: source.id,
+        scope: { kind: "source" },
+        level: "view",
+      },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: customers },
+        level: "query",
+        rowPolicy: {
+          type: "call",
+          fn: "=",
+          args: [
+            { type: "column", name: "country" },
+            { type: "attribute", name: "country" },
+          ],
+        },
+      },
+    ];
+    openApp(`/admin/permissions/access?person=${lena.id}&source=${source.id}`, api);
+    const table = await screen.findByRole("table", {
+      name: "What Lena Kovač may do with each table",
+    });
+    const row = within(table).getByRole("rowheader", { name: "Customers" }).closest("tr");
+    expect(row?.textContent).toBe("Customerscan build questionsthrough SupportAllthrough Everyone");
+  });
+
+  it("leads with a deactivated person's being unable to use what their groups give", async () => {
+    const { api, source } = warehouse();
+    const pat = api.addPerson({ name: "Pat Admin", email: "pat@example.com", active: false }, [
+      "Administrators",
+    ]);
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com", active: false }, [
+      "Support",
+    ]);
+    openApp(`/admin/permissions/access?person=${lena.id}&source=${source.id}`, api);
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toBe(
+      "Lena Kovač is deactivated. This is what their groups give, once reactivated.",
+    );
+    // It comes before what is listed.
+    const table = screen.getByRole("table", { name: "What Lena Kovač may do with each table" });
+    expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    openApp(`/admin/permissions/access?person=${pat.id}&source=${source.id}`, api);
+    await waitFor(() =>
+      expect(screen.getAllByRole("note").map((each) => each.textContent)).toContain(
+        "Pat Admin is deactivated. This is what their groups give, once reactivated.",
+      ),
+    );
   });
 
   it("finds a person to explain, by name", async () => {

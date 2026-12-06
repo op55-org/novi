@@ -6,11 +6,11 @@ import {
   type DataGrant,
   type DatasourceSummary,
   EVERYONE_GROUP_ID,
+  explainTableAccess,
   type InstanceSettings,
   type Me,
   ROOT_COLLECTION_ID,
   resolveSourceAccess,
-  resolveTableAccess,
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
@@ -20,8 +20,9 @@ import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx
  * Novi's people, groups, permissions, and settings in memory, answering as
  * the server does: the last active administrator cannot leave or be
  * deactivated, a membership a sign-in provider ("Okta") gives cannot be
- * removed, built-in groups cannot be removed, grants carry a revision
- * that a replace must name, and a person's access is worked out with the
+ * removed, built-in groups cannot be removed, grants, people, and the
+ * settings carry a revision that a change must name (any change to a
+ * person's groups raises theirs), and a person's access is worked out with the
  * same rules the server uses. Every answer passes the real contracts (the
  * client checks each one).
  */
@@ -45,6 +46,8 @@ export interface Person {
   hasPassword: boolean;
   attributes: Record<string, AttributeValue>;
   lastSignInAt: string | null;
+  /** Raised by every change to what an administrator edits, as the server does. */
+  revision: number;
 }
 
 interface Group {
@@ -80,10 +83,18 @@ export class FakePeopleNovi {
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
+  settingsRevision = 0;
+  /** One-time links made so far. */
+  links = 0;
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
-  private holds: { method: string; path: RegExp; waiting: (() => void)[] }[] = [];
+  private holds: {
+    method: string;
+    path: RegExp;
+    waiting: (() => void)[];
+    afterAbort: boolean;
+  }[] = [];
 
   constructor() {
     this.addPerson({ id: ME_ID, name: "Ana Novak", email: "ana@example.com" }, ["Administrators"]);
@@ -101,6 +112,7 @@ export class FakePeopleNovi {
       hasPassword: true,
       attributes: {},
       lastSignInAt: LAST_WEEK,
+      revision: 1,
       ...person,
     };
     this.people.set(full.id, full);
@@ -108,6 +120,18 @@ export class FakePeopleNovi {
       this.memberships.push({ groupId: this.group(name).id, userId: full.id, source });
     }
     return full;
+  }
+
+  /** Someone else changes a person, as a save from another window does. */
+  changePerson(person: Person, changes: Partial<Omit<Person, "id" | "revision">>): void {
+    Object.assign(person, changes);
+    person.revision++;
+  }
+
+  /** Someone else changes the settings, as a save from another window does. */
+  changeSettings(changes: Partial<InstanceSettings>): void {
+    this.settings = { ...this.settings, ...changes };
+    this.settingsRevision++;
   }
 
   /** A group by name, made when missing. */
@@ -169,10 +193,17 @@ export class FakePeopleNovi {
    * Holds the answers to a route until a test sends them, so they can come
    * late and out of order. The fake acts on each request when it arrives,
    * as the server does; only its answer waits. A request whose signal
-   * aborts while its answer waits rejects, as fetch does.
+   * aborts while its answer waits rejects, as fetch does, unless
+   * `afterAbort`: then its answer still comes, so a test can show the page
+   * throws away an answer to a request it no longer wants.
    */
-  hold(method: string, path: RegExp) {
-    const hold = { method, path, waiting: [] as (() => void)[] };
+  hold(method: string, path: RegExp, options: { afterAbort?: boolean } = {}) {
+    const hold = {
+      method,
+      path,
+      waiting: [] as (() => void)[],
+      afterAbort: options.afterAbort === true,
+    };
     this.holds.push(hold);
     return {
       /** How many answers are waiting. */
@@ -213,6 +244,7 @@ export class FakePeopleNovi {
       await new Promise<void>((resolve, reject) => {
         const send = () => resolve();
         hold.waiting.push(send);
+        if (hold.afterAbort) return;
         signal?.addEventListener(
           "abort",
           () => {
@@ -257,6 +289,7 @@ export class FakePeopleNovi {
       hasPassword: person.hasPassword,
       isAdmin: this.isAdmin(person.id),
       attributes: person.attributes,
+      revision: person.revision,
       groups: [
         ...new Set(
           this.memberships.filter((row) => row.userId === person.id).map((row) => row.groupId),
@@ -363,27 +396,29 @@ export class FakePeopleNovi {
     if (!person) return refuse(404, "not-found", "There is no such person.");
     const grants = this.dataGrants.get(sourceId)?.grants ?? [];
     const groupIds = this.groupIdsOf(userId);
+    const isAdmin = this.isAdmin(person.id);
     const name = (id: string) => ({ id, name: this.groups.get(id)?.name ?? "?" });
     const tables = (this.tables.get(sourceId) ?? []).map((each) => {
-      const place = { tableId: each.id, schema: each.schema };
-      const access = resolveTableAccess(grants, groupIds, sourceId, place);
-      const unrestrictedBy: string[] = [];
-      const limitedBy: string[] = [];
-      for (const groupId of groupIds) {
-        const one = resolveTableAccess(grants, new Set([groupId]), sourceId, place);
-        if (one.level === "none") continue;
-        if (one.rows === "all") unrestrictedBy.push(groupId);
-        else limitedBy.push(groupId);
-      }
-      return {
+      const base = {
         tableId: each.id,
         schema: each.schema,
         name: each.name,
         displayName: each.displayName,
+      };
+      if (isAdmin) {
+        const admins = [name(ADMIN_GROUP_ID)];
+        return { ...base, level: "query", levelBy: admins, rows: "all", rowsBy: admins };
+      }
+      const access = explainTableAccess(grants, groupIds, sourceId, {
+        tableId: each.id,
+        schema: each.schema,
+      });
+      return {
+        ...base,
         level: access.level,
+        levelBy: access.levelBy.map(name),
         rows: access.level === "none" ? "none" : access.rows === "all" ? "all" : "limited",
-        limitedBy: access.rows === "all" ? [] : limitedBy.map(name),
-        unrestrictedBy: unrestrictedBy.map(name),
+        rowsBy: access.rowsBy.map(name),
       };
     });
     return ok({
@@ -391,10 +426,13 @@ export class FakePeopleNovi {
         id: person.id,
         name: person.name,
         email: person.email,
-        isAdmin: this.isAdmin(person.id),
+        isAdmin,
+        active: person.active,
       },
       groups: [...groupIds].map(name),
-      source: resolveSourceAccess(grants, groupIds, sourceId),
+      source: isAdmin
+        ? { level: "query", native: true }
+        : resolveSourceAccess(grants, groupIds, sourceId),
       tables,
     });
   }
@@ -423,8 +461,10 @@ export class FakePeopleNovi {
       if (method === "GET" && !user[2]) return ok(this.detail(person));
       if (method === "PATCH") return this.updatePerson(person, body);
       if (method === "POST" && (user[2] === "/invitation" || user[2] === "/password-reset")) {
+        // Each link its own, naming whose it is, so a test can tell them apart.
+        this.links++;
         return ok({
-          url: `http://novi.test/auth/${user[2] === "/invitation" ? "invitation" : "reset-password"}#token=${"x".repeat(32)}`,
+          url: `http://novi.test/auth/${user[2] === "/invitation" ? "invitation" : "reset-password"}#token=${tokenFor(person.id, this.links)}`,
           expiresAt: "2026-12-12T10:00:00.000Z",
         });
       }
@@ -454,6 +494,7 @@ export class FakePeopleNovi {
           );
         }
         this.groups.delete(found.id);
+        for (const row of this.memberships) if (row.groupId === found.id) this.raise(row.userId);
         this.memberships = this.memberships.filter((row) => row.groupId !== found.id);
         this.content.grants = this.content.grants.filter((grant) => grant.groupId !== found.id);
         for (const held of this.dataGrants.values()) {
@@ -495,10 +536,20 @@ export class FakePeopleNovi {
         return ok(this.dataPermissions(data[1]));
       }
     }
-    if (route === "GET /api/v1/settings") return ok(this.settings);
+    if (route === "GET /api/v1/settings") {
+      return ok({ ...this.settings, revision: this.settingsRevision });
+    }
     if (route === "PATCH /api/v1/settings") {
-      this.settings = { ...this.settings, ...(body as Partial<InstanceSettings>) };
-      return ok(this.settings);
+      const { revision, ...changes } = body;
+      if (revision !== this.settingsRevision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed the settings while you were editing. Reload them and make your changes again.",
+        );
+      }
+      this.changeSettings(changes as Partial<InstanceSettings>);
+      return ok({ ...this.settings, revision: this.settingsRevision });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }
@@ -529,21 +580,61 @@ export class FakePeopleNovi {
     return ok({
       user: this.detail(person),
       invitation: {
-        url: `http://novi.test/auth/invitation#token=${"i".repeat(32)}`,
+        url: `http://novi.test/auth/invitation#token=${tokenFor(person.id, ++this.links)}`,
         expiresAt: "2026-12-12T10:00:00.000Z",
       },
     });
   }
 
   private updatePerson(person: Person, body: Record<string, unknown>): Answer {
+    if (body.revision !== person.revision) {
+      return refuse(
+        409,
+        "conflict",
+        `Someone changed ${person.name} while you were editing. Reload them and make your changes again.`,
+      );
+    }
     if (body.active === false && this.isAdmin(person.id) && this.activeAdmins() === 1) {
       return refuse(409, "conflict", `${person.name} is the last active administrator.`);
     }
+    const groupIds = body.groupIds as string[] | undefined;
+    if (groupIds !== undefined) {
+      if (groupIds.includes(EVERYONE_GROUP_ID) || groupIds.some((id) => !this.groups.has(id))) {
+        return refuse(400, "invalid-request", "One of the chosen groups does not exist.");
+      }
+      const leavesAdmin =
+        !groupIds.includes(ADMIN_GROUP_ID) &&
+        !this.memberships.some(
+          (row) =>
+            row.userId === person.id && row.groupId === ADMIN_GROUP_ID && row.source === "provider",
+        );
+      if (leavesAdmin && this.isAdmin(person.id) && this.activeAdmins() === 1) {
+        return refuse(409, "conflict", `${person.name} is the last active administrator.`);
+      }
+    }
+    // Checked first, then done whole, as one transaction is.
     if (typeof body.name === "string") person.name = body.name;
     if (typeof body.email === "string") person.email = body.email.toLowerCase();
     if (body.attributes !== undefined) person.attributes = body.attributes as Person["attributes"];
     if (typeof body.active === "boolean") person.active = body.active;
+    if (groupIds !== undefined) {
+      this.memberships = [
+        ...this.memberships.filter((row) => !(row.userId === person.id && row.source === "person")),
+        ...[...new Set(groupIds)].map((groupId) => ({
+          groupId,
+          userId: person.id,
+          source: "person" as const,
+        })),
+      ];
+    }
+    person.revision++;
     return ok(this.detail(person));
+  }
+
+  /** Raises a person's revision, as a change to their groups does on the server. */
+  private raise(userId: string): void {
+    const person = this.people.get(userId);
+    if (person) person.revision++;
   }
 
   private makeGroup(body: Record<string, unknown>): Answer {
@@ -589,7 +680,10 @@ export class FakePeopleNovi {
       const exists = this.memberships.some(
         (row) => row.groupId === groupId && row.userId === userId && row.source === "person",
       );
-      if (!exists) this.memberships.push({ groupId, userId, source: "person" });
+      if (!exists) {
+        this.memberships.push({ groupId, userId, source: "person" });
+        this.raise(userId);
+      }
       return ok({ ok: true });
     }
     if (method === "DELETE") {
@@ -613,6 +707,7 @@ export class FakePeopleNovi {
           "The last active administrator cannot leave Administrators.",
         );
       }
+      if (manual) this.raise(userId);
       this.memberships = this.memberships.filter(
         (row) => !(row.groupId === groupId && row.userId === userId && row.source === "person"),
       );
@@ -620,6 +715,11 @@ export class FakePeopleNovi {
     }
     return refuse(404, "not-found", "No such route.");
   }
+}
+
+/** A one-time link's token: the person's id and the link's number, 32 characters. */
+export function tokenFor(userId: string, link: number): string {
+  return `${userId.replaceAll("-", "").slice(-24)}l${String(link).padStart(7, "0")}`;
 }
 
 /** A collection under the top one. */

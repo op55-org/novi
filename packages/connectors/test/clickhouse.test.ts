@@ -326,6 +326,7 @@ if (server.url === null) {
     it("stops a cancelled statement in the server, as its query log shows", async () => {
       const id = runId();
       const controller = new AbortController();
+      let stop: Promise<StopOutcome> | null = null;
       const started = connection.run(
         {
           kind: "sql",
@@ -333,7 +334,14 @@ if (server.url === null) {
           params: [],
           kinds: [],
         },
-        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
+        {
+          runId: id,
+          signal: controller.signal,
+          timeoutMs: 60_000,
+          lingering: (ending) => {
+            stop = ending;
+          },
+        },
       );
       started.catch(() => undefined);
       const label = runLabel(id);
@@ -346,6 +354,8 @@ if (server.url === null) {
       }
       controller.abort();
       await expect(started).rejects.toMatchObject({ code: "query-cancelled" });
+      // The caller is answered at once; the statement has ended once its stop is confirmed.
+      expect(await stop).toEqual({ confirmed: true });
       await admin("SYSTEM FLUSH LOGS");
       const logged = await admin(
         `SELECT type, exception_code, read_rows > 0 FROM system.query_log

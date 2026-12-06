@@ -1,5 +1,6 @@
 import {
   ADMIN_GROUP_ID,
+  EVERYONE_GROUP_ID,
   type MembershipOrigin,
   NoviError,
   type OneTimeLink,
@@ -10,7 +11,14 @@ import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { collections, groups, memberships, signInProviders, users } from "../db/schema.ts";
+import {
+  collections,
+  groups,
+  MANUAL_ORIGIN,
+  memberships,
+  signInProviders,
+  users,
+} from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { insertUser } from "./accounts.ts";
@@ -67,6 +75,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
       active: users.active,
       hasPassword: sql<boolean>`${users.passwordHash} is not null`,
       attributes: users.attributes,
+      revision: users.revision,
       createdAt: users.createdAt,
       lastSignInAt: users.lastSignInAt,
       personalCollectionId: collections.id,
@@ -113,6 +122,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
       hasPassword: row.hasPassword,
       isAdmin,
       attributes: row.attributes,
+      revision: row.revision,
       groups: [...byGroup.values()].map((group) => ({
         ...group,
         origins: sortOrigins(group.origins),
@@ -170,16 +180,125 @@ export async function inviteUser(
   });
 }
 
-/** Changes a person's email, name, attributes, or whether they are active. */
+/**
+ * Raises the revision of people whose groups or details changed other than
+ * through `updateUser`, so a form started from an older read meets a
+ * conflict instead of undoing the change.
+ */
+export async function raisePersonRevision(
+  executor: Executor,
+  userIds: readonly string[],
+): Promise<void> {
+  if (userIds.length === 0) return;
+  await executor
+    .update(users)
+    .set({ revision: sql`${users.revision} + 1` })
+    .where(inArray(users.id, [...new Set(userIds)]));
+}
+
+/**
+ * Replaces the memberships an administrator gave a person with `groupIds`,
+ * leaving those a sign-in provider gives. Leaving Administrators altogether
+ * needs another active administrator.
+ */
+async function setChosenGroups(
+  services: Services,
+  tx: Executor,
+  actor: Actor & { subject: { type: "user"; userId: string } },
+  userId: string,
+  groupIds: readonly string[],
+): Promise<void> {
+  const wanted = [...new Set(groupIds)];
+  if (wanted.includes(EVERYONE_GROUP_ID)) {
+    throw new NoviError("invalid-request", "Everyone already holds every person; leave it out.");
+  }
+  if (wanted.length > 0) {
+    const found = await tx.select({ id: groups.id }).from(groups).where(inArray(groups.id, wanted));
+    if (found.length !== wanted.length) {
+      throw new NoviError("invalid-request", "One of the chosen groups does not exist.");
+    }
+  }
+  const held = await tx
+    .select({ groupId: memberships.groupId, origin: memberships.origin })
+    .from(memberships)
+    .where(eq(memberships.userId, userId))
+    .for("update");
+  const chosen = new Set(
+    held.filter((row) => row.origin === MANUAL_ORIGIN).map((row) => row.groupId),
+  );
+  const add = wanted.filter((id) => !chosen.has(id));
+  const remove = [...chosen].filter((id) => !wanted.includes(id));
+  const keptAdmin = held.some(
+    (row) => row.groupId === ADMIN_GROUP_ID && row.origin !== MANUAL_ORIGIN,
+  );
+  if (remove.includes(ADMIN_GROUP_ID) && !keptAdmin) await assertAnotherAdmin(tx, userId);
+  const now = services.clock.now();
+  if (add.length > 0) {
+    await tx.insert(memberships).values(
+      add.map((groupId) => ({
+        groupId,
+        userId,
+        origin: MANUAL_ORIGIN,
+        grantedBy: actor.subject.userId,
+        createdAt: now,
+      })),
+    );
+  }
+  if (remove.length > 0) {
+    await tx
+      .delete(memberships)
+      .where(
+        and(
+          eq(memberships.userId, userId),
+          eq(memberships.origin, MANUAL_ORIGIN),
+          inArray(memberships.groupId, remove),
+        ),
+      );
+  }
+  for (const [action, ids] of [
+    ["group.add-member", add],
+    ["group.remove-member", remove],
+  ] as const) {
+    for (const groupId of ids) {
+      await audit(services, tx, actor, {
+        action,
+        entityType: "group",
+        entityId: groupId,
+        details: { userId },
+      });
+    }
+  }
+}
+
+/**
+ * Changes what is given of a person at once, in one transaction: email,
+ * name, attributes (replaced whole), whether they are active, and the groups
+ * an administrator chose. `revision` is the one the change was started
+ * from; a change over a newer one is refused with `conflict`, so one
+ * administrator cannot silently undo another's.
+ */
 export async function updateUser(
   services: Services,
-  actor: Actor,
+  actor: Actor & { subject: { type: "user"; userId: string } },
   id: string,
-  changes: { email?: string; name?: string; attributes?: UserAttributes; active?: boolean },
+  changes: {
+    revision: number;
+    email?: string;
+    name?: string;
+    attributes?: UserAttributes;
+    active?: boolean;
+    groupIds?: string[];
+  },
 ): Promise<UserDetail> {
   return services.db.transaction(async (tx) => {
     const [current] = await tx.select().from(users).where(eq(users.id, id)).for("update");
     if (!current) throw new NoviError("not-found", "There is no such person.");
+    if (current.revision !== changes.revision) {
+      throw new NoviError(
+        "conflict",
+        `Someone changed ${current.name} while you were editing. Reload them and make your changes again.`,
+      );
+    }
     const now = services.clock.now();
     const deactivating = changes.active === false && current.active;
     const reactivating = changes.active === true && !current.active;
@@ -194,6 +313,7 @@ export async function updateUser(
           ...(changes.active !== undefined
             ? { active: changes.active, deactivatedAt: changes.active ? null : now }
             : {}),
+          revision: current.revision + 1,
           updatedAt: now,
         })
         .where(eq(users.id, id));
@@ -203,11 +323,16 @@ export async function updateUser(
       }
       throw error;
     }
+    if (changes.groupIds !== undefined) {
+      await setChosenGroups(services, tx, actor, id, changes.groupIds);
+    }
     if (changes.name !== undefined && changes.name !== current.name) {
       await renamePersonalCollection(tx, now, { id, name: changes.name });
     }
     if (deactivating) await endUserSessions(tx, id);
-    const changed = Object.keys(changes).filter((key) => key !== "attributes");
+    const changed = Object.keys(changes).filter(
+      (key) => key !== "attributes" && key !== "revision",
+    );
     await audit(services, tx, actor, {
       action: deactivating ? "user.deactivate" : reactivating ? "user.reactivate" : "user.update",
       entityType: "user",

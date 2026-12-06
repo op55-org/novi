@@ -353,7 +353,12 @@ export async function recoveryLink(
     if (!user.active) {
       await tx
         .update(users)
-        .set({ active: true, deactivatedAt: null, updatedAt: services.clock.now() })
+        .set({
+          active: true,
+          deactivatedAt: null,
+          revision: sql`${users.revision} + 1`,
+          updatedAt: services.clock.now(),
+        })
         .where(eq(users.id, user.id));
     }
     const link = await issueLink(services, tx, {

@@ -9,7 +9,7 @@ import {
 import { accessFor } from "../access/checker.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
-import { readInstanceSettings, writeInstanceSettings } from "../services/settings.ts";
+import { readSettings, updateSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import {
   collectionItems,
@@ -134,17 +134,17 @@ export function registerContentRoutes(router: Router, services: Services): void 
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));
 
-  router.route(settingsRoutes.get, async () => readInstanceSettings(services.db));
+  router.route(settingsRoutes.get, async () => readSettings(services.db));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await services.db.transaction(async (tx) => {
-      await writeInstanceSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
+      await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
       await audit(services, tx, actor, {
         action: "settings.update",
         entityType: "settings",
         entityId: null,
-        details: { changed: Object.keys(body) },
+        details: { changed: Object.keys(body).filter((key) => key !== "revision") },
       });
     });
-    return readInstanceSettings(services.db);
+    return readSettings(services.db);
   });
 }

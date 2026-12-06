@@ -29,12 +29,18 @@ import {
   runEventSchema,
   runRoutes,
   type StructuredQuery,
-  userRoutes,
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
-import { createTestServer, makeGroup, ORIGIN, type TestClient, type TestServer } from "./server.ts";
+import {
+  changePerson,
+  createTestServer,
+  makeGroup,
+  ORIGIN,
+  type TestClient,
+  type TestServer,
+} from "./server.ts";
 
 /**
  * An organization over the real SQLite driver and the sample database, for
@@ -184,10 +190,7 @@ export async function buildSampleWorld(
       .map((row) => Number((row as { id: number }).id));
   const setAttributes = async (who: Person, attributes: Record<string, unknown>) => {
     const me = await clients[who].me();
-    await admin.ok(userRoutes.update, {
-      params: { id: me.user.id },
-      body: { attributes: attributes as never },
-    });
+    await changePerson(admin, me.user.id, { attributes: attributes as never });
   };
   await setAttributes("regional", { country, customer_ids: customersOf([country]) });
   await setAttributes("regionalUnion", {

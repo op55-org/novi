@@ -4,9 +4,9 @@ import { membershipsOf } from "./memberships.ts";
 
 /**
  * A person's details as their form holds them while they are changed, and
- * the read of the person the changes were started from. The server keeps
- * no revision of a person, so the form compares that read with a new one
- * before saving, and moves its changes onto newer reads.
+ * what saving them sends: only what changed, with the revision of the read
+ * the changes were started from, so a save over someone else's change meets
+ * the server's conflict. Changes can be moved onto a newer read.
  */
 
 /** What a person's form holds. */
@@ -36,48 +36,42 @@ export function draftOf(person: UserDetail): PersonDraft {
   };
 }
 
-/** What saving a draft changes, as the requests it takes. */
+/**
+ * What saving a draft sends, besides the revision: only what it changed.
+ * `groupIds` is every group an administrator chose, Administrators among
+ * them when the switch is on; it is sent whole when any of them changed.
+ */
 export interface PersonChanges {
-  update: { name?: string; email?: string; attributes?: UserAttributes };
-  /** Groups to add them to; Administrators among them when the switch was turned on. */
-  add: string[];
-  remove: string[];
+  name?: string;
+  email?: string;
+  attributes?: UserAttributes;
+  groupIds?: string[];
+}
+
+/** The groups a draft has an administrator choose, Administrators among them. */
+function chosenGroups(draft: Pick<PersonDraft, "admin" | "groups">): string[] {
+  return draft.admin ? [...draft.groups, ADMIN_GROUP_ID] : [...draft.groups];
 }
 
 /** What a draft started from `base` changes. */
 export function changesOf(base: UserDetail, draft: PersonDraft): PersonChanges {
   const from = draftOf(base);
-  const update: PersonChanges["update"] = {};
-  if (draft.name.trim() !== base.name) update.name = draft.name.trim();
-  if (draft.email.trim().toLowerCase() !== base.email) update.email = draft.email.trim();
+  const changes: PersonChanges = {};
+  if (draft.name.trim() !== base.name) changes.name = draft.name.trim();
+  if (draft.email.trim().toLowerCase() !== base.email) changes.email = draft.email.trim();
   const attributes = attributesOf(draft.attributes);
-  if (!sameAttributes(attributes, base.attributes)) update.attributes = attributes;
-  const add = draft.groups.filter((id) => !from.groups.includes(id));
-  const remove = from.groups.filter((id) => !draft.groups.includes(id));
-  if (draft.admin && !from.admin) add.push(ADMIN_GROUP_ID);
-  if (!draft.admin && from.admin) remove.push(ADMIN_GROUP_ID);
-  return { update, add, remove };
+  if (!sameAttributes(attributes, base.attributes)) changes.attributes = attributes;
+  const before = chosenGroups(from);
+  const after = chosenGroups(draft);
+  if (after.length !== before.length || after.some((id) => !before.includes(id))) {
+    changes.groupIds = after;
+  }
+  return changes;
 }
 
 /** Whether saving would send anything. */
 export function hasChanges(changes: PersonChanges): boolean {
-  return (
-    Object.keys(changes.update).length > 0 || changes.add.length > 0 || changes.remove.length > 0
-  );
-}
-
-/** Whether what the form shows of a person differs between two reads of them. */
-export function changedBetween(before: UserDetail, after: UserDetail): boolean {
-  const a = draftOf(before);
-  const b = draftOf(after);
-  return (
-    a.name !== b.name ||
-    a.email !== b.email ||
-    a.admin !== b.admin ||
-    a.groups.length !== b.groups.length ||
-    a.groups.some((id) => !b.groups.includes(id)) ||
-    !sameAttributes(before.attributes, after.attributes)
-  );
+  return Object.keys(changes).length > 0;
 }
 
 /** Rows moved onto newer attributes: the ones changed here stay as typed, the rest as `next` has them. */
@@ -108,12 +102,13 @@ export function rebaseDraft(base: UserDetail, draft: PersonDraft, next: UserDeta
   const from = draftOf(base);
   const to = draftOf(next);
   const changes = changesOf(base, draft);
-  const added = changes.add.filter((id) => id !== ADMIN_GROUP_ID && !to.groups.includes(id));
+  const added = draft.groups.filter((id) => !from.groups.includes(id) && !to.groups.includes(id));
+  const removed = from.groups.filter((id) => !draft.groups.includes(id));
   return {
-    name: changes.update.name === undefined ? to.name : draft.name,
-    email: changes.update.email === undefined ? to.email : draft.email,
+    name: changes.name === undefined ? to.name : draft.name,
+    email: changes.email === undefined ? to.email : draft.email,
     admin: draft.admin === from.admin ? to.admin : draft.admin,
-    groups: [...to.groups.filter((id) => !changes.remove.includes(id)), ...added],
+    groups: [...to.groups.filter((id) => !removed.includes(id)), ...added],
     attributes: rebaseAttributes(base.attributes, draft.attributes, next.attributes),
   };
 }

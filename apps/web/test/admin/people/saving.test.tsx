@@ -81,30 +81,60 @@ describe("a draft keeps the revision it was started from", () => {
     await screen.findByRole("textbox", { name: "Name" });
 
     // Without changes, the form shows what the page reads again.
-    mia.name = "Mia Horvat Novak";
+    api.changePerson(mia, { name: "Mia Horvat Novak" });
     await readAgain(queryClient);
     await waitFor(() => expect(field("Name").value).toBe("Mia Horvat Novak"));
 
     await user.clear(field("Name"));
     await user.type(field("Name"), "Mia H.");
-    mia.email = "mia.horvat@example.com";
+    api.changePerson(mia, { email: "mia.horvat@example.com" });
     await readAgain(queryClient);
     expect(field("Email").value).toBe("mia@example.com");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
+    // The save names the revision the changes started from; the server refuses it.
     const conflict = await screen.findByRole("dialog", {
       name: "Someone else changed Mia Horvat Novak",
     });
-    expect(api.callsTo("PATCH", /users/)).toHaveLength(0);
+    expect(api.callsTo("PATCH", /users/).map((call) => call.body)).toEqual([
+      { revision: 2, name: "Mia H." },
+    ]);
+    expect(mia.name).toBe("Mia Horvat Novak");
     await user.click(
       within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );
     expect(field("Email").value).toBe("mia.horvat@example.com");
     expect(field("Name").value).toBe("Mia H.");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(api.callsTo("PATCH", /users/)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /users/)[0]?.body).toEqual({ name: "Mia H." });
-    expect(mia.email).toBe("mia.horvat@example.com");
+    await waitFor(() => expect(api.callsTo("PATCH", /users/)).toHaveLength(2));
+    expect(api.callsTo("PATCH", /users/)[1]?.body).toEqual({ revision: 3, name: "Mia H." });
+    expect(mia).toMatchObject({ name: "Mia H.", email: "mia.horvat@example.com" });
+  });
+
+  it("keeps an attribute someone else removed removed, unless kept on purpose", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({
+      name: "Mia Horvat",
+      email: "mia@example.com",
+      attributes: { region: "EMEA", team: "North" },
+    });
+    openApp(`/admin/people/${mia.id}`, api);
+    await user.clear(await screen.findByRole("textbox", { name: "Name" }));
+    await user.type(field("Name"), "Mia H.");
+    // Another administrator removes team meanwhile.
+    api.changePerson(mia, { attributes: { region: "EMEA" } });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const conflict = await screen.findByRole("dialog", { name: "Someone else changed Mia Horvat" });
+    expect(mia.attributes).toEqual({ region: "EMEA" });
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    expect(screen.queryByRole("textbox", { name: "Name of team" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PATCH", /users/)).toHaveLength(2));
+    expect(api.callsTo("PATCH", /users/)[1]?.body).toEqual({ revision: 2, name: "Mia H." });
+    expect(mia.attributes).toEqual({ region: "EMEA" });
   });
 
   it("asks before the settings save over what someone else changed", async () => {
@@ -114,13 +144,16 @@ describe("a draft keeps the revision it was started from", () => {
     await screen.findByRole("textbox", { name: "Site name" });
     await user.clear(field("Site name"));
     await user.type(field("Site name"), "Adriatic BI");
-    api.settings = { ...api.settings, weekStart: 0 };
+    api.changeSettings({ weekStart: 0 });
     await readAgain(queryClient);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const conflict = await screen.findByRole("dialog", {
       name: "Someone else changed the settings",
     });
-    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    expect(api.callsTo("PATCH", /settings/).map((call) => call.body)).toEqual([
+      { revision: 0, siteName: "Adriatic BI" },
+    ]);
+    expect(api.settings.siteName).toBe("Novi");
     await user.click(within(conflict).getByRole("button", { name: "Discard my changes" }));
     expect(field("Site name").value).toBe("Novi");
     expect(screen.getByRole("combobox", { name: "Weeks start on" }).textContent).toBe("Sunday");
@@ -271,11 +304,61 @@ describe("what was confirmed is what is done", () => {
     await user.type(field("Email"), "mia.novak@example.com");
     act(() => patches.end());
     expect(await screen.findByText("Saved")).toBeTruthy();
-    expect(api.callsTo("PATCH", /\/users\//)[0]?.body).toEqual({ name: "Mia Horvat Novak" });
+    expect(api.callsTo("PATCH", /\/users\//)[0]?.body).toEqual({
+      revision: 1,
+      name: "Mia Horvat Novak",
+    });
     expect(field("Email").value).toBe("mia.novak@example.com");
     expect(mia.email).toBe("mia@example.com");
     const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
+  });
+
+  it("keeps putting a person's field back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const patches = api.hold("PATCH", /\/users\//);
+    openApp(`/admin/people/${mia.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches.count()).toBe(1));
+
+    // Put back while the save is on its way: the answer must not undo that.
+    await user.clear(field("Name"));
+    await user.type(field("Name"), "Mia Horvat");
+    act(() => patches.end());
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.name).toBe("Mia Horvat Novak");
+    expect(field("Name").value).toBe("Mia Horvat");
+    const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    await waitFor(() => expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(2));
+    expect(api.callsTo("PATCH", /\/users\//)[1]?.body).toEqual({
+      revision: 2,
+      name: "Mia Horvat",
+    });
+  });
+
+  it("keeps putting a setting back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const patches = api.hold("PATCH", /settings/);
+    openApp("/admin/settings", api);
+    await user.clear(await screen.findByRole("textbox", { name: "Site name" }));
+    await user.type(field("Site name"), "Adriatic BI");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches.count()).toBe(1));
+    await user.clear(field("Site name"));
+    await user.type(field("Site name"), "Novi");
+    act(() => patches.end());
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.settings.siteName).toBe("Adriatic BI");
+    expect(field("Site name").value).toBe("Novi");
+    expect(
+      (screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("sends nothing more once the person chose to leave", async () => {
@@ -299,20 +382,21 @@ describe("what was confirmed is what is done", () => {
     expect(await screen.findByRole("heading", { name: "People", level: 1 })).toBeTruthy();
     act(() => patches.end());
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(api.callsTo("PUT", /\/members\//)).toHaveLength(0);
+    // One request carried the name and the group; nothing more was sent, nothing said.
+    expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(1);
     expect(screen.queryByText("Saved")).toBeNull();
   });
 });
 
 describe("an edit that failed to save is not lost", () => {
-  it("keeps what a person's save could not finish as changes, and saves only that again", async () => {
+  it("keeps a person's changes when their save fails, and saves them whole again", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
-    api.group("Finance");
+    const finance = api.group("Finance");
     const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
     api.interrupts.push({
-      method: "PUT",
-      path: /\/members\//,
+      method: "PATCH",
+      path: /\/users\//,
       answer: () => refuse(503, "unavailable", "The database is busy. Try again in a moment."),
     });
     openApp(`/admin/people/${mia.id}`, api);
@@ -322,12 +406,17 @@ describe("an edit that failed to save is not lost", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByText("The database is busy. Try again in a moment.")).toBeTruthy();
-    expect(mia.name).toBe("Mia Horvat Novak");
+    expect(mia.name).toBe("Mia Horvat");
+    expect(field("Name").value).toBe("Mia Horvat Novak");
     expect(screen.getByRole("button", { name: "Remove from Finance" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Saved")).toBeTruthy();
-    expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(1);
-    expect(api.callsTo("PUT", /\/members\//)).toHaveLength(2);
+    expect(api.callsTo("PATCH", /\/users\//).map((call) => call.body)).toEqual([
+      { revision: 1, name: "Mia Horvat Novak", groupIds: [finance.id] },
+      { revision: 1, name: "Mia Horvat Novak", groupIds: [finance.id] },
+    ]);
+    expect(api.callsTo("PUT", /\/members\//)).toHaveLength(0);
+    expect(mia.name).toBe("Mia Horvat Novak");
   });
 
   it("keeps permissions that failed to save when another data source is opened", async () => {

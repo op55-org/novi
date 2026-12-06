@@ -638,19 +638,48 @@ describe("settings and audit", () => {
       siteName: "Novi",
       reportTimeZone: "UTC",
       weekStart: 1,
+      revision: 0,
     });
-    await world.viewer.fails(settingsRoutes.update, { body: { siteName: "Mine" } }, "forbidden");
+    await world.viewer.fails(
+      settingsRoutes.update,
+      { body: { revision: 0, siteName: "Mine" } },
+      "forbidden",
+    );
     await world.admin.fails(
       settingsRoutes.update,
-      { body: { reportTimeZone: "Mars/Olympus" } },
+      { body: { revision: 0, reportTimeZone: "Mars/Olympus" } },
       "invalid-request",
     );
     expect(
-      await world.admin.ok(settingsRoutes.update, { body: { siteName: "Acme BI", weekStart: 0 } }),
-    ).toMatchObject({
-      siteName: "Acme BI",
-      weekStart: 0,
+      await world.admin.ok(settingsRoutes.update, {
+        body: { revision: 0, siteName: "Acme BI", weekStart: 0 },
+      }),
+    ).toEqual({ siteName: "Acme BI", reportTimeZone: "UTC", weekStart: 0, revision: 1 });
+  });
+
+  it("refuses a settings change over one its author did not read, and keeps the other", async () => {
+    const read = await world.admin.ok(settingsRoutes.get, {});
+    // Another administrator changes the time zone first.
+    await world.admin.ok(settingsRoutes.update, {
+      body: { revision: read.revision, reportTimeZone: "Europe/Podgorica" },
     });
+    await world.admin.fails(
+      settingsRoutes.update,
+      { body: { revision: read.revision, siteName: "Late BI" } },
+      "conflict",
+    );
+    const now = await world.admin.ok(settingsRoutes.get, {});
+    expect(now).toMatchObject({
+      siteName: read.siteName,
+      reportTimeZone: "Europe/Podgorica",
+      revision: read.revision + 1,
+    });
+    // Only what is sent changes.
+    expect(
+      await world.admin.ok(settingsRoutes.update, {
+        body: { revision: now.revision, siteName: "Late BI" },
+      }),
+    ).toEqual({ ...now, siteName: "Late BI", revision: now.revision + 1 });
   });
 
   it("records every change with who made it", async () => {

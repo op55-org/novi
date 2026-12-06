@@ -102,6 +102,13 @@
   font-weight: 650;
 }
 
+/* What keeps a group's sentence from giving all it was chosen to give. */
+.perm-group__note {
+  margin-top: calc(-1 * var(--space-1));
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 /* A level chosen in a sentence reads as part of it: no box until hovered or focused. */
 .perm-level.ui-input {
   display: inline-flex;
@@ -134,6 +141,13 @@
 
 .perm-place {
   overflow-wrap: anywhere;
+}
+
+/* A grant that gives what the wider one gives, for now: said in a word after its sentence. */
+.perm-exception__same {
+  margin-left: var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
 }
 
 .perm-add__panel {

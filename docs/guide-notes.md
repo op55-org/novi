@@ -273,6 +273,9 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Reset password** makes a link that works once, for 24 hours, and lets
   the person choose a new password. Their current password works until
   they do.
+- A link is shown once, to copy. Closing its dialog forgets it, and
+  closing it before the link appears stops it being made; make a new one
+  if it is lost.
 - **Sign out everywhere** ends every session they have; they sign in again
   on each device.
 - **Deactivating** someone stops them signing in and ends their sessions.
@@ -284,20 +287,25 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Administrator**: someone in the Administrators group, who can do
   everything and needs no grants.
 - **Attributes** are values about a person that row policies read, such as
-  their region or the accounts they look after. Several values are written
-  with commas between them (`12, 40`). A plain number is kept as a number;
-  one that starts with a zero (`040`) stays text, as identifiers do. A value
-  left as it was keeps its type when the page is saved.
+  their region or the accounts they look after. Each value is entered on
+  its own: Enter after one starts the next, and one value and a list of
+  several are told apart that way, never by commas (`ACME, Inc.` is one
+  value). Values are kept exactly as written, blanks at either end too
+  (shown marked, `␣North␣`). A number is kept as a number only when it is
+  written as Novi would write it back (`42`, `0.5`); otherwise it stays
+  text (`040`, `1.50`, `9007199254740993`), as identifiers do. A value left
+  as it was is saved as it came.
 - A group marked with a provider's name (*From Okta*) was given by that
   sign-in provider: it is set again each time they sign in through it, so
   it is changed in the provider, not here. *Added, and from Okta* means an
   administrator added them too; removing them here removes only that.
 - A person's page saves their name, email, groups, attributes, and whether
-  they are an administrator together, with **Save changes**. If someone
-  else changed the person since the page was opened, saving asks first:
-  keep yours on top of theirs, or discard yours and see theirs.
-- Leaving a page while it saves stops what it has not sent yet; changes it
-  could not save stay on the page as changes.
+  they are an administrator together, with **Save changes**: all of it is
+  saved, or none. If someone else changed the person since the page was
+  opened, Novi refuses the save and asks: keep yours on top of theirs, or
+  discard yours and see theirs.
+- Changes a save could not make stay on the page as changes. Leaving a
+  page while it saves ends the save.
 
 ## Groups
 
@@ -315,15 +323,19 @@ sampled yet is sampled after the next sync, if sampling is on.
 ## Permissions
 
 - Each group has one sentence per data source ("Analysts **can build
-  questions** on Sales") and one for the top collection. A schema, table,
-  or collection that differs is listed under it as an exception; one that
-  gives the same as the wider grant is not shown.
+  questions** on Sales") and one for the top collection. Each grant on a
+  schema, table, or collection is listed under it as an exception. One
+  that gives the same as the wider grant is marked *Redundant*: it keeps
+  its level when the wider grant changes, so remove it if that is not
+  wanted. Novi never removes one on its own.
 - **Data levels.** *Cannot see anything*. *Can see saved questions*: the
   results of saved questions and dashboards that use the data. *Can build
   questions*: new questions, previews, drilling through, and the values of
   a field. *And write SQL*, on a whole data source only: SQL questions,
   which cannot be limited to tables or rows, so it needs the whole source
-  with no narrower lower grant or row policy for that group.
+  with no narrower lower grant or row policy for that group. Where one of
+  those takes SQL away, the sentence does not claim it, and a line under it
+  says what does; the choice stays as made, to change or keep.
 - **Collection levels.** *Cannot see*, *can see* (open and run what it
   holds), *can edit* (add, rename, move, and trash). A collection follows
   its parent until it has a grant of its own. Personal collections are
@@ -345,9 +357,11 @@ sampled yet is sampled after the next sync, if sampling is on.
   **Discard** forgets them, with Undo. If someone else saved in the
   meantime, keep yours on top of theirs, or discard yours and see theirs.
 - **One person** shows what one person may do with each table of a data
-  source, whether their rows are limited and by which groups, and through
-  which groups they have it. It reads what is saved, not changes being
-  made.
+  source, and the groups behind each part: those that give the level, and
+  those that decide the rows (whose policies limit them, or that give every
+  row and so lift another group's policy). For someone deactivated it says
+  first that what follows is what their groups give, which they can use
+  only once reactivated. It reads what is saved, not changes being made.
 
 ## Settings
 
@@ -357,7 +371,7 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Weeks start on**: the first day of a week, when questions group by
   week.
 - If someone else changed the settings since the page was opened, saving
-  asks first, as a person's page does.
+  is refused and asks, as a person's page does.
 
 ## Planned screens
 

@@ -1,9 +1,10 @@
 import { ADMIN_GROUP_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
-import { FakePeopleNovi, ME_ID } from "./fake.ts";
+import { FakePeopleNovi, ME_ID, tokenFor } from "./fake.ts";
+import { whereHeld } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -95,30 +96,114 @@ describe("people", () => {
     await user.click(screen.getByRole("button", { name: "Remove from Support" }));
     await user.click(screen.getByRole("button", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Finance" }));
-    // Several values, with commas; the untouched number keeps its type.
-    const country = screen.getByRole("textbox", { name: "Value of country" });
-    await user.clear(country);
-    await user.type(country, "Italy, Austria");
+    // Another value makes a list; the untouched number keeps its type.
+    await user.type(screen.getByRole("textbox", { name: "Value of country" }), "Austria");
     await user.click(screen.getByRole("button", { name: "Add an attribute" }));
     await user.type(screen.getByRole("textbox", { name: "Name of attribute 3" }), "accounts");
-    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "12, 040");
+    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "12{Enter}040");
+    expect(
+      within(screen.getByRole("list", { name: "Values of accounts" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["12"]);
     await user.click(screen.getByRole("switch", { name: "Administrator" }));
     await user.click(save);
 
     expect(await screen.findByText("Saved")).toBeTruthy();
+    // One request, with the revision read: it is saved whole or not at all.
+    expect(api.callsTo("PATCH", /^\/api\/v1\/users\//)).toHaveLength(1);
     expect(api.callsTo("PATCH", /^\/api\/v1\/users\//).at(-1)?.body).toEqual({
+      revision: 1,
       name: "Lena Kovač Rossi",
       attributes: { accounts: [12, "040"], country: ["Italy", "Austria"], level: 3 },
+      groupIds: [finance.id, ADMIN_GROUP_ID],
     });
-    expect(api.callsTo("PUT", /\/members\//).map((call) => call.path)).toEqual([
-      `/api/v1/groups/${finance.id}/members/${lena.id}`,
-      `/api/v1/groups/${ADMIN_GROUP_ID}/members/${lena.id}`,
-    ]);
-    expect(api.callsTo("DELETE", /\/members\//).map((call) => call.path)).toEqual([
-      `/api/v1/groups/${support.id}/members/${lena.id}`,
-    ]);
+    expect(api.callsTo("PUT", /\/members\//)).toHaveLength(0);
+    expect(api.callsTo("DELETE", /\/members\//)).toHaveLength(0);
+    expect(lena.revision).toBe(2);
+    expect(support).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Lena Kovač Rossi", level: 1 })).toBeTruthy();
     expect(screen.getByText("Administrator", { selector: ".people-facts span" })).toBeTruthy();
+  });
+
+  it("keeps attribute values exactly as written, each value its own entry", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({
+      name: "Mia Horvat",
+      email: "mia@example.com",
+      // As they came: a number, text that looks like one, a list of both, and a switch.
+      attributes: { level: 3, code: "12", accounts: [1, "1"], vip: true },
+    });
+    openApp(`/admin/people/${mia.id}`, api);
+    await screen.findByRole("heading", { name: "Mia Horvat", level: 1 });
+    const add = async (name: string, ...values: string[]) => {
+      await user.click(screen.getByRole("button", { name: "Add an attribute" }));
+      const names = screen.getAllByRole("textbox", { name: /^Name of attribute \d+$/ });
+      const last = names.at(-1);
+      if (!last) throw new Error("No new attribute");
+      await user.type(last, name);
+      const field = screen.getByRole("textbox", { name: `Value of ${name}` });
+      for (const [index, value] of values.entries()) {
+        await user.click(field);
+        await user.paste(value);
+        if (index < values.length - 1) await user.keyboard("{Enter}");
+      }
+    };
+    // A decimal past what a number holds, twenty decimal places, blanks, a comma, a number.
+    await add("limit", "9007199254740990.5");
+    await add("rate", "0.12345678901234567890");
+    await add("region", " North ");
+    await add("company", "ACME, Inc.");
+    await add("seats", "42");
+    await add("teams", " North ", "South");
+    expect(
+      within(screen.getByRole("list", { name: "Values of teams" })).getByText("\u2423North\u2423"),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.attributes).toEqual({
+      level: 3,
+      code: "12",
+      accounts: [1, "1"],
+      vip: true,
+      limit: "9007199254740990.5",
+      rate: "0.12345678901234567890",
+      region: " North ",
+      company: "ACME, Inc.",
+      seats: 42,
+      teams: [" North ", "South"],
+    });
+  });
+
+  it("sends an attribute's untouched values as they came when another of its values changes", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({
+      name: "Mia Horvat",
+      email: "mia@example.com",
+      attributes: { accounts: [12, "12", "040"] },
+    });
+    openApp(`/admin/people/${mia.id}`, api);
+    const list = await screen.findByRole("list", { name: "Values of accounts" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["12", "12", "040"]);
+    await user.click(within(list).getByRole("button", { name: "Remove 040 from accounts" }));
+    await user.type(screen.getByRole("textbox", { name: "Value of accounts" }), "7");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.attributes).toEqual({ accounts: [12, "12", 7] });
+
+    // Down to one entry, it is one value, not a list.
+    const after = screen.getByRole("list", { name: "Values of accounts" });
+    await user.click(within(after).getAllByRole("button", { name: "Remove 12 from accounts" })[0]!);
+    await user.click(within(after).getByRole("button", { name: "Remove 7 from accounts" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mia.attributes).toEqual({ accounts: "12" }));
   });
 
   it("marks an attribute without a value, and saves nothing until it has one", async () => {
@@ -159,12 +244,48 @@ describe("people", () => {
     const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Mia Horvat?" });
     await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Deactivated")).toBeTruthy());
-    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({ active: false });
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({
+      revision: 1,
+      active: false,
+    });
 
     await user.click(screen.getByRole("button", { name: "Actions for Mia Horvat" }));
     await user.click(await screen.findByRole("menuitem", { name: "Reactivate" }));
     await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Active")).toBeTruthy());
-    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({ active: true });
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({
+      revision: 2,
+      active: true,
+    });
+  });
+
+  it("deactivates someone changed since the list was read only on the newer read", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Mia Horvat?" });
+    api.changePerson(mia, { email: "mia.horvat@example.com" });
+    const reads = api.callsTo("GET", /^\/api\/v1\/users$/).length;
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+    expect(
+      await within(confirm).findByText(
+        "Someone changed Mia Horvat while you were editing. Reload them and make your changes again.",
+      ),
+    ).toBeTruthy();
+    expect(mia.active).toBe(true);
+    // The list is read again; the same confirmation now names the newer revision.
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/users$/).length).toBeGreaterThan(reads),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Deactivated")).toBeTruthy());
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).map((call) => call.body)).toEqual([
+      { revision: 1, active: false },
+      { revision: 2, active: false },
+    ]);
   });
 
   it("never offers deactivating oneself or the last administrator", async () => {
@@ -230,6 +351,109 @@ describe("people", () => {
     })) as HTMLInputElement;
     expect(link.value).toContain("/auth/reset-password#token=");
     expect(api.callsTo("POST", /\/password-reset$/)).toHaveLength(1);
+  });
+
+  it("forgets an invitation link once its dialog is closed, keeping it nowhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const { container, queryClient } = openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Dario Ilić");
+    await user.type(within(dialog).getByRole("textbox", { name: "Email" }), "dario@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Invite" }));
+    const link = (await screen.findByRole("textbox", {
+      name: "Invitation link",
+    })) as HTMLInputElement;
+    const token = link.value.split("#token=")[1] ?? "";
+    expect(token).toHaveLength(32);
+    expect(whereHeld(container, queryClient, token)).toContain("the document");
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("link", { name: "Dario Ilić" })).toBeTruthy();
+    expect(whereHeld(container, queryClient, token)).toEqual([]);
+  });
+
+  it("forgets a password reset link once its dialog is closed, keeping it nowhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const { container, queryClient } = openApp(`/admin/people/${mia.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Reset password" }));
+    const link = (await screen.findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    const token = link.value.split("#token=")[1] ?? "";
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(whereHeld(container, queryClient, token)).toEqual([]);
+  });
+
+  it("makes a second person's reset link when the first one's dialog closed on its way", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    const posts = api.hold("POST", /\/password-reset$/);
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const first = await screen.findByRole("dialog", { name: "Password reset for Mia Horvat" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    await user.click(within(first).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Closing ended Mia's request.
+    expect(posts.count()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Lena Kovač" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password reset for Lena Kovač" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    expect(api.callsTo("POST", /\/password-reset$/).map((call) => call.path)).toEqual([
+      `/api/v1/users/${mia.id}/password-reset`,
+      `/api/v1/users/${lena.id}/password-reset`,
+    ]);
+    act(() => posts.end());
+    const link = (await within(dialog).findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    expect(link.value).toContain(tokenFor(lena.id, 2));
+  });
+
+  it("never shows a link that arrives for a closed dialog, in another person's dialog least of all", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    // Answers come even for requests the page ended: the page must throw them away.
+    const posts = api.hold("POST", /\/password-reset$/, { afterAbort: true });
+    const { container, queryClient } = openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const first = await screen.findByRole("dialog", { name: "Password reset for Mia Horvat" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    await user.click(within(first).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Actions for Lena Kovač" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password reset for Lena Kovač" });
+    await waitFor(() => expect(posts.count()).toBe(2));
+
+    // Mia's answer arrives first, to a dialog that is now Lena's.
+    act(() => posts.release(0));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const miasToken = tokenFor(mia.id, 1);
+    expect(within(dialog).queryByRole("textbox", { name: "Password reset link" })).toBeNull();
+    expect(whereHeld(container, queryClient, miasToken)).toEqual([]);
+
+    act(() => posts.release(0));
+    const link = (await within(dialog).findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    expect(link.value).toContain(tokenFor(lena.id, 2));
+    expect(whereHeld(container, queryClient, miasToken)).toEqual([]);
   });
 
   it("lists thousands a part at a time, and searches them", async () => {

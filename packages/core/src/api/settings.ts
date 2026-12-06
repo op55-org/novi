@@ -22,23 +22,37 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   weekStart: 1,
 };
 
+/**
+ * The settings with the revision an update must name. Every update raises
+ * it; an update naming an older one is refused with `conflict`, so two
+ * administrators cannot silently undo each other's changes.
+ */
+export const settingsReadSchema = z.strictObject({
+  ...instanceSettingsSchema.shape,
+  revision: z.number().int().min(0),
+});
+export type SettingsRead = z.infer<typeof settingsReadSchema>;
+
 export const settingsRoutes = {
   get: defineRoute({
     method: "GET",
     path: "/api/v1/settings",
-    response: instanceSettingsSchema,
-    summary: "The instance's settings.",
+    response: settingsReadSchema,
+    summary: "The instance's settings, with the revision they are at.",
   }),
   update: defineRoute({
     method: "PATCH",
     path: "/api/v1/settings",
     access: "admin",
     body: z.strictObject({
+      /** The revision read; refused with `conflict` when someone changed the settings since. */
+      revision: z.number().int().min(0),
       siteName: entityNameSchema.optional(),
       reportTimeZone: timeZoneSchema.optional(),
       weekStart: weekStartSchema.optional(),
     }),
-    response: instanceSettingsSchema,
-    summary: "Changes instance settings.",
+    response: settingsReadSchema,
+    summary:
+      "Changes the settings given, leaving the others. Refused with `conflict` when someone changed them since `revision`.",
   }),
 };

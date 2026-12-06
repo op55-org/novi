@@ -50,6 +50,12 @@ export const userDetailSchema = z.strictObject({
   hasPassword: z.boolean(),
   isAdmin: z.boolean(),
   attributes: userAttributesSchema,
+  /**
+   * Raised by every change to what an administrator edits here: name,
+   * email, attributes, groups, and whether they are active. An update names
+   * the revision it read.
+   */
+  revision: z.number().int().min(1),
   /** Their groups other than Everyone, each with where their membership comes from. */
   groups: z.array(
     z.strictObject({
@@ -144,15 +150,24 @@ export const userRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The revision read; refused with `conflict` when someone changed the person since. */
+      revision: z.number().int().min(1),
       email: emailSchema.optional(),
       name: entityNameSchema.optional(),
+      /** Replaces their attributes whole. */
       attributes: userAttributesSchema.optional(),
       /** False deactivates them and ends their sessions; true reactivates them. */
       active: z.boolean().optional(),
+      /**
+       * The groups an administrator puts them in, Administrators among them,
+       * besides Everyone. Replaces the memberships an administrator gave;
+       * those a sign-in provider gives stay.
+       */
+      groupIds: z.array(idSchema).max(100).optional(),
     }),
     response: userDetailSchema,
     summary:
-      "Changes a person's email, name, attributes, or whether they are active. The last administrator cannot be deactivated.",
+      "Changes what is given of a person (email, name, attributes, groups an administrator chose, whether they are active) at once, leaving the rest. Refused with `conflict` when someone changed them since `revision`. The last administrator cannot be deactivated or leave Administrators.",
   }),
   invite: defineRoute({
     method: "POST",
