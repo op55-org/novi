@@ -1378,6 +1378,10 @@ and by the admin screens to explain):
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
   a policy that uses such a value anywhere else refuses the run.
+- An attribute's value is read as what the policy compares it with: text
+  of a number as that number, exactly, against a number; a number as its
+  text against text; `true` and `false` likewise. A value that cannot be
+  read so refuses the run, naming the attribute.
 - A row policy is checked like any expression on its table before it is
   applied; one that does not resolve to a condition refuses the run.
 - Whole-source access, which native queries need, is what one group gives

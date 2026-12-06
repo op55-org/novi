@@ -99,6 +99,8 @@ function grantsOf(): DataGrant[] {
     limited("NotByAttribute", call("!=", [country, attr("country")])),
     limited("InAttribute", call("in", [country, attr("country")])),
     limited("ContainsAttribute", call("contains", [country, attr("country")])),
+    // An attribute compared with a number.
+    limited("ByNumber", call("=", [col("id"), attr("customer")])),
     // SQL needs the whole source: lowered by a narrower grant, or a policy.
     grant("SqlNarrowed", source, "query", { native: true }),
     grant("SqlNarrowed", orders, "view"),
@@ -121,6 +123,12 @@ const PEOPLE: Record<string, { groups: string[]; attributes?: Record<string, unk
   severalIn: { groups: ["InAttribute"], attributes: { country: [SWEDEN, INDIA] } },
   severalElsewhere: { groups: ["ContainsAttribute"], attributes: { country: [SWEDEN, INDIA] } },
   oneElsewhere: { groups: ["ContainsAttribute"], attributes: { country: "Swed" } },
+  // As an administrator's form writes numbers a double would change: text of their digits.
+  numberAsText: { groups: ["ByNumber"], attributes: { customer: "7.0" } },
+  numberTooExact: { groups: ["ByNumber"], attributes: { customer: "9007199254740990.5" } },
+  numbersMixed: { groups: ["ByNumber"], attributes: { customer: ["7.0", 8] } },
+  notANumber: { groups: ["ByNumber"], attributes: { customer: "seven" } },
+  numberForText: { groups: ["ByAttribute"], attributes: { country: 42 } },
   sqlNarrowed: { groups: ["SqlNarrowed"] },
   sqlPolicy: { groups: ["SqlPolicy"] },
   sqlWhole: { groups: ["SqlWhole"] },
@@ -377,6 +385,29 @@ describe("combining grants: the screen, the explanation, and the server agree", 
     expect(await runs("oneElsewhere", countryCounts())).toEqual(
       expectedCountries((name) => name.includes("Swed")),
     );
+  });
+
+  it("an attribute is read as what the policy compares it with", async () => {
+    const countriesOf = (...ids: number[]) =>
+      sample
+        .prepare(
+          `SELECT country, count(*) AS count FROM customers WHERE id IN (${ids.join(", ")})
+           GROUP BY country ORDER BY country`,
+        )
+        .all();
+    // Text of a number against a number column: that number, exactly.
+    expect(await runs("numberAsText", countryCounts())).toEqual(countriesOf(7));
+    expect(await runs("numbersMixed", countryCounts())).toEqual(countriesOf(7, 8));
+    // No customer has it: no rows, and no refusal for holding more digits than a double.
+    expect(await runs("numberTooExact", countryCounts())).toEqual([]);
+    // A number against a text column: its text.
+    expect(await runs("numberForText", countryCounts())).toEqual([]);
+    // Text that is no number against a number column cannot be applied, and says which attribute.
+    const error = await runError(people.notANumber?.client as TestClient, runRoutes.adHoc, {
+      body: { query: countryCounts() },
+    });
+    expect(error.code).toBe("forbidden");
+    expect(error.message).toMatch(/compares a number with the attribute "customer"/);
   });
 
   it("SQL needs the whole source: a narrower grant or a policy takes it away", async () => {

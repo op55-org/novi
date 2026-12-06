@@ -1,13 +1,15 @@
 import {
   type AttributeValue,
+  type BaseType,
   call,
   type Expr,
+  type LiteralExpr,
   lit,
   NoviError,
   type UserAttributes,
   walkExpr,
 } from "@novi/core";
-import { type ResolveOptions, resolveTableExpression } from "@novi/query";
+import { numberLiteral, type ResolveOptions, resolveTableExpression } from "@novi/query";
 import type { LoadedTable } from "./metadata.ts";
 
 /**
@@ -24,9 +26,24 @@ import type { LoadedTable } from "./metadata.ts";
  * | An attribute holding a list anywhere else | Refused: it cannot be decided what the policy means |
  * | An attribute the person does not have | Nothing: that policy matches no rows |
  *
- * A policy that does not resolve against its table, or is not a condition,
- * refuses the run: a policy is never skipped.
+ * An attribute's value is read as what the policy compares it with, so that
+ * how an administrator's form or a sign-in provider happened to write it
+ * does not decide whether the policy can be applied:
+ *
+ * | Compared with | The value is read as |
+ * | --- | --- |
+ * | A number | A number, exactly: text of digits becomes an exact number, never a rounded one |
+ * | True or false | `true` or `false`, from the text of either |
+ * | Text | Text: a number or a truth value as it is written |
+ * | Anything else | As it is |
+ *
+ * A value that cannot be read as what it is compared with refuses the run,
+ * naming the attribute. A policy that does not resolve against its table,
+ * or is not a condition, refuses the run: a policy is never skipped.
  */
+
+/** The types a number is compared as. */
+const NUMBERS: ReadonlySet<BaseType> = new Set<BaseType>(["integer", "decimal", "float"]);
 
 /** The condition limiting a table's rows for a person; undefined when they see every row. */
 export function tablePolicy(
@@ -36,7 +53,7 @@ export function tablePolicy(
 ): Expr | undefined {
   const rows = table.access.rows;
   if (rows === "all") return undefined;
-  const applied = rows.map((policy) => applyAttributes(policy, attributes, table));
+  const applied = rows.map((policy) => applyAttributes(policy, attributes, table, options));
   const [only] = applied;
   const policy =
     applied.length === 0 ? lit(false) : applied.length === 1 && only ? only : call("or", applied);
@@ -55,7 +72,8 @@ export function tablePolicy(
 export function applyAttributes(
   policy: Expr,
   attributes: UserAttributes,
-  table: Pick<LoadedTable, "displayName">,
+  table: Pick<LoadedTable, "displayName" | "relation">,
+  options: ResolveOptions = {},
 ): Expr {
   let missing = false;
   walkExpr(policy, (node) => {
@@ -75,33 +93,78 @@ export function applyAttributes(
       `The row policy on ${table.displayName} compares with the attribute "${name}", which holds several values, in a way that cannot take several. Ask an administrator to compare it with "is" or "is one of".`,
     );
 
-  const put = (expr: Expr): Expr => {
+  const refuseValue = (name: string, what: string) =>
+    new NoviError(
+      "forbidden",
+      `The row policy on ${table.displayName} compares ${what} with the attribute "${name}", whose value is not one. Ask an administrator to correct the attribute.`,
+    );
+
+  /**
+   * What a call's attributes are compared with: the type of its first
+   * argument that is a column or a calculation, as it resolves on the
+   * table. Undefined when it has none, or that does not resolve.
+   */
+  const comparedWith = (args: readonly Expr[]): BaseType | undefined => {
+    const subject = args.find((arg) => arg.type !== "attribute" && arg.type !== "literal");
+    if (subject === undefined) return undefined;
+    const type = resolveTableExpression(subject, table.relation, options).expr.type;
+    return type === "unknown" ? undefined : type;
+  };
+
+  /** One value of an attribute as a constant of the type it is compared with. */
+  const constant = (
+    name: string,
+    value: string | number | boolean,
+    type: BaseType | undefined,
+  ): LiteralExpr => {
+    if (type !== undefined && NUMBERS.has(type) && typeof value === "string") {
+      const number = numberLiteral(value);
+      if (number === undefined) throw refuseValue(name, "a number");
+      return lit(number.value, number.as);
+    }
+    if (type === "boolean" && typeof value === "string") {
+      if (value !== "true" && value !== "false") throw refuseValue(name, "true or false");
+      return lit(value === "true");
+    }
+    if (type === "string" && typeof value !== "string") return lit(String(value));
+    return lit(value);
+  };
+
+  const put = (expr: Expr, type?: BaseType): Expr => {
     if (expr.type === "attribute") {
       const value = attribute(expr.name);
       if (Array.isArray(value)) throw refuseList(expr.name);
-      return lit(value);
+      return constant(expr.name, value, type);
     }
     if (expr.type !== "call") return expr;
+    const among = expr.args.some((arg) => arg.type === "attribute")
+      ? comparedWith(expr.args)
+      : undefined;
+    const nameOf = (arg: Expr) => (arg.type === "attribute" ? arg.name : "");
     const [first, second] = expr.args;
     if ((expr.fn === "=" || expr.fn === "!=") && expr.args.length === 2 && first && second) {
       const firstList = listOf(first);
       const secondList = listOf(second);
-      if (firstList && secondList) throw refuseList(first.type === "attribute" ? first.name : "");
+      if (firstList && secondList) throw refuseList(nameOf(first));
       const list = firstList ?? secondList;
       if (list) {
         const subject = firstList ? second : first;
-        return call(expr.fn === "=" ? "in" : "not-in", [put(subject), ...list.map((v) => lit(v))]);
+        const name = nameOf(firstList ? first : second);
+        return call(expr.fn === "=" ? "in" : "not-in", [
+          put(subject, among),
+          ...list.map((value) => constant(name, value, among)),
+        ]);
       }
     }
     if ((expr.fn === "in" || expr.fn === "not-in") && first) {
-      if (listOf(first)) throw refuseList(first.type === "attribute" ? first.name : "");
+      if (listOf(first)) throw refuseList(nameOf(first));
       const values = expr.args.slice(1).flatMap((arg) => {
         const list = listOf(arg);
-        return list ? list.map((v) => lit(v)) : [put(arg)];
+        return list ? list.map((value) => constant(nameOf(arg), value, among)) : [put(arg, among)];
       });
-      return { ...expr, args: [put(first), ...values] };
+      return { ...expr, args: [put(first, among), ...values] };
     }
-    return { ...expr, args: expr.args.map(put) };
+    return { ...expr, args: expr.args.map((arg) => put(arg, among)) };
   };
   return put(policy);
 }
