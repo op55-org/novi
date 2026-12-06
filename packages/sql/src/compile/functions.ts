@@ -310,6 +310,16 @@ export function binWriter(
       Number.isSafeInteger(binning.width) &&
       binning.width > 0 &&
       Number.isSafeInteger(binning.origin);
+    // Bins whose edges or whose count from the origin could pass a double's range.
+    const computable =
+      binning.width <= 2 ** 960 &&
+      Math.abs(binning.origin) <= 2 ** 1000 &&
+      Math.abs(binning.origin) / binning.width <= 2 ** 1000;
+    if (!whole && !computable) {
+      return context.unsupported(
+        "These bins are too wide, or start too far from zero, to compute. Choose a smaller width, or bins that start nearer zero.",
+      );
+    }
     const binned = { width: binning.width, origin: binning.origin, of: number, exact: whole };
     if (whole) {
       const x = value(number, context);
@@ -338,26 +348,34 @@ export function binWriter(
  */
 export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): Sql {
   const edges = binEdges(binning);
-  // A number this far from zero is its own bin's start (`HUGE_BINS`), and
-  // its quotient by the width could pass the largest double.
-  const huge = param(HUGE_BINS * Math.abs(binning.width), "number");
   const constant = (value: number) =>
     param(value, Number.isSafeInteger(value) ? "integer" : "number");
+  // An edge is a whole number over a power of ten: never past the range,
+  // nor too small to hold (`binWriter` refuses bins that would be).
+  const exact = dialect.quotient ?? dialect.divide;
   const edge = (index: Sql) => {
     const scaled = sql`(${index} * ${constant(edges.a)} + ${constant(edges.b)})`;
-    return edges.p === 1 ? scaled : dialect.divide(scaled, constant(edges.p));
+    return edges.p === 1 ? scaled : exact(scaled, constant(edges.p));
   };
-  const quotient = dialect.divide(
-    sql`(${number} - ${constant(binning.origin)})`,
-    constant(binning.width),
-  );
+  const difference = sql`(${number} - ${constant(binning.origin)})`;
+  const width = constant(binning.width);
+  // Where `divide` guards the division, the quotient is written without the
+  // guard: it is in range (`binWriter`'s bounds), and a difference too small
+  // to divide by the width without becoming zero has the floor of its sign.
+  const quotient =
+    dialect.quotient === undefined
+      ? dialect.divide(difference, width)
+      : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
   const guess = sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
   const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
-  // The number itself as a double, as the dialect's quotients are (a
-  // division by one is exact), so both branches have one type.
-  const itself = dialect.divide(number, constant(1));
-  return sql`(CASE WHEN ABS(${number}) >= ${huge} THEN ${itself} ELSE ${start} END)`;
+  // A number this far from zero is its own bin's start (`HUGE_BINS`), and
+  // its quotient by the width could pass the largest double. It is written
+  // as a double, as the dialect's quotients are (a division by one is
+  // exact), so both branches have one type.
+  const huge = HUGE_BINS * Math.abs(binning.width);
+  const itself = exact(number, constant(1));
+  return sql`(CASE WHEN ABS(${number}) >= ${param(huge, "number")} THEN ${itself} ELSE ${start} END)`;
 }
 
 /**
@@ -421,6 +439,58 @@ const infix =
  * An aggregate of one value. With `keepTime` (the smallest and largest) the
  * result is the time it picks, picked in time order (`TimeOps.sortable`).
  */
+/**
+ * Sums of doubles that never pass a double's range on the way, so a sum or
+ * an average whose value fits is that value on every engine, and one whose
+ * value does not is missing (`Dialect.finite`, or the guard where the
+ * engine would fail). Values of at least 2^-900 are summed scaled by 2^-64,
+ * which is exact for each (none becomes subnormal) and leaves room for 2^64
+ * of the largest; the rest are summed as they are, and cannot reach the
+ * range. The two are put together at the end. `sum` is the dialect's sum
+ * aggregate; the second part is missing exactly where no value is present.
+ */
+function scaledSums(value: Sql, sum: (value: Sql) => Sql): { large: Sql; small: Sql } {
+  const scaled = sql`ABS(${value}) >= ${raw(String(2 ** -900))}`;
+  return {
+    large: sum(sql`(CASE WHEN ${scaled} THEN ${value} * ${raw(String(2 ** -64))} ELSE 0 END)`),
+    small: sum(sql`(CASE WHEN ${scaled} THEN 0 ELSE ${value} END)`),
+  };
+}
+
+/** `large` scaled back by 2^64 and `small` added: missing past the range, before an engine that fails it computes it. */
+function scaledBack(large: Sql, small: Sql, dialect: Dialect): Sql {
+  const back = sql`(${large} * ${raw(String(2 ** 64))} + ${small})`;
+  if (dialect.finite) return back;
+  return sql`(CASE WHEN ABS(${large}) >= ${raw(String(2 ** 960))} THEN NULL ELSE ${back} END)`;
+}
+
+/** The sum of doubles (`scaledSums`). */
+export function doubleSum(
+  context: CallContext,
+  sum: (value: Sql) => Sql = (value) => sql`SUM(${value})`,
+): Compiled {
+  const { large, small } = scaledSums((context.args[0] as Compiled).sql, sum);
+  return { sql: scaledBack(large, small, context.dialect), type: "float" };
+}
+
+/** The average of doubles: each part of their sum (`scaledSums`) over their count. */
+export function doubleAverage(
+  context: CallContext,
+  sum: (value: Sql) => Sql = (value) => sql`SUM(${value})`,
+  count: (value: Sql) => Sql = (value) => sql`COUNT(${value})`,
+): Compiled {
+  const value = (context.args[0] as Compiled).sql;
+  const { large, small } = scaledSums(value, sum);
+  const { dialect } = context;
+  // The scaled part over the count stays in range and far from zero (it is
+  // zero, or at least 2^-1016 over fewer than 2^59 rows); the rest may not.
+  const scaled = (dialect.quotient ?? dialect.divide)(large, sql`NULLIF(${count(value)}, 0)`);
+  return {
+    sql: scaledBack(scaled, dialect.divide(small, count(value)), dialect),
+    type: "float",
+  };
+}
+
 const aggregate =
   (name: string, keepTime = false): FunctionWriter =>
   (context) => {
@@ -533,8 +603,12 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   },
   "count-distinct": (context) =>
     typed(sql`COUNT(DISTINCT ${(context.args[0] as Compiled).sql})`, "integer"),
-  sum: aggregate("SUM"),
-  avg: aggregate("AVG"),
+  sum: (context) =>
+    (context.args[0] as Compiled).type === "float" ? doubleSum(context) : aggregate("SUM")(context),
+  avg: (context) =>
+    (context.args[0] as Compiled).type === "float"
+      ? doubleAverage(context)
+      : aggregate("AVG")(context),
   min: aggregate("MIN", true),
   max: aggregate("MAX", true),
   stddev: aggregate("STDDEV_SAMP"),

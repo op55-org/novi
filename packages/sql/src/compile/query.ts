@@ -24,8 +24,9 @@ import {
 import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { type ColumnReader, ExprCompiler, type Statement } from "./expr.ts";
+import { type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
+import { pairwise, shareFinder, withShared } from "./share.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -212,13 +213,21 @@ const columnKey = (column: ScopeColumn): string =>
  */
 function customLevels(custom: readonly ResolvedNamed[]): number[] {
   const levels: number[] = [];
-  custom.forEach((named) => {
-    let level = 0;
-    for (const index of customsUsed(named.expr, new Set())) {
-      level = Math.max(level, (levels[index] ?? 0) + 1);
+  // A part shared out of an earlier custom column (`share.ts`) comes after it.
+  const level = (index: number): number => {
+    const known = levels[index];
+    if (known !== undefined) return known;
+    let found = 0;
+    const named = custom[index];
+    if (named !== undefined) {
+      for (const used of customsUsed(named.expr, new Set())) {
+        found = Math.max(found, level(used) + 1);
+      }
     }
-    levels.push(level);
-  });
+    levels[index] = found;
+    return found;
+  };
+  for (let index = 0; index < custom.length; index++) level(index);
   return levels;
 }
 
@@ -485,6 +494,40 @@ export class QueryCompiler {
     return { sql: text.sql, type: "string", storedText: text, databaseType };
   }
 
+  /**
+   * The parts of a step a dialect's writers would write more than once, at
+   * a size worth computing once (`share.ts`): found by compiling the step on
+   * trial, apart from the statement.
+   */
+  private repeated(stage: ResolvedStage, reader: ColumnReader): Set<ResolvedExpr> {
+    const { observe, shared } = shareFinder();
+    const trial = new Statement(
+      this.statement.dialect,
+      this.statement.settings,
+      this.statement.functions,
+    );
+    const customs: Compiled[] = [];
+    let outputs: Compiled[] = [];
+    const standIn = (value: Compiled | undefined): Compiled =>
+      value === undefined
+        ? { sql: raw("NULL"), type: "unknown" }
+        : { ...value, sql: sql`${raw("?")}` };
+    const compiler = new ExprCompiler(
+      trial,
+      {
+        ...reader,
+        custom: (index) => standIn(customs[index]),
+        output: (index) => standIn(outputs[index]),
+      },
+      observe,
+    );
+    for (const named of stage.custom) customs.push(compiler.compile(named.expr));
+    outputs = stage.outputs.map((output) => compiler.compile(output.expr));
+    for (const filter of stage.filters) compiler.compile(filter, "condition");
+    for (const order of stage.orderBy) compiler.compile(order.expr);
+    return shared;
+  }
+
   /** Refuses a step whose aggregates the dialect cannot compute together (`Dialect.aggregateConflict`). */
   private checkAggregates(stage: ResolvedStage): void {
     const { dialect } = this.statement;
@@ -513,7 +556,7 @@ export class QueryCompiler {
   }
 
   private stage(
-    stage: ResolvedStage,
+    given: ResolvedStage,
     input: FromItem,
     how: {
       final: boolean;
@@ -527,6 +570,7 @@ export class QueryCompiler {
   ): CompiledSelect {
     const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
+    let stage = given;
     this.checkAggregates(stage);
     const items = new Map<string, FromItem>([["source", input]]);
     const joins: Sql[] = [];
@@ -572,6 +616,10 @@ export class QueryCompiler {
       joins.push(sql`${word(STRATEGY, join.strategy)} ${item.sql} ON ${on.sql}`);
     }
 
+    // Parts a dialect writes more than once are computed once (`share.ts`).
+    stage = pairwise(stage);
+    const sharing = withShared(stage, this.repeated(stage, inputReader));
+    stage = sharing.stage;
     // Custom columns that read other custom columns are computed once each,
     // a select per level of dependency, so the statement grows with the
     // question rather than doubling at each level.
@@ -582,7 +630,7 @@ export class QueryCompiler {
       "",
     )}`;
     let reader: ColumnReader = inputReader;
-    const layered = deepest > 0;
+    const layered = deepest > 0 || sharing.added > 0;
     // Each filter with the deepest level of custom column it reads (-1 for none).
     const remaining: { expr: ResolvedExpr; level: number }[] = stage.filters.map((filter) => {
       let level = -1;

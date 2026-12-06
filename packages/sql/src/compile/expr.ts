@@ -104,14 +104,27 @@ function argumentUse(call: ResolvedCall, index: number): Use {
   }
 }
 
+/**
+ * Told of each call a dialect's writer compiled, with its arguments as
+ * compiled; what it returns is used in the call's place. `share.ts` uses it
+ * to find arguments a writer repeats.
+ */
+export type CallObserver = (
+  call: ResolvedCall,
+  args: readonly Compiled[],
+  compiled: Compiled,
+) => Compiled;
+
 /** Compiles expressions of one scope. */
 export class ExprCompiler {
   private readonly statement: Statement;
   private readonly reader: ColumnReader;
+  private readonly observe: CallObserver | undefined;
 
-  constructor(statement: Statement, reader: ColumnReader) {
+  constructor(statement: Statement, reader: ColumnReader, observe?: CallObserver) {
     this.statement = statement;
     this.reader = reader;
+    this.observe = observe;
   }
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
@@ -189,6 +202,7 @@ export class ExprCompiler {
       if (compiled.type === "float" && dialect.finite && OVERFLOWS.has(call.fn.name)) {
         compiled = { ...compiled, sql: dialect.finite(compiled.sql) };
       }
+      if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
     } else {
       const expansion = expandCall(call, this.statement.functions);
       if (!expansion) {

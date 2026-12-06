@@ -270,19 +270,21 @@ describe("a double past a double's range is missing inside the statement", () =>
     }
   });
 
-  it("makes arithmetic past the range missing, or fails it, but never holds infinity", async () => {
-    for (const expr of [
-      call("*", [col("big"), col("ten")]),
-      call("+", [col("big"), col("big")]),
-      call("-", [call("-", [col("big")]), col("big")]),
-    ]) {
+  it("makes a sum, difference, or product past the range missing, and one too small zero", async () => {
+    for (const [expr, expected] of [
+      [call("*", [col("big"), col("ten")]), MISSING],
+      [call("+", [col("big"), col("big")]), MISSING],
+      [call("-", [call("-", [col("big")]), col("big")]), MISSING],
+      [call("+", [col("big"), col("big"), call("-", [col("big")])]), MISSING],
+      [call("*", [col("tiny"), col("tiny")]), ZERO],
+      [call("*", [call("/", [col("ten"), col("big")]), col("tiny")]), ZERO],
+    ] as const) {
       for (const engine of engines) {
         const outcome = await answer(engine, held(expr));
-        // Engines that fail a double past its range (no `finite`) fail it.
-        const expected = engine.dialect.finite
-          ? { rows: [MISSING] }
-          : { failed: expect.anything() };
-        expect({ engine: engine.id, outcome }).toEqual({ engine: engine.id, outcome: expected });
+        expect({ engine: engine.id, outcome }).toEqual({
+          engine: engine.id,
+          outcome: { rows: [expected] },
+        });
       }
     }
   });

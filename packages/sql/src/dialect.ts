@@ -336,6 +336,14 @@ export interface Dialect extends RenderTarget {
    * when the quotient is past it (`guardedDivide`).
    */
   divide(dividend: Sql, divisor: Sql): Sql;
+  /**
+   * True division the compiler knows needs no guard: by a divisor that is
+   * never zero (a constant, or a count made missing where it is zero), with
+   * a quotient it knows is in a double's range and not too small to hold (a
+   * bin's edges, a scaled sum over its count). Absent where `divide` writes
+   * no guard around the division, which is then used.
+   */
+  quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */

@@ -1,6 +1,6 @@
 import { NoviError, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, TextMatch } from "../dialect.ts";
+import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
 import { raw, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
@@ -242,14 +242,98 @@ const DOUBLE_MAX = "1.7976931348623157e308";
 /** The smallest double above zero, as SQL text. */
 const DOUBLE_TINY = "4.9406564584124654e-324";
 
+/** 2^`power`, as SQL text that reads back as exactly that double. */
+const two = (power: number): Sql => raw(String(2 ** power));
+
+/** Just under one, so a bound computed with one rounding is kept clear of the range's edge. */
+const UNDER_ONE = raw("0.99999999999999");
+
+/*
+ * Double arithmetic for an engine that fails a result past a double's
+ * range, or one too small to be told from zero (PostgreSQL, Redshift,
+ * MySQL), where others hold infinity or zero: a result past the largest
+ * double is missing, by the rules, and one too small to hold is zero, as on
+ * those others. The edge is decided exactly as IEEE 754 rounding decides it
+ * (a result is past the range when it rounds to infinity), by computing the
+ * result halved, which rounds the same way and stays in range; ordinary
+ * operands take the first branch and no more.
+ *
+ * No step can fail, whatever the values: PostgreSQL computes a part whose
+ * operands are constants while planning, even in a branch the values would
+ * not take, unless that branch's own condition is a constant that is false.
+ * So each branch that scales an operand is entered on a condition on that
+ * operand's own size.
+ */
+
+/** `a + b` or `a - b` of doubles: a sum past the range is missing. */
+export function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
+  const op = raw(` ${operator} `);
+  const small = sql`(ABS(${a}) < ${two(1022)} AND ABS(${b}) < ${two(1022)}) OR ABS(${a}) < ${two(960)} OR ABS(${b}) < ${two(960)}`;
+  // Here both are at least 2^960, so halving each is exact, and their halves' sum is in range.
+  const halved = sql`ABS(${a} * 0.5${op}${b} * 0.5) >= ${two(1023)}`;
+  return sql`(CASE WHEN ${small} THEN ${a}${op}${b} WHEN ${halved} THEN NULL ELSE ${a}${op}${b} END)`;
+}
+
+/**
+ * `a × b` of doubles: missing past the range, and zero where the product
+ * is too small to hold. A product within 2^-1075 by less than a unit in its
+ * 53rd bit is taken as zero (IEEE 754 rounds it up to the smallest double).
+ */
+export function guardedProduct(a: Sql, b: Sql): Sql {
+  const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-537)} AND ${two(511)}`;
+  const product = sql`${a} * ${b}`;
+  // Both above one: past the range for certain, or decided from the halved product.
+  const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${product} END)`;
+  // Both below one: zero for certain, or decided from the product scaled by 2^54.
+  const small = sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN ${a} * 0 WHEN ABS((${a} * ${two(54)}) * ${b}) <= ${two(-1021)} THEN ${a} * 0 ELSE ${product} END)`;
+  return sql`(CASE WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 OR ${b} = 0 THEN ${product} WHEN ABS(${a}) > 1 AND ABS(${b}) > 1 THEN ${large} WHEN ABS(${a}) < 1 AND ABS(${b}) < 1 THEN ${small} ELSE ${product} END)`;
+}
+
+/**
+ * True division of doubles, missing when dividing by zero or past the
+ * range, and zero where the quotient is too small to hold: there exactly,
+ * as `|a| × 2^54 ≤ |b| × 2^-1021`, both sides exact.
+ */
+export function exactDivide(a: Sql, b: Sql): Sql {
+  const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-511)} AND ${two(511)}`;
+  const quotient = sql`${a} / ${b}`;
+  // |b| < 1: past the range only where |a| ≥ |b| × 2^1022, so |a| ≥ 2^-52.
+  const large = sql`(CASE WHEN ABS(${a}) >= ABS(${b}) * ${two(1022)} THEN (CASE WHEN ABS(${a}) * ${UNDER_ONE} > ABS(${b}) * ${raw(DOUBLE_MAX)} THEN NULL WHEN ABS((${a} * 0.5) / ${b}) >= ${two(1023)} THEN NULL ELSE ${quotient} END) ELSE ${quotient} END)`;
+  // |b| > 1: zero only where |a| ≤ |b| × 2^-1075, so |a| < 1.
+  const small = sql`(CASE WHEN ABS(${a}) * ${two(54)} <= ABS(${b}) * ${two(-1021)} THEN ${a} * 0 ELSE ${quotient} END)`;
+  return sql`(CASE WHEN ${b} = 0 THEN NULL WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 THEN ${quotient} WHEN ABS(${b}) < 1 AND ABS(${a}) >= ${two(-52)} THEN ${large} WHEN ABS(${b}) > 1 AND ABS(${a}) < 1 THEN ${small} ELSE ${quotient} END)`;
+}
+
+/**
+ * `+`, `-`, and `*` with a double result written through the guards above,
+ * each operand as a double (`double`); others as `writers` write them.
+ */
+export function guardedArithmetic(
+  writers: Record<"+" | "-" | "*" | "abs", FunctionWriter>,
+  double: (value: Sql) => Sql,
+): Record<"+" | "-" | "*" | "abs", FunctionWriter> {
+  const binary =
+    (name: "+" | "-" | "*", guard: (a: Sql, b: Sql) => Sql): FunctionWriter =>
+    (context) => {
+      const [left, right] = context.args as [Compiled, Compiled | undefined];
+      if (context.call.type !== "float" || right === undefined || context.args.length !== 2) {
+        return writers[name](context);
+      }
+      return { sql: guard(double(left.sql), double(right.sql)), type: "float" };
+    };
+  return {
+    ...writers,
+    "+": binary("+", (a, b) => guardedSum(a, b, "+")),
+    "-": binary("-", (a, b) => guardedSum(a, b, "-")),
+    "*": binary("*", guardedProduct),
+  };
+}
+
 /**
  * True division of doubles for an engine that fails a quotient past a
- * double's range (PostgreSQL, Redshift, MySQL) where others hold infinity
- * or zero: a quotient past the largest double is missing, by the rules, and
- * one too small to hold is zero, as on those others. Missing when dividing
- * by zero. The tests never leave a double's range themselves, whatever the
- * values: PostgreSQL computes a test with constants while planning, and
- * would fail there.
+ * double's range, decided with one rounded bound each way: a quotient past
+ * the largest double is missing, and one too small to hold is zero, near
+ * those edges to within a rounding. Missing when dividing by zero.
  */
 export function guardedDivide(a: Sql, b: Sql): Sql {
   const top = sql`ABS(${a})`;
@@ -261,7 +345,11 @@ export function guardedDivide(a: Sql, b: Sql): Sql {
 
 /** True division in `double precision`, missing when dividing by zero or past a double's range. */
 export const doubleDivide = (a: Sql, b: Sql): Sql =>
-  guardedDivide(sql`CAST(${a} AS double precision)`, sql`CAST(${b} AS double precision)`);
+  exactDivide(sql`CAST(${a} AS double precision)`, sql`CAST(${b} AS double precision)`);
+
+/** Division in `double precision` with no guard, for `Dialect.quotient`. */
+export const doubleQuotient = (a: Sql, b: Sql): Sql =>
+  sql`(CAST(${a} AS double precision) / CAST(${b} AS double precision))`;
 
 /**
  * An error from an engine that reports PostgreSQL's SQLSTATE codes (`code`)

@@ -98,7 +98,8 @@ describe("custom columns built on each other", () => {
 });
 
 describe("the statement budget", () => {
-  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
+  it("computes once a part a dialect writes twice, so a row's expression grows linearly", () => {
+    // PostgreSQL's square root tests its argument before computing it: it writes it twice.
     let expr: Expr = col("total");
     for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
     const resolved = resolve(
@@ -106,6 +107,24 @@ describe("the statement budget", () => {
         fields: [col("id")],
         filters: [call(">", [expr, lit(0)])],
       }),
+      metadataFrom(relations("postgres")),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const { result, ms, heapMb } = measure(() =>
+      tryCompile(resolved, postgres, { reportTimeZone: "UTC", weekStart: 1 }),
+    );
+    expect(ms).toBeLessThan(1000);
+    expect(heapMb).toBeLessThan(8);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.request.text.length).toBeLessThan(100_000);
+  });
+
+  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
+    // Over an aggregate, nothing can be computed before the step: each level doubles.
+    let expr: Expr = call("sum", [col("total")]);
+    for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
+    const resolved = resolve(
+      tableQuery("postgres", "orders", { aggregations: [{ name: "root", expr }] }),
       metadataFrom(relations("postgres")),
     );
     expect(resolved.diagnostics).toEqual([]);

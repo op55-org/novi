@@ -268,7 +268,9 @@ a bin counts are the rows its filter and its drill select. A filter that is
 a range touches the column as stored; one on the bin itself reads every
 row. A decimal in a fractional bin is binned as the engine makes it a
 double, which is the nearest double only while its digits fit one:
-ClickHouse divides the digits, as a double, by a power of ten.
+ClickHouse divides the digits, as a double, by a power of ten. Bins of
+doubles wider than 2^960, or starting more than 2^1000 from zero or 2^1000
+widths from it, are refused: their edges could pass a double's range.
 
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
@@ -311,15 +313,34 @@ is offered only where the engine has an approximate distinct count
 
 **Numbers past what an engine holds.** A double past a double's range is
 missing inside the statement, not infinite or not a number, so it is
-missing to every later step: reading text (`to-number`), division, powers,
-and exponentials give missing there on every engine (a result too small to
-hold is zero), and on engines that hold infinity (DuckDB, ClickHouse,
-SQLite) so does every other arithmetic and aggregate of doubles
-(`Dialect.finite`). PostgreSQL, Redshift, and MySQL fail a sum, product, or
-aggregate of doubles past the range instead. Whole-number arithmetic never
-wraps, fails, or narrows on a value the engine's widest whole-number type
-holds; past that it fails with one message on every engine
-(`NUMBER_OVERFLOW`).
+missing to every later step, and a result too small to hold is zero, on
+every engine. Engines that hold infinity (DuckDB, ClickHouse, SQLite) pass
+each double that can leave the range through `Dialect.finite`. On engines
+that fail instead (PostgreSQL, Redshift), each sum, difference, product,
+and quotient is guarded before the engine computes it (`guardedSum`,
+`guardedProduct`, `exactDivide` in `dialects/common.ts`), and no step of a
+guard can fail whatever the values. The edge is where IEEE 754 rounding
+puts it: a result past the range is one that rounds to infinity. One
+exception: a product within a unit of its 53rd bit of 2^-1075 is taken as
+zero where IEEE 754 rounds it up to the smallest double. Powers and
+exponentials are decided from logarithms, to within a rounding at the edge.
+
+A sum or an average of doubles is computed in two parts that never leave
+the range on the way: values of at least 2^-900 scaled by 2^-64 (exactly),
+and the rest as they are (`doubleSum`, `doubleAverage`). So it is missing
+only where its value is past the range: the average of four 1e308 is 1e308
+on every engine, and their sum is missing.
+
+Whole-number arithmetic never wraps, and never fails or narrows on a result
+the widest type the dialect computes it in holds:
+
+| Engine | Whole numbers are computed as | Past that |
+| --- | --- | --- |
+| SQLite | 64-bit integers (`novi_add`, `novi_sub`, `novi_mul`) | Fails with `NUMBER_OVERFLOW` |
+| PostgreSQL, Redshift | `bigint` | Fails with `NUMBER_OVERFLOW` |
+| DuckDB | `HUGEINT` (128 bits), which every sum, difference, and bin of 64-bit numbers fits | Fails with `NUMBER_OVERFLOW`; `UHUGEINT` columns are not offered |
+| ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
+| MySQL | As its row in [Data sources](#data-sources) says | |
 
 **Limits (R7).**
 
@@ -336,6 +357,21 @@ grows the statement linearly. A dialect whose planner would merge those
 subqueries back, copying each definition into its uses, names a `fence`
 that stops it (`OFFSET 0` on PostgreSQL). The query library's walks over
 custom columns visit each once.
+
+A dialect's writer may also write an argument more than once: a guard
+tests a double before computing with it, a reading is converted through
+the offsets either side of it. An argument it repeats whose SQL is 500
+characters or more is computed once, as a custom column of the step in a
+subquery before the step's own (`compile/share.ts`), found by compiling the
+step once on trial. So a chain of guarded arithmetic, or of moved times,
+grows linearly too. Only a part that reads a column and holds no aggregate
+is taken out; a chain over an aggregate still multiplies, and is refused
+past the budget. Redshift names no fence (the ones its planner is known to
+respect gather a subquery's rows in one place), so its planner may merge
+such subqueries back; the PostgreSQL stand-in for it does, and runs out of
+memory on a chain of a dozen guarded steps. DuckDB expands `NULLIF` into a
+`CASE` that copies its argument where the compiler cannot see it, so its
+dialect writes no `NULLIF` around a computed value.
 
 ### Native queries
 
@@ -498,9 +534,9 @@ Engine requirements the dialects rely on:
 | Engine | Needs |
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
-| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. The average of doubles is their sum over their count: PostgreSQL's `AVG` also sums their squares, which overflows at a double's extremes where the average does not. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
+| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. `ENUM` and `SET` columns are read as text (`CAST(… AS CHAR)`), which sorts by the connection's collation rather than by the declaration; a filter for one value compares an `ENUM` as stored. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
-| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built

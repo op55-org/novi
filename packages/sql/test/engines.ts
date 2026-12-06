@@ -1,5 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
+import {
+  type DuckDBConnection,
+  DuckDBInstance,
+  type DuckDBPreparedStatement,
+} from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
 import { clockStart, parseTime, SQLITE_FUNCTIONS, zonedParts } from "@novi/core";
@@ -123,6 +127,17 @@ async function openSqlite(): Promise<Engine> {
   };
 }
 
+/** Binds values as the driver does: a whole double past 64 bits as the double it is. */
+function bindDuckdb(prepared: DuckDBPreparedStatement, params: readonly SqlParam[]): void {
+  params.forEach((value, index) => {
+    if (typeof value === "number" && (value >= 2 ** 63 || value < -(2 ** 63))) {
+      prepared.bindDouble(index + 1, value);
+    } else {
+      prepared.bindValue(index + 1, value);
+    }
+  });
+}
+
 async function openDuckdb(): Promise<Engine> {
   const instance = await DuckDBInstance.create(":memory:", { TimeZone: "UTC" });
   const connection: DuckDBConnection = await instance.connect();
@@ -152,19 +167,15 @@ async function openDuckdb(): Promise<Engine> {
       );
       const values = columns.map(([, t], index) => `CAST($${index + 1} AS ${t})`).join(", ");
       for (const row of rows) {
-        await connection.run(`INSERT INTO ${name} VALUES (${values})`, row as never);
+        const prepared = await connection.prepare(`INSERT INTO ${name} VALUES (${values})`);
+        bindDuckdb(prepared, row);
+        await prepared.run();
+        prepared.destroySync();
       }
     },
     async raw(text, params) {
-      // As the driver binds: a whole double past 64 bits as the double it is.
       const prepared = await connection.prepare(text);
-      params.forEach((value, index) => {
-        if (typeof value === "number" && (value >= 2 ** 63 || value < -(2 ** 63))) {
-          prepared.bindDouble(index + 1, value);
-        } else {
-          prepared.bindValue(index + 1, value);
-        }
-      });
+      bindDuckdb(prepared, params);
       const reader = await prepared.runAndReadAll();
       prepared.destroySync();
       const kinds = reader.columnTypes().map((type) => String(type));
@@ -313,6 +324,17 @@ async function openClickhouse(): Promise<Engine | null> {
     const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+)?Z$/;
     // One statement, so the table is one part, as a loaded table is.
     if (rows.length === 0) return;
+    // Past the thousand values ClickHouse takes as parameters, the rows go in the body.
+    if (rows.length * typed.length > 900) {
+      const body = rows.map((row) => JSON.stringify(row)).join("\n");
+      const query = new URLSearchParams({
+        ...Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, String(value)])),
+        query: `INSERT INTO ${name} FORMAT JSONCompactEachRow`,
+      });
+      const response = await fetch(`${url}/?${query}`, { method: "POST", body });
+      if (!response.ok) throw new Error(await response.text());
+      return;
+    }
     const tuples = rows.map(
       (_, row) =>
         `(${typed.map(([, t], index) => `{p${row * typed.length + index + 1}:${t}}`).join(", ")})`,

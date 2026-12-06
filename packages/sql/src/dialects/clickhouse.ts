@@ -70,6 +70,9 @@ import {
  *   rather than cutting its answer short. (The driver sets the result
  *   limits itself.)
  * - `skip_unavailable_shards`: a cluster's answer is never partial.
+ * - `precise_float_parsing`: text read as a number (`to-number`) is the
+ *   double nearest it. Without it, about a third of doubles written as text
+ *   read back as a neighbouring double.
  */
 const SETTINGS = {
   join_use_nulls: 1,
@@ -94,6 +97,7 @@ const SETTINGS = {
   distinct_overflow_mode: "throw",
   transfer_overflow_mode: "throw",
   skip_unavailable_shards: 0,
+  precise_float_parsing: 1,
 } as const;
 
 const zone = (name: string): Sql => param(name, "zone");
@@ -476,8 +480,7 @@ export const clickhouse: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  // No statement holds an infinity, so no arithmetic makes NaN from one.
-  finite: (value) => sql`nullIf(nullIf(${value}, inf), -inf)`,
+  finite: (value) => sql`ifNotFinite(${value}, NULL)`,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,

@@ -1,6 +1,7 @@
 import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
+  doubleAverage,
   likePattern,
   powerWriter,
   roundDigits,
@@ -15,8 +16,10 @@ import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   dateTrunc,
   doubleDivide,
+  doubleQuotient,
   errorField,
   extractPart,
+  guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -273,7 +276,7 @@ const functions: Record<string, FunctionWriter> = {
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
-  ...widenedArithmetic(wide),
+  ...guardedArithmetic(widenedArithmetic(wide), (value) => sql`CAST(${value} AS DOUBLE PRECISION)`),
   bin: binWriter(undefined, wide),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
@@ -334,10 +337,10 @@ const functions: Record<string, FunctionWriter> = {
     return { sql: sql`DLOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, type: "float" };
   },
   // AVG of whole numbers is a whole number in Redshift, and of decimals keeps their scale.
-  avg: (context) => ({
-    sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`,
-    type: "float",
-  }),
+  avg: (context) =>
+    first(context).type === "float"
+      ? doubleAverage(context)
+      : { sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`, type: "float" },
   median: percentile(0.5),
   percentile: (context) => percentile(Number(context.call.options.p))(context),
   "approx-distinct": (context) => ({
@@ -522,6 +525,7 @@ export const redshift: Dialect = {
   aggregateConflict,
   orderKey: nullsLast,
   divide: doubleDivide,
+  quotient: doubleQuotient,
   // DIV() is not in Redshift; whole numbers divided are truncated toward zero.
   intDivide: (a, b) => sql`(CAST(${a} AS BIGINT) / CAST(${b} AS BIGINT))`,
   truncate: (value) => sql`TRUNC(${value})`,

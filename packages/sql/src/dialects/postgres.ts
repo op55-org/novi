@@ -9,7 +9,9 @@ import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   dateTrunc,
   doubleDivide,
+  doubleQuotient,
   extractPart,
+  guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
@@ -61,7 +63,7 @@ const wide = (value: Compiled): Sql => sql`CAST(${value.sql} AS bigint)`;
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
-  ...widenedArithmetic(wide),
+  ...guardedArithmetic(widenedArithmetic(wide), (value) => sql`CAST(${value} AS double precision)`),
   bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
   concat: (context) => ({
     sql: sql`CONCAT(${join(
@@ -87,14 +89,6 @@ const functions: Record<string, FunctionWriter> = {
       sql: sql`ROUND(${number}, ${raw(String(roundDigits(context)))})`,
       type: context.call.type,
     };
-  },
-  // PostgreSQL's AVG of doubles also sums their squares, which overflows a
-  // double at its extremes where the average does not; the sum alone does not.
-  avg: (context) => {
-    const value = context.args[0] as Compiled;
-    if (value.type !== "float") return { sql: sql`AVG(${value.sql})`, type: "float" };
-    const number = sql`CAST(${value.sql} AS double precision)`;
-    return { sql: sql`(SUM(${number}) / NULLIF(COUNT(${number}), 0))`, type: "float" };
   },
   median: (context) => ({
     sql: sql`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${(context.args[0] as Compiled).sql})`,
@@ -245,6 +239,7 @@ export const postgres: Dialect = {
   orderKey: nullsLast,
   storedText,
   divide: doubleDivide,
+  quotient: doubleQuotient,
   intDivide: (a, b) => sql`DIV(${a}, ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS integer)`,

@@ -1,6 +1,7 @@
 import type { TimeUnit } from "@novi/core";
 import {
   binWriter,
+  doubleSum,
   roundDigits,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
@@ -231,6 +232,7 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT") {
       return context.unsupported(UNSIGNED_HUGE);
     }
+    if (value.type === "float") return doubleSum(context);
     // DuckDB sums whole numbers as HUGEINTs.
     const summed: Compiled = { sql: sql`SUM(${value.sql})`, type: context.call.type };
     return value.type === "integer" ? { ...summed, databaseType: "HUGEINT" } : summed;
@@ -405,10 +407,12 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  // NaN equals itself in DuckDB, so NULLIF finds it.
-  finite: (value) =>
-    sql`NULLIF(NULLIF(NULLIF(${value}, CAST('Infinity' AS DOUBLE)), CAST('-Infinity' AS DOUBLE)), CAST('NaN' AS DOUBLE))`,
-  divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
+  // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
+  // of the compiler's sharing (`share.ts`): nested, the copies multiply until
+  // binding runs out of memory. So each value is written where it is used.
+  finite: (value) => sql`(CASE WHEN ISFINITE(${value}) THEN ${value} END)`,
+  divide: (a, b) =>
+    sql`(CAST(${a} AS DOUBLE) / (CASE WHEN CAST(${b} AS DOUBLE) <> 0 THEN CAST(${b} AS DOUBLE) END))`,
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
