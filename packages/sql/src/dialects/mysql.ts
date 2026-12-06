@@ -1,4 +1,4 @@
-import { sql } from "../sql.ts";
+import { raw, sql } from "../sql.ts";
 import { quoted } from "./common.ts";
 import { mysqlFamily } from "./mysql-family.ts";
 
@@ -22,6 +22,7 @@ export const mysql = mysqlFamily({
   // range, which ends 3:14:08 later, so it is asked of the instant moved by that.
   convertible: (instant) =>
     sql`(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(FROM_UNIXTIME(NULLIF(UNIX_TIMESTAMP(${instant}), 0)) + INTERVAL '3:14:08' HOUR_SECOND), 0)) - INTERVAL '3:14:08' HOUR_SECOND)`,
+  lastConvertible: raw("CAST('3001-01-18 23:59:59' AS DATETIME(6))"),
   // NO PAD, by code point; its LOWER and UPPER map by Unicode 9.0's case tables.
   binaryCollation: "utf8mb4_0900_bin",
   caseCollation: "utf8mb4_0900_bin",

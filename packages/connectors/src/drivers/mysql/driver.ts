@@ -10,14 +10,10 @@ export const MYSQL_SERVER: MysqlFamilyServer = {
   id: "mysql",
   displayName: "MySQL (experimental)",
   product: "MySQL",
-  otherProduct: (version) =>
-    /mariadb/i.test(version)
-      ? `This server runs MariaDB ${version}, which Novi reads as an engine of its own. Choose MariaDB as this data source's engine.`
-      : null,
-  minimum: {
-    version: [8, 0, 28],
-    because: "it converts times between zones up to the year 3000 from 8.0.28 on",
-  },
+  // 8.0.28 on a 64-bit server, which converts times between zones past
+  // 2038: its probe asks the server for that (`PROBES`), whatever its
+  // version says.
+  minimum: null,
   // max_execution_time counts milliseconds.
   timeLimit: (ms) => ["max_execution_time", Math.max(1, Math.floor(ms))],
   // ER_QUERY_TIMEOUT

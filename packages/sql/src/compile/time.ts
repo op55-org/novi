@@ -267,11 +267,16 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${coarse} AND ${exact})`;
   };
 
-  /** A value compared with an instant: as stored where it can be, else converted. */
+  /**
+   * A value compared with an instant: as stored where it can be, and only
+   * where the column as read is present (`StoredRead.present`); else
+   * converted.
+   */
   const compareInstant = (operator: Comparison, value: Compiled, at: number): Sql => {
     if (value.stored) {
       const fast = compareStored(operator, value.stored, at, value.databaseType);
-      if (fast) return fast;
+      const present = value.storedRead?.present;
+      if (fast) return present === undefined ? fast : sql`(${fast} AND ${present})`;
     }
     if (value.time === "date") return compareDate(operator, value.sql, at, report);
     return sql`(${toInstant(value)} ${raw(operator)} ${param(at, "instant")})`;

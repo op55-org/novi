@@ -458,7 +458,12 @@ export class QueryCompiler {
     const storage =
       info.temporalStorage ??
       (column.baseType === "date" ? "date" : this.statement.dialect.defaultTemporalStorage);
-    const read = this.statement.dialect.time.read(reference, storage, {
+    // A time the dialect reads through an expression (a date that names no day) is read so first.
+    const through = this.statement.dialect.storedRead?.(reference, {
+      baseType: column.baseType,
+      databaseType,
+    });
+    const read = this.statement.dialect.time.read(through?.sql ?? reference, storage, {
       sourceZone: this.statement.settings.sourceTimeZone,
       type: column.baseType === "date" ? "date" : "datetime",
     });
@@ -468,6 +473,7 @@ export class QueryCompiler {
       time: read.time,
       stored: { storage, column: reference },
       databaseType,
+      storedRead: through,
     };
   }
 
@@ -482,7 +488,7 @@ export class QueryCompiler {
       if (text !== undefined) return text;
     }
     const value: Compiled = { sql: reference, ...carried(found) };
-    return (found.stored && found.time === undefined && this.storedRead(reference, value)) || value;
+    return (found.stored && this.storedRead(reference, value)) || value;
   }
 
   /**
@@ -611,7 +617,8 @@ export class QueryCompiler {
       const item = this.table(via.table, via.relation, `stages[${stage.index}]`);
       items.set(`via:${via.path.join("\u0000")}`, item);
       const key = read(via.key);
-      const keyColumn = key.stored?.column ?? key.storedText?.column ?? key.sql;
+      const keyColumn =
+        key.stored?.column ?? key.storedText?.column ?? key.storedRead?.column ?? key.sql;
       joins.push(
         sql`LEFT JOIN ${item.sql} ON ${keyColumn} = ${raw(item.alias)}.${ident(via.target.name)}`,
       );
