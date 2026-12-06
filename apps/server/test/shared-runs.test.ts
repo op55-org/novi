@@ -111,68 +111,81 @@ function serverOf(index: number, servers: number): number {
 }
 
 describe("one warehouse behind three servers", () => {
-  it("runs 30 distinct statements once for 200 runs, never more than its limit at a time", {
-    timeout: 60_000,
-  }, async () => {
-    const LIMIT = 5;
-    cluster = await startCluster({
-      servers: 3,
-      statementLimit: LIMIT,
-      delayMs: 150,
-      runLimits: { perUser: 50, userQueueLength: 100, queueLength: 100, queueWaitMs: 30_000 },
-    });
-    const on = cluster;
-    const executedBy = on.servers.map(() => 0);
-    on.servers.forEach((server, index) => {
-      server.novi.services.pipeline.hooks.add("afterExecute", (view) => {
-        if (!view.cacheHit) executedBy[index] = (executedBy[index] ?? 0) + 1;
-        return undefined;
+  it.each([
+    { signals: "none" as const, how: "looking on their own" },
+    { signals: "bus" as const, how: "signalled" },
+  ])(
+    "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
+    {
+      timeout: 60_000,
+    },
+    async ({ signals }) => {
+      const LIMIT = 5;
+      cluster = await startCluster({
+        servers: 3,
+        statementLimit: LIMIT,
+        delayMs: 150,
+        signals,
+        runLimits: { perUser: 50, userQueueLength: 100, queueLength: 100, queueWaitMs: 30_000 },
       });
-    });
-    // Every statement waits until all 200 runs are waiting on one: then each starts once.
-    const gate = opening();
-    on.source.hold = () => gate.promise;
-    const peaks = on.servers.map(() => 0);
-    const sampler = setInterval(() => {
+      const on = cluster;
+      const executedBy = on.servers.map(() => 0);
       on.servers.forEach((server, index) => {
-        peaks[index] = Math.max(peaks[index] ?? 0, server.novi.services.pipeline.memory.held);
+        server.novi.services.pipeline.hooks.add("afterExecute", (view) => {
+          if (!view.cacheHit) executedBy[index] = (executedBy[index] ?? 0) + 1;
+          return undefined;
+        });
       });
-    }, 5);
-    const runs = Array.from({ length: 200 }, (_, index) =>
-      run(on, serverOf(index, 3), "analyst", on.native(`select ${index % 30} as n`)),
-    );
-    const waiting = () =>
-      on.servers.reduce((sum, server) => sum + server.novi.services.pipeline.executions.waiters, 0);
-    let settled = 0;
-    for (const answer of runs) void answer.finally(() => settled++);
-    await waitFor(() => waiting() + settled >= 200, 30_000);
-    gate.open();
-    const answers = await Promise.all(runs);
-    expect(answers.filter((answer) => answer.error !== null).map((answer) => answer.error)).toEqual(
-      [],
-    );
-    clearInterval(sampler);
-    expect(answers.filter((answer) => answer.result !== null)).toHaveLength(200);
-    expect(on.source.received).toHaveLength(30);
-    expect(new Set(on.source.received.map((statement) => statement.text)).size).toBe(30);
-    expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
-    expect(on.source.peak).toBe(LIMIT);
-    // Each run read its own statement's answer.
-    for (const [index, answer] of answers.entries()) {
-      const statement = on.source.received.findIndex((s) => s.text === `select ${index % 30} as n`);
-      expect(String(resultRows(answer.result as ResultSet)[0]?.c0)).toMatch(
-        new RegExp(`^${statement + 1}:`),
+      // Every statement waits until all 200 runs are waiting on one: then each starts once.
+      const gate = opening();
+      on.source.hold = () => gate.promise;
+      const peaks = on.servers.map(() => 0);
+      const sampler = setInterval(() => {
+        on.servers.forEach((server, index) => {
+          peaks[index] = Math.max(peaks[index] ?? 0, server.novi.services.pipeline.memory.held);
+        });
+      }, 5);
+      const runs = Array.from({ length: 200 }, (_, index) =>
+        run(on, serverOf(index, 3), "analyst", on.native(`select ${index % 30} as n`)),
       );
-    }
-    const budget = on.servers[0]?.novi.services.pipeline.limits.heldResultBytes ?? 0;
-    for (const peak of peaks) expect(peak).toBeLessThanOrEqual(budget);
-    // Several servers ran statements, and the runs of each shared the others' executions.
-    expect(executedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
-    expect(executedBy.reduce((sum, count) => sum + count, 0)).toBe(30);
-    console.info(
-      `200 runs, 30 statements: the source received ${on.source.received.length}, at most ${on.source.peak} at once (limit ${LIMIT}); servers executed ${executedBy.join(", ")}; result memory held at most ${peaks.join(", ")} bytes per server (budget ${budget}).`,
-    );
-  });
+      const waiting = () =>
+        on.servers.reduce(
+          (sum, server) => sum + server.novi.services.pipeline.executions.waiters,
+          0,
+        );
+      let settled = 0;
+      for (const answer of runs) void answer.finally(() => settled++);
+      await waitFor(() => waiting() + settled >= 200, 30_000);
+      gate.open();
+      const answers = await Promise.all(runs);
+      expect(
+        answers.filter((answer) => answer.error !== null).map((answer) => answer.error),
+      ).toEqual([]);
+      clearInterval(sampler);
+      expect(answers.filter((answer) => answer.result !== null)).toHaveLength(200);
+      expect(on.source.received).toHaveLength(30);
+      expect(new Set(on.source.received.map((statement) => statement.text)).size).toBe(30);
+      expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+      expect(on.source.peak).toBe(LIMIT);
+      // Each run read its own statement's answer.
+      for (const [index, answer] of answers.entries()) {
+        const statement = on.source.received.findIndex(
+          (s) => s.text === `select ${index % 30} as n`,
+        );
+        expect(String(resultRows(answer.result as ResultSet)[0]?.c0)).toMatch(
+          new RegExp(`^${statement + 1}:`),
+        );
+      }
+      const budget = on.servers[0]?.novi.services.pipeline.limits.heldResultBytes ?? 0;
+      for (const peak of peaks) expect(peak).toBeLessThanOrEqual(budget);
+      // Several servers ran statements, and the runs of each shared the others' executions.
+      expect(executedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
+      expect(executedBy.reduce((sum, count) => sum + count, 0)).toBe(30);
+      console.info(
+        `200 runs, 30 statements, servers ${signals === "bus" ? "signalled" : "polling"}: the source received ${on.source.received.length}, at most ${on.source.peak} at once (limit ${LIMIT}); servers executed ${executedBy.join(", ")}; result memory held at most ${peaks.join(", ")} bytes per server (budget ${budget}).`,
+      );
+    },
+  );
 
   it("keeps the limit while servers join and leave", { timeout: 60_000 }, async () => {
     const LIMIT = 4;
@@ -257,29 +270,36 @@ describe("one warehouse behind three servers", () => {
 });
 
 describe("cancelling a statement shared across servers", () => {
-  it("goes on while anyone waits anywhere, and stops when the last one leaves", {
-    timeout: 30_000,
-  }, async () => {
-    cluster = await startCluster({ servers: 2, statementLimit: 5, delayMs: 50 });
-    const on = cluster;
-    const query = on.native("select 'shared' as n");
-    const released = opening();
-    on.source.hold = () => released.promise;
-    const starter = await open(on, 0, "analyst", query);
-    await waitFor(() => on.source.running === 1);
-    const elsewhere = await open(on, 1, "admin", query);
-    await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
-    // The run that started it leaves: a run on the other server still waits.
-    await starter.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(on.source.cancelled).toBe(0);
-    expect(on.source.running).toBe(1);
-    // The last one leaves: the statement is cancelled.
-    await elsewhere.cancel();
-    await waitFor(() => on.source.cancelled === 1);
-    expect(on.source.received).toHaveLength(1);
-    released.open();
-  });
+  it.each([
+    { signals: "none" as const, how: "looking on their own" },
+    { signals: "bus" as const, how: "signalled" },
+  ])(
+    "goes on while anyone waits anywhere, and stops when the last one leaves, $how",
+    {
+      timeout: 30_000,
+    },
+    async ({ signals }) => {
+      cluster = await startCluster({ servers: 2, statementLimit: 5, delayMs: 50, signals });
+      const on = cluster;
+      const query = on.native("select 'shared' as n");
+      const released = opening();
+      on.source.hold = () => released.promise;
+      const starter = await open(on, 0, "analyst", query);
+      await waitFor(() => on.source.running === 1);
+      const elsewhere = await open(on, 1, "admin", query);
+      await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
+      // The run that started it leaves: a run on the other server still waits.
+      await starter.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(on.source.cancelled).toBe(0);
+      expect(on.source.running).toBe(1);
+      // The last one leaves: the statement is cancelled.
+      await elsewhere.cancel();
+      await waitFor(() => on.source.cancelled === 1);
+      expect(on.source.received).toHaveLength(1);
+      released.open();
+    },
+  );
 });
 
 describe("kept results across servers", () => {
