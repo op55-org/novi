@@ -1,5 +1,15 @@
 import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TimeUnit } from "@novi/core";
-import { addUnits, call, col, lit, metadataFrom, parseTime } from "@novi/core";
+import {
+  addUnits,
+  bucketEnd,
+  bucketsAreSpans,
+  call,
+  col,
+  lit,
+  metadataFrom,
+  parseTime,
+  startOf,
+} from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
@@ -369,4 +379,75 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
       }
     }
   }, 120_000);
+});
+
+describe("time buckets in zones whose changes are not an hour", () => {
+  it("are spans of instants except where the clock goes back by more than a bucket", () => {
+    const back = parseTime("2026-10-25 02:30:00", TROLL) as number;
+    expect(bucketsAreSpans(back, "hour", TROLL)).toBe(false);
+    expect(bucketsAreSpans(back, "day", TROLL)).toBe(true);
+    const lordHowe = parseTime("2026-04-05 01:45:00", LORD_HOWE) as number;
+    expect(bucketsAreSpans(lordHowe, "hour", LORD_HOWE)).toBe(true);
+    const newYork = parseTime("2026-11-01 01:30:00", NY) as number;
+    expect(bucketsAreSpans(newYork, "hour", NY)).toBe(true);
+  });
+
+  it("hold each instant in the bucket core puts it in, and a bucket's filter selects its rows", async () => {
+    const random = mulberry32(42);
+    for (const zone of ZONES) {
+      for (const unit of UNITS) {
+        const bucket = call("time-bucket", [col("at")], { unit });
+        const context = { zone, unit };
+        const starts = (
+          await everywhere(
+            "moments",
+            {
+              custom: [{ name: "b", expr: bucket }],
+              fields: [col("id")],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+            zone,
+            zone,
+          )
+        ).map((row) => row[1] as number);
+        const expected = MOMENTS.map((at) => startOf(at, unit, zone, 1));
+        expect({ ...context, starts }).toEqual({ ...context, starts: expected });
+        const distinct = [...new Set(expected)];
+        for (let pickIndex = 0; pickIndex < Math.min(6, distinct.length); pickIndex++) {
+          const start = pick(random, distinct);
+          const counted = MOMENTS.flatMap((_, index) =>
+            expected[index] === start ? [[index + 1]] : [],
+          );
+          const each = { ...context, start: iso(start) };
+          const filtered = await everywhere(
+            "moments",
+            { ...byId, filters: [call("=", [bucket, instant(start)])] },
+            zone,
+            zone,
+          );
+          expect({ ...each, filtered }).toEqual({ ...each, filtered: counted });
+          // As a drill from a click on the bucket writes it (`@novi/query`): the instants
+          // from its start to its end. That is the bucket's rows where each bucket is one
+          // span (R3); where the clock goes back by more than a bucket lasts, it is not.
+          if (!bucketsAreSpans(start, unit, zone)) continue;
+          const clicked = await everywhere(
+            "moments",
+            {
+              ...byId,
+              filters: [
+                call("time-range", [
+                  col("at"),
+                  instant(start),
+                  instant(bucketEnd(start, unit, zone)),
+                ]),
+              ],
+            },
+            zone,
+            zone,
+          );
+          expect({ ...each, clicked }).toEqual({ ...each, clicked: counted });
+        }
+      }
+    }
+  }, 300_000);
 });

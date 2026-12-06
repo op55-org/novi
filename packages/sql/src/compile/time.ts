@@ -2,6 +2,7 @@ import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
 import {
   binEnd,
   binStart,
+  bucketsAreSpans,
   formatDay,
   formatLocal,
   parseTime,
@@ -318,6 +319,12 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     } else condition = conditionOf(operator, at);
     let subject = value;
     while (subject.bucket) {
+      // A bucket that is not one span of instants is compared as it is: by
+      // the instant its start stands for, which is what it is grouped by.
+      if (!bucketsAreSpans(at, subject.bucket.unit, report)) {
+        const start: Compiled = { sql: toInstant(subject), type: "datetime", time: "instant" };
+        return conditionSql(condition, start, compareInstant);
+      }
       condition = throughBuckets(condition, timeBuckets(subject.bucket.unit));
       subject = subject.bucket.of;
     }
