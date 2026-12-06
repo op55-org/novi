@@ -1,4 +1,4 @@
-import { CircleAlert, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
@@ -106,7 +106,6 @@ export function InlineText({
       </div>
       {refused ? (
         <p className="dm-error" id={errorId} role="alert">
-          <CircleAlert aria-hidden />
           <span>{refused}</span>
         </p>
       ) : (
@@ -158,7 +157,6 @@ export function SaveError({ save, id }: { save: PendingSave | undefined; id?: st
   const error = save.error;
   return (
     <div className="dm-error" role="alert" id={id}>
-      <CircleAlert aria-hidden />
       <span>
         {error instanceof Error ? error.message : t("Novi could not save this.")}{" "}
         <Button size="compact" variant="quiet" onClick={() => saves.retry(save)}>

@@ -337,12 +337,6 @@ a.dm-table-link[aria-current="page"]:focus-visible {
   font: var(--text-small);
 }
 
-.dm-error > svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
-
 /* -- Fields ---------------------------------------------------------------- */
 
 .dm-fields {
