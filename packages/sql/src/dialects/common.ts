@@ -317,18 +317,36 @@ export function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
 }
 
 /**
+ * Veltkamp's split of a double into a high part of 26 bits and the rest,
+ * each a double, exactly: the parts Dekker's product multiplies.
+ */
+function split(value: Sql): [Sql, Sql] {
+  const spread = sql`${raw("134217729.0")} * ${value}`;
+  const high = sql`(${spread} - (${spread} - ${value}))`;
+  return [high, sql`(${value} - ${high})`];
+}
+
+/**
  * `a × b` of doubles: missing past the range, and zero where the product
- * is too small to hold. A product within 2^-1075 by less than a unit in its
- * 53rd bit is taken as zero (IEEE 754 rounds it up to the smallest double).
+ * is too small to hold, that is at most 2^-1075 (half the smallest double,
+ * which IEEE 754 rounds to zero). Written as `a × (b, missing, or zero)`, so
+ * each operand's own value is multiplied in one place.
  */
 export function guardedProduct(a: Sql, b: Sql): Sql {
   const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-537)} AND ${two(511)}`;
-  const product = sql`${a} * ${b}`;
   // Both above one: past the range for certain, or decided from the halved product.
-  const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${product} END)`;
-  // Both below one: zero for certain, or decided from the product scaled by 2^54.
-  const small = sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN ${a} * 0 WHEN ABS((${a} * ${two(54)}) * ${b}) <= ${two(-1021)} THEN ${a} * 0 ELSE ${product} END)`;
-  return sql`(CASE WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 OR ${b} = 0 THEN ${product} WHEN ABS(${a}) > 1 AND ABS(${b}) > 1 THEN ${large} WHEN ABS(${a}) < 1 AND ABS(${b}) < 1 THEN ${small} ELSE ${product} END)`;
+  const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${b} END)`;
+  // Both below one, and the product above 2^-1076: scaled by 2^1200 (each
+  // operand by 2^600, exactly, to between 2^-474 and 2^600), it is compared
+  // with 2^125. Where it rounds to 2^125 itself, the sign of its rounding
+  // error decides, by Dekker's product, whose parts are all normal there.
+  const [left, right] = [sql`(ABS(${a}) * ${two(600)})`, sql`(ABS(${b}) * ${two(600)})`];
+  const [leftHigh, leftLow] = split(left);
+  const [rightHigh, rightLow] = split(right);
+  const error = sql`((((${leftHigh} * ${rightHigh} - ${two(125)}) + ${leftHigh} * ${rightLow}) + ${leftLow} * ${rightHigh}) + ${leftLow} * ${rightLow})`;
+  const small = sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN 0 ELSE (CASE SIGN(${left} * ${right} - ${two(125)}) WHEN -1 THEN 0 WHEN 0 THEN (CASE WHEN ${error} <= 0 THEN 0 ELSE ${b} END) ELSE ${b} END) END)`;
+  const gate = sql`(CASE WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${b} = 0 THEN ${b} WHEN ABS(${a}) > 1 AND ABS(${b}) > 1 THEN ${large} WHEN ABS(${a}) < 1 AND ABS(${b}) < 1 THEN ${small} ELSE ${b} END)`;
+  return sql`${a} * ${gate}`;
 }
 
 /**

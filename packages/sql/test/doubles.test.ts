@@ -49,6 +49,10 @@ const PAIRS: [number, number][] = (() => {
     [2 ** 512, next(2 ** 512, -1)],
     [2 ** -500, 2 ** -575],
     [2 ** -500, next(2 ** -575, 1)],
+    // Products a hair above and below 2^-1075, which round to 2^-1075 at 53 bits.
+    [next(2 ** -500, 1), next(2 ** -575, -1)],
+    [-next(2 ** -500, 1), next(2 ** -575, -1)],
+    [next(2 ** -500, 1), next(next(2 ** -575, -1), -1)],
     [Number.MIN_VALUE, 0.5],
     [Number.MIN_VALUE, 0.75],
     [Number.MIN_VALUE, 2],
@@ -173,6 +177,57 @@ function near(got: number, want: number): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Powers and exponentials
+// ---------------------------------------------------------------------------
+
+/**
+ * Bases a few doubles either side of where a power reaches the largest
+ * double, the smallest, and 2^-1075 (which rounds to zero), for exponents
+ * whole and not, of either sign; and arguments of `exp` either side of its
+ * edges. Each row is a base, an exponent, and an argument of `exp`.
+ */
+const POWERS: [number, number, number][] = (() => {
+  const rows: [number, number, number][] = [];
+  const around = (center: number): number[] => {
+    let value = center;
+    for (let step = 0; step < 4; step++) value = next(value, -1);
+    return Array.from({ length: 9 }, () => {
+      const here = value;
+      value = next(value, 1);
+      return here;
+    });
+  };
+  const exps = [
+    ...around(709.782712893384),
+    ...around(-745.1332191019412),
+    ...around(-744.0346068132731),
+    ...around(-708.3964185322641),
+  ];
+  for (const exponent of [2, 3, 0.5, 1.5, 7, 100, 1023, -2, -3, -0.5]) {
+    for (const edge of [MAX, Number.MIN_VALUE, 2 ** -1075, 2 ** -1022]) {
+      for (const base of around(edge ** (1 / exponent))) {
+        if (!Number.isFinite(base) || base <= 0) continue;
+        rows.push([base, exponent, exps[rows.length % exps.length] as number]);
+        if (Number.isInteger(exponent)) rows.push([-base, exponent, 1]);
+      }
+    }
+  }
+  return rows;
+})();
+
+/**
+ * Whether `got` is within a few units in the last place of `want`, as
+ * engines' math libraries differ by: a result within that of the largest
+ * double may be it or missing.
+ */
+function closeTo(got: number | null, want: number): boolean {
+  const edge = MAX * (1 - 2 ** -50);
+  if (!Number.isFinite(want)) return got === null || Math.abs(got) >= edge;
+  if (got === null) return Math.abs(want) >= edge;
+  return Math.abs(got - want) <= Math.max(Math.abs(want) * 2 ** -50, Number.MIN_VALUE);
+}
+
+// ---------------------------------------------------------------------------
 // Running
 // ---------------------------------------------------------------------------
 
@@ -205,6 +260,7 @@ const metadataOf = (engine: EngineId) =>
   metadataFrom([
     relation(engine, "pairs", ["id", "a", "b"]),
     relation(engine, "summed", ["id", "g", "x"]),
+    relation(engine, "powers", ["id", "b", "e", "x"]),
   ]);
 
 let engines: Engine[] = [];
@@ -233,6 +289,16 @@ beforeAll(async () => {
         ["x", x],
       ],
       rows,
+    );
+    await engine.create(
+      "powers",
+      [
+        ["id", id],
+        ["b", x],
+        ["e", x],
+        ["x", x],
+      ],
+      POWERS.map(([b, e, argument], index): SqlParam[] => [index + 1, b, e, argument]),
     );
   }
 });
@@ -290,9 +356,9 @@ describe("doubles at the edges of their range", () => {
       for (const engine of engines) {
         // Without a fence (Redshift), a planner may merge the selects the
         // shared parts are computed in, and copy each into its uses: the
-        // stand-in's does, and runs out of memory past a few guarded steps.
+        // stand-in's does, and runs out of memory at four guarded products.
         const fenced = engine.dialect.fence !== undefined || engine.dialect.finite !== undefined;
-        const steps = fenced ? all : all.slice(0, 4);
+        const steps = fenced ? all : all.slice(0, 3);
         let expr: Expr = col("a");
         for (const [index, name] of steps.entries()) {
           expr = call(name, [expr, col(index % 2 === 0 ? "b" : "a")]);
@@ -340,6 +406,32 @@ describe("doubles at the edges of their range", () => {
             want.value === null || got === null ? got === want.value : near(got, want.value);
           return right ? [] : [{ group, name, want: want.value, got }];
         });
+      });
+      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+    }
+  }, 300_000);
+
+  it("raise to a power and exponentiate near the range's edges, missing past it and never failing", async () => {
+    for (const engine of engines) {
+      const rows = await rowsOf(engine, "powers", {
+        custom: [
+          { name: "p", expr: call("power", [col("b"), col("e")]) },
+          { name: "ex", expr: call("exp", [col("x")]) },
+        ],
+        fields: [col("id"), { type: "custom", name: "p" }, { type: "custom", name: "ex" }],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      });
+      const differ = POWERS.flatMap(([b, e, argument], index) => {
+        const row = rows[index] ?? [];
+        const [power, exponential] = [row[1] ?? null, row[2] ?? null].map((value) =>
+          value === null ? null : Number(value),
+        ) as [number | null, number | null];
+        return [
+          ...(closeTo(power, b ** e) ? [] : [{ b, e, want: b ** e, got: power }]),
+          ...(closeTo(exponential, Math.exp(argument))
+            ? []
+            : [{ argument, want: Math.exp(argument), got: exponential }]),
+        ];
       });
       expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
     }

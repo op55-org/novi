@@ -412,34 +412,52 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
 
 /**
  * `exp` for an engine that fails a double past its range: missing past the
- * largest double, and zero below the smallest, as where infinity is held.
+ * largest double, and zero where the result is at most 2^-1075, as where
+ * infinity is held. Both edges fall between neighbouring doubles of the
+ * argument far from any result's rounding (`exp` of the double at 709.78…
+ * is 21 units below the largest double, and of the next 80 above), so the
+ * argument decides them exactly; just above the lower edge, where a
+ * result is the smallest double, it is written as that double, so no
+ * engine's `exp` can make it zero there.
  */
 const guardedExp = (value: Sql): Sql =>
-  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} < -745.1332191019412 THEN 0.0 ELSE EXP(${value}) END)`;
+  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} <= -745.1332191019412 THEN 0.0 WHEN ${value} < -744.04 THEN ${raw("4.9406564584124654e-324")} ELSE EXP(${value}) END)`;
 
 /**
  * `power`, with arguments out of its domain made missing before the engine
  * sees them, so none raises an error (PostgreSQL would, even inside a CASE
  * branch it folds while planning). Where the engine fails a double past its
  * range (no `Dialect.finite`), a power past the largest double is missing
- * and one below the smallest is zero, decided from `ln` (the engine's
- * natural logarithm) of the base, with no step that can leave the range.
+ * and one of at most 2^-1075 is zero. The power's natural logarithm, from
+ * `ln` (the engine's) of the base, decides that wherever it is more than
+ * 10^-9 from either edge, with no step that can leave the range; within
+ * that of an edge, the power is computed as `h × h` from its square root
+ * `h`, which is far from both, and decided on that product.
  */
 export function powerWriter(ln: string): FunctionWriter {
   return (context) => {
     const [base, exponent] = context.args as [Compiled, Compiled];
     const b = base.sql;
     const e = exponent.sql;
-    const power = sql`POWER(CASE WHEN (${b} < 0 AND ${e} <> FLOOR(${e})) OR (${b} = 0 AND ${e} < 0) THEN NULL ELSE ${b} END, ${e})`;
+    const defined = sql`(CASE WHEN (${b} < 0 AND ${e} <> FLOOR(${e})) OR (${b} = 0 AND ${e} < 0) THEN NULL ELSE ${b} END)`;
+    const power = sql`POWER(${defined}, ${e})`;
     if (context.dialect.finite) return typed(power, "float");
-    // e × ln|b| past ln of the largest double, or below ln of the smallest.
+    // e × ln|b| past `bound`, or below it, decided by dividing, which cannot leave the range.
     const log = sql`NULLIF(${raw(ln)}(CASE WHEN ${b} <> 0 THEN ABS(${b}) END), 0)`;
     const past = (bound: string) =>
       sql`((${log} > 0 AND ${e} > ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} < ${raw(bound)} / ${log}))`;
     const below = (bound: string) =>
       sql`((${log} > 0 AND ${e} < ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} > ${raw(bound)} / ${log}))`;
+    // Each step is entered on a condition on its operand's own size, so
+    // planning never computes one that fails (see `guardedProduct`).
+    const root = sql`POWER(ABS(${defined}), (CASE WHEN ABS(${e}) >= 1e-300 THEN ${e} * 0.5 END))`;
+    const sign = sql`(CASE WHEN ${b} >= 0 OR ABS(${e}) < 1 THEN 1 WHEN FLOOR(${e} * 0.5) * 2 = ${e} THEN 1 ELSE -1 END)`;
+    const square = sql`(${sign} * ${root}) * ${root}`;
+    const high = sql`(CASE WHEN ABS((${root} * 0.5) * ${root}) >= ${raw(String(2 ** 1023))} THEN NULL ELSE ${square} END)`;
+    const scaled = sql`(${root} * ${raw(String(2 ** 600))})`;
+    const low = sql`(CASE WHEN ${scaled} * ${scaled} <= ${raw(String(2 ** 125))} THEN 0.0 ELSE ${square} END)`;
     return typed(
-      sql`(CASE WHEN ${past("709.782712893384")} THEN NULL WHEN ${below("-745.1332191019412")} THEN 0.0 ELSE ${power} END)`,
+      sql`(CASE WHEN ${past("709.782712894384")} THEN NULL WHEN ${below("-745.1332191029412")} THEN 0.0 WHEN ${past("709.782712892384")} THEN ${high} WHEN ${below("-745.1332191009412")} THEN ${low} ELSE ${power} END)`,
       "float",
     );
   };

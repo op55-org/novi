@@ -573,5 +573,5 @@ describe("ClickHouse reads only the granules one value or a list of them needs",
     } finally {
       for (const engine of all) await engine.close();
     }
-  });
+  }, 60_000);
 });

@@ -323,10 +323,14 @@ that fail instead (PostgreSQL, Redshift), each sum, difference, product,
 and quotient is guarded before the engine computes it (`guardedSum`,
 `guardedProduct`, `exactDivide` in `dialects/common.ts`), and no step of a
 guard can fail whatever the values. The edge is where IEEE 754 rounding
-puts it: a result past the range is one that rounds to infinity. One
-exception: a product within a unit of its 53rd bit of 2^-1075 is taken as
-zero where IEEE 754 rounds it up to the smallest double. Powers and
-exponentials are decided from logarithms, to within a rounding at the edge.
+puts it: a result past the range is one that rounds to infinity, and a
+product too small to hold is one of at most 2^-1075, decided exactly (by
+Dekker's product where its 53 bits round to 2^-1075 itself). Powers and
+exponentials are within a few units in the last place of the exact value,
+as engines' math libraries give them, so a result within that of the
+largest double may be it or missing. `exp`'s edges are decided by its
+argument; a power's by its logarithm, and within 10^-9 of an edge by the
+product of its square root with itself (`powerWriter`).
 
 A sum or an average of doubles is computed in two parts that never leave
 the range on the way: values of at least 2^-900 scaled by 2^-64 (exactly),
@@ -387,7 +391,8 @@ is taken out; a chain over an aggregate still multiplies, and is refused
 past the budget. Redshift names no fence (the ones its planner is known to
 respect gather a subquery's rows in one place), so its planner may merge
 such subqueries back; the PostgreSQL stand-in for it does, and runs out of
-memory on a chain of a dozen guarded steps. DuckDB expands `NULLIF` into a
+memory on a chain of eight guarded sums, five quotients, or four products
+of doubles. DuckDB expands `NULLIF` into a
 `CASE` that copies its argument where the compiler cannot see it, so its
 dialect writes no `NULLIF` around a computed value.
 
