@@ -294,6 +294,9 @@ against one.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
   for true finds all three.
+- A product of two decimals with many digits on both sides of the point
+  can be wrong: the server multiplies in 81 digits and drops digits it
+  has no room for without saying so.
 - Median and percentiles are not offered: neither server has them as an
   aggregate.
 - Row counts are not shown in the data model: reading them makes the
@@ -322,6 +325,26 @@ done
 MySQL's tests run against a server named by `NOVI_TEST_MYSQL_URL`
 (`mysql://user:password@host:3306`), an account that may create
 databases and users. Without either, their tests are skipped and say so.
+
+**Before MySQL's status changes.** Run the `sql` and `connectors` suites
+on MySQL 8.0 (8.0.28 or later) and on 8.4, then check what only a MySQL
+server shows. The tests named run on MariaDB 10.6 here; MySQL's side of
+each was written from its documentation.
+
+| Check | Where |
+| --- | --- |
+| A double's shortest text, and `round` over the whole range, halves included | Typed-column vectors (`packages/sql/test/typed-vectors.test.ts`) |
+| Arithmetic on unsigned columns, `BIGINT UNSIGNED` at its ends | The same |
+| Decimals at their limits: `DECIMAL(65, 30)` at its ends, and `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)`, which MariaDB gets wrong in its whole part | The same, and by hand: is MySQL's product exact or wrong in the same way |
+| A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
+| `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
+| The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |
+| Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones.test.ts` (times near the ends of the range a server converts) |
+| Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
+| Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
+| The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
+| Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts` (`CASE_DIFFERENCES`): correct the list to what the server gives |
+| A join of two text columns under `utf8mb4_0900_bin` compares them as stored | `stored-text.test.ts` |
 
 ### ClickHouse
 
