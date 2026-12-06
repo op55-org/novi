@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { Database } from "./database.ts";
+import { DATABASE_LIMITS } from "./limits.ts";
 
 /**
  * Signals between servers on one application database: one server
@@ -68,11 +69,18 @@ class Listeners {
 const RECONNECT_MAX_MS = 30_000;
 
 /**
- * `LISTEN` on a connection of its own to the PostgreSQL at `url`, and
- * `NOTIFY` through `db`. A lost connection is opened again, waiting longer
- * each time it fails (up to 30 seconds); meanwhile `listening` is false.
+ * `LISTEN` on a connection of its own to the PostgreSQL at `url`, named
+ * `name` there, and `NOTIFY` through `db`. A lost connection is opened
+ * again, waiting longer each time it fails (up to 30 seconds); meanwhile
+ * `listening` is false. The connection keeps alive, so one whose database
+ * went away silently is found lost.
  */
-export function postgresSignals(url: string, db: Database, logger: Logger): Signals {
+export function postgresSignals(
+  url: string,
+  db: Database,
+  logger: Logger,
+  name = "novi-listen",
+): Signals {
   const listeners = new Listeners();
   let client: pg.Client | null = null;
   let listening = false;
@@ -82,7 +90,13 @@ export function postgresSignals(url: string, db: Database, logger: Logger): Sign
 
   const connect = async (): Promise<void> => {
     if (closed) return;
-    const next = new pg.Client({ connectionString: url, application_name: "novi-listen" });
+    const next = new pg.Client({
+      connectionString: url,
+      application_name: name,
+      connectionTimeoutMillis: DATABASE_LIMITS.connectMs,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: DATABASE_LIMITS.keepAliveMs,
+    });
     const lost = (error?: unknown) => {
       if (client !== next) return;
       client = null;

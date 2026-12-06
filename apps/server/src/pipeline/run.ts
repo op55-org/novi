@@ -54,11 +54,12 @@ import {
   type CachedResult,
   cacheKey,
   expiryOf,
+  expirySpread,
   refreshWindowMs,
   type StoredEntry,
 } from "./cache.ts";
-import type { Claim } from "./claims.ts";
-import type { Executed, ExecutionControl } from "./executions.ts";
+import { type Claim, ClaimLost } from "./claims.ts";
+import { type Executed, type ExecutionControl, OwnRefusal } from "./executions.ts";
 import {
   type AuthorizedView,
   applyPrepareChanges,
@@ -148,6 +149,8 @@ export interface RunSpec {
   replaces?: string | undefined;
   /** Skip the cache: execute (or join an identical execution) and replace the cached entry. */
   fresh?: boolean | undefined;
+  /** For a refresh: what kind of run found the entry, whose class of work it takes. */
+  refreshes?: RunKind | undefined;
   /**
    * Leave the rows in whatever order the engine gives them, so a limit can
    * stop it early (value lists): the last step's sort, its own or the one
@@ -217,6 +220,13 @@ export interface RunContext {
    * place at the data source (that wait has its own limit).
    */
   deadline: number;
+  /**
+   * When the run's wait for its turn ends, as `performance.now()`:
+   * `queueWaitMs` from when it began, for every wait together (a place, room
+   * in memory, its server current), including one it waits as the run an
+   * execution passed to.
+   */
+  turnBy: number;
   question: QuestionRow | null;
   datasource: RunDatasource | null;
   driver: Driver | null;
@@ -283,6 +293,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     startedAt: env.services.clock.now(),
     began: performance.now(),
     deadline: Date.now() + Math.min(limit, spec.timeoutMs ?? limit),
+    turnBy: performance.now() + env.services.pipeline.limits.queueWaitMs,
     question: null,
     datasource: null,
     driver: null,
@@ -428,7 +439,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
   const stopper = new AbortController();
-  const signal = AbortSignal.any([env.signal, stopper.signal]);
+  // The server stopping cancels it too, which ends its file.
+  const signal = AbortSignal.any([env.signal, stopper.signal, services.pipeline.lifetime]);
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
@@ -528,9 +540,12 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 // Phases
 // ---------------------------------------------------------------------------
 
-/** Stops a run that was cancelled or whose time is up. */
+/** Stops a run that was cancelled or whose time is up, or that its stopping server refuses. */
 function checkTime(context: RunContext): void {
   if (context.env.signal.aborted) throw cancelled();
+  if (context.env.services.pipeline.lifetime.aborted && context.spec.kind !== "refresh") {
+    throw stopping();
+  }
   if (Date.now() >= context.deadline) throw timedOut();
 }
 
@@ -835,6 +850,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
     metadataGeneration: source.metadataGeneration,
     text: statement.request.text,
     params: statement.request.params,
+    kinds: statement.request.kinds,
     policies: Object.fromEntries(
       [...prepared.policies].map(([key, policy]) => [key, policy ?? null]),
     ),
@@ -882,10 +898,12 @@ function cacheable(context: RunContext): number {
 function admission(context: RunContext) {
   const { subject } = context.env;
   const source = need(context.datasource, "load");
+  const { kind, refreshes } = context.spec;
   return {
-    userId: subject.type === "user" && context.spec.kind !== "refresh" ? subject.userId : null,
+    userId: subject.type === "user" && kind !== "refresh" ? subject.userId : null,
     source: { id: source.id, limit: source.statementLimit },
-    workClass: workClassOf(context.spec.kind),
+    // A refresh does the work of the run that found the entry, in its class.
+    workClass: workClassOf(kind === "refresh" ? (refreshes ?? "question") : kind),
   };
 }
 
@@ -899,8 +917,23 @@ function workClassOf(kind: RunKind): WorkClass {
 /** Thrown to the runs of this server reading a kept result that is gone: they execute instead. */
 class StoredGone extends Error {}
 
-/** Thrown by a refresh that found another server already computing the statement. */
-class ComputedElsewhere extends Error {}
+/** Refusals a run's wait for its turn may end in, which are about the run and not its statement. */
+const OWN_REFUSALS: ReadonlySet<string> = new Set(["rate-limited", "unavailable", "unsupported"]);
+
+/**
+ * Waits for what a run needs before its statement can run (a place, room
+ * in memory, its server current) and marks a refusal there as the run's
+ * own: it ends that run alone, and the runs sharing its execution go on
+ * (`OwnRefusal`).
+ */
+async function own<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (isNoviError(error) && OWN_REFUSALS.has(error.code)) throw new OwnRefusal(error);
+    throw error;
+  }
+}
 
 async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
@@ -935,7 +968,7 @@ async function readStored(
   control: ExecutionControl,
 ): Promise<Executed> {
   const { cache, memory } = context.env.services.pipeline;
-  const hold = await memory.reserve(entry.resultBytes, control.signal);
+  const hold = await own(memory.reserve(entry.resultBytes, control.signal, context.turnBy));
   try {
     const result = await cache.read(entry);
     if (result === null) throw new StoredGone();
@@ -952,13 +985,16 @@ async function readStored(
  * the server executes it. With others, it claims the statement first: when
  * another server holds the claim, it waits for that execution's outcome
  * (and claims the statement itself if that claim lapses or is given up).
+ * Having won the claim of a statement whose source caches, it looks the
+ * result up once more: another server may have stored it since this run
+ * looked.
  */
 async function obtain(
   context: RunContext,
   key: string,
   control: ExecutionControl,
 ): Promise<Executed> {
-  const { claims, cache, memory } = context.env.services.pipeline;
+  const { claims, cache } = context.env.services.pipeline;
   if (claims === null) {
     const executed = await executeStatement(context, control, null);
     await keep(context, key, executed.result, null);
@@ -968,9 +1004,14 @@ async function obtain(
   for (;;) {
     if (control.signal.aborted) throw cancelled();
     if (Date.now() >= context.deadline) throw timedOut();
-    const claim = await claims.claim(key, source.id, context.deadline);
-    if (claim !== null) return runClaimed(context, key, control, claim);
-    if (context.spec.kind === "refresh") throw new ComputedElsewhere();
+    const claim = await own(claims.claim(key, source.id, context.deadline, context.turnBy));
+    if (claim !== null) {
+      if (cacheable(context) > 0 && !context.spec.fresh) {
+        const found = await keptSince(context, key, control, claim);
+        if (found !== null) return found;
+      }
+      return runClaimed(context, key, control, claim);
+    }
     const outcome = await claims.wait(key, {
       signal: control.signal,
       deadline: context.deadline,
@@ -980,27 +1021,77 @@ async function obtain(
     if (outcome.type === "free") continue;
     const entry = await cache.handed(outcome.entryId, key);
     if (entry === null) continue;
-    const hold = await memory.reserve(entry.resultBytes, control.signal);
-    try {
-      const result = await cache.read(entry);
-      if (result === null) {
-        hold.release();
-        continue;
-      }
-      hold.shrink(result.collected.bytes);
-      return { result, hold, fromCache: true };
-    } catch (error) {
-      hold.release();
-      throw error;
-    }
+    const read = await readHanded(context, entry, control);
+    if (read !== null) return read;
   }
+}
+
+/** Reads a result another server stored for this statement; null when it is gone. */
+async function readHanded(
+  context: RunContext,
+  entry: StoredEntry,
+  control: ExecutionControl,
+): Promise<Executed | null> {
+  const { cache, memory } = context.env.services.pipeline;
+  const hold = await own(memory.reserve(entry.resultBytes, control.signal, context.turnBy));
+  try {
+    const result = await cache.read(entry);
+    if (result === null) {
+      hold.release();
+      return null;
+    }
+    hold.shrink(result.collected.bytes);
+    return { result, hold, fromCache: true };
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
+
+/**
+ * The result another server kept for this statement while this run was on
+ * its way to claiming it: served, and the claim ended with it, so the
+ * statement is not executed again. Null when there is none.
+ */
+async function keptSince(
+  context: RunContext,
+  key: string,
+  control: ExecutionControl,
+  claim: Claim,
+): Promise<Executed | null> {
+  const { cache } = context.env.services.pipeline;
+  let entry: StoredEntry | null;
+  try {
+    entry = await cache.find(key, context.env.services.clock.now().getTime());
+  } catch {
+    return null;
+  }
+  if (entry === null) return null;
+  if (entry.inMemory) {
+    const read = await cache.read(entry);
+    if (read === null) return null;
+    await claim.done(entry.id);
+    return { result: read, fromCache: true };
+  }
+  let read: Executed | null;
+  try {
+    read = await readHanded(context, entry, control);
+  } catch (error) {
+    await claim.abandon();
+    throw error;
+  }
+  if (read === null) return null;
+  await claim.done(entry.id);
+  return read;
 }
 
 /**
  * Executes a statement this server claimed, and ends the claim with the
  * outcome. When this server's last run waiting on it leaves, it goes on
  * while runs on other servers wait (or when that cannot be told), and is
- * cancelled once none do; a cancelled execution gives the claim up.
+ * cancelled once none do; a cancelled execution gives the claim up, and so
+ * does one whose run was refused for a reason of its own (another run, here
+ * or on another server, then claims it).
  */
 async function runClaimed(
   context: RunContext,
@@ -1025,7 +1116,7 @@ async function runClaimed(
   try {
     executed = await executeStatement(context, control, claim);
   } catch (error) {
-    if (control.signal.aborted) await claim.abandon();
+    if (control.signal.aborted || error instanceof OwnRefusal) await claim.abandon();
     else
       await claim.failed(
         isNoviError(error)
@@ -1049,8 +1140,11 @@ async function runClaimed(
 /**
  * Keeps an executed result: for later runs when the source caches, and for
  * runs waiting on other servers when the statement was claimed (only for as
- * long as it takes them to read it, when the source does not cache). Then
- * ends the claim; one whose result could not be kept is given up, so its
+ * long as it takes them to read it, when the source does not cache). With a
+ * claim, the result is kept and the claim ended in one transaction, only
+ * while the claim holds: a claim taken over (its lease lapsed while the
+ * statement ran) keeps nothing, and the result goes to this server's own
+ * runs alone. A claim whose result could not be kept is given up, so its
  * waiters execute the statement themselves.
  */
 async function keep(
@@ -1067,31 +1161,52 @@ async function keep(
     metadataGeneration: source.metadataGeneration,
   };
   const ttl = cacheable(context);
-  let entryId: string | null = null;
-  if (ttl > 0) {
-    const entry = await cache.write(key, result, {
-      ...meta,
-      expiresAt: expiryOf(result.computedAt, ttl),
-      kind: "cache",
-    });
-    entryId = entry?.id ?? null;
+  const spread = expirySpread();
+  try {
+    if (ttl > 0) {
+      const entry = await cache.write(
+        key,
+        result,
+        { ...meta, expiresAt: expiryOf(result.computedAt, ttl, spread), spread, kind: "cache" },
+        claim?.write,
+      );
+      if (entry !== null || claim === null) return;
+    }
+    if (claim === null) return;
+    if ((await claim.othersWaiting()) !== false) {
+      const entry = await cache.write(
+        key,
+        result,
+        { ...meta, expiresAt: 0, spread, kind: "handover" },
+        claim.write,
+      );
+      if (entry !== null) return;
+    }
+    await claim.abandon();
+  } catch (error) {
+    if (!(error instanceof ClaimLost)) throw error;
+    claim?.write.lost();
+    context.env.services.logger.warn(
+      "A statement's claim was taken over while it ran; its result went to this server's runs alone.",
+      { runId: context.runId, datasourceId: source.id },
+    );
   }
-  if (claim === null) return;
-  if (entryId === null && (await claim.othersWaiting()) !== false) {
-    const entry = await cache.write(key, result, { ...meta, expiresAt: 0, kind: "handover" });
-    entryId = entry?.id ?? null;
-  }
-  if (entryId === null) await claim.abandon();
-  else await claim.done(entryId);
 }
 
 /**
  * Computes a kept result again when it is about to expire (`refreshWindowMs`)
- * and in demand: once per statement, by one server (a refresh that finds
- * the statement claimed elsewhere does nothing), while everyone is served
- * the kept result until the new one replaces it. The refresh is a run of
- * its own, as the person whose run found the entry (their rows are the
- * entry's), without taking that person's place, and recorded as `refresh`.
+ * and in demand: once per statement, by one server, while everyone is
+ * served the kept result until the new one replaces it. The refresh is a
+ * run of its own, as the person whose run found the entry (their rows are
+ * the entry's), without taking that person's place, in the class of work
+ * of the run that found it, and recorded as `refresh`.
+ *
+ * The claim is decided before anything can join the refresh: a refresh
+ * that does not win it (another server computes the statement, or this
+ * server is not current) does nothing, and one that finds this server
+ * already executing the statement gives its claim to that execution. So a
+ * run that joins a refresh joins an execution that runs, and nothing about
+ * the refresh itself can fail it.
  */
 function refreshAhead(context: RunContext, entry: StoredEntry): void {
   const { services } = context.env;
@@ -1107,11 +1222,18 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
   const refresh: RunContext = {
     ...context,
     runId: newId(services.clock.now().getTime()),
-    spec: { ...context.spec, kind: "refresh", fresh: true, runId: undefined },
+    spec: {
+      ...context.spec,
+      kind: "refresh",
+      refreshes: context.spec.kind === "refresh" ? context.spec.refreshes : context.spec.kind,
+      fresh: true,
+      runId: undefined,
+    },
     env: { ...context.env, signal: pipeline.lifetime, progress: undefined },
     startedAt: services.clock.now(),
     began: performance.now(),
     deadline: Date.now() + limit,
+    turnBy: performance.now() + pipeline.limits.queueWaitMs,
     stored: null,
     executed: null,
     release: null,
@@ -1122,15 +1244,40 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
     recorded: false,
     error: null,
   };
-  const done = keys;
+  const source = need(context.datasource, "load");
   void (async () => {
     try {
-      await execute(refresh);
+      let claim: Claim | null = null;
+      if (pipeline.claims !== null) {
+        try {
+          claim = await pipeline.claims.claim(key, source.id, refresh.deadline, refresh.turnBy);
+        } catch {
+          // This server is not current: whoever runs the statement next computes it.
+          return;
+        }
+        // Another server computes it.
+        if (claim === null) return;
+        // A run here began executing it meanwhile: it has the claim instead.
+        if (pipeline.executions.waiting(key) > 0) {
+          await claim.abandon();
+          return;
+        }
+      }
+      const held = claim;
+      const joined = await pipeline.executions.join(
+        key,
+        { signal: pipeline.lifetime, deadline: refresh.deadline },
+        (control) =>
+          held === null ? obtain(refresh, key, control) : runClaimed(refresh, key, control, held),
+      );
+      refresh.executed = joined.result;
+      refresh.release = joined.release;
+      refresh.cacheHit = joined.joined || joined.fromCache;
     } catch (error) {
-      if (!(error instanceof ComputedElsewhere)) refresh.error = await publicError(refresh, error);
+      refresh.error = await publicError(refresh, error);
     } finally {
       refresh.release?.();
-      done.delete(key);
+      keys.delete(key);
       if (refresh.executed !== null || refresh.error !== null) await record(refresh);
     }
   })();
@@ -1156,10 +1303,13 @@ async function executeStatement(
   const zones = need(context.zones, "load");
   // Waiting for a place has its own limit, so the wait does not count against the run's.
   const waitStarted = Date.now();
-  const release = await gate.enter(admission(context), {
-    signal,
-    onWait: () => control.setState("waiting"),
-  });
+  const release = await own(
+    gate.enter(admission(context), {
+      signal,
+      onWait: () => control.setState("waiting"),
+      waitUntil: context.turnBy,
+    }),
+  );
   context.deadline += Date.now() - waitStarted;
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
@@ -1168,8 +1318,9 @@ async function executeStatement(
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
-    await claim?.running();
-    hold = await memory.reserve(limits.maxResultBytes, signal);
+    // The claim's deadline moves with the run's.
+    await claim?.running(context.deadline);
+    hold = await own(memory.reserve(limits.maxResultBytes, signal, context.turnBy));
     const started = performance.now();
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);
@@ -1569,6 +1720,10 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
 }
 
 const cancelled = (): NoviError => stoppedError("cancelled");
+const stopping = (): NoviError =>
+  new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
+    details: { retryAfterSeconds: 2 },
+  });
 const timedOut = (): NoviError => stoppedError("timeout");
 
 /** A phase's product, which must exist once that phase has run. */

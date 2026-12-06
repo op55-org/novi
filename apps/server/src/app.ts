@@ -62,10 +62,15 @@ export interface AppDependencies {
   /**
    * Sharing query work with the other servers on the same PostgreSQL
    * database: the signals between them (the caller closes them after
-   * `close`), and how they keep time (tests shorten it). Absent or null for
-   * a server alone, as in embedded mode.
+   * `close`), how they keep time (tests shorten it), and the connection the
+   * heartbeat is written on (`DatabaseHandle.heartbeat`; `db` when absent).
+   * Absent or null for a server alone, as in embedded mode.
    */
-  cluster?: { signals: Signals; timing?: Partial<ClusterTiming> } | null;
+  cluster?: {
+    signals: Signals;
+    timing?: Partial<ClusterTiming>;
+    heartbeat?: Database;
+  } | null;
 }
 
 export interface NoviApp {
@@ -77,8 +82,16 @@ export interface NoviApp {
    */
   start(): Promise<void>;
   /**
-   * Stops background work, gives back what it holds for other servers, and
-   * closes data source pools; the database is the caller's.
+   * Cancels every run and download, so that their streams end, and refuses
+   * new ones. Stopping calls it first, before closing the listener, which
+   * waits for open streams.
+   */
+  cancel(): void;
+  /**
+   * Cancels (if not done yet), stops background work, gives back what it
+   * holds for other servers (its claims, its places once its statements
+   * ended, its row), and closes data source pools; the database is the
+   * caller's.
    */
   close(): Promise<void>;
 }
@@ -95,7 +108,12 @@ export function createApp(deps: AppDependencies): NoviApp {
   const membership =
     cluster === null
       ? null
-      : createMembership({ db: deps.db, logger: deps.logger, timing: cluster.timing });
+      : createMembership({
+          db: deps.db,
+          ...(cluster.heartbeat ? { heartbeat: cluster.heartbeat } : {}),
+          logger: deps.logger,
+          ...(cluster.timing ? { timing: cluster.timing } : {}),
+        });
   const pipeline = createPipeline(
     { ...deps.config.queries, ...deps.runLimits },
     membership === null || cluster === null
@@ -214,7 +232,11 @@ export function createApp(deps: AppDependencies): NoviApp {
     async start() {
       await membership?.start();
     },
+    cancel() {
+      services.pipeline.cancel();
+    },
     async close() {
+      services.pipeline.cancel();
       await services.jobs.stop();
       await services.pipeline.stop();
       await membership?.stop();
