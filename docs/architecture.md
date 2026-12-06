@@ -1120,8 +1120,12 @@ says how.
   definition can, and anything else it can draw itself.
 - **A visualization is never drawn as something it was not saved as.**
   Where a column a setting chose is gone from the result, it is not drawn:
-  the page says which setting and column ("Y axis: “sum_total” is no
+  the page says which setting and column ("Y axis: “Revenue” is no
   longer in the results.") and offers to choose again where it can edit.
+  The column is named as the person saw it where the saved settings hold
+  that name (its title, its series' title, or the title written for it
+  on the part that chose it alone), and by its name in the database
+  ("sum_total") only where they do not.
   A column in a table's lists (its order, hidden columns, bars) is
   dropped and the rest kept. A title written for a column goes
   with it (`ColumnControl.titles`). Any other setting drawn otherwise than

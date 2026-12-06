@@ -32,20 +32,19 @@ describe("a visualization saved with a column that is gone", () => {
   useBoxes();
   const saved = { y: ["sum_total"], yTitle: "Revenue" };
 
-  it("says which, draws nothing in its place, and offers to choose again", async () => {
+  it("says which, by the name it was saved under, draws nothing in its place, and offers to choose again", async () => {
     const edit = vi.fn();
     const { container } = shown(fixtures.ordersByStatus(), "bar", saved, edit);
-    const line = await screen.findByText("Y axis: “sum_total” is no longer in the results.");
+    const line = await screen.findByText("Y axis: “Revenue” is no longer in the results.");
     expect(line).toBeTruthy();
     expect(container.querySelector("[role=figure]")).toBeNull();
-    expect(container.textContent).not.toContain("Revenue");
     await userEvent.setup().click(screen.getByRole("button", { name: "Choose again" }));
     expect(edit).toHaveBeenCalledTimes(1);
   });
 
   it("says which where the page cannot edit, with nothing to press", async () => {
     shown(fixtures.ordersByStatus(), "bar", saved);
-    await screen.findByText("Y axis: “sum_total” is no longer in the results.");
+    await screen.findByText("Y axis: “Revenue” is no longer in the results.");
     expect(screen.queryByRole("button")).toBeNull();
   });
 

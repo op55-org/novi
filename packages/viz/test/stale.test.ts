@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import { staleSettings } from "../src/index.ts";
+import { type StoredSettings, staleSettings } from "../src/index.ts";
 import { draw } from "./helpers.ts";
 
 /**
@@ -23,12 +23,31 @@ describe("a chart whose saved column is gone", () => {
       draw("bar", fixtures.ordersByStatus(), { y: ["sum_total"], yTitle: "Revenue" }),
     );
     expect(staleSettings(error)).toEqual([
-      { key: "y", label: "Y axis", column: "sum_total", reason: "gone" },
+      { key: "y", label: "Y axis", column: "sum_total", savedName: "Revenue", reason: "gone" },
     ]);
     expect(error).toMatchObject({
       code: "unsupported",
-      message: "Y axis: “sum_total” is no longer in the results.",
+      message: "Y axis: “Revenue” is no longer in the results.",
     });
+  });
+
+  it("names the column gone as the person saw it where the settings say, else as stored", async () => {
+    const result = fixtures.ordersByStatus();
+    const cases: [StoredSettings, string][] = [
+      [{ y: ["sum_total"] }, "sum_total"],
+      [{ y: ["sum_total"], columns: { sum_total: { title: "Revenue" } } }, "Revenue"],
+      [{ y: ["sum_total"], seriesSettings: { sum_total: { title: "Sales" } } }, "Sales"],
+      [{ y: ["sum_total"], yTitle: "Revenue ($)" }, "Revenue ($)"],
+      // An axis title of two columns is no one column's name.
+      [{ y: ["count", "sum_total"], yTitle: "Orders and revenue" }, "sum_total"],
+      [{ y: ["sum_total"], columns: { sum_total: { title: " " } } }, "sum_total"],
+    ];
+    for (const [settings, name] of cases) {
+      const error = await refusal(draw("line", result, settings));
+      expect(error, JSON.stringify(settings)).toMatchObject({
+        message: `Y axis: “${name}” is no longer in the results.`,
+      });
+    }
   });
 
   it("is not drawn without one of several columns it was saved with", async () => {
