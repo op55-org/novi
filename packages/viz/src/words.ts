@@ -59,6 +59,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row goes past the ends set for the axis and is cut off.",
     other: "{count} rows go past the ends set for the axis and are cut off.",
   },
+  "{count} rows share a cell, and their {column} does not add up: it is not shown.": {
+    one: "{count} row shares a cell, and its {column} does not add up: it is not shown.",
+    other: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
+  },
   "{count} smaller slices are gathered as “{other}”.": {
     one: "{count} smaller slice is gathered as “{other}”.",
     other: "{count} smaller slices are gathered as “{other}”.",

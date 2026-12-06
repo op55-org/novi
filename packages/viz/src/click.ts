@@ -306,8 +306,9 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
 }
 
 /**
- * A pivot cell's values: the result row of its combination (the pivot
- * holds one row per pair of groupings), read as a table's cell is; a
+ * A pivot cell's values: the result row of its combination, read as a
+ * table's cell is, where the cell is one row's; its two groupings alone
+ * where it stands for several rows, whose number is no one row's; a
  * totals cell or the row's own cell, its row's grouping alone.
  */
 function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedValue[] {
@@ -324,14 +325,27 @@ function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedVal
     return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
   };
   let found = -1;
-  for (let row = 0; row < result.rowCount && found < 0; row++) {
+  let matches = 0;
+  for (let row = 0; row < result.rowCount; row++) {
     if (!same(rowsData, row, click.rows)) continue;
     if (click.pivot !== undefined && !same(pivotData, row, click.pivot)) continue;
-    found = row;
+    if (found < 0) found = row;
+    matches++;
   }
   if (found < 0) return [];
   if (click.pivot !== undefined && click.measure !== undefined) {
-    return cellValues({ kind: "cell", row: found, column: click.measure }, context);
+    if (matches === 1) {
+      return cellValues({ kind: "cell", row: found, column: click.measure }, context);
+    }
+    const values: ClickedValue[] = [];
+    for (const [name, data] of [
+      [drawing.rows, rowsData],
+      [drawing.pivot, pivotData],
+    ] as const) {
+      const column = columnNamed(result.columns, name);
+      if (column) values.push(fromValue(column, valueAt(data, found), result.timeZone));
+    }
+    return values;
   }
   const column = columnNamed(result.columns, drawing.rows);
   return column ? [fromValue(column, valueAt(rowsData, found), result.timeZone)] : [];

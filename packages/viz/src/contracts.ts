@@ -162,6 +162,7 @@ export interface BuildInput<S> {
  * | `beyond-first` | Come after the one row a tile or dial shows. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
+ * | `shared` | Share a pivot's cell with another row, where their measure does not add up. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -172,7 +173,8 @@ export type DrawingIssueReason =
   | "cycle"
   | "beyond-first"
   | "shown-as-zero"
-  | "cut-off";
+  | "cut-off"
+  | "shared";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -265,6 +267,12 @@ export interface PivotDrawing {
    * totals shows the value.
    */
   cells?: "sum" | "value" | undefined;
+  /**
+   * Measures that do not add up whose cells hold several rows: such a cell
+   * is not added up but left empty, and written `several` (its rows
+   * counted in the issues).
+   */
+  apart?: { column: string; several: string }[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];

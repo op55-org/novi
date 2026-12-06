@@ -222,6 +222,27 @@ describe("clickedValues", () => {
     expect(bars.brush).toBeUndefined();
   });
 
+  it("reads a pivot's cell of several rows as its groupings, never one row's number", async () => {
+    const result = fixtures.averageByTeamAndRegion();
+    const { drawing } = await draw("pivot", result, { rows: "team", pivot: "region" });
+    const context = { result, drawing };
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "A", pivot: "East", measure: "avg_total" },
+        context,
+      ),
+    ).toEqual([
+      { column: "team", value: "A" },
+      { column: "region", value: "East" },
+    ]);
+    expect(
+      clickedValues(
+        { kind: "pivot-cell", rows: "A", pivot: "West", measure: "avg_total" },
+        context,
+      ),
+    ).toContainEqual({ column: "avg_total", value: 30 });
+  });
+
   it("reads a pivot's cell as its row's and column's groupings and its measure", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
     const { drawing } = await draw("pivot", result, {

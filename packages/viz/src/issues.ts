@@ -51,6 +51,7 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   "beyond-first": "Only the first of {count} rows is shown.",
   "shown-as-zero": "{count} cells have no {column} and show 0.",
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
+  shared: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
 };
 
 /**
