@@ -13,7 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery, call, useMe } from "../../api/index.ts";
+import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
 import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
@@ -26,6 +26,7 @@ import {
   IconButton,
   Link,
   Loading,
+  LoadMore,
   Menu,
   type MenuEntry,
   NoAccess,
@@ -60,7 +61,11 @@ export function CollectionPage() {
   const { id: param } = route.useParams();
   const id = collectionIdFromParam(param);
   const collection = useQuery(apiQuery(collectionRoutes.get, { params: { id } }));
-  const items = useQuery(apiQuery(collectionRoutes.items, { params: { id } }));
+  const items = useListParts(
+    collectionRoutes.items,
+    { params: { id }, query: {} },
+    (answer) => answer.items,
+  );
   const me = useMe();
 
   if (collection.isError) {
@@ -132,17 +137,19 @@ export function CollectionPage() {
         <Loading label={t("Loading what is in the collection")}>
           <ListSkeleton />
         </Loading>
-      ) : items.isError ? (
+      ) : items.error ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
           error={items.error}
-          onRetry={() => void items.refetch()}
-          retrying={items.isRefetching}
+          onRetry={items.refetch}
         />
-      ) : items.data.items.length === 0 ? (
+      ) : items.items.length === 0 ? (
         <EmptyCollection collection={data} />
       ) : (
-        <ItemsTable items={items.data.items} />
+        <>
+          <ItemsTable items={items.items} />
+          <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+        </>
       )}
     </Page>
   );

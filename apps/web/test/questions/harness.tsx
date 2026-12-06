@@ -246,7 +246,8 @@ export class FakeQuestionApi {
         tables: this.tables.filter((table) => table.access.level !== "none"),
       });
     }
-    if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") return ok({ items: [] });
+    if (route === "GET /api/v1/recents") return ok({ items: [] });
+    if (route === "GET /api/v1/search") return ok({ items: [], nextCursor: null });
     if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {

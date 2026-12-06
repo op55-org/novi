@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
-import { descriptionSchema, entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
+import {
+  descriptionSchema,
+  entityNameSchema,
+  idParamsSchema,
+  instantSchema,
+  partQueryShape,
+  partShape,
+} from "./common.ts";
 
 /**
  * Collections: folders of questions and dashboards, nested under one root.
@@ -115,9 +122,10 @@ export const collectionRoutes = {
     method: "GET",
     path: "/api/v1/collections/:id/items",
     params: idParamsSchema,
-    response: z.strictObject({ items: z.array(itemSchema) }),
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
     summary:
-      "What a collection holds and the person may see: collections first, then dashboards and questions by name.",
+      "What a collection holds and the person may see, a part at a time: collections first, then dashboards and questions by name.",
   }),
   create: defineRoute({
     method: "POST",
@@ -176,8 +184,9 @@ export const trashRoutes = {
   list: defineRoute({
     method: "GET",
     path: "/api/v1/trash",
-    response: z.strictObject({ items: z.array(itemSchema) }),
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
     summary:
-      "What was put in the trash directly (not what is in a trashed collection) that the person may edit; `actions.restore` says which can come back now.",
+      "What was put in the trash directly (not what is in a trashed collection) that the person may edit, the most recently trashed first, a part at a time; `actions.restore` says which can come back now.",
   }),
 };

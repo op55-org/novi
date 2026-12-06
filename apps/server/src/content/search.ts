@@ -1,95 +1,85 @@
 import type { Item } from "@novi/core";
-import { and, asc, desc, ilike, isNull, or } from "drizzle-orm";
+import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
+import { judgedPart, type KeyPart, likeLiteral as literal, type Part } from "../db/pages.ts";
 import { collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
-import { type ItemType, visibleItems } from "./items.ts";
+import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts";
 
 /**
- * Search over names and descriptions of what a person may see. Matching is
- * a case-insensitive substring match in the database; access is then judged
- * on a bounded set of candidates, so a search costs the same whatever the
- * size of the installation. A search without words lists the most recently
- * changed, judged the same way.
+ * Search over names and descriptions of what a person may see, a part at
+ * a time. Matching is a case-insensitive substring match in the database,
+ * in one order across collections, dashboards, and questions; access is
+ * then judged on bounded batches of candidates (`db/pages.ts`), so a search
+ * costs the same whatever the size of the installation, and a part never
+ * says nothing was found while candidates remain. A search without words
+ * lists the most recently changed, judged the same way.
  */
 
-/** Candidates read per type before access is judged. */
-const CANDIDATES = 200;
+type Table = typeof collections | typeof dashboards | typeof questions;
 
-/** `text` as a LIKE pattern that matches it literally anywhere. */
-function containing(text: string): string {
-  return `%${text.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+/** The order of a search on a table: by how the name matches, then the name; or the newest first. */
+function searchKey(table: Table, q: string | undefined): KeyPart[] {
+  const id: KeyPart = { expr: sql`${table.id}`, kind: "text", direction: "asc" };
+  if (q === undefined) {
+    return [
+      {
+        expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
+        kind: "number",
+        direction: "desc",
+      },
+      id,
+    ];
+  }
+  const exact = q.toLowerCase();
+  return [
+    {
+      expr: sql`(case when lower(${table.name}) = lower(${exact}) then 0 when lower(${table.name}) like lower(${`${literal(q)}%`}) then 1 when ${table.name} ilike ${`%${literal(q)}%`} then 2 else 3 end)`,
+      kind: "number",
+      direction: "asc",
+    },
+    { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
+    id,
+  ];
 }
 
 export async function search(
   services: Pick<Services, "db">,
   checker: AccessChecker,
-  input: { q?: string | undefined; type?: ItemType | undefined; limit?: number | undefined },
-): Promise<Item[]> {
-  const pattern = input.q === undefined ? undefined : containing(input.q);
+  input: {
+    q?: string | undefined;
+    type?: ItemType | undefined;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+  },
+): Promise<Part<Item>> {
+  const q = input.q;
+  const pattern = q === undefined ? undefined : `%${literal(q)}%`;
   const wants = (type: ItemType) => input.type === undefined || input.type === type;
-  // With words, candidates in name order; without, the most recently changed.
-  const candidates = (table: typeof collections | typeof dashboards | typeof questions) => ({
-    where: and(
+  const where = (table: Table): SQL | undefined =>
+    and(
       isNull(table.archivedAt),
       pattern === undefined
         ? undefined
         : or(ilike(table.name, pattern), ilike(table.description, pattern)),
-    ),
-    order: pattern === undefined ? desc(table.updatedAt) : asc(table.name),
+    );
+  const sources = [
+    ...(wants("collection")
+      ? [listedSource(services, "collection", where(collections), searchKey(collections, q))]
+      : []),
+    ...(wants("dashboard")
+      ? [listedSource(services, "dashboard", where(dashboards), searchKey(dashboards, q))]
+      : []),
+    ...(wants("question")
+      ? [listedSource(services, "question", where(questions), searchKey(questions, q))]
+      : []),
+  ];
+  return judgedPart({
+    parts: searchKey(collections, q),
+    sources,
+    cursor: input.cursor,
+    limit: input.limit ?? DEFAULT_PART,
+    // What is in a trashed collection, or belongs to a trashed dashboard, is not found.
+    judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
   });
-  const of = {
-    collections: candidates(collections),
-    dashboards: candidates(dashboards),
-    questions: candidates(questions),
-  };
-  const [collectionRows, dashboardRows, questionRows] = await Promise.all([
-    wants("collection")
-      ? services.db
-          .select()
-          .from(collections)
-          .where(of.collections.where)
-          .orderBy(of.collections.order)
-          .limit(CANDIDATES)
-      : [],
-    wants("dashboard")
-      ? services.db
-          .select()
-          .from(dashboards)
-          .where(of.dashboards.where)
-          .orderBy(of.dashboards.order)
-          .limit(CANDIDATES)
-      : [],
-    wants("question")
-      ? services.db
-          .select()
-          .from(questions)
-          .where(of.questions.where)
-          .orderBy(of.questions.order)
-          .limit(CANDIDATES)
-      : [],
-  ]);
-  const items = (
-    await visibleItems(services, checker, {
-      collections: collectionRows,
-      dashboards: dashboardRows,
-      questions: questionRows,
-    })
-  ).filter((item) => !item.archived);
-  const needle = input.q?.toLowerCase();
-  if (needle === undefined) {
-    return items
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name))
-      .slice(0, input.limit ?? 50);
-  }
-  const rank = (item: Item) => {
-    const name = item.name.toLowerCase();
-    if (name === needle) return 0;
-    if (name.startsWith(needle)) return 1;
-    if (name.includes(needle)) return 2;
-    return 3;
-  };
-  return items
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
-    .slice(0, input.limit ?? 50);
 }

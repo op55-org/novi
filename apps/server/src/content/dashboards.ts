@@ -5,6 +5,7 @@ import {
   type CardWiring,
   type Dashboard,
   type DashboardDocument,
+  MAX_DASHBOARD_BYTES,
   NoviError,
   newId,
   type OwnedQuestion,
@@ -24,7 +25,7 @@ import type { Actor, Services } from "../services.ts";
 import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { dashboardFacts } from "./placement.ts";
-import { authorizeQueryChange, canSeeQuestion } from "./questions.ts";
+import { authorizeQueryChange, canSeeQuestion, checkQuestionSize, kilobytes } from "./questions.ts";
 import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
 
 /**
@@ -246,9 +247,16 @@ export async function createDashboard(
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
-/** Checks a document's own consistency: ids, tabs, parameters, and wiring. */
+/** Checks a document's own consistency: its size, ids, tabs, parameters, and wiring. */
 function checkDocument(document: DashboardDocument): void {
   const invalid = (message: string) => new NoviError("invalid-request", message);
+  const { questions: _questions, ...own } = document;
+  const bytes = Buffer.byteLength(JSON.stringify(own), "utf8");
+  if (bytes > MAX_DASHBOARD_BYTES) {
+    throw invalid(
+      `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
+    );
+  }
   const tabIds = new Set(document.tabs.map((tab) => tab.id));
   if (tabIds.size !== document.tabs.length) throw invalid("Two tabs have the same id.");
   const cardIds = new Set(document.cards.map((card) => card.id));
@@ -406,6 +414,7 @@ async function ownedChanges(
         `The question “${input.name}” is no longer on this dashboard. Reload it to see what changed.`,
       );
     }
+    checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
     const queryChanged = !row || !sameJson(row.query, input.query);
     const changed =
       queryChanged ||

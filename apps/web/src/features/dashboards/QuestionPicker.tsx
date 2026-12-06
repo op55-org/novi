@@ -2,9 +2,15 @@ import { type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { ChartColumnBig, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { apiQuery, useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Dialog, SkeletonText, scrollOptionIntoView, useListNavigation } from "../../ui/index.ts";
+import {
+  Dialog,
+  LoadMore,
+  SkeletonText,
+  scrollOptionIntoView,
+  useListNavigation,
+} from "../../ui/index.ts";
 import { VisualizationIcon } from "../visualization/icons.tsx";
 import { useVisualizationRegistry } from "../visualization/index.ts";
 
@@ -43,23 +49,23 @@ export function QuestionPicker({
   }, [open]);
 
   const recents = useQuery({ ...apiQuery(searchRoutes.recents), enabled: open && search === "" });
-  const found = useQuery({
-    ...apiQuery(searchRoutes.search, {
-      query: { ...(search === "" ? {} : { q: search }), type: "question", limit: 50 },
-    }),
-    enabled: open,
-  });
+  const found = useListParts(
+    searchRoutes.search,
+    { query: { ...(search === "" ? {} : { q: search }), type: "question", limit: 50 } },
+    (answer) => answer.items,
+    { enabled: open },
+  );
   const pending = found.isPending || (search === "" && recents.isPending);
   const items = useMemo(() => {
     const offered = (item: Item) =>
       item.type === "question" && !item.archived && item.id !== exclude;
-    const listed = (found.data?.items ?? []).filter(offered);
+    const listed = found.items.filter(offered);
     if (search !== "") return listed;
     // A person's recent questions lead; a list that could not be read is left out.
     const first = (recents.data?.items ?? []).filter(offered);
     const seen = new Set(first.map((item) => item.id));
     return [...first, ...listed.filter((item) => !seen.has(item.id))];
-  }, [found.data, recents.data, search, exclude]);
+  }, [found.items, recents.data, search, exclude]);
   const nav = useListNavigation({ items, onChoose });
   useEffect(() => {
     scrollOptionIntoView(`${listId}-${nav.active}`);
@@ -106,7 +112,8 @@ export function QuestionPicker({
                 onChoose={() => onChoose(item)}
               />
             ))}
-            {items.length === 0 ? (
+            <LoadMore hasMore={found.hasMore} onMore={found.loadMore} loading={found.loadingMore} />
+            {items.length === 0 && !found.hasMore ? (
               <p className="dash-picker__none">
                 {search === ""
                   ? t("No saved questions yet.")

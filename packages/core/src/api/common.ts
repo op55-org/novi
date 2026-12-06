@@ -14,6 +14,30 @@ export type Ok = z.infer<typeof okSchema>;
 /** An instant as ISO 8601 text, as every response writes times. */
 export const instantSchema = z.iso.datetime({ offset: true });
 
+/**
+ * Where a list goes on: the `nextCursor` of the part before, given back as
+ * it came. The client never reads or makes one.
+ */
+export const cursorSchema = z.string().min(1).max(2048);
+
+/**
+ * The query of a list read a part at a time: from where the part before
+ * ended, and how many things at most.
+ */
+export const partQueryShape = {
+  cursor: cursorSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+};
+
+/**
+ * What a part of a list says besides its things: where the next part
+ * starts, or null at the end. A part may hold fewer things than asked, or
+ * none, while `nextCursor` is not null (the server judged as many as one
+ * request may and found fewer the person may see): the list ends only when
+ * it is null.
+ */
+export const partShape = { nextCursor: cursorSchema.nullable() };
+
 /** A route parameter that is an id. */
 export const idParamsSchema = z.strictObject({ id: idSchema });
 

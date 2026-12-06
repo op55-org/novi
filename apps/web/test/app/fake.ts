@@ -8,7 +8,7 @@ import {
   type Question,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 
 /**
  * Novi's sign-in, account, and content in memory, as one browser sees it:
@@ -364,7 +364,15 @@ export class FakeBrowserNovi {
     };
   }
 
-  private answer({ method, path, body = {} }: Call): Answer {
+  /** One part of a list, as the server answers it. */
+  private part(items: readonly Item[], query: URLSearchParams | undefined): Answer {
+    const part = partOf(items, query);
+    return part
+      ? ok(part)
+      : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+  }
+
+  private answer({ method, path, query, body = {} }: Call): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
       return ok({
@@ -422,7 +430,7 @@ export class FakeBrowserNovi {
       });
       return ok({ items });
     }
-    if (route === "GET /api/v1/search") return ok({ items: [] });
+    if (route === "GET /api/v1/search") return this.part([], query);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
@@ -431,7 +439,7 @@ export class FakeBrowserNovi {
       const things = [...this.things.values()]
         .filter((row) => row.archived && this.level(who, row.collectionId) === "edit")
         .map((row) => this.thingItem(who, row));
-      return ok({ items: [...collections, ...things] });
+      return this.part([...collections, ...things], query);
     }
     if (route === "GET /api/v1/collections") {
       const collections = [...this.collections.values()]
@@ -456,7 +464,8 @@ export class FakeBrowserNovi {
     }
 
     const collection = /^\/api\/v1\/collections\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
-    if (collection?.[1]) return this.onCollection(who, method, collection[1], collection[2], body);
+    if (collection?.[1])
+      return this.onCollection(who, method, collection[1], collection[2], body, query);
     const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
     if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
     return refuse(404, "not-found", `The fake has no ${route}.`);
@@ -507,6 +516,7 @@ export class FakeBrowserNovi {
     id: string,
     action: string | undefined,
     body: Record<string, unknown>,
+    query?: URLSearchParams,
   ): Answer {
     const row = this.collections.get(id);
     if (!row) return refuse(404, "not-found", "There is no such collection.");
@@ -524,7 +534,7 @@ export class FakeBrowserNovi {
       const things = [...this.things.values()]
         .filter((thing) => thing.collectionId === id && !thing.archived)
         .map((thing) => this.thingItem(who, thing));
-      return ok({ items: [...children, ...things] });
+      return this.part([...children, ...things], query);
     }
     if (method === "PATCH") {
       if (body.revision !== row.revision) {

@@ -39,6 +39,13 @@ export const AUTO_VISUALIZATION: Visualization = { type: "auto", settings: {} };
 /** The columns a question returns, as `describe()` gave them when it was saved. */
 export const resultColumnsSchema = z.array(queryColumnSchema).max(2000);
 
+/**
+ * The most a question's query and drawing may take together, as JSON; a
+ * question that needs more is refused, saying so. It keeps every list,
+ * run, and history entry of questions within a known size.
+ */
+export const MAX_QUESTION_BYTES = 256 * 1024;
+
 export const questionSchema = z.strictObject({
   id: idSchema,
   name: z.string(),

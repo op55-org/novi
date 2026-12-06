@@ -46,9 +46,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(collectionRoutes.get, async ({ subject, params }) =>
     getCollection(services, accessFor(services, subject), subject, params.id),
   );
-  router.route(collectionRoutes.items, async ({ subject, params }) => ({
-    items: await collectionItems(services, accessFor(services, subject), params.id),
-  }));
+  router.route(collectionRoutes.items, async ({ subject, params, query }) =>
+    collectionItems(services, accessFor(services, subject), params.id, query),
+  );
   router.route(collectionRoutes.create, async ({ subject, actor, body }) =>
     createCollection(services, accessFor(services, subject), actor, body),
   );
@@ -64,9 +64,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(collectionRoutes.restore, async ({ subject, actor, params, body }) =>
     restoreCollection(services, accessFor(services, subject), actor, params.id, body.revision),
   );
-  router.route(trashRoutes.list, async ({ subject }) => ({
-    items: await trashItems(services, accessFor(services, subject)),
-  }));
+  router.route(trashRoutes.list, async ({ subject, query }) =>
+    trashItems(services, accessFor(services, subject), query),
+  );
 
   router.route(questionRoutes.create, async ({ subject, actor, body }) =>
     createQuestion(services, accessFor(services, subject), actor, body),
@@ -134,9 +134,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
     ),
   );
 
-  router.route(searchRoutes.search, async ({ subject, query }) => ({
-    items: await search(services, accessFor(services, subject), query),
-  }));
+  router.route(searchRoutes.search, async ({ subject, query }) =>
+    search(services, accessFor(services, subject), query),
+  );
   router.route(searchRoutes.recents, async ({ subject }) => ({
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));

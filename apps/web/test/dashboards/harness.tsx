@@ -386,7 +386,7 @@ export class FakeDashboardApi {
           revision: each.revision,
           actions: each.actions,
         }));
-      return ok({ items });
+      return ok(recent ? { items } : { items, nextCursor: null });
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {

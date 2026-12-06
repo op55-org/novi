@@ -1,8 +1,7 @@
 import { groupRoutes, isNoviError, type UserDetail, userRoutes } from "@novi/core";
-import { type QueryClient, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { apiKey, apiQuery } from "../../../api/index.ts";
-import { matches } from "../../../ui/index.ts";
+import { apiKey, apiQuery, call } from "../../../api/index.ts";
 
 /**
  * Server state of the people and groups screens: the queries they read and
@@ -22,37 +21,27 @@ export interface PeoplePage {
   total: number | undefined;
 }
 
-/** Whether a person matches what was typed: their name, email, or groups. */
-function matchesPerson(user: UserDetail, search: string): boolean {
-  return matches(
-    `${user.name} ${user.email} ${user.groups.map((group) => group.name).join(" ")}`,
-    search,
-  );
-}
-
 /**
- * One part of the people matching `search`, from `cursor`. The list route
- * answers with everyone at once, so the parts are cut here from the list it
- * sent (held in the cache); when the route takes a cursor and a search,
- * this is the one function that changes.
+ * One part of the people matching `search` (a name, an email, or a group's
+ * name), from `cursor`, as the server reads it.
  */
 async function fetchPeoplePage(
-  queryClient: QueryClient,
   search: string,
   cursor: string | null,
+  signal: AbortSignal,
 ): Promise<PeoplePage> {
-  const { users } = await queryClient.fetchQuery(apiQuery(userRoutes.list));
-  const found = search === "" ? users : users.filter((user) => matchesPerson(user, search));
-  const sorted = [...found].sort(
-    (a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email),
+  const part = await call(
+    userRoutes.list,
+    {
+      query: {
+        limit: PEOPLE_PAGE,
+        ...(search === "" ? {} : { q: search }),
+        ...(cursor === null ? {} : { cursor }),
+      },
+    },
+    { signal },
   );
-  const start = cursor === null ? 0 : Number(cursor);
-  const end = start + PEOPLE_PAGE;
-  return {
-    users: sorted.slice(start, end),
-    nextCursor: end < sorted.length ? String(end) : null,
-    total: sorted.length,
-  };
+  return { users: part.users, nextCursor: part.nextCursor, total: part.total };
 }
 
 /** What `usePeople` gives a screen. */
@@ -73,11 +62,10 @@ export interface PeopleList {
  * read the list. `loadMore` asks for the next part, as the list scrolls.
  */
 export function usePeople(search: string): PeopleList {
-  const queryClient = useQueryClient();
   const term = search.trim();
   const query = useInfiniteQuery({
     queryKey: [...apiKey(userRoutes.list), "parts", term.toLocaleLowerCase()],
-    queryFn: ({ pageParam }) => fetchPeoplePage(queryClient, term, pageParam),
+    queryFn: ({ pageParam, signal }) => fetchPeoplePage(term, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     placeholderData: (previous) => previous,

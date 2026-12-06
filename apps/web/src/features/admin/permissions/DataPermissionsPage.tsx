@@ -171,14 +171,8 @@ function DataGrantsEditor({
     () => [...new Set(tables.flatMap((table) => (table.schema === null ? [] : [table.schema])))],
     [tables],
   );
-  const people = useQuery(apiQuery(userRoutes.list));
-  const attributes = useMemo(
-    () =>
-      [
-        ...new Set((people.data?.users ?? []).flatMap((user) => Object.keys(user.attributes))),
-      ].sort(),
-    [people.data],
-  );
+  const people = useQuery(apiQuery(userRoutes.attributes));
+  const attributes = people.data?.names ?? NO_NAMES;
 
   const groups = useMemo(
     () => initial.groups.filter((group) => group.id !== ADMIN_GROUP_ID),
@@ -721,3 +715,5 @@ function AddException({
     </Popover>
   );
 }
+
+const NO_NAMES: readonly string[] = [];

@@ -1,6 +1,7 @@
 import {
   AUTO_VISUALIZATION,
   type ChangedQuestion,
+  MAX_QUESTION_BYTES,
   NoviError,
   newId,
   type PersonSummary,
@@ -128,6 +129,24 @@ export async function canSeeQuestion(
   return canSeeData(await queryAccess(services, checker, row.query));
 }
 
+/** Refuses a question whose query and drawing take more than `MAX_QUESTION_BYTES`. */
+export function checkQuestionSize(
+  name: string,
+  parts: { query: Query; visualization?: Visualization | undefined },
+): void {
+  const bytes = Buffer.byteLength(JSON.stringify(parts), "utf8");
+  if (bytes <= MAX_QUESTION_BYTES) return;
+  throw new NoviError(
+    "invalid-request",
+    `The question “${name}” is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
+  );
+}
+
+/** A size in kilobytes, as messages say it. */
+export function kilobytes(bytes: number): string {
+  return `${Math.ceil(bytes / 1024).toLocaleString("en")} KB`;
+}
+
 /**
  * Refuses a query the subject may not build or change, as running it from
  * the builder would be refused (`authorizeQuery`). Returns a structured
@@ -168,6 +187,7 @@ export async function createQuestion(
     );
   }
   const collectionId = input.collectionId ?? "";
+  checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
   await requireWritableCollection(checker, collectionId);
   // A structured question stores the columns `describe()` gives; a native one
   // none until a run of it stores them (never the client's).
@@ -297,6 +317,10 @@ export async function updateQuestion(
 ): Promise<ChangedQuestion> {
   const { revision, resultColumns: _ignored, ...fields } = changes;
   const before = await loadQuestion(services.db, id);
+  checkQuestionSize(fields.name ?? before.name, {
+    query: fields.query ?? before.query,
+    visualization: fields.visualization ?? before.visualization,
+  });
   const queryChanged = fields.query !== undefined && !sameJson(fields.query, before.query);
   // Data access is decided as a run of the new query would be, before the change's transaction.
   const described =

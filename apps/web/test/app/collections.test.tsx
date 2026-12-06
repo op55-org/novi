@@ -2,7 +2,7 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { refuse } from "../wire.ts";
+import { ok, refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
 
@@ -479,5 +479,43 @@ describe("the trash", () => {
     });
     await user.click(restore);
     await waitFor(() => expect(thing.archived).toBe(false));
+  });
+});
+
+describe("lists that come a part at a time", () => {
+  it("reads on past a part the server judged empty, and never says the collection is empty", async () => {
+    const { api, sales } = office();
+    api.addThing("question", "Weekly totals", sales);
+    // The first part holds nothing the person may see, and more remain.
+    api.wire.interrupt("GET", /\/collections\/[^/]+\/items$/, () =>
+      ok({ items: [], nextCursor: "at-0" }),
+    );
+    const tab = openTab(api, `/collection/${sales}`);
+    expect(await tab.page().findByRole("link", { name: /Weekly totals/ })).toBeTruthy();
+    expect(tab.page().queryByText(/empty/i)).toBeNull();
+    const reads = api.callsTo("GET", /\/collections\/[^/]+\/items$/);
+    expect(reads.map((call) => call.query?.get("cursor") ?? null)).toEqual([null, "at-0"]);
+  });
+
+  it("shows more of the trash as it is asked for", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    for (let index = 0; index < 60; index++) {
+      const id = api.addThing("question", `Old ${String(index).padStart(2, "0")}`, sales);
+      const thing = api.things.get(id);
+      if (thing) thing.archived = true;
+    }
+    const tab = openTab(api, "/trash");
+    const table = await tab.page().findByRole("table", { name: "In the trash" });
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(51));
+    await user.click(tab.page().getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(61));
+    expect(tab.page().queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(
+      api
+        .callsTo("GET", /\/trash$/)
+        .at(-1)
+        ?.query?.get("cursor"),
+    ).toBe("at-50");
   });
 });

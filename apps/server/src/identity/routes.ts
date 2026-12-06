@@ -37,6 +37,7 @@ import {
 } from "./groups.ts";
 import { findPersonLink } from "./links.ts";
 import {
+  attributeNames,
   getUser,
   inviteUser,
   listUsers,
@@ -204,7 +205,8 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   // -- People (administrators) ------------------------------------------------
 
-  router.route(userRoutes.list, async () => ({ users: await listUsers(services) }));
+  router.route(userRoutes.list, async ({ query }) => listUsers(services, query));
+  router.route(userRoutes.attributes, async () => ({ names: await attributeNames(services) }));
   router.route(userRoutes.get, async ({ params }) => getUser(services.db, params.id));
   router.route(userRoutes.create, async ({ body, actor }) => inviteUser(services, actor, body));
   router.route(userRoutes.update, async ({ params, body, actor }) =>

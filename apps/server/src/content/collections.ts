@@ -9,11 +9,12 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
+import { judgedPart, type KeyPart, type Part } from "../db/pages.ts";
 import { collections, dashboards, questions } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { recordView, visibleItems } from "./items.ts";
+import { DEFAULT_PART, judgeRows, listedSource, recordView } from "./items.ts";
 import { collectionFacts } from "./placement.ts";
 
 /**
@@ -169,41 +170,51 @@ export async function collectionTree(
   return out;
 }
 
-/** What a collection holds and the subject may see: collections, then dashboards and questions. */
+/**
+ * What a collection holds and the subject may see, a part at a time:
+ * collections, then dashboards and questions, each by name.
+ */
 export async function collectionItems(
   services: Services,
   checker: AccessChecker,
   id: string,
-): Promise<Item[]> {
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<Item>> {
   await require(checker, id, "view");
-  const [children, dashboardRows, questionRows] = await Promise.all([
-    services.db
-      .select()
-      .from(collections)
-      .where(and(eq(collections.parentId, id), isNull(collections.archivedAt)))
-      .orderBy(asc(collections.name)),
-    services.db
-      .select()
-      .from(dashboards)
-      .where(and(eq(dashboards.collectionId, id), isNull(dashboards.archivedAt)))
-      .orderBy(asc(dashboards.name)),
-    services.db
-      .select()
-      .from(questions)
-      .where(and(eq(questions.collectionId, id), isNull(questions.archivedAt)))
-      .orderBy(asc(questions.name)),
-  ]);
-  const items = await visibleItems(services, checker, {
-    collections: children,
-    dashboards: dashboardRows,
-    questions: questionRows,
+  const keyOf = (
+    table: typeof collections | typeof dashboards | typeof questions,
+    kind: number,
+  ): KeyPart[] => [
+    { expr: sql`${kind}::integer`, kind: "number", direction: "asc" },
+    { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
+    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
+  ];
+  return judgedPart({
+    parts: keyOf(collections, 0),
+    sources: [
+      listedSource(
+        services,
+        "collection",
+        and(eq(collections.parentId, id), isNull(collections.archivedAt)),
+        keyOf(collections, 0),
+      ),
+      listedSource(
+        services,
+        "dashboard",
+        and(eq(dashboards.collectionId, id), isNull(dashboards.archivedAt)),
+        keyOf(dashboards, 1),
+      ),
+      listedSource(
+        services,
+        "question",
+        and(eq(questions.collectionId, id), isNull(questions.archivedAt)),
+        keyOf(questions, 1),
+      ),
+    ],
+    cursor: page.cursor,
+    limit: page.limit ?? DEFAULT_PART,
+    judge: (rows) => judgeRows(services, checker, rows),
   });
-  const order = { collection: 0, dashboard: 1, question: 1 } as const;
-  return items.sort(
-    (a, b) =>
-      order[a.type] - order[b.type] ||
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-  );
 }
 
 /**

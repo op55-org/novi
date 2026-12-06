@@ -8,6 +8,8 @@ import {
   idParamsSchema,
   instantSchema,
   okSchema,
+  partQueryShape,
+  partShape,
   userAttributesSchema,
 } from "./common.ts";
 
@@ -118,8 +120,26 @@ export const userRoutes = {
     method: "GET",
     path: "/api/v1/users",
     access: "admin",
-    response: z.strictObject({ users: z.array(userDetailSchema) }),
-    summary: "Every person, active or not.",
+    query: z.strictObject({
+      /** Words to find in a person's name or email, or a group they are in, ignoring case. */
+      q: z.string().trim().min(1).max(200).optional(),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({
+      users: z.array(userDetailSchema),
+      ...partShape,
+      /** How many people match, in every part. */
+      total: z.number().int().min(0),
+    }),
+    summary:
+      "People, active or not, by name, a part at a time; with `q`, those whose name, email, or group holds it.",
+  }),
+  attributes: defineRoute({
+    method: "GET",
+    path: "/api/v1/user-attributes",
+    access: "admin",
+    response: z.strictObject({ names: z.array(z.string()) }),
+    summary: "The names of the attributes people have, in order, for writing row policies.",
   }),
   get: defineRoute({
     method: "GET",

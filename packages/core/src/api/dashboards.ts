@@ -128,6 +128,13 @@ export const ownedQuestionSchema = z.strictObject({
 });
 export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
 
+/**
+ * The most a dashboard's document may take without the questions that
+ * belong to it (each is held to `MAX_QUESTION_BYTES`), as JSON; a
+ * dashboard that needs more is refused, saying so.
+ */
+export const MAX_DASHBOARD_BYTES = 1024 * 1024;
+
 /** A card as the dashboard document returns it. */
 export const cardSchema = z.discriminatedUnion("kind", [
   z.strictObject({

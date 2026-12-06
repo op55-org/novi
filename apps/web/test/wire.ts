@@ -140,3 +140,21 @@ export class Wire {
     });
   });
 }
+
+/**
+ * One part of a list as the server gives it: from the cursor the query
+ * names, at most its `limit` (the server's 50 otherwise), and where the
+ * next part starts. The fake's cursor is an offset in `all`; one it could
+ * not have given is null, for the fake to refuse as the server does.
+ */
+export function partOf<T>(
+  all: readonly T[],
+  query: URLSearchParams | undefined,
+): { items: T[]; nextCursor: string | null } | null {
+  const cursor = query?.get("cursor") ?? null;
+  const limit = Number(query?.get("limit") ?? 50);
+  const start = cursor === null ? 0 : Number(cursor.replace(/^at-/, ""));
+  if (cursor !== null && (!/^at-\d+$/.test(cursor) || start > all.length)) return null;
+  const end = start + limit;
+  return { items: all.slice(start, end), nextCursor: end < all.length ? `at-${end}` : null };
+}
