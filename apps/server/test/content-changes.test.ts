@@ -1,16 +1,21 @@
 import {
   type ContentActions,
+  col,
   collectionRoutes,
   dashboardRoutes,
+  dashboardSnapshotSchema,
   groupRoutes,
   newId,
   permissionRoutes,
   questionRoutes,
+  questionSnapshotSchema,
   ROOT_COLLECTION_ID,
   searchRoutes,
   trashRoutes,
 } from "@novi/core";
+import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { revisions } from "../src/db/schema.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -530,5 +535,135 @@ describe("what each person may do", () => {
     const trash = await world.analyst.ok(trashRoutes.list, {});
     const binned = trash.items.find((item) => item.name.startsWith("Binned"));
     expect(binned?.actions).toEqual({ ...no, restore: true });
+  });
+});
+
+describe("the history of revisions", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  const history = async (kind: "question" | "dashboard", id: string) =>
+    world.server.services.db
+      .select()
+      .from(revisions)
+      .where(and(eq(revisions.entityType, kind), eq(revisions.entityId, id)))
+      .orderBy(asc(revisions.revision));
+
+  it("keeps a question's document at every revision, made, changed, moved, and trashed", async () => {
+    const made = await world.analyst.ok(questionRoutes.create, {
+      body: { name: "History", collectionId: world.ids.shared, query: world.orders() },
+    });
+    const renamed = await world.analyst.ok(questionRoutes.update, {
+      params: { id: made.id },
+      body: { revision: made.revision, name: "Story", description: "Told twice" },
+    });
+    const moved = await world.analyst.ok(questionRoutes.move, {
+      params: { id: made.id },
+      body: { revision: renamed.revision, collectionId: world.ids.salesTeam },
+    });
+    await world.analyst.ok(questionRoutes.trash, {
+      params: { id: made.id },
+      body: { revision: moved.revision },
+    });
+    const rows = await history("question", made.id);
+    expect(rows.map((row) => row.revision)).toEqual([1, 2, 3, 4]);
+    const snapshots = rows.map((row) => questionSnapshotSchema.parse(row.snapshot));
+    expect(
+      snapshots.map((snapshot) => [snapshot.name, snapshot.collectionId, snapshot.archived]),
+    ).toEqual([
+      ["History", world.ids.shared, false],
+      ["Story", world.ids.shared, false],
+      ["Story", world.ids.salesTeam, false],
+      ["Story", world.ids.salesTeam, true],
+    ]);
+    expect(snapshots[1]).toMatchObject({
+      version: 1,
+      description: "Told twice",
+      dashboardId: null,
+      query: world.orders(),
+      visualization: { type: "auto", settings: {} },
+    });
+  });
+
+  it("keeps a dashboard's document at every revision, made and saved", async () => {
+    const made = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Chronicle", collectionId: world.ids.shared },
+    });
+    const card = {
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId: world.ids.ordersQuestion,
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 4,
+      overrides: { title: "Orders" },
+      wiring: [
+        {
+          parameterId: "region",
+          target: { type: "column" as const, stage: 0, column: col("region") },
+        },
+      ],
+    };
+    const parameters = [{ id: "region", name: "Region", slug: "region", type: "text" as const }];
+    const saved = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: made.id },
+      body: {
+        revision: made.revision,
+        name: "Chronicle",
+        description: "Every week",
+        parameters,
+        tabs: [],
+        cards: [card],
+      },
+    });
+    await world.analyst.ok(dashboardRoutes.move, {
+      params: { id: made.id },
+      body: { revision: saved.revision, collectionId: world.ids.salesTeam },
+    });
+    const rows = await history("dashboard", made.id);
+    expect(rows.map((row) => row.revision)).toEqual([1, 2, 3]);
+    const snapshots = rows.map((row) => dashboardSnapshotSchema.parse(row.snapshot));
+    expect(snapshots[0]).toEqual({
+      version: 1,
+      name: "Chronicle",
+      description: null,
+      collectionId: world.ids.shared,
+      parameters: [],
+      tabs: [],
+      cards: [],
+      archived: false,
+    });
+    expect(snapshots[1]).toEqual({
+      version: 1,
+      name: "Chronicle",
+      description: "Every week",
+      collectionId: world.ids.shared,
+      parameters,
+      tabs: [],
+      cards: [card],
+      archived: false,
+    });
+    expect(snapshots[2]?.collectionId).toBe(world.ids.salesTeam);
+  });
+
+  it("refuses a snapshot of another version, not guessing at it", () => {
+    expect(
+      questionSnapshotSchema.safeParse({
+        version: 2,
+        name: "Later",
+        description: null,
+        collectionId: null,
+        dashboardId: null,
+        query: { type: "native", version: 1, datasourceId: newId(), text: "select 1", tags: [] },
+        visualization: { type: "auto", settings: {} },
+        resultColumns: [],
+        archived: false,
+      }).success,
+    ).toBe(false);
   });
 });

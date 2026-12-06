@@ -165,6 +165,26 @@ export const dashboardDocumentSchema = z.strictObject({
 });
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
 
+/** The version of the snapshot format below; a snapshot of another is refused, not guessed at. */
+export const DASHBOARD_SNAPSHOT_VERSION = 1;
+
+/**
+ * A dashboard as one revision of it was saved: its public document (the
+ * cards as saved, with every card's question, overrides, and wiring), the
+ * same at every revision, creation included.
+ */
+export const dashboardSnapshotSchema = z.strictObject({
+  version: z.literal(DASHBOARD_SNAPSHOT_VERSION),
+  name: z.string(),
+  description: z.string().nullable(),
+  collectionId: idSchema,
+  parameters: z.array(parameterSchema),
+  tabs: z.array(tabSchema),
+  cards: z.array(cardInputSchema),
+  archived: z.boolean(),
+});
+export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;
+
 export const dashboardRoutes = {
   create: defineRoute({
     method: "POST",

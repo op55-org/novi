@@ -4,7 +4,6 @@ import {
   type CardQuestion,
   type Dashboard,
   type DashboardDocument,
-  type Json,
   NoviError,
   newId,
   type PersonSummary,
@@ -14,14 +13,7 @@ import { actionsOf, type ContentAction, isTrashed, requireAction } from "../acce
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeWire } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
-import {
-  dashboardCards,
-  dashboards,
-  dashboardTabs,
-  questions,
-  revisions,
-  users,
-} from "../db/schema.ts";
+import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
@@ -30,6 +22,7 @@ import { lockCollectionTree, requireWritableCollection } from "./collections.ts"
 import { type QuestionRow, recordView } from "./items.ts";
 import { dashboardFacts } from "./placement.ts";
 import { canSeeQuestion } from "./questions.ts";
+import { writeDashboardRevision } from "./revisions.ts";
 
 /**
  * Dashboards, read and saved as one document: tabs, cards on a 24-column
@@ -222,14 +215,7 @@ export async function createDashboard(
         updatedAt: now,
       })
       .returning();
-    await writeRevision(
-      services,
-      tx,
-      id,
-      1,
-      { name: input.name, tabs: [], cards: [], parameters: [] },
-      actor.subject.userId,
-    );
+    await writeDashboardRevision(services, tx, id, 1, actor.subject.userId);
     await audit(services, tx, actor, {
       action: "dashboard.create",
       entityType: "dashboard",
@@ -239,25 +225,6 @@ export async function createDashboard(
     return inserted!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);
-}
-
-async function writeRevision(
-  services: Pick<Services, "clock">,
-  executor: Executor,
-  dashboardId: string,
-  revision: number,
-  snapshot: Json,
-  userId: string,
-): Promise<void> {
-  await executor.insert(revisions).values({
-    id: newId(services.clock.now().getTime()),
-    entityType: "dashboard",
-    entityId: dashboardId,
-    revision,
-    snapshot,
-    createdBy: userId,
-    createdAt: services.clock.now(),
-  });
 }
 
 /** Checks a document's own consistency: ids, tabs, parameters, and wiring. */
@@ -528,14 +495,7 @@ export async function saveDashboard(
         ),
       );
 
-    await writeRevision(
-      services,
-      tx,
-      id,
-      updated.revision,
-      JSON.parse(JSON.stringify({ ...document, revision: updated.revision, cards: rows })) as Json,
-      actor.subject.userId,
-    );
+    await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
     await audit(services, tx, actor, {
       action: "dashboard.update",
       entityType: "dashboard",
@@ -606,6 +566,7 @@ async function changeDashboard(
       })
       .where(eq(dashboards.id, id))
       .returning();
+    await writeDashboardRevision(services, tx, id, updated!.revision, actor.subject.userId);
     return updated!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);

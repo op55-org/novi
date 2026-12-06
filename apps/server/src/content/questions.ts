@@ -1,7 +1,6 @@
 import {
   AUTO_VISUALIZATION,
   type ChangedQuestion,
-  type Json,
   NoviError,
   newId,
   type PersonSummary,
@@ -15,13 +14,14 @@ import { actionsOf, type ContentAction, isTrashed, requireAction } from "../acce
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
-import { dashboards, dataSources, questions, revisions, users } from "../db/schema.ts";
+import { dashboards, dataSources, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import { writeQuestionRevision } from "./revisions.ts";
 
 /**
  * Questions: saved queries with their visualization and result columns. A
@@ -147,32 +147,6 @@ export async function authorizeQueryChange(
   return authorizeQuery(services, checker, query, questionId);
 }
 
-async function writeRevision(
-  services: Pick<Services, "clock">,
-  executor: Executor,
-  row: QuestionRow,
-  userId: string,
-): Promise<void> {
-  const snapshot: Json = {
-    name: row.name,
-    description: row.description,
-    collectionId: row.collectionId,
-    dashboardId: row.dashboardId,
-    query: row.query as unknown as Json,
-    visualization: row.visualization as unknown as Json,
-    resultColumns: row.resultColumns as unknown as Json,
-  };
-  await executor.insert(revisions).values({
-    id: newId(services.clock.now().getTime()),
-    entityType: "question",
-    entityId: row.id,
-    revision: row.revision,
-    snapshot,
-    createdBy: userId,
-    createdAt: services.clock.now(),
-  });
-}
-
 /** The collection a question goes in, or the live dashboard it will belong to, checked for `edit`. */
 async function requirePlacement(
   executor: Executor,
@@ -235,7 +209,7 @@ export async function createQuestion(
         updatedAt: now,
       })
       .returning();
-    await writeRevision(services, tx, inserted!, actor.subject.userId);
+    await writeQuestionRevision(services, tx, inserted!, actor.subject.userId);
     await audit(services, tx, actor, {
       action: "question.create",
       entityType: "question",
@@ -313,7 +287,7 @@ async function changeQuestion(
       })
       .where(eq(questions.id, id))
       .returning();
-    await writeRevision(services, tx, updated!, actor.subject.userId);
+    await writeQuestionRevision(services, tx, updated!, actor.subject.userId);
     return updated!;
   });
   return answerChange(services, accessFor(services, actor.subject), row);

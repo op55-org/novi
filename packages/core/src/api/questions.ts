@@ -89,6 +89,28 @@ export type ChangedQuestion = z.infer<typeof changedQuestionSchema>;
 /** The revision a change was read at; a change since is refused with `conflict`. */
 const revisionBody = { revision: z.number().int().min(1) };
 
+/** The version of the snapshot format below; a snapshot of another is refused, not guessed at. */
+export const QUESTION_SNAPSHOT_VERSION = 1;
+
+/**
+ * A question as one revision of it was saved: its public document, the
+ * same at every revision, creation included. Kept in the history of
+ * revisions; never what the person may do, which is decided when it is
+ * read.
+ */
+export const questionSnapshotSchema = z.strictObject({
+  version: z.literal(QUESTION_SNAPSHOT_VERSION),
+  name: z.string(),
+  description: z.string().nullable(),
+  collectionId: idSchema.nullable(),
+  dashboardId: idSchema.nullable(),
+  query: querySchema,
+  visualization: visualizationSchema,
+  resultColumns: resultColumnsSchema,
+  archived: z.boolean(),
+});
+export type QuestionSnapshot = z.infer<typeof questionSnapshotSchema>;
+
 export const questionRoutes = {
   create: defineRoute({
     method: "POST",
