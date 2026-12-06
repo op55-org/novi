@@ -433,8 +433,9 @@ characters or more is computed once, as a custom column of the step in a
 subquery before the step's own (`compile/share.ts`), found by compiling the
 step once on trial. So a chain of guarded arithmetic, or of moved times,
 grows linearly too: ten moves of a time, by a day and an hour in turn, are
-1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, and 13 KB
-on Redshift. A value bound more than once in a statement (a zone, an
+1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, 13 KB
+on Redshift, and 26 KB on MariaDB (whose conversions from UTC alone check
+a reading's offsets either side and the range of the server's zones). A value bound more than once in a statement (a zone, an
 amount) is sent once where the dialect's placeholders number their
 parameters (`RenderTarget.namesParams`: all but MySQL's `?`). Only a part that reads a column and holds no aggregate
 is taken out; a chain over an aggregate still multiplies, and is refused

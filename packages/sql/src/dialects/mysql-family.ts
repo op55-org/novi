@@ -455,7 +455,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     id: product.id,
     displayName: product.displayName,
     maxParams: 65_535,
-    // A derived table with a LIMIT is never merged into the query around it.
+    // A derived table with a LIMIT is never merged into the query around it:
+    // it is materialized, as both products do with any they do not merge.
+    // MariaDB 10.6 has no hint for one derived table (NO_MERGE arrives in
+    // 12.1, and `derived_merge=off` would materialize every derived table of
+    // the statement, row policies' too); MySQL's NO_MERGE is written in the
+    // query around it, where a fence is not, and materializes as well.
     fence: "LIMIT 18446744073709551615",
     maxInList: 65_535,
     joinStrategies: new Set(["left", "inner", "right"]),

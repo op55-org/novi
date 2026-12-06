@@ -13,7 +13,7 @@ import {
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, STATEMENT_TOO_LARGE } from "../src/index.ts";
+import { compile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
@@ -236,29 +236,19 @@ async function rowsOn(
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
-/**
- * The same rows from every engine, numbers as numbers. Engines in `except`
- * are not asked; with `refusable`, an engine may refuse the question as
- * too large to run, and is left out.
- */
+/** The same rows from every engine, numbers as numbers. Engines in `except` are not asked. */
 async function everywhere(
   table: Table,
   stage: StructuredQuery["stages"][number] | ((engine: EngineId) => StructuredQuery),
   zone: string,
   report = "UTC",
-  options: { except?: ReadonlySet<EngineId>; refusable?: boolean } = {},
+  options: { except?: ReadonlySet<EngineId> | undefined } = {},
 ): Promise<number[][]> {
   const found: { engine: EngineId; rows: number[][] }[] = [];
   for (const engine of engines) {
     if (options.except?.has(engine.id)) continue;
     const asked = typeof stage === "function" ? stage(engine.id) : stage;
-    let rows: Value[][];
-    try {
-      rows = await rowsOn(engine, table, asked, zone, report);
-    } catch (error) {
-      if (options.refusable && (error as Error).message === STATEMENT_TOO_LARGE) continue;
-      throw error;
-    }
+    const rows = await rowsOn(engine, table, asked, zone, report);
     found.push({ engine: engine.id, rows: rows.map((row) => row.map(Number)) });
   }
   const first = found[0]?.rows ?? [];
@@ -267,6 +257,9 @@ async function everywhere(
 }
 
 const byId = { fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" as const }] };
+
+/** Engines whose dialect names no fence (`Dialect.fence`). */
+const NO_FENCE: ReadonlySet<EngineId> = new Set(["redshift"]);
 const unchanged = (expr: Expr) => call("time-add", [expr, lit(0)], { unit: "minute" });
 
 describe("wall-clock readings in zones whose changes are not an hour (R2)", () => {
@@ -412,15 +405,23 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
         }
         chains.push({ name: `c${chains.length}`, steps });
       }
+      // Long chains: each move a step of its own, computed once.
+      for (const length of [5, 10]) {
+        const steps: [number, TimeUnit][] = [];
+        for (let step = 0; step < length; step++) {
+          steps.push([between(random, -3, 3), pick(random, UNITS)]);
+        }
+        chains.push({ name: `c${chains.length}`, steps });
+      }
       const expr = (steps: [number, TimeUnit][]): Expr =>
         steps.reduce<Expr>(
           (moved, [amount, unit]) => call("time-add", [moved, lit(amount)], { unit }),
           col("at"),
         );
-      // A chain a statement: on Redshift, MySQL, and MariaDB, where a reading is
-      // checked with conversions from UTC alone, each move by days binds the zone
-      // a dozen times and multiplies the statement by eight or nine, so a chain
-      // of four moves may be refused as too large to run there (R7).
+      // A chain a statement, each move computed once in a subquery of its
+      // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
+      // too large to run. Redshift names no fence, and its stand-in's planner
+      // merges the subqueries back: it is asked chains of up to four moves.
       for (const chain of chains) {
         const some = [chain];
         const rows = await everywhere(
@@ -432,7 +433,7 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
           },
           zone,
           zone,
-          { refusable: chain.steps.length >= 4 },
+          { except: chain.steps.length > 4 ? NO_FENCE : undefined },
         );
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
