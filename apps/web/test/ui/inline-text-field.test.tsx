@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -78,5 +78,72 @@ describe("InlineTextField", () => {
     await user.click(input);
     await user.keyboard("{Enter}Shop{Control>}{Enter}{/Control}");
     expect(saves).toEqual(["Orders\nShop"]);
+  });
+
+  it("sends one save while the one it was given is on its way, decided at the press", async () => {
+    const saves: string[] = [];
+    let answer: (() => void) | undefined;
+    render(
+      <InlineTextField
+        aria-label="Name"
+        value="Orders"
+        onChange={() => {}}
+        onSave={(text) => {
+          saves.push(text);
+          return new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+        }}
+        onDrop={() => {}}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const enter = () =>
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    // Two presses and a blur before the field is drawn again.
+    act(() => {
+      enter();
+      enter();
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(saves).toEqual(["Orders"]);
+    expect(input.readOnly).toBe(true);
+    await act(async () => answer?.());
+    expect(input.readOnly).toBe(false);
+    act(() => enter());
+    expect(saves).toEqual(["Orders", "Orders"]);
+  });
+
+  it("keeps a failed save's text, says why, and sends it again on Retry", async () => {
+    const user = userEvent.setup();
+    const saves: string[] = [];
+    function Failing() {
+      const [draft, setDraft] = useState("Orders");
+      return (
+        <InlineTextField
+          aria-label="Name"
+          value={draft}
+          onChange={setDraft}
+          onSave={(text) => {
+            saves.push(text);
+            return saves.length === 1
+              ? Promise.reject(new Error("The server could not be reached."))
+              : Promise.resolve();
+          }}
+          onDrop={() => setDraft("Orders")}
+        />
+      );
+    }
+    render(<Failing />);
+    const input = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    await user.click(input);
+    await user.clear(input);
+    await user.keyboard("Sales{Enter}");
+    expect(await screen.findByText("The server could not be reached.")).toBeDefined();
+    expect(input.value).toBe("Sales");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(saves).toEqual(["Sales", "Sales"]);
+    await act(async () => {});
+    expect(screen.queryByText("The server could not be reached.")).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { apiKey } from "../../src/api/index.ts";
 import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
@@ -195,5 +196,48 @@ describe("renaming a question in place, by the keyboard", () => {
     await user.tab();
     await waitFor(() => expect(api.updates).toHaveLength(2));
     expect(api.updates[1]).toEqual({ revision: 2, name: "Orders counted, weekly" });
+  });
+
+  it("sends one rename however often Enter is pressed, or the field left, while it is on its way", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    const renamed = api.wire.hold("PATCH", new RegExp(`/api/v1/questions/${ID}$`));
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Renamed once{Enter}{Enter}");
+    await user.tab();
+    await waitFor(() => expect(renamed.count()).toBe(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([{ revision: 1, name: "Renamed once" }]);
+    renamed.end();
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(screen.queryByText(/Someone/)).toBeNull();
+  });
+
+  it("keeps what was typed when a rename fails, says why under it, and tries again from there", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    api.wire.interrupt("PATCH", new RegExp(`/api/v1/questions/${ID}$`), () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Weekly orders{Enter}");
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeDefined();
+    expect(title.value).toBe("Weekly orders");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(api.questions.get(ID)?.name).toBe("Weekly orders");
+    expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull();
   });
 });

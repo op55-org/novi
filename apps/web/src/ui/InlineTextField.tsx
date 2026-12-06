@@ -1,4 +1,16 @@
-import { type FocusEvent, type KeyboardEvent, useRef } from "react";
+import "./InlineTextField.css";
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { t } from "../i18n/index.ts";
+import { LinkButton } from "./Link.tsx";
+import { errorMessage } from "./States.tsx";
 import { TextArea, TextField } from "./TextField.tsx";
 
 export interface InlineTextFieldProps {
@@ -9,8 +21,15 @@ export interface InlineTextFieldProps {
    * Keep `text`: Enter was pressed (with Ctrl or ⌘ when `multiline`), or the
    * field was left. Not called again on leaving when nothing was typed
    * since Enter.
+   *
+   * Return the save's promise when the page sends one. Until it settles,
+   * the field is a save on its way: Enter, leaving it, and Retry do
+   * nothing, decided at the press. When it fails, the field keeps what was
+   * typed (the page must not put the saved text back) and says why under
+   * it, with Retry; the page says nothing more.
    */
-  onSave: (text: string) => void;
+  // biome-ignore lint/suspicious/noConfusingVoidType: a page whose saves the field need not wait for returns nothing at all.
+  onSave: (text: string) => void | Promise<unknown>;
   /**
    * Escape: put back what is saved. The field is then left, and leaving it
    * this way saves nothing.
@@ -20,6 +39,11 @@ export interface InlineTextFieldProps {
   multiline?: boolean;
   /** Lines shown when `multiline`. */
   rows?: number;
+  /**
+   * What the field is drawn in, such as the heading it edits; its failure
+   * is said after it, not inside it.
+   */
+  frame?: (field: ReactNode) => ReactNode;
   className?: string;
   id?: string;
   "aria-label"?: string;
@@ -39,7 +63,8 @@ export interface InlineTextFieldProps {
  * Enter or leaving the field saves; Escape puts back what is saved and
  * leaves the field without saving. The page keeps what is typed and
  * decides what saving it means (a text the same as the saved one, or
- * empty, is the page's to ignore or refuse).
+ * empty, is the page's to ignore or refuse). One save at a time: while
+ * the save the page returned is on its way, nothing sends another.
  */
 export function InlineTextField({
   value,
@@ -48,6 +73,7 @@ export function InlineTextField({
   onDrop,
   multiline = false,
   rows = 2,
+  frame,
   onFocus,
   ...rest
 }: InlineTextFieldProps) {
@@ -55,17 +81,57 @@ export function InlineTextField({
   const dropping = useRef(false);
   // What Enter last saved, so leaving right after does not save it twice.
   const saved = useRef<string | null>(null);
+  // A save on its way, decided at the press: a second press before the page draws again sends nothing.
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ text: string; error: unknown } | null>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const errorId = useId();
+
+  const save = (text: string) => {
+    if (sending.current) return;
+    const answer = onSave(text);
+    if (!(answer instanceof Promise)) return;
+    sending.current = true;
+    setBusy(true);
+    setFailure(null);
+    answer.then(
+      () => {
+        if (live.current) setFailure(null);
+      },
+      (error: unknown) => {
+        if (live.current) setFailure({ text, error });
+      },
+    );
+    void answer
+      .catch(() => undefined)
+      .finally(() => {
+        sending.current = false;
+        if (live.current) setBusy(false);
+      });
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      dropping.current = true;
-      onDrop();
+      // Nothing is being edited while a save is on its way: Escape only leaves.
+      if (!sending.current) {
+        dropping.current = true;
+        setFailure(null);
+        onDrop();
+      } else dropping.current = true;
       event.currentTarget.blur();
     } else if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
+      if (sending.current) return;
       saved.current = event.currentTarget.value;
-      onSave(event.currentTarget.value);
+      save(event.currentTarget.value);
     }
   };
   const onBlur = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -74,12 +140,18 @@ export function InlineTextField({
       dropping.current = false;
       return;
     }
-    if (saved.current === text) return;
-    onSave(text);
+    if (sending.current || saved.current === text) return;
+    save(text);
   };
+  const failed = failure !== null;
   const shared = {
     ...rest,
     value,
+    readOnly: rest.readOnly || busy,
+    invalid: rest.invalid || failed,
+    "aria-busy": rest["aria-busy"] || busy || undefined,
+    "aria-describedby":
+      [failed ? errorId : null, rest["aria-describedby"]].filter(Boolean).join(" ") || undefined,
     onKeyDown,
     onBlur,
     onFocus: (event: FocusEvent<HTMLInputElement & HTMLTextAreaElement>) => {
@@ -88,9 +160,20 @@ export function InlineTextField({
       onFocus?.(event);
     },
   };
-  return multiline ? (
+  const field = multiline ? (
     <TextArea {...shared} rows={rows} onChange={(event) => onChange(event.target.value)} />
   ) : (
     <TextField {...shared} onChange={(event) => onChange(event.target.value)} />
+  );
+  return (
+    <>
+      {frame ? frame(field) : field}
+      {failure ? (
+        <span className="ui-inline-field__error" id={errorId} role="alert">
+          <span>{errorMessage(failure.error)}</span>
+          <LinkButton onClick={() => save(failure.text)}>{t("Retry")}</LinkButton>
+        </span>
+      ) : null}
+    </>
   );
 }
