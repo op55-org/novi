@@ -15,8 +15,10 @@ import {
 } from "./items.tsx";
 
 /**
- * The collections in the sidebar: what the root holds, as a tree that opens
- * to the collection being viewed, then "My items".
+ * The collections in the sidebar, every one the person may see, as a tree
+ * that opens to the collection being viewed: what the root holds, then any
+ * collection whose parent they may not see (at the top, without the names
+ * of what is above it), then "My items" with what it holds.
  */
 export function CollectionTree() {
   const me = useMe();
@@ -59,8 +61,20 @@ export function CollectionTree() {
       return next;
     });
 
-  const top = children.get(ROOT_COLLECTION_ID) ?? [];
   const personal = nodes.find((node) => node.id === me.user.personalCollectionId);
+  const seen = new Set(nodes.map((node) => node.id));
+  // What the root holds, and what is under a collection the person may not see.
+  const top = [
+    ...(children.get(ROOT_COLLECTION_ID) ?? []),
+    ...nodes
+      .filter(
+        (node) =>
+          node.parentId !== null &&
+          node.parentId !== ROOT_COLLECTION_ID &&
+          !seen.has(node.parentId),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  ];
 
   return (
     <ul className="app-tree">
@@ -76,20 +90,15 @@ export function CollectionTree() {
         />
       ))}
       {personal ? (
-        <li>
-          <div className="app-tree__row">
-            <UserRound className="app-tree__icon" aria-hidden />
-            <Link
-              to="/collection/$id"
-              params={{ id: personal.id }}
-              className="app-nav__item"
-              data-quiet=""
-              activeOptions={{ exact: true }}
-            >
-              <span className="app-nav__text">{collectionName(personal, me)}</span>
-            </Link>
-          </div>
-        </li>
+        <TreeNode
+          id={personal.id}
+          name={collectionName(personal, me)}
+          personal
+          childrenOf={children}
+          expanded={expanded}
+          onToggle={toggle}
+          depth={0}
+        />
       ) : null}
     </ul>
   );
@@ -98,17 +107,27 @@ export function CollectionTree() {
 interface TreeNodeProps {
   id: string;
   name: string;
+  /** The person's own collection, drawn with their icon. */
+  personal?: boolean;
   childrenOf: Map<string | null, { id: string; name: string }[]>;
   expanded: ReadonlySet<string>;
   onToggle: (id: string) => void;
   depth: number;
 }
 
-function TreeNode({ id, name, childrenOf, expanded, onToggle, depth }: TreeNodeProps) {
+function TreeNode({
+  id,
+  name,
+  personal = false,
+  childrenOf,
+  expanded,
+  onToggle,
+  depth,
+}: TreeNodeProps) {
   const groupId = useId();
   const kids = childrenOf.get(id) ?? [];
   const open = expanded.has(id);
-  const Icon = open ? FolderOpen : Folder;
+  const Icon = personal ? UserRound : open ? FolderOpen : Folder;
   return (
     <li>
       <div className="app-tree__row">
@@ -132,6 +151,7 @@ function TreeNode({ id, name, childrenOf, expanded, onToggle, depth }: TreeNodeP
           params={{ id: collectionParam(id) }}
           className="app-nav__item"
           data-quiet=""
+          activeOptions={{ exact: true }}
         >
           <span className="app-nav__text">{name}</span>
         </Link>
