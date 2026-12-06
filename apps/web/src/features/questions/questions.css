@@ -198,9 +198,6 @@
 }
 
 .question-problems li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
   padding: var(--space-2);
   background: var(--danger-wash);
   border-radius: var(--radius-control);
@@ -211,16 +208,8 @@
   background: var(--mimosa-wash);
 }
 
-.question-problems svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  color: var(--danger);
-}
-
-.question-problems :where(li[data-severity="warning"]) svg {
-  color: var(--ink-2);
+.question-problems__kind {
+  font-weight: 650;
 }
 
 .question-editor__note {

@@ -341,6 +341,10 @@ describe("filtering a dashboard", () => {
     expect(
       await within(orders).findByRole("heading", { name: "Gift needs a value" }),
     ).toBeDefined();
+    // The chip says so in words anyone can read, with no icon dressing it.
+    const needs = within(chip("Gift")).getByText(/needs a value/i);
+    expect(needs.closest(".visually-hidden")).toBeNull();
+    expect(chip("Gift").querySelectorAll("svg")).toHaveLength(1);
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(lastRun(api)?.cardIds).not.toContain(ORDERS);
 
