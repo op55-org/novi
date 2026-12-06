@@ -27,6 +27,79 @@ import { fields, tables } from "../db/schema.ts";
  * (to resolve what the client sent, so it cannot learn of others).
  */
 
+/** A table's row and its fields' as the relation the query library resolves against. */
+function relationOf(
+  row: typeof tables.$inferSelect,
+  fieldRows: readonly (typeof fields.$inferSelect)[],
+  withoutProfiles: boolean,
+): RelationInfo {
+  return toRelationInfo({
+    id: row.id,
+    datasourceId: row.datasourceId,
+    schema: row.schema,
+    name: row.name,
+    displayName: row.displayName,
+    description: row.description,
+    kind: row.kind,
+    visible: row.visible,
+    active: row.active,
+    rowEstimate: row.rowEstimate,
+    partitionKey: row.partitionKey,
+    sortKey: row.sortKey,
+    fields: fieldRows
+      .filter((field) => field.tableId === row.id)
+      .map(describeField)
+      .map((field) => (withoutProfiles ? { ...field, fingerprint: null } : field)),
+  });
+}
+
+/**
+ * Active tables of a data source by id, each with its name for people and
+ * its relation, without profiles: for work that reads a table's columns
+ * outside a run and for no one in particular (checking a row policy).
+ */
+export async function loadRelations(
+  db: Executor,
+  datasourceId: string,
+  tableIds: readonly string[],
+): Promise<Map<string, { displayName: string; relation: RelationInfo }>> {
+  const found = new Map<string, { displayName: string; relation: RelationInfo }>();
+  for (let start = 0; start < tableIds.length; start += LOOKUP_CHUNK) {
+    const chunk = tableIds.slice(start, start + LOOKUP_CHUNK);
+    const rows = await db
+      .select()
+      .from(tables)
+      .where(
+        and(
+          eq(tables.datasourceId, datasourceId),
+          eq(tables.active, true),
+          inArray(tables.id, chunk),
+        ),
+      );
+    if (rows.length === 0) continue;
+    const fieldRows = await db
+      .select()
+      .from(fields)
+      .where(
+        and(
+          inArray(
+            fields.tableId,
+            rows.map((row) => row.id),
+          ),
+          eq(fields.active, true),
+        ),
+      )
+      .orderBy(asc(fields.position));
+    for (const row of rows) {
+      found.set(row.id, {
+        displayName: row.displayName,
+        relation: relationOf(row, fieldRows, true),
+      });
+    }
+  }
+  return found;
+}
+
 /** A table as a query names it. */
 export interface TableRef {
   schema: string | null;
@@ -130,24 +203,7 @@ export class SourceMetadata {
         // Profiles are made from all rows: someone whose rows are limited is
         // not given them, so automatic bins are made without them too.
         const limited = access.rows !== "all";
-        const relation = toRelationInfo({
-          id: row.id,
-          datasourceId: row.datasourceId,
-          schema: row.schema,
-          name: row.name,
-          displayName: row.displayName,
-          description: row.description,
-          kind: row.kind,
-          visible: row.visible,
-          active: row.active,
-          rowEstimate: row.rowEstimate,
-          partitionKey: row.partitionKey,
-          sortKey: row.sortKey,
-          fields: fieldRows
-            .filter((field) => field.tableId === row.id)
-            .map(describeField)
-            .map((field) => (limited ? { ...field, fingerprint: null } : field)),
-        });
+        const relation = relationOf(row, fieldRows, limited);
         this.#tables.set(tableKey({ schema: row.schema, table: row.name }), {
           id: row.id,
           schema: row.schema,

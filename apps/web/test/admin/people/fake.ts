@@ -72,6 +72,8 @@ export class FakePeopleNovi {
   sources: DatasourceSummary[] = [];
   tables = new Map<string, TableMetadata[]>();
   dataGrants = new Map<string, { revision: number; grants: DataGrant[] }>();
+  /** By table id: why its row policy cannot be applied for the person asked about, as the server says it. */
+  policyProblems = new Map<string, string>();
   content: { revision: number; grants: ContentGrant[] } = { revision: 0, grants: [] };
   collections: CollectionNode[] = [
     {
@@ -407,18 +409,27 @@ export class FakePeopleNovi {
       };
       if (isAdmin) {
         const admins = [name(ADMIN_GROUP_ID)];
-        return { ...base, level: "query", levelBy: admins, rows: "all", rowsBy: admins };
+        return {
+          ...base,
+          level: "query",
+          levelBy: admins,
+          rows: "all",
+          rowsBy: admins,
+          problem: null,
+        };
       }
       const access = explainTableAccess(grants, groupIds, sourceId, {
         tableId: each.id,
         schema: each.schema,
       });
+      const rows = access.level === "none" ? "none" : access.rows === "all" ? "all" : "limited";
       return {
         ...base,
         level: access.level,
         levelBy: access.levelBy.map(name),
-        rows: access.level === "none" ? "none" : access.rows === "all" ? "all" : "limited",
+        rows,
         rowsBy: access.rowsBy.map(name),
+        problem: rows === "limited" ? (this.policyProblems.get(each.id) ?? null) : null,
       };
     });
     return ok({

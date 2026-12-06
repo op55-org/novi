@@ -273,6 +273,12 @@ function AccessView({ access, source }: { access: EffectiveAccess; source: { nam
             <span>{t("All")}</span>
             {behind(t("through {groups}", { groups: names(table.rowsBy) }))}
           </>
+        ) : table.problem !== null ? (
+          // Their groups' policy cannot be applied with their attributes: the server refuses.
+          <>
+            <span>{t("Refused")}</span>
+            {behind(table.problem)}
+          </>
         ) : (
           <>
             <span>{t("Limited")}</span>

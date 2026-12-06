@@ -13,6 +13,7 @@ import {
   NoviError,
   newId,
   resolveSourceAccess,
+  type UserAttributes,
   walkExpr,
 } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -371,9 +372,22 @@ export async function replaceDataGrants(
 }
 
 /**
+ * Says which tables' row policies cannot be applied with a person's
+ * attributes, and why, by table id. The pipeline provides it, since it is
+ * what applies policies to a run.
+ */
+export type PolicyCheck = (
+  datasourceId: string,
+  limited: readonly { tableId: string; policies: Expr[] }[],
+  attributes: UserAttributes,
+) => Promise<Map<string, string>>;
+
+/**
  * What one person may do with each table of a data source, and which of
  * their groups make it so: `core`'s `explainTableAccess`, over the grants
- * the access module decides with, so the explanation is the decision. It
+ * the access module decides with, so the explanation is the decision. A
+ * policy that limits their rows is tried with their attributes
+ * (`policyCheck`), so a table whose runs would be refused says so. It
  * says whether they are active: a deactivated person's requests are all
  * refused, whatever their groups give.
  */
@@ -381,13 +395,21 @@ export async function explainAccess(
   executor: Executor,
   datasourceId: string,
   userId: string,
+  policyCheck: PolicyCheck,
 ): Promise<EffectiveAccess> {
   await requireSource(executor, datasourceId);
-  const [user] = await executor
-    .select({ id: users.id, name: users.name, email: users.email, active: users.active })
+  const [found] = await executor
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      active: users.active,
+      attributes: users.attributes,
+    })
     .from(users)
     .where(eq(users.id, userId));
-  if (!user) throw new NoviError("not-found", "There is no such person.");
+  if (!found) throw new NoviError("not-found", "There is no such person.");
+  const { attributes, ...user } = found;
   const memberRows = await executor
     .select({ groupId: memberships.groupId })
     .from(memberships)
@@ -404,7 +426,9 @@ export async function explainAccess(
   const grants = rows.map(toDataGrant);
   const tableList = (await sourceTables(executor, datasourceId)).filter((table) => table.active);
 
-  const tablesAccess = tableList.map((table) => {
+  /** The tables whose rows policies limit for this person, with those policies. */
+  const limited: { tableId: string; policies: Expr[] }[] = [];
+  const explained = tableList.map((table) => {
     const base = {
       tableId: table.id,
       schema: table.schema,
@@ -425,6 +449,9 @@ export async function explainAccess(
       tableId: table.id,
       schema: table.schema,
     });
+    if (access.level !== "none" && access.rows !== "all") {
+      limited.push({ tableId: table.id, policies: access.rows });
+    }
     return {
       ...base,
       level: access.level,
@@ -438,6 +465,11 @@ export async function explainAccess(
       rowsBy: named(access.rowsBy),
     };
   });
+  const problems = await policyCheck(datasourceId, limited, attributes);
+  const tablesAccess = explained.map((table) => ({
+    ...table,
+    problem: problems.get(table.tableId) ?? null,
+  }));
 
   return {
     user: { ...user, isAdmin },

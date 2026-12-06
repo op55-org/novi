@@ -613,6 +613,41 @@ describe("what one person may do", () => {
     expect(row?.textContent).toBe("Customerscan build questionsthrough SupportAllthrough Everyone");
   });
 
+  it("says where a policy cannot be applied for them, so their runs are refused", async () => {
+    const { api, support, source, customers } = warehouse();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Support"]);
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Support sees only the customers of the person's account, which for Lena is not a number.
+    held.grants = [
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: customers },
+        level: "view",
+        rowPolicy: {
+          type: "call",
+          fn: "=",
+          args: [
+            { type: "column", name: "id" },
+            { type: "attribute", name: "account" },
+          ],
+        },
+      },
+    ];
+    const problem =
+      'The row policy on Customers compares a number with the attribute "account", whose value is not one. Ask an administrator to correct the attribute.';
+    api.policyProblems.set(customers, problem);
+    openApp(`/admin/permissions/access?person=${lena.id}&source=${source.id}`, api);
+    const table = await screen.findByRole("table", {
+      name: "What Lena Kovač may do with each table",
+    });
+    const row = within(table).getByRole("rowheader", { name: "Customers" }).closest("tr");
+    expect(row?.textContent).toBe(
+      `Customerscan see saved questionsthrough SupportRefused${problem}`,
+    );
+  });
+
   it("leads with a deactivated person's being unable to use what their groups give", async () => {
     const { api, source } = warehouse();
     const pat = api.addPerson({ name: "Pat Admin", email: "pat@example.com", active: false }, [

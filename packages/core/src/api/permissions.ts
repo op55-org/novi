@@ -61,6 +61,13 @@ export const effectiveTableAccessSchema = z.strictObject({
    * whose policies limit them. Empty for `none`.
    */
   rowsBy: z.array(groupSummarySchema),
+  /**
+   * Set when the rows are `limited` by a policy that cannot be applied
+   * with this person's attributes (one holds several values where the
+   * policy can take one, or cannot be read as what it is compared with):
+   * what their runs on the table are refused with. Null otherwise.
+   */
+  problem: z.string().nullable(),
 });
 export type EffectiveTableAccess = z.infer<typeof effectiveTableAccessSchema>;
 

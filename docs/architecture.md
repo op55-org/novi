@@ -1382,6 +1382,9 @@ and by the admin screens to explain):
   of a number as that number, exactly, against a number; a number as its
   text against text; `true` and `false` likewise. A value that cannot be
   read so refuses the run, naming the attribute.
+- The page that explains one person's access applies each policy that
+  limits their rows with their attributes, as a run would, and says where
+  one cannot be applied and their runs are refused.
 - A row policy is checked like any expression on its table before it is
   applied; one that does not resolve to a condition refuses the run.
 - Whole-source access, which native queries need, is what one group gives

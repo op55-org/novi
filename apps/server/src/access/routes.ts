@@ -1,5 +1,6 @@
 import { permissionRoutes } from "@novi/core";
 import type { Router } from "../http/router.ts";
+import { policyProblems } from "../pipeline/policies.ts";
 import type { Services } from "../services.ts";
 import {
   explainAccess,
@@ -22,6 +23,8 @@ export function registerAccessRoutes(router: Router, services: Services): void {
     replaceDataGrants(services, actor, params.id, body),
   );
   router.route(permissionRoutes.explain, async ({ params }) =>
-    explainAccess(services.db, params.id, params.userId),
+    explainAccess(services.db, params.id, params.userId, (datasourceId, limited, attributes) =>
+      policyProblems(services, datasourceId, limited, attributes),
+    ),
   );
 }

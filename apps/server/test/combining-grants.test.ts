@@ -215,6 +215,7 @@ async function tableExplained(person: string, table: "customers" | "orders") {
     levelBy: one.levelBy.map((group) => group.name),
     rows: one.rows,
     rowsBy: one.rowsBy.map((group) => group.name),
+    ...(one.problem === null ? {} : { problem: one.problem }),
   };
 }
 
@@ -372,16 +373,20 @@ describe("combining grants: the screen, the explanation, and the server agree", 
   });
 
   it("an attribute with several values used anywhere else refuses the run; one value does not", async () => {
-    // The explanation says what the grants give; the run, which puts the values in, refuses.
-    expect(await tableExplained("severalElsewhere", "customers")).toMatchObject({
-      level: "query",
-      rows: "limited",
-    });
     const error = await runError(people.severalElsewhere?.client as TestClient, runRoutes.adHoc, {
       body: { query: countryCounts() },
     });
     expect(error.code).toBe("forbidden");
     expect(error.message).toMatch(/holds several values/);
+    // The explanation says what the grants give, and that the run is refused, in the run's words.
+    expect(await tableExplained("severalElsewhere", "customers")).toEqual({
+      level: "query",
+      levelBy: ["ContainsAttribute"],
+      rows: "limited",
+      rowsBy: ["ContainsAttribute"],
+      problem: error.message,
+    });
+    expect(await tableExplained("oneElsewhere", "customers")).not.toHaveProperty("problem");
     expect(await runs("oneElsewhere", countryCounts())).toEqual(
       expectedCountries((name) => name.includes("Swed")),
     );
@@ -408,6 +413,14 @@ describe("combining grants: the screen, the explanation, and the server agree", 
     });
     expect(error.code).toBe("forbidden");
     expect(error.message).toMatch(/compares a number with the attribute "customer"/);
+    // The explanation says so of that person, and of no one whose value can be read.
+    expect(await tableExplained("notANumber", "customers")).toMatchObject({
+      rows: "limited",
+      problem: error.message,
+    });
+    for (const person of ["numberAsText", "numbersMixed", "numberTooExact", "numberForText"]) {
+      expect(await tableExplained(person, "customers")).not.toHaveProperty("problem");
+    }
   });
 
   it("SQL needs the whole source: a narrower grant or a policy takes it away", async () => {

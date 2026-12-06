@@ -10,7 +10,11 @@ import {
   walkExpr,
 } from "@novi/core";
 import { numberLiteral, type ResolveOptions, resolveTableExpression } from "@novi/query";
-import type { LoadedTable } from "./metadata.ts";
+import { eq } from "drizzle-orm";
+import { engineOf } from "../datasources/connections.ts";
+import { dataSources } from "../db/schema.ts";
+import type { Services } from "../services.ts";
+import { type LoadedTable, loadRelations } from "./metadata.ts";
 
 /**
  * Row policies as a run applies them. A table whose access is limited gets
@@ -47,7 +51,7 @@ const NUMBERS: ReadonlySet<BaseType> = new Set<BaseType>(["integer", "decimal", 
 
 /** The condition limiting a table's rows for a person; undefined when they see every row. */
 export function tablePolicy(
-  table: LoadedTable,
+  table: Pick<LoadedTable, "displayName" | "relation" | "access">,
   attributes: UserAttributes,
   options: ResolveOptions,
 ): Expr | undefined {
@@ -167,4 +171,47 @@ export function applyAttributes(
     return { ...expr, args: expr.args.map((arg) => put(arg, among)) };
   };
   return put(policy);
+}
+
+/**
+ * Which of these tables' row policies cannot be applied for a person with
+ * `attributes`, and why: by table id, what a run of theirs that reads the
+ * table is refused with. A table whose policies can be applied is left
+ * out. It applies them as a run does (`tablePolicy`), so the page that
+ * explains a person's access says what the pipeline will do.
+ */
+export async function policyProblems(
+  services: Pick<Services, "db" | "engines" | "pipeline">,
+  datasourceId: string,
+  limited: readonly { tableId: string; policies: Expr[] }[],
+  attributes: UserAttributes,
+): Promise<Map<string, string>> {
+  const problems = new Map<string, string>();
+  if (limited.length === 0) return problems;
+  const [source] = await services.db
+    .select({ engine: dataSources.engine })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId));
+  if (!source) return problems;
+  const dialect = engineOf(services.engines, source.engine).dialect;
+  const options: ResolveOptions = {
+    functions: services.pipeline.functions,
+    ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
+  };
+  const relations = await loadRelations(
+    services.db,
+    datasourceId,
+    limited.map((table) => table.tableId),
+  );
+  for (const { tableId, policies } of limited) {
+    const table = relations.get(tableId);
+    if (!table) continue;
+    try {
+      tablePolicy({ ...table, access: { level: "view", rows: policies } }, attributes, options);
+    } catch (error) {
+      if (!(error instanceof NoviError)) throw error;
+      problems.set(tableId, error.message);
+    }
+  }
+  return problems;
 }
