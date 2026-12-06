@@ -23,6 +23,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   doublePrecision,
   foreignKey,
   index,
@@ -286,8 +287,13 @@ export const dataSources = pgTable(
     )("secrets").notNull(),
     /** The zone values without one are read in; null for UTC. */
     timeZone: text("time_zone"),
-    /** Seconds a result may be served from the cache; null to use the instance's default. */
+    /** Seconds a result may be served from the cache; null when its results are not cached. */
     cacheTtlSeconds: integer("cache_ttl_seconds"),
+    /**
+     * How many statements the installation runs on it at once, all servers
+     * together; null for its engine's default.
+     */
+    statementLimit: integer("statement_limit"),
     syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
     /** Raised whenever the connection changes, so pools and cached results are not reused. */
     settingsVersion: integer("settings_version").notNull().default(1),
@@ -810,4 +816,167 @@ export const rateLimits = pgTable(
     count: integer("count").notNull(),
   },
   (t) => [index("rate_limits_window_idx").on(t.windowStart)],
+);
+
+// ---------------------------------------------------------------------------
+// Servers, and what they share of query runs
+// ---------------------------------------------------------------------------
+
+/** Binary data, as `bytea`. */
+const bytes = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (value) => (Buffer.isBuffer(value) ? value : Buffer.from(value)),
+});
+
+/**
+ * The servers up in PostgreSQL mode, one row each, renewed by its heartbeat.
+ * A server that stops deletes its row; one whose row has expired is gone,
+ * and so is everything it held here (its shares, its waiters).
+ */
+export const servers = pgTable(
+  "servers",
+  {
+    /** Made by the server when it starts: its host, process, and a random part. */
+    id: text("id").primaryKey(),
+    release: text("release").notNull(),
+    startedAt: at("started_at").notNull(),
+    seenAt: at("seen_at").notNull(),
+    /** The database's time past which the server counts as gone unless it renews. */
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [index("servers_expires_idx").on(t.expiresAt)],
+);
+
+export const WORK_CLASSES = ["question", "download", "maintenance"] as const;
+
+/**
+ * The part of a data source's statement limit each server holds, by class
+ * of work. The parts of the servers that are up add up to at most the
+ * limit; a server changes only its own rows, under a lock on the source.
+ */
+export const sourceShares = pgTable(
+  "source_shares",
+  {
+    datasourceId: uuid("datasource_id")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    serverId: text("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    workClass: text("class", { enum: WORK_CLASSES }).notNull(),
+    /** Statements it may run at once. */
+    held: integer("held").notNull(),
+    /** Statements it runs and has waiting. */
+    wanted: integer("wanted").notNull(),
+    /** When its longest-waiting run began to wait; null when none waits. */
+    waitingSince: at("waiting_since"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.datasourceId, t.serverId, t.workClass] }),
+    check("source_shares_class_check", sql`${t.workClass} in (${oneOf(WORK_CLASSES)})`),
+    check("source_shares_counts_check", sql`${t.held} >= 0 and ${t.wanted} >= 0`),
+  ],
+);
+
+export const SHARED_EXECUTION_STATUSES = ["waiting", "running", "done", "failed"] as const;
+
+/**
+ * Statements claimed by one server for every server: a run whose statement
+ * is claimed waits for its outcome instead of running it again. The key is
+ * a keyed digest of the run's cache key, so it reveals nothing of the
+ * statement. A claim is held while its server is up and its lease lasts.
+ */
+export const sharedExecutions = pgTable(
+  "shared_executions",
+  {
+    key: text("key").primaryKey(),
+    datasourceId: uuid("datasource_id")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    serverId: text("server_id").notNull(),
+    /** Random, written by each claim: only that claim may renew or end it. */
+    claimToken: text("claim_token").notNull(),
+    status: text("status", { enum: SHARED_EXECUTION_STATUSES }).notNull(),
+    /** Renewed by its server while it runs; never past the run's own deadline. */
+    leaseExpiresAt: at("lease_expires_at").notNull(),
+    /** The run's deadline: the lease is not renewed past it. */
+    deadlineAt: at("deadline_at").notNull(),
+    /** Once done: the stored result its waiters read. */
+    entryId: uuid("entry_id"),
+    /** Once failed: the error, sealed by the secret box (it may hold the database's own words). */
+    error: text("error"),
+    finishedAt: at("finished_at"),
+  },
+  (t) => [
+    index("shared_executions_server_idx").on(t.serverId),
+    check(
+      "shared_executions_status_check",
+      sql`${t.status} in (${oneOf(SHARED_EXECUTION_STATUSES)})`,
+    ),
+  ],
+);
+
+/** Which servers have runs waiting on a claimed statement, so its runner knows whether to go on. */
+export const executionWaiters = pgTable(
+  "execution_waiters",
+  {
+    key: text("key").notNull(),
+    serverId: text("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    since: at("since").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.serverId] })],
+);
+
+export const STORED_RESULT_KINDS = ["cache", "handover"] as const;
+
+/**
+ * Results every server can read: cached results of sources that allow it,
+ * and results handed to runs waiting on another server. Each is sealed by
+ * the secret box and kept in chunks. The key is a keyed digest of the run's
+ * cache key; nothing here holds a statement or its values.
+ */
+export const storedResults = pgTable(
+  "stored_results",
+  {
+    /** Changes whenever a key's result is replaced, so a copy kept in memory knows it is old. */
+    id: uuid("id").primaryKey(),
+    key: text("key").notNull(),
+    kind: text("kind", { enum: STORED_RESULT_KINDS }).notNull(),
+    datasourceId: uuid("datasource_id")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    settingsVersion: integer("settings_version").notNull(),
+    metadataGeneration: integer("metadata_generation").notNull(),
+    /** Bytes of its result as sent (what holding it in memory is counted as). */
+    resultBytes: bigint("result_bytes", { mode: "number" }).notNull(),
+    /** Bytes stored, in all its chunks. */
+    storedBytes: bigint("stored_bytes", { mode: "number" }).notNull(),
+    chunks: integer("chunks").notNull(),
+    computedAt: at("computed_at").notNull(),
+    expiresAt: at("expires_at").notNull(),
+    usedAt: at("used_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("stored_results_cache_key").on(t.key).where(sql`${t.kind} = 'cache'`),
+    index("stored_results_key_idx").on(t.key),
+    index("stored_results_datasource_idx").on(t.datasourceId),
+    index("stored_results_expires_idx").on(t.expiresAt),
+    index("stored_results_used_idx").on(t.usedAt),
+    check("stored_results_kind_check", sql`${t.kind} in (${oneOf(STORED_RESULT_KINDS)})`),
+  ],
+);
+
+/** The sealed bytes of stored results, in order. */
+export const storedResultChunks = pgTable(
+  "stored_result_chunks",
+  {
+    resultId: uuid("result_id")
+      .notNull()
+      .references(() => storedResults.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    data: bytes("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.resultId, t.seq] })],
 );

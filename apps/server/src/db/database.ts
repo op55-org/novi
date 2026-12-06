@@ -8,7 +8,9 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
+import type { Logger } from "../platform/logger.ts";
 import * as schema from "./schema.ts";
+import { noSignals, postgresSignals, type Signals } from "./signals.ts";
 
 /**
  * The application database in either mode, behind one Drizzle type, so every
@@ -35,6 +37,12 @@ export interface DatabaseHandle {
   migrate(): Promise<void>;
   /** Whether the database answers and has the schema this release expects. */
   ready(): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /**
+   * Signals between the servers on this database (`signals.ts`): `LISTEN`
+   * on a connection of its own in PostgreSQL mode, none in embedded mode.
+   * The caller closes them before the database.
+   */
+  signals(logger: Logger): Signals;
   close(): Promise<void>;
 }
 
@@ -191,6 +199,7 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
         migratePglite(drizzlePglite({ client, schema }), { migrationsFolder: MIGRATIONS_FOLDER }),
       ),
     ready: () => schemaState(db),
+    signals: () => noSignals,
     close: () => client.close(),
   };
 }
@@ -230,6 +239,7 @@ export async function openPostgresDatabase(
       }
     },
     ready: () => schemaState(db),
+    signals: (logger) => postgresSignals(url, db, logger),
     close: () => pool.end(),
   };
 }
