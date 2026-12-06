@@ -1230,6 +1230,9 @@ function valueExtents(
     high[row] = Number.isNaN(high[row] ?? Number.NaN) ? to : Math.max(high[row] ?? to, to);
   };
   const values = measures.map((name) => data.numbers(name));
+  // A row a time or number axis cannot place is left out, so it reaches nowhere.
+  const along = data.kind(x) === "category" ? undefined : data.numbers(x);
+  const placed = (row: number) => along === undefined || Number.isFinite(along[row] ?? Number.NaN);
   const stacked =
     settings.stack !== "none" && (kind === "bar" || kind === "row" || kind === "area");
   if (!stacked) {
@@ -1239,7 +1242,7 @@ function valueExtents(
       const point = kind === "line" || (kind === "combo" && display === "line");
       for (let row = 0; own && row < data.length; row++) {
         const value = own[row] ?? Number.NaN;
-        if (!Number.isFinite(value)) continue;
+        if (!Number.isFinite(value) || !placed(row)) continue;
         widen(row, point ? value : Math.min(0, value), point ? value : Math.max(0, value));
       }
     });
@@ -1249,9 +1252,9 @@ function valueExtents(
   const rank = new Map(seriesOrder.map((key, index) => [key, index]));
   const layer = (row: number) =>
     series === undefined ? 0 : (rank.get(String(data.value(series, row))) ?? seriesOrder.length);
-  const rows = Array.from({ length: data.length }, (_, row) => row).sort(
-    (a, b) => layer(a) - layer(b) || a - b,
-  );
+  const rows = Array.from({ length: data.length }, (_, row) => row)
+    .filter(placed)
+    .sort((a, b) => layer(a) - layer(b) || a - b);
   const wholes = new Map<string, number>();
   if (settings.stack === "normalized") {
     for (const row of rows) {

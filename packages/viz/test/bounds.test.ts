@@ -121,3 +121,29 @@ describe("ends that do not rise", () => {
     expect(() => render(drawn.drawing, result)).not.toThrow();
   });
 });
+
+describe("a row the axis cannot place", () => {
+  it("is left out, not counted again as cut off, and does not stretch the axis", async () => {
+    const [jan, feb] = fixtures.periods({ year: 2026, month: 1 }, 2, "month");
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "count", displayName: "Count", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [jan ?? null, 3],
+        [null, 50],
+        [feb ?? null, 9],
+      ],
+    );
+    for (const type of ["line", "bar"]) {
+      const cut = await draw(type, result, { yMax: 6 });
+      // Only February's 9 passes 6: the row without a month is not drawn at all.
+      expect(cutOff(cut.drawing.issues), type).toEqual([CUT]);
+      const open = await draw(type, result, {});
+      const axis = open.drawing.kind === "chart" ? readDrawing(render(open.drawing, result)) : null;
+      const ticks = (axis?.labels ?? []).map((label) => Number(label.text)).filter(Number.isFinite);
+      expect(Math.max(...ticks), type).toBeLessThan(50);
+    }
+  });
+});
