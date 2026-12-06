@@ -346,6 +346,10 @@ describe("on the engines", () => {
       "not a time",
       "",
       null,
+      // Past milliseconds, cut: never rounded into the next day.
+      "2026-01-01T23:59:59.999999999Z",
+      "2026-01-01T23:59:59.9995Z",
+      "2026-03-08T01:30:00.123456789",
     ];
     for (const engine of engines) {
       const schema = SCHEMAS[engine.id];
@@ -396,7 +400,8 @@ describe("on the engines", () => {
         engine: engine.id,
         rows: expected,
       });
-      // The first six name 06:30 UTC or 07:30 UTC; a range keeps those of 06:30.
+      // The first six name 06:30 UTC or 07:30 UTC; a range keeps those of 06:30, and
+      // the last but its milliseconds.
       const kept = await read(
         call("time-range", [
           col("text"),
@@ -406,7 +411,7 @@ describe("on the engines", () => {
       );
       expect({ engine: engine.id, ids: kept.map((row) => row[0]) }).toEqual({
         engine: engine.id,
-        ids: [1, 2, 3, 4, 6, 8],
+        ids: [1, 2, 3, 4, 6, 8, 23],
       });
     }
     // The hand-worked readings behind the expectations.
@@ -417,6 +422,7 @@ describe("on the engines", () => {
     expect(at("2026-03-08 01:30:00")).toBe("2026-03-08T06:30:00.000Z");
     expect(at("2026-03-08T02:30:00")).toBe("2026-03-08T07:30:00.000Z");
     expect(at("2026-03-08")).toBe("2026-03-08T05:00:00.000Z");
+    expect(at("2026-01-01T23:59:59.999999999Z")).toBe("2026-01-01T23:59:59.999Z");
     for (const text of ["2026-02-29T00:00:00Z", "2026-02-30", "2026-03-08T24:00:00Z", "2026-3-8"]) {
       expect(parseIsoText(text, NY)).toBeNull();
     }

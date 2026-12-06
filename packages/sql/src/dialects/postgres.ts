@@ -16,6 +16,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -192,9 +193,11 @@ export const postgres: Dialect = {
               time: "date",
             };
           }
-          const reading = fromLocal(sql`CAST(${column} AS timestamp)`, context.sourceZone);
+          // Cut to milliseconds first: PostgreSQL's cast rounds to microseconds.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '\\1')`;
+          const reading = fromLocal(sql`CAST(${cut} AS timestamp)`, context.sourceZone);
           return {
-            sql: sql`(CASE WHEN ${zoned} THEN CAST(${column} AS timestamptz) WHEN ${local} THEN ${reading} END)`,
+            sql: sql`(CASE WHEN ${zoned} THEN CAST(${cut} AS timestamptz) WHEN ${local} THEN ${reading} END)`,
             time: "instant",
           };
         }

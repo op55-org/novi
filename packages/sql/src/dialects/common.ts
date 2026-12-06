@@ -82,6 +82,13 @@ const MONTH_DAY =
 const DATE = `(${YEAR}-${MONTH_DAY}|${LEAP_YEAR}-02-29)`;
 const TIME = "[T ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]{1,9})?)?";
 const OFFSET = "(Z|z|[+-](0[0-9]|1[0-4])(:?[0-5][0-9])?)";
+/**
+ * The digits of a fraction of a second past milliseconds, the precision
+ * Novi carries: a time read from text is cut there, never rounded up into
+ * the next millisecond (or day). The first group is what is kept.
+ */
+export const PAST_MILLISECONDS = "([.][0-9]{3})[0-9]+";
+
 /** ISO text without an offset: a day, or a day and a time. */
 export const ISO_LOCAL = `^${DATE}(${TIME})?$`;
 /** ISO text with `Z` or an offset after the time. */

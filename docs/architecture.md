@@ -522,7 +522,9 @@ before (or after) the current one, and the current one when it says so.
 from 0001, optionally `T` or a space and `HH:MM`, `:SS`, and a fraction of up
 to nine digits, optionally `Z` or an offset `±HH`, `±HHMM`, or `±HH:MM` of
 at most 14:59. Nothing before or after it. The day and time must exist on
-the calendar (no 30 February, no hour 24). Constants in queries are read by
+the calendar (no 30 February, no hour 24). Novi carries times to the
+millisecond: digits of a fraction past the third are cut, never rounded, on
+every engine, so 23:59:59.9999 is still that day. Constants in queries are read by
 the same grammar (`parseTime`), and rewriting a query never turns an invalid
 constant into a valid one.
 

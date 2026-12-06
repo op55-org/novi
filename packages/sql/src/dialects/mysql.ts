@@ -15,6 +15,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   numberOverflow,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -192,9 +193,11 @@ export const mysql: Dialect = {
               time: "date",
             };
           }
-          const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '', 1, 1, 'c')`;
+          // Cut to milliseconds first: MySQL's cast rounds the fraction it cannot hold.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '$1', 1, 0, 'c')`;
+          const written = sql`REGEXP_REPLACE(${cut}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '', 1, 1, 'c')`;
           const instant = sql`CONVERT_TZ(${datetime(written)}, ${isoOffset(column)}, '+00:00')`;
-          const reading = fromLocal(datetime(column), context.sourceZone);
+          const reading = fromLocal(datetime(cut), context.sourceZone);
           return {
             sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
             time: "instant",

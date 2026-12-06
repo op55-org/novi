@@ -128,11 +128,11 @@ function isoOffsetMinutes(text: Sql): Sql {
 
 /**
  * ISO text without its offset as a `TIMESTAMP`: `T` written as a space, and
- * a fraction of more than six digits cut to microseconds, Redshift's
- * resolution.
+ * a fraction cut to milliseconds, the precision Novi carries, so a cast
+ * never rounds it up.
  */
 const isoReading = (text: Sql): Sql =>
-  sql`CAST(LEFT(TRANSLATE(${text}, 'T', ' '), 26) AS TIMESTAMP)`;
+  sql`CAST(LEFT(TRANSLATE(${text}, 'T', ' '), 23) AS TIMESTAMP)`;
 
 const ADD_UNITS = { hour: "'hour'", day: "'day'", month: "'month'" } as const;
 

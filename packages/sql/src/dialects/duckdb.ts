@@ -24,6 +24,7 @@ import {
   NUMBER_GRAMMAR,
   nullsLast,
   numberOverflow,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -319,9 +320,11 @@ export const duckdb: Dialect = {
               time: "date",
             };
           }
-          const reading = fromLocal(sql`CAST(${column} AS TIMESTAMP)`, context.sourceZone);
+          // Cut to milliseconds first, the precision Novi carries.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '\\1')`;
+          const reading = fromLocal(sql`CAST(${cut} AS TIMESTAMP)`, context.sourceZone);
           return {
-            sql: sql`(CASE WHEN ${zoned} THEN CAST(${column} AS TIMESTAMPTZ) WHEN ${local} THEN ${reading} END)`,
+            sql: sql`(CASE WHEN ${zoned} THEN CAST(${cut} AS TIMESTAMPTZ) WHEN ${local} THEN ${reading} END)`,
             time: "instant",
           };
         }
