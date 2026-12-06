@@ -11,6 +11,7 @@ import {
   groupsLiftingPolicy,
   metadataRoutes,
   permissionRoutes,
+  resolveGroupSourceAccess,
   type TableMetadata,
   toRelationInfo,
   userRoutes,
@@ -373,6 +374,10 @@ function GroupGrants({
   const choice = sourceChoiceOf(
     grants.get(dataKey({ groupId: group.id, scope: { kind: "source" } })),
   );
+  // What the group's grants come to, as the server decides it: an exception or a row policy
+  // keeps SQL from a group whose grant on the source gives it.
+  const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
+  const sqlTaken = choice === "native" && !whole.native;
   const exceptions = [...grants.values()]
     .filter(
       (grant) =>
@@ -415,6 +420,7 @@ function GroupGrants({
                   place: source.name,
                 })}
                 value={choice}
+                shown={sqlTaken ? sourceChoiceWords("query") : undefined}
                 onValueChange={(value) => setChoice(value as SourceChoice)}
                 options={sourceChoices()}
               />
@@ -446,6 +452,13 @@ function GroupGrants({
           />
         </span>
       </div>
+      {sqlTaken ? (
+        <p className="perm-group__note">
+          {whole.loweredBy.every((grant) => grant.rowPolicy !== undefined)
+            ? t("A row policy takes away SQL.")
+            : t("An exception takes away SQL.")}
+        </p>
+      ) : null}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"

@@ -32,6 +32,69 @@ describe("data permissions", () => {
     );
   });
 
+  it("does not claim SQL where an exception or a row policy takes it away, and keeps the choice", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, orders, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Support may write SQL on the source, but sees only saved questions of orders.
+    held.grants = [
+      ...held.grants.filter((grant) => grant.groupId !== support.id),
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "source" },
+        level: "query",
+        native: true,
+      },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: orders },
+        level: "view",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
+    expect(level.textContent).toBe("can build questions");
+    expect(within(list).getByText("An exception takes away SQL.")).toBeTruthy();
+    // What was chosen is still what the list marks, and can be changed.
+    await user.click(level);
+    expect(
+      (
+        await screen.findByRole("option", { name: "can build questions and write SQL" })
+      ).getAttribute("aria-selected"),
+    ).toBe("true");
+    await user.keyboard("{Escape}");
+
+    // Without the exception, the sentence says SQL again.
+    await user.click(
+      within(list).getByRole("button", { name: "Remove the exception for Support on Orders" }),
+    );
+    expect(level.textContent).toBe("can build questions and write SQL");
+    expect(within(list).queryByText(/takes away SQL/)).toBeNull();
+
+    // A row policy takes it away too.
+    await user.click(within(list).getByRole("button", { name: "Add an exception for Support" }));
+    const panel = await screen.findByRole("dialog", { name: "An exception for Support" });
+    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(await screen.findByRole("option", { name: "Customers" }));
+    await choose(user, "What Support may do there", "can build questions");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await user.click(
+      within(list).getByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
+    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+    expect(await within(list).findByText("A row policy takes away SQL.")).toBeTruthy();
+    expect(level.textContent).toBe("can build questions");
+    expect(customers).toBeTruthy();
+  });
+
   it("changes levels on the source, a table, and SQL, lists them, and saves them together", async () => {
     const user = userEvent.setup();
     const { api, analysts, source, orders } = warehouse();

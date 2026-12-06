@@ -8,6 +8,7 @@ import {
   explainTableAccess,
   groupsLiftingPolicy,
   resolveContentLevel,
+  resolveGroupSourceAccess,
   resolveSourceAccess,
   resolveTableAccess,
 } from "../src/index.ts";
@@ -210,6 +211,37 @@ describe("resolveSourceAccess", () => {
     expect(resolveSourceAccess(grants, groups(sales), source)).toEqual({
       level: "none",
       native: false,
+    });
+  });
+});
+
+describe("resolveGroupSourceAccess", () => {
+  it("names the narrower grants that take SQL away from a group", () => {
+    const lower = grant(analysts, { kind: "table", tableId: orders.tableId }, "view");
+    const limited = grant(analysts, { kind: "table", tableId: salaries.tableId }, "query", {
+      rowPolicy: policy("region"),
+    });
+    const same = grant(analysts, { kind: "schema", schema: "public" }, "query");
+    const sourceGrant = grant(analysts, { kind: "source" }, "query", { native: true });
+    expect(resolveGroupSourceAccess([sourceGrant, same], analysts, source)).toEqual({
+      level: "query",
+      native: true,
+      loweredBy: [],
+    });
+    expect(resolveGroupSourceAccess([sourceGrant, same, lower], analysts, source)).toEqual({
+      level: "view",
+      native: false,
+      loweredBy: [lower],
+    });
+    expect(resolveGroupSourceAccess([sourceGrant, limited], analysts, source)).toEqual({
+      level: "none",
+      native: false,
+      loweredBy: [limited],
+    });
+    expect(resolveGroupSourceAccess([lower], analysts, source)).toEqual({
+      level: "none",
+      native: false,
+      loweredBy: [],
     });
   });
 });

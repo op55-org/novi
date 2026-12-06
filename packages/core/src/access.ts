@@ -232,12 +232,47 @@ export interface SourceAccess {
   native: boolean;
 }
 
+/** What one group gives on a whole data source, and what lowers it. */
+export interface GroupSourceAccess extends SourceAccess {
+  /**
+   * The group's narrower grants that keep it from giving the whole source
+   * what its grant on the source says: one at a lower level, or one with a
+   * row policy. Empty when nothing lowers it.
+   */
+  loweredBy: DataGrant[];
+}
+
 /**
- * A person's access to a whole data source: what one of their groups gives on
- * the source itself, lowered by that group's own narrower grants (a schema or
- * table at a lower level, or any row policy, means the group does not give
- * the whole source). Native queries cannot be limited to tables or rows, so
- * running one needs `view` here, and writing one needs `query` and `native`.
+ * What one group gives on a whole data source: its grant on the source
+ * itself, lowered by its own narrower grants (a schema or table at a lower
+ * level, or any row policy, means it does not give the whole source).
+ * Writing native queries needs `query` here and the source grant's
+ * `native`. The admin screens say a group's sentence with this.
+ */
+export function resolveGroupSourceAccess(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+): GroupSourceAccess {
+  const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
+  const source = own.find((g) => g.scope.kind === "source");
+  if (!source) return { level: "none", native: false, loweredBy: [] };
+  let level = source.level;
+  const loweredBy: DataGrant[] = [];
+  for (const grant of own) {
+    if (grant.scope.kind === "source") continue;
+    const gives = grant.rowPolicy === undefined ? grant.level : "none";
+    if (!dataLevels.allows(gives, source.level)) loweredBy.push(grant);
+    level = dataLevels.min(level, gives);
+  }
+  return { level, native: level === "query" && source.native === true, loweredBy };
+}
+
+/**
+ * A person's access to a whole data source: what one of their groups gives
+ * on it (`resolveGroupSourceAccess`). Native queries cannot be limited to
+ * tables or rows, so running one needs `view` here, and writing one needs
+ * `query` and `native`.
  *
  * It is deliberately conservative: two groups that together cover a source
  * but neither alone do not count.
@@ -250,16 +285,9 @@ export function resolveSourceAccess(
   let level: DataLevel = "none";
   let native = false;
   for (const groupId of groupIds) {
-    const own = grants.filter((g) => g.groupId === groupId && g.datasourceId === datasourceId);
-    const source = own.find((g) => g.scope.kind === "source");
-    if (!source) continue;
-    let whole = source.level;
-    for (const grant of own) {
-      if (grant.scope.kind === "source") continue;
-      whole = dataLevels.min(whole, grant.rowPolicy === undefined ? grant.level : "none");
-    }
-    level = dataLevels.max(level, whole);
-    if (whole === "query" && source.native === true) native = true;
+    const whole = resolveGroupSourceAccess(grants, groupId, datasourceId);
+    level = dataLevels.max(level, whole.level);
+    if (whole.native) native = true;
   }
   return { level, native };
 }
