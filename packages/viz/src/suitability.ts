@@ -145,13 +145,30 @@ export function axisGrouping(
   const dimensions = columns.filter(isDimension);
   const nested = kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
   if (nested) return nested.inner;
+  // Bars stand only where they have room (`barsAlong`).
+  const room = (column: VizColumn) =>
+    kind === "line" || kind === "area" || barsAlong(column) === undefined;
   if (kind !== "row") {
-    const time = dimensions.find(isTimeDimension);
+    const time = dimensions.find((column) => isTimeDimension(column) && room(column));
     if (time) return time;
   }
   const named = dimensions.find((column) => !isTemporal(column));
   if (kind === "row" && named) return named;
-  return dimensions[0] ?? columns.find(isTemporal);
+  return dimensions.find(room) ?? dimensions[0] ?? columns.find(isTemporal);
+}
+
+/** Why bars cannot stand at single times. */
+export const BARS_BY_UNIT =
+  "Needs times grouped by a unit, such as by day: a bar at each single time is too thin to see.";
+
+/**
+ * Why bars along `x` would not be seen, or undefined where they would.
+ * Herceg makes bars along times as wide as the two closest times allow, so
+ * along single times (a time grouped by no unit, or a column of the rows
+ * as they are) two rows a moment apart leave every bar no width.
+ */
+export function barsAlong(x: VizColumn): string | undefined {
+  return isTemporal(x) && x.unit === undefined ? BARS_BY_UNIT : undefined;
 }
 
 /**

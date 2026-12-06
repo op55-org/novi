@@ -1,3 +1,4 @@
+import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import { resultStats } from "../src/index.ts";
@@ -104,6 +105,44 @@ describe("charts along an axis", () => {
     ).rejects.toThrow(
       "Its rows share places along the axis and would be drawn over each other: split them by a grouping in its settings.",
     );
+  });
+
+  it("draw a line along its axis whatever the order of the rows", async () => {
+    const ordered = fixtures.revenueByMonth();
+    // The same months, sorted by their revenue, as a question may sort them.
+    const rows = Array.from({ length: ordered.rowCount }, (_, row) =>
+      ordered.data.map((data) => valueAt(data, row)),
+    ).sort((a, b) => Number(b[1]) - Number(a[1]));
+    const byRevenue = fixtures.makeResult(ordered.columns, rows);
+    for (const type of ["line", "area"]) {
+      const drawn = await draw(type, byRevenue, { y: ["sum_total"] });
+      const runs = readDrawing(render(drawn.drawing, byRevenue)).runs;
+      const xs = runs.flatMap((run) => run.points.map(([x]) => x));
+      expect(xs.length, type).toBeGreaterThan(2);
+      expect(xs, type).toEqual([...xs].sort((a, b) => a - b));
+    }
+  });
+
+  it("do not stand bars at single times, which leave them no width", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "created_at", baseType: "datetime", kind: "raw" },
+        { name: "total", baseType: "float", kind: "raw", role: "measure" },
+      ],
+      [
+        [Date.UTC(2026, 0, 1, 9, 0, 0), 10],
+        [Date.UTC(2026, 0, 1, 9, 0, 1), 12],
+        [Date.UTC(2026, 0, 9), 7],
+      ],
+    );
+    const reason =
+      "Needs times grouped by a unit, such as by day: a bar at each single time is too thin to see.";
+    for (const type of ["bar", "row", "combo"]) {
+      expect(fitOf(type, result)?.fits, type).toBe(false);
+    }
+    expect(fitOf("bar", result)).toEqual({ fits: false, reason });
+    await expect(draw("bar", result, { x: "created_at", y: ["total"] })).rejects.toThrow(reason);
+    expect(fitOf("line", result)?.fits).toBe(true);
   });
 
   it("stack rows that share a place, which add up", async () => {

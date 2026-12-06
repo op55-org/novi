@@ -9,6 +9,7 @@ import {
 import type { ResultStats } from "../../stats.ts";
 import {
   axisGrouping,
+  barsAlong,
   covering,
   distinct,
   fit,
@@ -24,6 +25,8 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const y = shape.names[0];
   if (!y) return misfit("Needs a grouping of names, such as a category, and a number to measure.");
   const along = axisGrouping(columns, stats, "row");
+  const thin = along && barsAlong(along);
+  if (thin) return misfit(thin);
   const covers = along && covering(columns, stats, along, true);
   if (covers) return misfit(covers);
   if (shape.dimensions.length > 2) return fit(0.15);

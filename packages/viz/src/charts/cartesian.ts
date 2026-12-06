@@ -7,6 +7,7 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
+  derive,
   type Format,
   line,
   rule,
@@ -57,7 +58,13 @@ import {
   titleSection,
 } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
-import { axisGrouping, covering, nestedNames, ONE_ROW_PER_PLACE } from "../suitability.ts";
+import {
+  axisGrouping,
+  barsAlong,
+  covering,
+  nestedNames,
+  ONE_ROW_PER_PLACE,
+} from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
@@ -464,6 +471,19 @@ function sharePlaces(source: HercegTable, x: string, series: string | undefined)
   return false;
 }
 
+/** Whether rows are in the order of a field's numbers, rows without one last (as Herceg sorts). */
+function ascending(source: HercegTable, field: string): boolean {
+  const values = source.numbers(field);
+  let before = Number.NEGATIVE_INFINITY;
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    const at = Number.isNaN(value) ? Number.POSITIVE_INFINITY : value;
+    if (at < before) return false;
+    before = at;
+  }
+  return true;
+}
+
 /** Whether some value of a field is on more than one row. */
 function repeats(source: HercegTable, field: string): boolean {
   const seen = new Set<string | number | null>();
@@ -544,6 +564,17 @@ export function buildCartesian(
   const seriesColumn = settings.series === null ? undefined : columnNamed(columns, settings.series);
   const timeX = isTemporal(x);
   const categoryX = family(x) === "string" || family(x) === "boolean";
+  const barred =
+    kind === "bar" ||
+    kind === "row" ||
+    (kind === "combo" &&
+      measures.some(
+        (column, index) =>
+          (settings.seriesSettings[column.name]?.display ?? (index === 0 ? "bar" : "line")) ===
+          "bar",
+      ));
+  const thin = barred ? barsAlong(x) : undefined;
+  if (thin) throw new NoviError("unsupported", thin);
 
   // Series: a grouping's values (a number's or a time's as names), or the
   // measures themselves.
@@ -603,6 +634,10 @@ export function buildCartesian(
         issues,
       ) ?? source;
   }
+  // Herceg joins a line's points, and an area's, in the order of its rows:
+  // along times and numbers they are handed in the axis' order, so a line
+  // never runs back over the points it passed.
+  if (!categoryX && !ascending(data, x.name)) data = derive(data).sort(x.name).table();
   // Rows sharing a place along the axis (and a series) would be drawn over
   // each other, unless they stack: then they add up, as they may.
   if (settings.stack === "none" || kind === "line" || kind === "combo") {
