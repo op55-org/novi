@@ -1,7 +1,12 @@
 import { defineConfig } from "vitest/config";
 
-// A real ClickHouse server for the ClickHouse tests, when its binary is here
-// (see the script for where it is looked for).
+// Real ClickHouse and MariaDB servers for their tests, when their binaries
+// are here (see the scripts for where they are looked for).
 export default defineConfig({
-  test: { globalSetup: ["../../scripts/clickhouse-test-server.mjs"] },
+  test: {
+    globalSetup: [
+      "../../scripts/clickhouse-test-server.mjs",
+      "../../scripts/mariadb-test-server.mjs",
+    ],
+  },
 });
