@@ -110,7 +110,7 @@ The application database holds:
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
-| Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
+| Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
@@ -134,6 +134,10 @@ The application database holds:
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
+- Changes to where a collection is are decided inside their own
+  transaction under one lock on the collection tree, so moves made at once
+  cannot leave a cycle. A collection whose path does not reach the root or
+  a personal collection is refused to everyone.
 
 ## Queries
 
