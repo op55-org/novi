@@ -1,6 +1,8 @@
 # Asking a question on the sample data, from nothing: the six steps of the
 # question page (start, shape it by clicking words, see the answer change,
-# click the chart, keep it, never lose work), with each state shot.
+# click the chart, keep it, never lose work), with each state shot; then a
+# stopped run run again, a save on its way, and back and forward over a
+# draft while someone else saves.
 #
 # Against a running app with the sample data source, signed in as an
 # administrator (see the header of screenshot.mjs). Shoot the window, not the
@@ -135,21 +137,84 @@
   wait=2200
   shot=24-running
   click=role=button[name="Cancel"]
+  expect=text=Stopped: this answer is from before your last change.
+  expect-none=css=.question-result [aria-busy="true"]
   wait=300
   shot=25-cancelled
+  # Stopped, it is run again from where its answer was.
   online=**/api/v1/queries/run
+  click=role=button[name="Run" s]
+  expect-none=text=Stopped: this answer is from before your last change.
+  expect-none=css=.question-result__stage[data-stale]
+
+# A first run stopped before any answer: Run, where the answer would be.
+/question/new
+  delay=**/api/v1/queries/run=6000
+  click=role=option[name="Orders"]
+  expect=role=button[name="Cancel"]
+  click=role=button[name="Cancel"]
+  expect=role=button[name="Run" s]
+  wait=300
+  shot=25-stopped-first
+  online=**/api/v1/queries/run
+  click=role=button[name="Run" s]
+  expect=css=.viz-grid
 
 # A broken question still reads, with the broken part marked.
 /question/new
   click=role=option[name="Orders"]
   expect=css=.viz-grid
-  eval=(() => { const url = new URL(location.href); const text = url.searchParams.get("q").replace(/-/g, "+").replace(/_/g, "/"); const draft = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)))); draft.query.stages[0].filters = [{ type: "call", fn: "=", args: [{ type: "column", name: "discount_code" }, { type: "literal", value: "WINTER" }] }]; const bytes = new TextEncoder().encode(JSON.stringify(draft)); let binary = ""; for (const b of bytes) binary += String.fromCharCode(b); url.searchParams.set("q", btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")); location.href = url.toString(); })()
+  # Kept in the tab as the page keeps a draft, named in the address by its key.
+  eval=(async () => { const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const owner = JSON.parse(JSON.parse(sessionStorage.getItem("novi.owner")).text); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ filters: [{ type: "call", fn: "=", args: [{ type: "column", name: "discount_code" }, { type: "literal", value: "WINTER" }] }] }] }; sessionStorage.setItem("novi.question-draft.walkthrough-broken", JSON.stringify({ text: JSON.stringify({ version: 1, query }), at: Date.now() })); location.assign(`/question/new?q=~${owner.scope}.walkthrough-broken`); })()
   expect=role=button[name=/has a problem/]
   wait=400
   shot=26-broken
   click=role=button[name=/has a problem/]
   expect=role=list[name="Problems"]
   shot=27-broken-popover
+
+# A save on its way cannot be taken back: its dialog stays while it goes,
+# and Escape does nothing; then the page is the saved question.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  delay=**/api/v1/questions=2500
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  click=role=dialog >> role=button[name="Save"]
+  wait=300
+  press=Escape
+  wait=300
+  expect=role=dialog[name="Save question"]
+  shot=28-saving
+  expect=role=textbox[name="Question name"]
+  expect-none=role=dialog[name="Save question"]
+  expect-none=role=button[name="Save changes"]
+  online=**/api/v1/questions
+
+# Back and forward over a draft keep the revision it was made on: someone
+# else's save in between is met as a conflict, not saved over.
+/
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Order count", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
+  expect=role=button[name="Limit the rows"]
+  click=role=button[name="Limit the rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  expect=role=button[name="Save changes"]
+  eval=history.back()
+  expect-none=role=button[name="Save changes"]
+  # Someone else limits it to 5 rows and saves; the page reads it again.
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const query = { ...read.query, stages: [{ ...read.query.stages[0], limit: 5 }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, query }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
+  wait=1000
+  expect=role=button[name=/^Row limit: .*5/]
+  eval=history.forward()
+  expect=role=button[name="Save changes"]
+  expect=role=button[name=/^Row limit: .*10/]
+  expect-error=**/api/v1/questions/*
+  click=role=button[name="Save changes"]
+  expect=text=Someone saved this question after you opened it.
+  wait=300
+  shot=29-conflict-after-forward
+  eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.query.stages[0].limit !== 5) throw new Error(`Their limit of 5 was saved over: ${read.query.stages[0].limit}`); })()
 
 # Browse data.
 /browse
