@@ -5,6 +5,7 @@ import {
   powerWriter,
   roundDigits,
   STANDARD_FUNCTIONS,
+  substringBounds,
   widenedArithmetic,
   without,
 } from "../compile/functions.ts";
@@ -280,12 +281,12 @@ const functions: Record<string, FunctionWriter> = {
   substring: (context) => {
     // SUBSTR runs only on the leader node.
     const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
-    const from = sql`CAST(${start.sql} AS INTEGER)`;
+    const { begin, count } = substringBounds(context, start, length);
     return {
       sql:
-        length === undefined
-          ? sql`SUBSTRING(${text.sql} FROM ${from})`
-          : sql`SUBSTRING(${text.sql} FROM ${from} FOR CAST(${length.sql} AS INTEGER))`,
+        count === undefined
+          ? sql`SUBSTRING(${text.sql} FROM ${begin})`
+          : sql`SUBSTRING(${text.sql} FROM ${begin} FOR ${count})`,
       type: "string",
     };
   },

@@ -412,6 +412,27 @@ const aggregate =
     };
   };
 
+/**
+ * Where `substring` starts and how many characters it takes, as SQL counts
+ * them: a start before the first character counts the positions before it
+ * (from 0, 3 characters are the first 2), and a length below none takes
+ * none. Engines that count a negative start from the end of the text
+ * (SQLite, DuckDB, MySQL), or fail on a negative length (PostgreSQL), are
+ * given a start of at least 1 and a length of at least 0. Missing when
+ * either is missing.
+ */
+export function substringBounds(
+  context: CallContext,
+  start: Compiled,
+  length: Compiled | undefined,
+): { begin: Sql; count: Sql | undefined } {
+  const from = context.dialect.toInteger(start.sql);
+  const begin = sql`(CASE WHEN ${from} < 1 THEN 1 ELSE ${from} END)`;
+  if (length === undefined) return { begin, count: undefined };
+  const end = sql`(${from} + ${context.dialect.toInteger(length.sql)})`;
+  return { begin, count: sql`(CASE WHEN ${end} < ${begin} THEN 0 ELSE ${end} - ${begin} END)` };
+}
+
 /** The functions written the same way on every engine (through the dialect's hooks). */
 export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   "=": comparison("="),
@@ -436,10 +457,9 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   length: (context) => typed(sql`LENGTH(${(context.args[0] as Compiled).sql})`, "integer"),
   substring: (context) => {
     const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
-    const from = context.dialect.toInteger(start.sql);
-    const body = length
-      ? sql`${text.sql}, ${from}, ${context.dialect.toInteger(length.sql)}`
-      : sql`${text.sql}, ${from}`;
+    const { begin, count } = substringBounds(context, start, length);
+    const body =
+      count === undefined ? sql`${text.sql}, ${begin}` : sql`${text.sql}, ${begin}, ${count}`;
     return typed(sql`SUBSTR(${body})`, "string");
   },
   replace: simple("REPLACE"),
