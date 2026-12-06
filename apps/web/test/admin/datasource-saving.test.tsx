@@ -1,0 +1,189 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { engine } from "./engines.ts";
+import { FakeNovi, ok, openApp, savedSource } from "./harness.tsx";
+
+/**
+ * A data source's form holds to what the server holds: a draft keeps the
+ * revision it was started from, test and save act on what was there when
+ * Connect was pressed, and leaving ends what was pending.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const created = (api: FakeNovi) => api.callsTo("POST", /^\/api\/v1\/datasources$/);
+const tests = (api: FakeNovi) => api.callsTo("POST", /^\/api\/v1\/datasources\/test$/);
+const patches = (api: FakeNovi) => api.callsTo("PATCH", /^\/api\/v1\/datasources\//);
+
+function warehouse(api: FakeNovi) {
+  const source = savedSource(engine("postgres"), {
+    settings: { host: "db.internal", port: 5432, database: "shop", user: "reader", tls: "require" },
+    secrets: { password: { set: true }, caCertificate: { set: false } },
+  });
+  api.seed(source);
+  return source;
+}
+
+describe("a change someone else saved first", () => {
+  it("keeps my draft on the revision it started from, and meets the server's conflict", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    const app = openApp(`/admin/datasources/${source.id}`, api);
+
+    const host = await screen.findByRole("textbox", { name: /Host/ });
+    await user.clear(host);
+    await user.type(host, "replica.internal");
+
+    // Another administrator changes the port; the page reads the source again.
+    api.changeElsewhere(source.id, {
+      settings: { ...source.settings, port: 6543 },
+    });
+    await act(() => app.queryClient.invalidateQueries());
+    await waitFor(() =>
+      expect(api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length).toBeGreaterThan(1),
+    );
+    // My draft is unchanged, its port included.
+    expect((screen.getByRole("spinbutton", { name: /Port/ }) as HTMLInputElement).value).toBe(
+      "5432",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Someone else changed this data source",
+    });
+    // What they changed, in a few words.
+    expect(within(dialog).getByText("Port")).toBeTruthy();
+    expect(patches(api).at(-1)?.body).toMatchObject({ settingsVersion: 1 });
+    expect(api.sources.get(source.id)?.settings).toMatchObject({ host: "db.internal", port: 6543 });
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("textbox", { name: /Host/ }) as HTMLInputElement).value).toBe(
+      "replica.internal",
+    );
+    expect((screen.getByRole("spinbutton", { name: /Port/ }) as HTMLInputElement).value).toBe(
+      "6543",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.sources.get(source.id)?.settings).toMatchObject({
+        host: "replica.internal",
+        port: 6543,
+      }),
+    );
+    expect(patches(api).at(-1)?.body).toMatchObject({ settingsVersion: 2 });
+  });
+
+  it("takes theirs when asked, and follows newer reads while nothing is changed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    const app = openApp(`/admin/datasources/${source.id}`, api);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+
+    // Nothing changed here: a newer read shows.
+    api.changeElsewhere(source.id, { name: "Main warehouse" });
+    await act(() => app.queryClient.invalidateQueries());
+    await waitFor(() => expect((name as HTMLInputElement).value).toBe("Main warehouse"));
+
+    // Both rename it; theirs was first. The server keeps no revision of a name,
+    // so the form reads it again before saving.
+    await user.clear(name);
+    await user.type(name, "Shop");
+    api.changeElsewhere(source.id, { name: "Old warehouse" });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Someone else changed this data source",
+    });
+    expect(within(dialog).getByText("Name")).toBeTruthy();
+    expect(patches(api)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() =>
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+        "Old warehouse",
+      ),
+    );
+  });
+
+  it("sends only what changed, so a change to one setting keeps another person's change to another", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Shop");
+    api.changeElsewhere(source.id, { syncIntervalMinutes: 15, profiling: false });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(patches(api)[0]?.body).toEqual({ name: "Shop" });
+    expect(api.sources.get(source.id)).toMatchObject({
+      name: "Shop",
+      syncIntervalMinutes: 15,
+      profiling: false,
+    });
+  });
+});
+
+describe("connecting", () => {
+  it("creates nothing when the person leaves while the test is on its way", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
+    const app = openApp("/admin/datasources/new?engine=sqlite", api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
+    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(tests(api)).toHaveLength(1));
+
+    // Leave for the list of sources, and say yes to leaving.
+    act(() => {
+      void app.router.navigate({ to: "/admin/datasources" });
+    });
+    await user.click(await screen.findByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Data sources", level: 1 });
+
+    held.end();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(created(api)).toHaveLength(0);
+  });
+
+  it("saves only what its test checked: a change during the test ends that attempt", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    api.test = () => ok({ version: "SQLite 3.50" });
+    const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
+    openApp("/admin/datasources/new?engine=sqlite", api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
+    const file = screen.getByRole("textbox", { name: /Database file/ });
+    await user.type(file, "/data/a.db");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(tests(api)).toHaveLength(1));
+    expect(screen.getByText("Testing the connection…")).toBeTruthy();
+
+    // The file changes while the test of the first one is on its way.
+    await user.clear(file);
+    await user.type(file, "/data/b.db");
+    expect(screen.queryByText("Testing the connection…")).toBeNull();
+    held.release();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(created(api)).toHaveLength(0);
+    expect(screen.queryByText("SQLite 3.50")).toBeNull();
+
+    // Connect again: the second file is tested, and that is what is saved.
+    held.end();
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(created(api)).toHaveLength(1));
+    expect(
+      tests(api).map((call) => (call.body?.settings as { path?: string } | undefined)?.path),
+    ).toEqual(["/data/a.db", "/data/b.db"]);
+    expect(created(api)[0]?.body?.settings).toMatchObject({ path: "/data/b.db" });
+  });
+});

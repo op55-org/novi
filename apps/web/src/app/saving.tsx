@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Button, Dialog, DialogError, DialogFooter } from "../ui/index.ts";
 
@@ -30,6 +30,51 @@ export function useLeaveSignal(): () => AbortSignal {
     controller.current ??= new AbortController();
     return controller.current.signal;
   }, []);
+}
+
+/** One try at what a person asked for: one press of Connect, one opening of a dialog. */
+export interface Attempt {
+  /** Aborted when the attempt ends: give it to requests that only read or check. */
+  readonly signal: AbortSignal;
+  /** Whether this attempt is still the one in force. */
+  current(): boolean;
+}
+
+/** The reason an attempt's requests are aborted with when it ends. */
+function attemptEnded(): DOMException {
+  return new DOMException("The attempt was ended.", "AbortError");
+}
+
+/** Attempts at one thing, one at a time (see `useAttempts`). */
+export interface Attempts {
+  /** Ends the attempt in force, if any, and starts another. */
+  start(): Attempt;
+  /** Ends the attempt in force: what it asked for was dropped (closed, changed, left). */
+  end(): void;
+}
+
+/**
+ * Attempts at one thing, one at a time. Starting one ends the last; `end`
+ * ends the one in force; the screen going away ends it too. An ended
+ * attempt's reading requests are stopped, and whatever answers it later
+ * must not act on the screen: check `current()` after each wait. A change
+ * already sent cannot be taken back by ending; say what it made instead.
+ */
+export function useAttempts(): Attempts {
+  const live = useRef<AbortController | null>(null);
+  const end = useCallback(() => {
+    const ending = live.current;
+    live.current = null;
+    ending?.abort(attemptEnded());
+  }, []);
+  useEffect(() => end, [end]);
+  const start = useCallback((): Attempt => {
+    end();
+    const controller = new AbortController();
+    live.current = controller;
+    return { signal: controller.signal, current: () => live.current === controller };
+  }, [end]);
+  return useMemo(() => ({ start, end }), [start, end]);
 }
 
 /** Whether an error is a request ended on purpose (the screen went away), not a failure. */
@@ -79,6 +124,7 @@ export function useOneAtATime<K = string>(): OneAtATime<K> {
 export function ConflictDialog({
   open,
   title,
+  changed,
   onClose,
   onTakeTheirs,
   onKeepMine,
@@ -86,6 +132,8 @@ export function ConflictDialog({
   open: boolean;
   /** "Someone else saved these permissions". */
   title: string;
+  /** What they changed, by the labels the screen shows, where the screen can tell. */
+  changed?: readonly string[];
   onClose: () => void;
   onTakeTheirs: () => Promise<void> | void;
   onKeepMine: () => Promise<void> | void;
@@ -113,6 +161,13 @@ export function ConflictDialog({
       title={title}
       description={t("Your changes are not saved yet.")}
     >
+      {changed && changed.length > 0 ? (
+        <ul className="app-conflict__changed" aria-label={t("What they changed")}>
+          {changed.map((label) => (
+            <li key={label}>{label}</li>
+          ))}
+        </ul>
+      ) : null}
       <DialogError error={error} />
       <DialogFooter>
         <Button loading={busy === "theirs"} onClick={() => choose("theirs", onTakeTheirs)}>

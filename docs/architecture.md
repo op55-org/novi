@@ -1505,9 +1505,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   the screen goes away; and when someone else saved first, the person
   chooses whose changes stay. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
-  has no changes. Permissions are saved with that read's revision, which
-  the server checks; people and settings carry no revision, so their
-  forms read them again just before saving and compare.
+  has no changes. Permissions, and a data source's connection, are saved
+  with that read's revision, which the server checks; people, settings,
+  and a data source's other properties carry no revision, so their forms
+  read them again just before saving and compare. A save sends only what
+  changed. A test and the save after it act on what the form held when
+  the button was pressed; a change before the save is sent ends that try.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:

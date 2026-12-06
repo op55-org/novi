@@ -31,7 +31,8 @@ export const refuse = (
 export interface Call {
   method: string;
   path: string;
-  query: URLSearchParams;
+  /** The address's query; fakes that keep their own calls may leave it out. */
+  query?: URLSearchParams;
   body: Record<string, unknown> | undefined;
 }
 

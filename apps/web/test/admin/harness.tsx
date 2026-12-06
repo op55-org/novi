@@ -4,7 +4,6 @@ import {
   FIELD_EDITS,
   type Field,
   type FormValue,
-  type Json,
   type Me,
   secretKeys,
   TABLE_EDITS,
@@ -14,6 +13,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { ENGINES } from "./engines.ts";
 
 /**
@@ -55,24 +55,7 @@ export function me(isAdmin = true): Me {
   };
 }
 
-/** What the fake answers: a status and a JSON body. */
-export interface Answer {
-  status: number;
-  body: unknown;
-}
-
-export const ok = (body: unknown): Answer => ({ status: 200, body });
-export const refuse = (status: number, code: string, message: string, details?: Json): Answer => ({
-  status,
-  body: { error: { code, message, ...(details === undefined ? {} : { details }) } },
-});
-
-/** One request the app sent. */
-export interface Call {
-  method: string;
-  path: string;
-  body: Record<string, unknown> | undefined;
-}
+export { type Answer, type Call, ok, refuse } from "../wire.ts";
 
 /** A field as sync found it, with nothing edited. */
 export function field(name: string, overrides: Partial<Field> = {}): Field {
@@ -137,13 +120,19 @@ export class FakeNovi {
   tables = new Map<string, TableMetadata[]>();
   /** What sync found, by table or field id, for putting values back. */
   private found = new Map<string, TableMetadata | Field>();
-  calls: Call[] = [];
+  /** The network to the fake: holds answers, fails requests, records calls (see `wire.ts`). */
+  readonly wire = new Wire((call) => this.answer(call.method, call.path, call.body ?? {}));
+  readonly fetch = this.wire.fetch;
   /** Answers a connection test; a passing one by default. */
   test: (body: Record<string, unknown>) => Answer = () => ok({ version: "Engine 1.0" });
   /** Statuses a new source's sync goes through, one per time it is read. */
   syncSteps: DatasourceDetail["sync"]["status"][] = ["ok"];
   /** Answers the next change to a field instead of the fake, once each. */
   fieldFailures: Answer[] = [];
+
+  get calls(): Call[] {
+    return this.wire.calls;
+  }
 
   /** Adds a source with its tables, as sync found them. */
   seed(detail: DatasourceDetail, tables: TableMetadata[] = []): void {
@@ -157,23 +146,15 @@ export class FakeNovi {
 
   /** The calls to one route, by method and path pattern. */
   callsTo(method: string, path: RegExp): Call[] {
-    return this.calls.filter((call) => call.method === method && path.test(call.path));
+    return this.wire.callsTo(method, path);
   }
 
-  fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
-    this.calls.push({ method, path: url.pathname, body });
-    const answer = this.answer(method, url.pathname, body ?? {});
-    return new Response(JSON.stringify(answer.body), {
-      status: answer.status,
-      headers: { "Content-Type": "application/json" },
-    });
-  });
+  /** Another administrator's save of a source, as the server would take it. */
+  changeElsewhere(id: string, body: Record<string, unknown>): Answer {
+    const detail = this.sources.get(id);
+    if (!detail) throw new Error(`No source ${id}`);
+    return this.change(detail, { ...body, settingsVersion: detail.settingsVersion });
+  }
 
   private answer(method: string, path: string, body: Record<string, unknown>): Answer {
     const route = `${method} ${path}`;
@@ -201,7 +182,7 @@ export class FakeNovi {
       if (method === "GET" && source[2] === undefined) return ok(this.advanceSync(detail));
       if (method === "GET" && source[2] === "/tables")
         return ok({ datasourceId: id, tables: this.tables.get(id) ?? [] });
-      if (method === "PATCH") return ok(this.update(detail, body));
+      if (method === "PATCH") return this.change(detail, body);
       if (method === "DELETE") {
         this.sources.delete(id);
         return ok({ ok: true });
@@ -286,25 +267,63 @@ export class FakeNovi {
     return { ...detail, sync: detail.sync };
   }
 
-  private update(detail: DatasourceDetail, body: Record<string, unknown>): DatasourceDetail {
+  /**
+   * A change to a source, as the server makes it: only the fields given; a
+   * change to the connection (its settings, or a different time zone) must
+   * name the revision it was based on, and one based on an older revision
+   * is refused; a secret left out keeps its value, and one set to null is
+   * cleared.
+   */
+  private change(detail: DatasourceDetail, body: Record<string, unknown>): Answer {
+    const engine = this.engines.find((candidate) => candidate.id === detail.engine);
+    if (!engine) return refuse(400, "invalid-request", "No such engine.");
     const settings = body.settings as FormValue | undefined;
+    const timeZoneChanged = body.timeZone !== undefined && body.timeZone !== detail.timeZone;
+    const changesConnection = settings !== undefined || timeZoneChanged;
+    if (changesConnection) {
+      if (body.settingsVersion === undefined) {
+        return refuse(
+          400,
+          "invalid-request",
+          "A change to the connection must say which revision of it it is based on (settingsVersion).",
+          { field: "settingsVersion" },
+        );
+      }
+      if (body.settingsVersion !== detail.settingsVersion) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed this data source's connection while you were editing. Reload it and make your changes again.",
+        );
+      }
+    }
+    const secrets = { ...detail.secrets };
+    let stored = detail.settings;
+    if (settings) {
+      const keys = new Set(secretKeys(engine.form));
+      stored = Object.fromEntries(Object.entries(settings).filter(([key]) => !keys.has(key)));
+      for (const key of keys) {
+        if (settings[key] === null) secrets[key] = { set: false };
+        else if (typeof settings[key] === "string") secrets[key] = { set: true };
+      }
+    }
     const next: DatasourceDetail = {
       ...detail,
       ...(typeof body.name === "string" ? { name: body.name } : {}),
       ...(body.description !== undefined ? { description: body.description as string | null } : {}),
       ...(typeof body.profiling === "boolean" ? { profiling: body.profiling } : {}),
-      ...(settings
-        ? {
-            settings: Object.fromEntries(
-              Object.entries(settings).filter(([key]) => !(key in detail.secrets)),
-            ),
-            settingsVersion: detail.settingsVersion + 1,
-          }
+      ...(typeof body.syncIntervalMinutes === "number"
+        ? { syncIntervalMinutes: body.syncIntervalMinutes }
         : {}),
+      ...(body.timeZone !== undefined ? { timeZone: body.timeZone as string | null } : {}),
+      ...(body.schemas !== undefined ? { schemas: body.schemas as string[] | null } : {}),
+      settings: stored,
+      secrets,
+      settingsVersion: changesConnection ? detail.settingsVersion + 1 : detail.settingsVersion,
       updatedAt: NOW,
     };
     this.sources.set(detail.id, next);
-    return next;
+    return ok(next);
   }
 
   private findTable(id: string): TableMetadata | undefined {
