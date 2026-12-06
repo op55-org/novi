@@ -117,22 +117,22 @@ describe("data permissions", () => {
       .getByRole("combobox", { name: "What Everyone may do on Orders" })
       .closest("li");
     if (!ordersRow) throw new Error("No row for orders");
-    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+    expect(within(ordersRow).getByText("Changes nothing")).toBeTruthy();
     expect(
       within(exceptions)
         .getByRole("combobox", { name: "What Everyone may do on Customers" })
         .closest("li")?.textContent,
-    ).not.toContain("Redundant");
+    ).not.toContain("Changes nothing");
 
     // Lowering the source leaves it giving what it gave: no longer the same.
     await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
-    expect(within(ordersRow).queryByText("Redundant")).toBeNull();
+    expect(within(ordersRow).queryByText("Changes nothing")).toBeNull();
     expect(
       within(exceptions).getByRole("combobox", { name: "What Everyone may do on Orders" })
         .textContent,
     ).toBe("can see saved questions");
     await choose(user, "What Everyone may do on Warehouse", "can see saved questions");
-    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+    expect(within(ordersRow).getByText("Changes nothing")).toBeTruthy();
 
     // Removing it is the administrator's choice, saved like any other.
     await user.click(
@@ -272,13 +272,13 @@ describe("data permissions", () => {
       name: "Rows of Support on Customers: Country is the person's country",
     });
     expect(phrase).toBeTruthy();
-    expect(screen.queryByText(/Does nothing/)).toBeNull();
+    expect(screen.queryByText(/Limits no rows/)).toBeNull();
 
     // Analysts see every row of every table; for Lena, if she joins them, the policy does nothing.
     await choose(user, "What Analysts may do on Warehouse", "can build questions");
     expect(
       await screen.findByText(
-        "Does nothing for people also in Analysts, which sees every row of Customers.",
+        "Limits no rows for people also in Analysts, which sees every row of Customers.",
       ),
     ).toBeTruthy();
 
@@ -382,7 +382,7 @@ describe("data permissions", () => {
       screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
     );
     expect(
-      await screen.findByText("Does nothing: Everyone sees every row of Customers."),
+      await screen.findByText("Limits no rows: Everyone sees every row of Customers."),
     ).toBeTruthy();
     expect(customers).toBeTruthy();
   });
@@ -522,9 +522,9 @@ describe("collection permissions", () => {
       await screen.findByRole("combobox", { name: "What Everyone may do in Finance reports" })
     ).closest("li");
     if (!row) throw new Error("No row for Finance reports");
-    expect(within(row).getByText("Redundant")).toBeTruthy();
+    expect(within(row).getByText("Changes nothing")).toBeTruthy();
     await choose(user, "What Everyone may do in Our analytics", "cannot see");
-    expect(within(row).queryByText("Redundant")).toBeNull();
+    expect(within(row).queryByText("Changes nothing")).toBeNull();
     await user.click(
       within(row).getByRole("button", {
         name: "Remove the exception for Everyone on Finance reports",

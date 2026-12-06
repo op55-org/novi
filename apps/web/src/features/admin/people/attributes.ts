@@ -75,9 +75,9 @@ export function emptyAttributeRow(): AttributeRow {
   return { key: newKey(), name: "", entries: [], typing: "" };
 }
 
-/** A row's entries with what is typed in its field, when that is not blank. */
+/** A row's entries with what is typed in its field, if anything is: blanks alone are a value. */
 function allEntries(row: AttributeRow): AttributeEntry[] {
-  return row.typing.trim() === "" ? row.entries : [...row.entries, typedEntry(row.typing)];
+  return row.typing === "" ? row.entries : [...row.entries, typedEntry(row.typing)];
 }
 
 /** What is wrong with each row, by its key: a missing or repeated name, a missing value. */

@@ -94,7 +94,7 @@
   |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
   |click=role=dialog[name="An exception for Analysts"] >> role=button[name="Add"]
-  |expect=text=Redundant|shot=redundant
+  |expect=text=Changes nothing|shot=redundant
   |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
 # A save someone else got ahead of: another save lands between reading and saving.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]

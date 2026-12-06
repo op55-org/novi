@@ -534,7 +534,7 @@ function ExceptionRow({
             ),
             place: <span className="perm-place">{place}</span>,
           })}
-          {same ? <span className="perm-exception__same">{t("Redundant")}</span> : null}
+          {same ? <span className="perm-exception__same">{t("Changes nothing")}</span> : null}
         </p>
         <IconButton
           size="compact"
@@ -583,16 +583,16 @@ function ExceptionRow({
   );
 }
 
-/** Why a row policy does nothing for some people, in a line. */
+/** Why a row policy limits no rows for some people, in a line. It may still take SQL away, which its own line says. */
 function liftedWords(ids: readonly string[], groupName: (id: string) => string, place: string) {
   if (ids.includes(EVERYONE_GROUP_ID)) {
-    return t("Does nothing: {group} sees every row of {place}.", {
+    return t("Limits no rows: {group} sees every row of {place}.", {
       group: groupName(EVERYONE_GROUP_ID),
       place,
     });
   }
   const groups = ids.map(groupName);
-  return t("Does nothing for people also in {groups}, which sees every row of {place}.", {
+  return t("Limits no rows for people also in {groups}, which sees every row of {place}.", {
     groups: joinNames(groups),
     place,
     count: groups.length,

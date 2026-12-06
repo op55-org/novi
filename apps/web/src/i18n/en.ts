@@ -62,8 +62,8 @@ export const en: Catalog = {
     other: "{count} changes not saved",
   },
   "Save {count} changes?": { one: "Save {count} change?", other: "Save {count} changes?" },
-  "Does nothing for people also in {groups}, which sees every row of {place}.": {
-    one: "Does nothing for people also in {groups}, which sees every row of {place}.",
-    other: "Does nothing for people also in {groups}, which see every row of {place}.",
+  "Limits no rows for people also in {groups}, which sees every row of {place}.": {
+    one: "Limits no rows for people also in {groups}, which sees every row of {place}.",
+    other: "Limits no rows for people also in {groups}, which see every row of {place}.",
   },
 };

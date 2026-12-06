@@ -337,7 +337,7 @@ function GroupContent({
                       place: <span className="perm-place">{place}</span>,
                     })}
                     {grant.level === inherited(grant.collectionId) ? (
-                      <span className="perm-exception__same">{t("Redundant")}</span>
+                      <span className="perm-exception__same">{t("Changes nothing")}</span>
                     ) : null}
                   </p>
                   <IconButton

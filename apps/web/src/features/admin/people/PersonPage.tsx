@@ -444,7 +444,7 @@ function AttributesField({
                     onChange={(event) => update(row.key, { typing: event.target.value })}
                     onKeyDown={(event) => {
                       // Enter makes what is typed an entry; with nothing typed, it saves the form.
-                      if (event.key !== "Enter" || row.typing.trim() === "") return;
+                      if (event.key !== "Enter" || row.typing === "") return;
                       event.preventDefault();
                       update(row.key, {
                         entries: [...row.entries, typedEntry(row.typing)],

@@ -157,6 +157,9 @@ describe("people", () => {
     await add("company", "ACME, Inc.");
     await add("seats", "42");
     await add("teams", " North ", "South");
+    // Blanks alone are a value: as the only one, as an entry, and left in the field.
+    await add("gap", "   ");
+    await add("pads", "  ", "x", " ");
     expect(
       within(screen.getByRole("list", { name: "Values of teams" })).getByText("\u2423North\u2423"),
     ).toBeTruthy();
@@ -174,6 +177,8 @@ describe("people", () => {
       company: "ACME, Inc.",
       seats: 42,
       teams: [" North ", "South"],
+      gap: "   ",
+      pads: ["  ", "x", " "],
     });
   });
 
