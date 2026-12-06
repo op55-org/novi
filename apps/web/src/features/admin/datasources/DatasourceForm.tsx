@@ -229,6 +229,9 @@ interface ServerErrors {
 
 const NO_ERRORS: ServerErrors = { fields: {}, settings: {} };
 
+/** The source's own settings under "Advanced options", which an error about one of them opens. */
+const ADVANCED_FIELDS = ["profiling", "timeZone", "syncIntervalMinutes", "schemas"] as const;
+
 /**
  * What a failure says about particular controls: the setting a driver
  * named (`details.field`), and the issues of a body the server refused.
@@ -591,9 +594,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         advanced={
           <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
         }
-        advancedInvalid={
-          server.fields.schemas !== undefined || server.fields.timeZone !== undefined
-        }
+        advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
       >
         {adding ? (
           <RadioGroup

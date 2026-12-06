@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engine } from "./engines.ts";
-import { FakeNovi, ok, openApp, savedSource } from "./harness.tsx";
+import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
 /**
  * A data source's form holds to what the server holds: a draft keeps the
@@ -185,5 +185,71 @@ describe("connecting", () => {
       tests(api).map((call) => (call.body?.settings as { path?: string } | undefined)?.path),
     ).toEqual(["/data/a.db", "/data/b.db"]);
     expect(created(api)[0]?.body?.settings).toMatchObject({ path: "/data/b.db" });
+  });
+});
+
+describe("secrets", () => {
+  it("removes a stored secret the person removed, even when its control is then hidden", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      settings: {
+        host: "db.internal",
+        port: 5432,
+        database: "shop",
+        user: "reader",
+        tls: "verify",
+      },
+      secrets: { password: { set: true }, caCertificate: { set: true } },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Remove CA certificate (PEM)" }));
+    expect(screen.getByText("CA certificate (PEM) will be removed when you save.")).toBeTruthy();
+
+    // Turning verification off hides the certificate; the removal still stands.
+    await user.click(screen.getByRole("radio", { name: /^Encrypted, certificate not checked/ }));
+    expect(screen.queryByText("CA certificate (PEM) will be removed when you save.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(patches(api)[0]?.body?.settings).toEqual({
+      host: "db.internal",
+      port: 5432,
+      database: "shop",
+      user: "reader",
+      tls: "require",
+      maxConnections: 5,
+      caCertificate: null,
+    });
+    await waitFor(() =>
+      expect(api.sources.get(source.id)?.secrets.caCertificate).toEqual({ set: false }),
+    );
+    // The password, left alone, is kept.
+    expect(api.sources.get(source.id)?.secrets.password).toEqual({ set: true });
+  });
+});
+
+describe("the server's refusals", () => {
+  it("land on the control they name, opening Advanced options for one of its own", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    api.wire.interrupt("PATCH", /^\/api\/v1\/datasources\//, () =>
+      refuse(400, "invalid-request", "Choose one of the listed intervals.", {
+        field: "syncIntervalMinutes",
+      }),
+    );
+    openApp(`/admin/datasources/${source.id}`, api);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.type(name, " 2");
+    expect(screen.queryByRole("combobox", { name: /^Sync tables and fields/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const interval = await screen.findByRole("combobox", { name: /^Sync tables and fields/ });
+    expect(interval.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      within(interval.closest(".ui-field") as HTMLElement).getByText(
+        "Choose one of the listed intervals.",
+      ),
+    ).toBeTruthy();
   });
 });
