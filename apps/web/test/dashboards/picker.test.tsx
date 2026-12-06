@@ -20,7 +20,7 @@ afterEach(() => {
 /** Intersection observers the test fires itself. */
 function observers() {
   const made: { callback: IntersectionObserverCallback; elements: Element[] }[] = [];
-  const constructor = class {
+  const Observer = class {
     readonly #entry: { callback: IntersectionObserverCallback; elements: Element[] };
     constructor(callback: IntersectionObserverCallback) {
       this.#entry = { callback, elements: [] };
@@ -38,7 +38,7 @@ function observers() {
     }
   };
   return {
-    constructor,
+    Observer,
     /** Brings the element matching `selector` into view, for whoever observes it. */
     show(selector: string) {
       for (const entry of made) {
@@ -92,7 +92,7 @@ describe("the question picker", () => {
     // The server judged a first batch the person may see none of.
     api.searchEmptyFirst = true;
     const seen = observers();
-    openDashboard(api, `/dashboard/${DASHBOARD_ID}`, seen.constructor);
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}`, seen.Observer);
     const user = userEvent.setup();
     await screen.findByRole("region", { name: "Orders" });
     await user.click(screen.getByRole("button", { name: "Edit" }));
