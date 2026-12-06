@@ -2,6 +2,7 @@ import {
   type Card,
   type CardInput,
   type CardQuestion,
+  type CardWiring,
   type Dashboard,
   type DashboardDocument,
   NoviError,
@@ -272,11 +273,24 @@ function checkDocument(document: DashboardDocument): void {
   const slugs = new Set(document.parameters.map((parameter) => parameter.slug));
   if (slugs.size !== document.parameters.length)
     throw invalid("Two filters have the same name in the address.");
-  for (const card of document.cards) {
-    if (card.kind !== "question") continue;
-    for (const wire of card.wiring ?? []) {
+  checkWires(
+    parameterIds,
+    document.cards.flatMap((card) => (card.kind === "question" ? [card.wiring ?? []] : [])),
+  );
+}
+
+/** Refuses wiring to a filter the dashboard does not have. */
+function checkWires(
+  parameterIds: ReadonlySet<string>,
+  wirings: readonly (readonly CardWiring[])[],
+): void {
+  for (const wiring of wirings) {
+    for (const wire of wiring) {
       if (!parameterIds.has(wire.parameterId)) {
-        throw invalid("A card is wired to a filter the dashboard does not have.");
+        throw new NoviError(
+          "invalid-request",
+          "A card is wired to a filter the dashboard does not have.",
+        );
       }
     }
   }
@@ -503,6 +517,7 @@ export async function saveDashboard(
     visible.set(change.input.id, { row: asSaved(id, change, now), canEdit: true });
   }
 
+  const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
   const rows: (typeof dashboardCards.$inferInsert)[] = document.cards.map((card) => {
     const stored = storedById.get(card.id);
     const base = {
@@ -526,7 +541,8 @@ export async function saveDashboard(
         questionId: stored.questionId,
         content: {},
         overrides: stored.overrides,
-        wiring: stored.wiring,
+        // Its wires to filters this save removes go with them; the others are kept unjudged.
+        wiring: stored.wiring.filter((wire) => parameterIds.has(wire.parameterId)),
       };
     }
     const shown = visible.get(card.questionId);
@@ -551,6 +567,11 @@ export async function saveDashboard(
     };
   });
 
+  // The document as it will be stored, hidden cards' wiring included, holds together.
+  checkWires(
+    parameterIds,
+    rows.map((card) => card.wiring ?? []),
+  );
   await checkWiring(services, checker, current, document, rows, visible, storedById);
 
   const row = await services.db.transaction(async (tx) => {

@@ -1362,7 +1362,9 @@ scheduled reports use.
   card's question composed with that filter, so it needs `query` on what it
   reads (`native` for a tag). A refusal names the filter
   (`details.parameterId`). Wires kept as they were are not judged again,
-  and a card whose question the saver may not see keeps its wiring.
+  and a card whose question the saver may not see keeps its wiring, less
+  its wires to filters the save removes; the document stored is checked
+  whole.
 - **Wiring that stops fitting.** When a card's question changes so that a
   wire no longer fits (a column, step, or tag it no longer has), the card
   fails while that filter has a value, naming the filter; it never runs

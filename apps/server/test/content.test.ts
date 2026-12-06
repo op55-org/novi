@@ -872,3 +872,95 @@ function makeDocument(parts: { revision?: number; name?: string; cards?: CardInp
     cards: parts.cards ?? [],
   };
 }
+
+describe("a filter removed by someone who cannot see every card wired to it", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("takes its wires off the cards they cannot see, and keeps their other wires", async () => {
+    // Editors may edit Shared, but read data as Everyone does: not salaries.
+    const editors = await world.admin.ok(groupRoutes.create, { body: { name: "Editors" } });
+    const editor = await world.server.addUser(world.admin, {
+      email: "editor@example.com",
+      name: "Eddie Editor",
+      groupIds: [editors.id],
+    });
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          { groupId: editors.id, collectionId: world.ids.shared, level: "edit" },
+        ],
+      },
+    });
+    // The salaries card is wired to both filters.
+    const before = await world.admin.ok(dashboardRoutes.get, {
+      params: { id: world.ids.dashboard },
+    });
+    const salaries = before.cards.find(
+      (card) => card.kind === "question" && card.questionId === world.ids.salariesQuestion,
+    );
+    if (salaries?.kind !== "question") throw new Error("No salaries card.");
+    const amountWire = salaries.wiring[0];
+    const gradeWire = {
+      parameterId: "grade",
+      target: { type: "column" as const, stage: 0, column: col("id") },
+    };
+    const wired = await world.admin.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: {
+        ...documentOf(before),
+        parameters: [
+          ...before.parameters,
+          { id: "grade", name: "Grade", slug: "grade", type: "number" },
+        ],
+        cards: documentOf(before).cards.map((card) =>
+          card.id === salaries.id && card.kind === "question"
+            ? { ...card, wiring: [...(card.wiring ?? []), gradeWire] }
+            : card,
+        ),
+      },
+    });
+
+    const seen = await editor.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } });
+    expect(seen.cards.find((card) => card.id === salaries.id)).toMatchObject({
+      question: { available: false },
+    });
+    const document = documentOf(seen);
+    await editor.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: {
+        ...document,
+        parameters: document.parameters.filter((parameter) => parameter.id !== "amount"),
+        cards: document.cards.map((card) =>
+          card.kind === "question"
+            ? {
+                ...card,
+                wiring: (card.wiring ?? []).filter((wire) => wire.parameterId !== "amount"),
+              }
+            : card,
+        ),
+      },
+    });
+    expect(wired.revision).toBe(seen.revision);
+
+    const after = await world.admin.ok(dashboardRoutes.get, {
+      params: { id: world.ids.dashboard },
+    });
+    expect(after.parameters.map((parameter) => parameter.id)).toEqual(["region", "grade"]);
+    expect(after.cards.find((card) => card.id === salaries.id)).toMatchObject({
+      wiring: [gradeWire],
+    });
+    expect(amountWire?.parameterId).toBe("amount");
+    // What is stored reads back as a document the dashboard's own save accepts.
+    await world.admin.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: documentOf(after),
+    });
+  });
+});
