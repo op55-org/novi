@@ -468,10 +468,12 @@ class ClickHouseConnection implements Connection {
     client: ClickHouseClient = this.#client,
   ): Promise<LineReader> {
     await this.#check();
+    const values = params.map(paramText);
+    refuseUnsendable(text, values);
     const boundary = `----novi-${randomUUID()}`;
     const parts = [part(boundary, "query", text)];
-    params.forEach((value, index) => {
-      parts.push(part(boundary, `param_p${index + 1}`, paramText(value)));
+    values.forEach((value, index) => {
+      parts.push(part(boundary, `param_p${index + 1}`, value));
     });
     const result = await client.exec({
       query: `${parts.join("")}--${boundary}--\r\n`,
@@ -988,6 +990,38 @@ function profileForbids(message: string): NoviError {
   return unavailable(
     `This user's settings profile forbids ${which}, which Novi sends with every query so that answers mean what they mean on other engines. Set readonly = 2 for the user, and allow the setting (Novi's documentation on connecting ClickHouse lists them).`,
   );
+}
+
+/**
+ * The most values, and the longest field (a value as sent, or the
+ * statement), in UTF-8 bytes, that ClickHouse's HTTP interface takes in a
+ * form: its server settings `http_max_fields` and `http_max_field_value_size`,
+ * which a request cannot raise. The dialect states the same limits.
+ */
+const MAX_FORM_VALUES = 1000;
+const MAX_FIELD_BYTES = 131_072;
+
+/** Refuses, before anything is sent, a statement ClickHouse's form would not take. */
+function refuseUnsendable(text: string, values: readonly string[]): void {
+  const encoder = new TextEncoder();
+  if (values.length > MAX_FORM_VALUES) {
+    throw new NoviError(
+      "invalid-query",
+      `This query uses ${values.length} values, more than ClickHouse accepts in one query (${MAX_FORM_VALUES}). Use fewer values in its lists.`,
+    );
+  }
+  if (encoder.encode(text).length > MAX_FIELD_BYTES) {
+    throw new NoviError(
+      "invalid-query",
+      "This query is longer than ClickHouse accepts (128 KiB). Use fewer custom columns, filters, or steps.",
+    );
+  }
+  if (values.some((value) => encoder.encode(value).length > MAX_FIELD_BYTES)) {
+    throw new NoviError(
+      "invalid-query",
+      "A value in this query is longer than ClickHouse accepts (128 KiB). Use a shorter value.",
+    );
+  }
 }
 
 /** One part of a `multipart/form-data` body. */

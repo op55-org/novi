@@ -2,7 +2,7 @@ import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TimeUnit } from "
 import {
   addUnits,
   bucketEnd,
-  bucketsAreSpans,
+  bucketIsSpan,
   call,
   col,
   lit,
@@ -10,7 +10,7 @@ import {
   parseTime,
   startOf,
 } from "@novi/core";
-import { resolve } from "@novi/query";
+import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, STATEMENT_TOO_LARGE } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
@@ -88,6 +88,40 @@ const MOMENTS = [
   ),
 ].sort((a, b) => a - b);
 
+/**
+ * Instants either side of changes that split a bucket or skip its first
+ * reading: Chatham's clock goes back from 03:45 to 02:45 and forward from
+ * 02:45 to 03:45; St John's went back from 00:01 to 23:01 the day before,
+ * and forward from 00:01 to 01:01, in 2009.
+ */
+const CHATHAM = "Pacific/Chatham";
+const ST_JOHNS = "America/St_Johns";
+const SPLITS: Record<string, number[]> = {
+  [CHATHAM]: [Date.parse("2026-04-04T14:00:00Z"), Date.parse("2026-09-26T14:00:00Z")],
+  [ST_JOHNS]: [Date.parse("2009-11-01T02:31:00Z"), Date.parse("2009-04-05T03:31:00Z")],
+};
+/**
+ * Engines whose own clock for a zone is not the zone database's around the
+ * changes here. ClickHouse keeps one change a day and does not move a day's
+ * readings back across midnight: St John's 2009 changes are an hour late in
+ * it (02:31Z reads 00:01, not 23:01).
+ */
+const OWN_CLOCK: Record<string, ReadonlySet<EngineId>> = {
+  [CHATHAM]: new Set(),
+  [ST_JOHNS]: new Set(["clickhouse"]),
+};
+const SPLIT_INSTANTS = [
+  ...new Set(
+    Object.values(SPLITS)
+      .flat()
+      .flatMap((change) =>
+        [-125, -75, -61, -60, -45, -16, -15, -1, 0, 1, 14, 15, 16, 30, 45, 59, 60, 61, 75, 125].map(
+          (minutes) => change + minutes * 60_000,
+        ),
+      ),
+  ),
+].sort((a, b) => a - b);
+
 const iso = (epoch: number) => new Date(epoch).toISOString();
 const instant = (epoch: number) => lit(iso(epoch), "datetime");
 
@@ -151,32 +185,49 @@ beforeAll(async () => {
       ],
       MOMENTS.map((at, index) => [index + 1, iso(at)]),
     );
+    await engine.create(
+      "splits",
+      [
+        ["id", types.id],
+        ["at", types.at],
+      ],
+      SPLIT_INSTANTS.map((at, index) => [index + 1, iso(at)]),
+    );
   }
 });
 afterAll(async () => {
   for (const engine of engines) await engine.close();
 });
 
+type Table = "walls" | "moments" | "splits";
+
+const metadataOn = (engine: EngineId) =>
+  metadataFrom([
+    ...relations(engine),
+    relation(engine, "walls", "wall"),
+    relation(engine, "moments", "at"),
+    relation(engine, "splits", "at"),
+  ]);
+
 /** Each engine's rows of a stage on `table`, with the wall clock on `zone` and the report on `report`. */
 async function rowsOn(
   engine: Engine,
-  table: "walls" | "moments",
-  stage: StructuredQuery["stages"][number],
+  table: Table,
+  stage: StructuredQuery["stages"][number] | StructuredQuery,
   zone: string,
   report: string,
 ): Promise<Value[][]> {
-  const metadata = metadataFrom([
-    ...relations(engine.id),
-    relation(engine.id, "walls", "wall"),
-    relation(engine.id, "moments", "at"),
-  ]);
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine.id], table },
-    stages: [stage],
-  };
+  const metadata = metadataOn(engine.id);
+  const query: StructuredQuery =
+    "type" in stage
+      ? stage
+      : {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table },
+          stages: [stage],
+        };
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
   const settings = { reportTimeZone: report, sourceTimeZone: zone, weekStart: 1 as const };
@@ -185,23 +236,26 @@ async function rowsOn(
 }
 
 /**
- * The same rows from every engine, numbers as numbers. With `refusable`, an
- * engine may refuse the question as too large to run, and is left out.
+ * The same rows from every engine, numbers as numbers. Engines in `except`
+ * are not asked; with `refusable`, an engine may refuse the question as
+ * too large to run, and is left out.
  */
 async function everywhere(
-  table: "walls" | "moments",
-  stage: StructuredQuery["stages"][number],
+  table: Table,
+  stage: StructuredQuery["stages"][number] | ((engine: EngineId) => StructuredQuery),
   zone: string,
   report = "UTC",
-  refusable = false,
+  options: { except?: ReadonlySet<EngineId>; refusable?: boolean } = {},
 ): Promise<number[][]> {
   const found: { engine: EngineId; rows: number[][] }[] = [];
   for (const engine of engines) {
+    if (options.except?.has(engine.id)) continue;
+    const asked = typeof stage === "function" ? stage(engine.id) : stage;
     let rows: Value[][];
     try {
-      rows = await rowsOn(engine, table, stage, zone, report);
+      rows = await rowsOn(engine, table, asked, zone, report);
     } catch (error) {
-      if (refusable && (error as Error).message === STATEMENT_TOO_LARGE) continue;
+      if (options.refusable && (error as Error).message === STATEMENT_TOO_LARGE) continue;
       throw error;
     }
     found.push({ engine: engine.id, rows: rows.map((row) => row.map(Number)) });
@@ -377,7 +431,7 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
           },
           zone,
           zone,
-          chain.steps.length >= 4,
+          { refusable: chain.steps.length >= 4 },
         );
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
@@ -397,14 +451,24 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
 });
 
 describe("time buckets in zones whose changes are not an hour", () => {
-  it("are spans of instants except where the clock goes back by more than a bucket", () => {
+  it("are one span unless a change sends readings back across one of their edges", () => {
     const back = parseTime("2026-10-25 02:30:00", TROLL) as number;
-    expect(bucketsAreSpans(back, "hour", TROLL)).toBe(false);
-    expect(bucketsAreSpans(back, "day", TROLL)).toBe(true);
+    expect(bucketIsSpan(back, "hour", TROLL)).toBe(false);
+    expect(bucketIsSpan(back, "day", TROLL)).toBe(true);
+    // Back an hour, from 03:45 to 02:45: across 03:00, though by less than an hour lasts.
+    const chatham = parseTime("2026-04-05 02:15:00", CHATHAM) as number;
+    expect(bucketIsSpan(chatham, "hour", CHATHAM)).toBe(false);
+    expect(bucketIsSpan(chatham + 3_600_000, "hour", CHATHAM)).toBe(false);
+    expect(bucketIsSpan(chatham - 3_600_000, "hour", CHATHAM)).toBe(true);
+    // Back from 00:01 to 23:01 the day before: across midnight.
+    const stJohns = parseTime("2009-10-31 23:30:00", ST_JOHNS) as number;
+    expect(bucketIsSpan(stJohns, "day", ST_JOHNS)).toBe(false);
+    expect(bucketIsSpan(stJohns, "month", ST_JOHNS)).toBe(false);
+    expect(bucketIsSpan(stJohns, "year", ST_JOHNS)).toBe(true);
     const lordHowe = parseTime("2026-04-05 01:45:00", LORD_HOWE) as number;
-    expect(bucketsAreSpans(lordHowe, "hour", LORD_HOWE)).toBe(true);
+    expect(bucketIsSpan(lordHowe, "hour", LORD_HOWE)).toBe(true);
     const newYork = parseTime("2026-11-01 01:30:00", NY) as number;
-    expect(bucketsAreSpans(newYork, "hour", NY)).toBe(true);
+    expect(bucketIsSpan(newYork, "hour", NY)).toBe(true);
   });
 
   it("hold each instant in the bucket core puts it in, and a bucket's filter selects its rows", async () => {
@@ -444,7 +508,7 @@ describe("time buckets in zones whose changes are not an hour", () => {
           // As a drill from a click on the bucket writes it (`@novi/query`): the instants
           // from its start to its end. That is the bucket's rows where each bucket is one
           // span (R3); where the clock goes back by more than a bucket lasts, it is not.
-          if (!bucketsAreSpans(start, unit, zone)) continue;
+          if (!bucketIsSpan(start, unit, zone)) continue;
           const clicked = await everywhere(
             "moments",
             {
@@ -526,4 +590,86 @@ describe("times outside the range a server converts", () => {
       });
     }
   });
+});
+
+describe("time buckets a change of the clock splits, or whose first reading it skips (R3)", () => {
+  it("group, filter, and drill to exactly each bucket's rows on every engine", async () => {
+    for (const [zone, changes] of Object.entries(SPLITS)) {
+      const except = OWN_CLOCK[zone] ?? new Set<EngineId>();
+      const near = SPLIT_INSTANTS.map((at, index) => ({ at, id: index + 1 })).filter(({ at }) =>
+        changes.some((change) => Math.abs(at - change) <= 3 * 3_600_000),
+      );
+      for (const unit of ["hour", "day", "week", "month"] as const) {
+        const bucket = call("time-bucket", [col("at")], { unit });
+        const context = { zone, unit };
+        const starts = (
+          await everywhere(
+            "splits",
+            {
+              custom: [{ name: "b", expr: bucket }],
+              ...byId,
+              fields: [col("id"), { type: "custom", name: "b" }],
+            },
+            zone,
+            zone,
+            { except },
+          )
+        ).map((row) => row[1] as number);
+        const expected = SPLIT_INSTANTS.map((at) => startOf(at, unit, zone, 1));
+        expect({ ...context, starts: starts.map(iso) }).toEqual({
+          ...context,
+          starts: expected.map(iso),
+        });
+        for (const start of new Set(near.map(({ at }) => startOf(at, unit, zone, 1)))) {
+          const each = { ...context, start: iso(start), span: bucketIsSpan(start, unit, zone) };
+          const ids = (holds: (other: number) => boolean) =>
+            SPLIT_INSTANTS.flatMap((_, index) =>
+              holds(expected[index] as number) ? [[index + 1]] : [],
+            );
+          for (const [op, holds] of [
+            ["=", (other: number) => other === start],
+            [">=", (other: number) => other >= start],
+            ["<", (other: number) => other < start],
+          ] as const) {
+            const filtered = await everywhere(
+              "splits",
+              { ...byId, filters: [call(op, [bucket, instant(start)])] },
+              zone,
+              zone,
+              { except },
+            );
+            expect({ ...each, op, filtered }).toEqual({ ...each, op, filtered: ids(holds) });
+          }
+          // A click on the bucket's bar, as the chart reports it, and the rows behind it.
+          const summary = (engine: EngineId): StructuredQuery => ({
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: SCHEMAS[engine], table: "splits" },
+            stages: [
+              {
+                breakouts: [{ name: "b", expr: bucket }],
+                aggregations: [{ name: "count", expr: call("count", []) }],
+              },
+            ],
+          });
+          const behind = (engine: EngineId): StructuredQuery => {
+            const found = drills(
+              summary(engine),
+              [{ column: "b", from: start, to: bucketEnd(start, unit, zone) }],
+              metadataOn(engine),
+              { timeZone: zone },
+            ).find((drill) => drill.kind === "underlying")?.query as StructuredQuery;
+            const [stage] = found.stages;
+            return { ...found, stages: [{ ...stage, ...byId }] };
+          };
+          const clicked = await everywhere("splits", behind, zone, zone, { except });
+          expect({ ...each, clicked }).toEqual({
+            ...each,
+            clicked: ids((other) => other === start),
+          });
+        }
+      }
+    }
+  }, 300_000);
 });

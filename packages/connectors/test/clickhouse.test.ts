@@ -273,6 +273,39 @@ if (server.url === null) {
       expect(await value("SELECT format('{}-{}', 'a', 'b')")).toBe("a-b");
     });
 
+    it("sends as many values, and as long a statement and values, as its HTTP form takes, and refuses more before sending", async () => {
+      const values = (count: number, length = 1) =>
+        Array.from({ length: count }, (_, index) => "x".repeat(length - 1) + String(index % 10));
+      const send = async (text: string, params: string[]) => {
+        const result = await connection.run(
+          { kind: "sql", text, params, kinds: params.map(() => "text" as const) },
+          { runId: runId(), signal: new AbortController().signal, timeoutMs: 20_000 },
+        );
+        return valueAt((await collect(result, limits)).columns[0]?.data ?? [], 0);
+      };
+      const sum = (count: number) =>
+        `SELECT length(concat(${Array.from({ length: count }, (_, index) => `{p${index + 1}:String}`).join(", ")}))`;
+      expect(await send(sum(1000), values(1000))).toBe(1000);
+      await expect(send(sum(1001), values(1001))).rejects.toMatchObject({
+        code: "invalid-query",
+        message: /more than ClickHouse accepts in one query \(1000\)/,
+      });
+      // 128 KiB of text, and a value of 128 KiB, are taken; a byte more is refused.
+      const padded = (bytes: number) => {
+        const head = "SELECT length({p1:String}) -- ";
+        return head + "x".repeat(bytes - head.length);
+      };
+      expect(await send(padded(131_072), values(1, 131_072))).toBe(131_072);
+      await expect(send(padded(131_073), ["x"])).rejects.toMatchObject({
+        code: "invalid-query",
+        message: /longer than ClickHouse accepts \(128 KiB\)/,
+      });
+      await expect(send(padded(100), values(1, 131_073))).rejects.toMatchObject({
+        code: "invalid-query",
+        message: /A value in this query is longer than ClickHouse accepts/,
+      });
+    });
+
     it("refuses settings for every query that Novi sets itself", async () => {
       const driver = clickhouseDriver();
       await expect(

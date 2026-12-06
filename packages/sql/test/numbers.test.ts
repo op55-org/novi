@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
 import { compile, type Dialect, type SqlParam, tryCompile } from "../src/index.ts";
 import { DIALECTS } from "./dialects.ts";
-import { type Engine, openEngines, run, type Value } from "./engines.ts";
+import { type Engine, keepingRange, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 import { mulberry32 } from "./random.ts";
 
@@ -284,19 +284,21 @@ describe("a double past a double's range is missing inside the statement", () =>
     }
   });
 
-  it("makes arithmetic past the range missing, or fails it, but never holds infinity", async () => {
-    for (const expr of [
-      call("*", [col("big"), col("ten")]),
-      call("+", [col("big"), col("big")]),
-      call("-", [call("-", [col("big")]), col("big")]),
-    ]) {
-      for (const engine of engines) {
+  it("makes a sum, difference, or product past the range missing, and one too small zero", async () => {
+    for (const [expr, expected] of [
+      [call("*", [col("big"), col("ten")]), MISSING],
+      [call("+", [col("big"), col("big")]), MISSING],
+      [call("-", [call("-", [col("big")]), col("big")]), MISSING],
+      [call("+", [col("big"), col("big"), call("-", [col("big")])]), MISSING],
+      [call("*", [col("tiny"), col("tiny")]), ZERO],
+      [call("*", [call("/", [col("ten"), col("big")]), col("tiny")]), ZERO],
+    ] as const) {
+      for (const engine of keepingRange(engines)) {
         const outcome = await answer(engine, held(expr));
-        // Engines that fail a double past its range (no `finite`) fail it.
-        const expected = engine.dialect.finite
-          ? { rows: [MISSING] }
-          : { failed: expect.anything() };
-        expect({ engine: engine.id, outcome }).toEqual({ engine: engine.id, outcome: expected });
+        expect({ engine: engine.id, outcome }).toEqual({
+          engine: engine.id,
+          outcome: { rows: [expected] },
+        });
       }
     }
   });
@@ -316,9 +318,12 @@ describe("whole-number arithmetic", () => {
   it("fails past the widest whole number the engine holds, with one message", async () => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(call("+", [col("i64"), lit(1)])));
-      if (engine.id === "clickhouse") {
-        // ClickHouse computes it in a wider type that holds it.
-        expect(outcome).toEqual({ rows: [[2 ** 63, false, true]] });
+      if (engine.id === "clickhouse" || engine.id === "duckdb") {
+        // ClickHouse and DuckDB compute it in a wider type that holds it (Int128, HUGEINT).
+        expect({ engine: engine.id, outcome }).toEqual({
+          engine: engine.id,
+          outcome: { rows: [[2 ** 63, false, true]] },
+        });
         continue;
       }
       expect({ engine: engine.id, failed: "failed" in outcome }).toEqual({
@@ -351,8 +356,7 @@ describe("rounding", () => {
   });
 
   it("keeps a double too large to have digits after the point as it is", async () => {
-    // Where it was asked: the other engines are held to it once their dialects are.
-    for (const engine of engines.filter((each) => each.id === "mariadb" || each.id === "mysql")) {
+    for (const engine of engines) {
       for (const value of [1e100, -1.5e300, 1.7976931348623157e308, 123456789e30]) {
         for (const digits of [2, 0, -2]) {
           const outcome = await answer(engine, held(call("round", [lit(value), lit(digits)])));

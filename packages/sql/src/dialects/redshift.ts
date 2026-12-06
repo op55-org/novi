@@ -1,9 +1,11 @@
 import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
+  doubleAverage,
   likePattern,
   powerWriter,
   roundDigits,
+  roundLarge,
   STANDARD_FUNCTIONS,
   substringBounds,
   widenedArithmetic,
@@ -15,8 +17,11 @@ import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   dateTrunc,
   doubleDivide,
+  doubleQuotient,
   errorField,
   extractPart,
+  finiteRead,
+  guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -273,7 +278,7 @@ const functions: Record<string, FunctionWriter> = {
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
-  ...widenedArithmetic(wide),
+  ...guardedArithmetic(widenedArithmetic(wide), (value) => sql`CAST(${value} AS DOUBLE PRECISION)`),
   bin: binWriter(undefined, wide),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
@@ -316,7 +321,12 @@ const functions: Record<string, FunctionWriter> = {
     let rounded: Sql;
     if (value.type === "float") {
       const written = fifteenDigits(value.sql);
-      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) ELSE ROUND(${value.sql}, ${digits}) END)`;
+      const large = roundLarge(
+        value.sql,
+        roundDigits(context),
+        sql`ROUND(${value.sql}, ${digits})`,
+      );
+      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) WHEN ABS(${value.sql}) >= 1e19 THEN ${large} ELSE ROUND(${value.sql}, ${digits}) END)`;
     } else if (value.type === "integer") {
       rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;
     } else {
@@ -334,10 +344,10 @@ const functions: Record<string, FunctionWriter> = {
     return { sql: sql`DLOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, type: "float" };
   },
   // AVG of whole numbers is a whole number in Redshift, and of decimals keeps their scale.
-  avg: (context) => ({
-    sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`,
-    type: "float",
-  }),
+  avg: (context) =>
+    first(context).type === "float"
+      ? doubleAverage(context)
+      : { sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`, type: "float" },
   median: percentile(0.5),
   percentile: (context) => percentile(Number(context.call.options.p))(context),
   "approx-distinct": (context) => ({
@@ -408,6 +418,7 @@ export const redshift: Dialect = {
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier: quoteWith('"'),
+  namesParams: true,
   bind(index, value, type) {
     const placeholder = `$${index}`;
     switch (type) {
@@ -522,12 +533,20 @@ export const redshift: Dialect = {
   aggregateConflict,
   orderKey: nullsLast,
   divide: doubleDivide,
+  quotient: doubleQuotient,
   // DIV() is not in Redshift; whole numbers divided are truncated toward zero.
   intDivide: (a, b) => sql`(CAST(${a} AS BIGINT) / CAST(${b} AS BIGINT))`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch,
   storedText,
+  storedRead: (column, stored) => {
+    if (stored.baseType !== "float") return undefined;
+    const negative = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
+    const positive = raw("CAST('Infinity' AS DOUBLE PRECISION)");
+    const read = sql`(CASE WHEN ${column} > ${negative} AND ${column} < ${positive} THEN ${column} END)`;
+    return finiteRead(column, read, negative, positive);
+  },
   // IS TRUE is accepted only in a WHERE clause.
   definite: (condition, negate) =>
     negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,

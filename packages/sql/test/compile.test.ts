@@ -203,7 +203,7 @@ describe("the SQL each dialect writes", () => {
       options,
     ).request.text;
     expect(sqliteText).toContain(
-      "NOVI_TO_ZONE(CAST(ROUND(UNIXEPOCH(t0.\"created_at\", 'subsec') * 1000) AS INTEGER), ?)",
+      "NOVI_TO_ZONE(CAST(ROUND(UNIXEPOCH(t0.\"created_at\", 'subsec') * 1000) AS INTEGER), ?1)",
     );
     expect(sqliteText).toContain("LIMIT 10");
     const duckText = compile(

@@ -1,4 +1,10 @@
-import { binWriter, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import {
+  binWriter,
+  doubleAverage,
+  doubleSum,
+  roundDigits,
+  STANDARD_FUNCTIONS,
+} from "../compile/functions.ts";
 import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
 import { join, raw, type Sql, sql } from "../sql.ts";
 
@@ -365,6 +371,7 @@ export function exactWriters(options: {
     sum: (context) => {
       const value = first(context);
       if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
+      if (value.type === "float") return doubleSum(context, options.sum);
       const digits = isExact(value) ? digitsOf(value) : null;
       if (digits === null) return { sql: options.sum(value.sql), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };
@@ -379,6 +386,9 @@ export function exactWriters(options: {
     // ClickHouse's average of whole numbers sums them in their own type.
     avg: (context) => {
       const value = first(context);
+      if (value.type === "float") {
+        return doubleAverage(context, options.sum, (number) => sql`count(${number})`);
+      }
       const number = isExact(value) ? sql`toFloat64(${value.sql})` : value.sql;
       return { sql: sql`avgOrNull(${number})`, type: "float" };
     },

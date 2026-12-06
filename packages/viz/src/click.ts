@@ -1,4 +1,11 @@
-import { binEnd, bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
+import {
+  binEnd,
+  binRange,
+  bucketEnd,
+  type ClickedValue,
+  type ResultSet,
+  valueAt,
+} from "@novi/core";
 import type { ItemTarget, ProvenanceGroup } from "herceg";
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
@@ -232,8 +239,17 @@ export function fromValue(
   if (typeof value === "number" && column.unit !== undefined) {
     return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
-  if (typeof value === "number" && column.binning !== undefined) {
-    return { column: column.name, from: value, to: binEnd(value, column.binning) };
+  // An exact number a double cannot hold arrives as its digits, and keeps them.
+  const digits =
+    typeof raw === "string" && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? raw.trim() : undefined;
+  const start = digits ?? (typeof value === "number" ? value : undefined);
+  if (start !== undefined && column.binning !== undefined) {
+    const range = binRange(start, column.binning, column.baseType);
+    return {
+      column: column.name,
+      from: range?.from ?? start,
+      to: range?.to ?? binEnd(Number(start), column.binning),
+    };
   }
   return { column: column.name, value };
 }

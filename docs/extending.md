@@ -708,6 +708,17 @@ covers. What most often needs care:
   so joins on them stay on the stored columns. Add the engine's types to
   `packages/sql/test/stored-text.test.ts`, which works out every answer
   from the values' text.
+- **Stored values read as something else** (`storedRead`): given a
+  column and its database type, say how it is read, as it is or through
+  an expression, and how a comparison with a constant is written on the
+  column as stored so the engine can still skip data. A double type that
+  can hold infinity or not a number is read with those as missing
+  (`finiteRead`). The compiler applies it on every path a column is read.
+- **Placeholders** (`bind`, `namesParams`): set `namesParams` where a
+  placeholder names its parameter by number, so a value bound more than
+  once is sent once. State the transport's real limits (`maxParams`,
+  `maxInList`, `maxStatementBytes`), so a question past them is refused
+  before it is sent; the driver refuses the same before sending.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -725,8 +736,10 @@ covers. What most often needs care:
   arithmetic gives infinity past the largest double names how a value is
   made missing instead, and the compiler passes every double result that
   can overflow through it. An engine that fails such arithmetic leaves it
-  out; its division (`guardedDivide`), powers, and exponentials are then
-  guarded. Bind an exact number as written or refuse it with
+  out, and writes `+`, `-`, `*`, and `/` of doubles through the guards in
+  `dialects/common.ts` (`guardedArithmetic`, `exactDivide`), declares a
+  `quotient` for divisions the compiler knows need none, and gets powers,
+  exponentials, sums, and averages guarded by the standard writers. Bind an exact number as written or refuse it with
   `numberOutOfRange`, never saturate or round it, and map the engine's
   error for a number past its range to `numberOverflow`.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
@@ -748,6 +761,27 @@ covers. What most often needs care:
   number types to `packages/sql/test/typed-vectors.test.ts`, which runs
   every number function over real columns at each type's smallest and
   largest values, around zero, and at halves.
+
+### An engine that does not speak SQL
+
+The SQL compiler keeps the rules with means of its own: markers on the
+times it computes (`shown`, `ordered`), subqueries for steps and custom
+columns with a `fence` between them, guards written around arithmetic.
+An engine compiled another way (a search engine's query language, an API)
+needs none of these, and must meet what they are for:
+
+- The rules R1 to R7 in [Queries](architecture.md#structured-queries) and
+  [Time](architecture.md#time), held by the same suites: a time it
+  computes is read by R2 before it is compared, sorted, or grouped; times
+  sort by their instants; a bucket's filter selects exactly its rows.
+- Each custom column and each step means what its definition says once
+  per row, and the work grows with the question, not with the number of
+  times one part is used.
+- Where a limit cuts rows, the order is complete as
+  [A complete order](architecture.md#structured-queries) says.
+- Values reach the engine as values, never as text of the query.
+- A filter on a stored column reaches the engine as a condition on that
+  column, so the engine can skip data.
 
 ### Differences to look for
 

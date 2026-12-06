@@ -1,5 +1,5 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type {
   ClockPart,
   Compiled,
@@ -17,6 +17,7 @@ import {
   FOLD_FROM,
   FOLD_KEEP,
   FOLD_TO,
+  finiteRead,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -70,6 +71,9 @@ import {
  *   rather than cutting its answer short. (The driver sets the result
  *   limits itself.)
  * - `skip_unavailable_shards`: a cluster's answer is never partial.
+ * - `precise_float_parsing`: text read as a number (`to-number`) is the
+ *   double nearest it. Without it, about a third of doubles written as text
+ *   read back as a neighbouring double.
  */
 const SETTINGS = {
   join_use_nulls: 1,
@@ -94,6 +98,7 @@ const SETTINGS = {
   distinct_overflow_mode: "throw",
   transfer_overflow_mode: "throw",
   skip_unavailable_shards: 0,
+  precise_float_parsing: 1,
 } as const;
 
 const zone = (name: string): Sql => param(name, "zone");
@@ -318,10 +323,17 @@ const functions: Record<string, FunctionWriter> = {
       // as the shortest decimal that reads back as it, which is how it
       // shows, and rounded as that decimal.
       const value = first(context);
-      const digits = raw(String(roundDigits(context)));
+      const places = roundDigits(context);
+      const digits = raw(String(places));
       const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
+      // From 1e19 a double is a whole number (`roundLarge`).
+      const large = roundLarge(
+        value.sql,
+        places,
+        sql`toFloat64(round(toDecimal128OrNull(toString(${value.sql}), 0), ${digits}))`,
+      );
       return {
-        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
+        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), ${large})`,
         type: context.call.type,
       };
     },
@@ -382,10 +394,14 @@ const FORBIDDEN = new Set([497]);
 export const clickhouse: Dialect = {
   id: "clickhouse",
   displayName: "ClickHouse",
-  // Each parameter is a node of the statement's syntax tree; ClickHouse
-  // refuses trees of more than 50,000 nodes by default.
-  maxParams: 20_000,
-  maxInList: 10_000,
+  // The driver sends each value as a field of the request's form, beside
+  // the statement's own; ClickHouse's HTTP interface takes 1,000 such
+  // values (`http_max_fields`, a server setting a request cannot raise).
+  maxParams: 1_000,
+  maxInList: 1_000,
+  // And each field, the statement's text included, of up to 128 KiB
+  // (`http_max_field_value_size`).
+  maxStatementBytes: 131_072,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier(name) {
@@ -398,6 +414,7 @@ export const clickhouse: Dialect = {
     // ClickHouse reads backslash escapes inside quoted names.
     return `\`${name.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``;
   },
+  namesParams: true,
   bind(index, value, type) {
     // Typed query parameters: `{p1:Int64}`. The driver sends the value of
     // `{pN:…}` as the statement's parameter `pN`; a missing value needs a
@@ -476,8 +493,23 @@ export const clickhouse: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  // No statement holds an infinity, so no arithmetic makes NaN from one.
-  finite: (value) => sql`nullIf(nullIf(${value}, inf), -inf)`,
+  // ClickHouse uses a Float64 sort key only against a Float64: a whole
+  // number a double holds is bound as one.
+  storedRead: (column, stored) =>
+    stored.baseType === "float"
+      ? finiteRead(
+          column,
+          sql`ifNotFinite(${column}, NULL)`,
+          raw("-inf"),
+          raw("inf"),
+          (constant) =>
+            typeof constant.literal?.value === "number" &&
+            Number.isSafeInteger(constant.literal.value)
+              ? param(constant.literal.value, "number")
+              : constant.sql,
+        )
+      : undefined,
+  finite: (value) => sql`ifNotFinite(${value}, NULL)`,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,

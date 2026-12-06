@@ -6,7 +6,6 @@ import {
   isNumberOutOfRange,
   isStatementTooLarge,
   join,
-  paramCount,
   render,
   type SqlParam,
   STATEMENT_TOO_LARGE,
@@ -98,7 +97,8 @@ function compileStatement(
 
   const body =
     compiler.ctes.length > 0 ? sql`WITH ${join(compiler.ctes, ",\n")}\n${select.sql}` : select.sql;
-  const count = paramCount(body);
+  const rendered = render(body, dialect);
+  const count = rendered.params.length;
   if (count > dialect.maxParams) {
     return {
       ok: false,
@@ -112,7 +112,20 @@ function compileStatement(
       ],
     };
   }
-  const rendered = render(body, dialect);
+  const bytes = dialect.maxStatementBytes;
+  if (bytes !== undefined && new TextEncoder().encode(rendered.text).length > bytes) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          path: "",
+          code: "invalid-clause",
+          message: `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
+          severity: "error",
+        },
+      ],
+    };
+  }
   const columns = outputColumns(resolved);
   const decoding: ColumnDecoding[] = columns.map((column, index) => {
     const time = select.columns[index]?.time;

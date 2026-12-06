@@ -57,6 +57,31 @@ export interface StoredText {
   key?: string | undefined;
 }
 
+/**
+ * A column a data source stores read through an expression
+ * (`Dialect.storedRead`): a double that is infinite or not a number read as
+ * missing, for one. Every operation reads `sql`; a comparison with a
+ * constant compares the column as stored where `compare` says how, so the
+ * engine can still use its indexes, sort keys, and zone maps.
+ */
+export interface StoredRead {
+  /** The column as read. */
+  sql: Sql;
+  /** The column as stored. */
+  column: Sql;
+  /**
+   * The stored column compared with a constant: true exactly when the
+   * column as read compares so with it, and never an error. Undefined where
+   * that cannot be written; the column as read is compared then.
+   */
+  compare?: ((operator: Comparison, constant: Compiled) => Sql) | undefined;
+  /**
+   * Whether the stored column equals a constant exactly when the column as
+   * read does, so a list of constants is compared with it as stored.
+   */
+  equalsAsStored?: boolean | undefined;
+}
+
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
   sql: Sql;
@@ -67,10 +92,12 @@ export interface Compiled {
    * For a wall-clock reading Novi computed, what is known of it on a zone
    * that skips readings. `shown`: a reading the zone shows, never one it
    * skips, so it is read as it is, and its order is its instants' order.
-   * `ordered`: perhaps one it skips, but in its instants' order: the start
-   * of a bucket (`time-bucket`), since every reading in a bucket follows
-   * its start and precedes the next bucket's, and a start the zone skips is
-   * read (R2) as the bucket's first instant.
+   * `ordered`: perhaps one it skips, but in its instants' order: the first
+   * reading of a bucket (`time-bucket`), since every reading in a bucket
+   * follows it and precedes the next bucket's. A bucket's first reading
+   * stands for the bucket's first moment (`clockStart` of `@novi/core`),
+   * which for one the clock skips is the change that skips it; read as an
+   * instant in SQL, it is read by R2.
    */
   reading?: "shown" | "ordered" | undefined;
   /**
@@ -103,6 +130,8 @@ export interface Compiled {
    * it as stored.
    */
   storedText?: StoredText | undefined;
+  /** A column read through an expression (`Dialect.storedRead`), and how to compare it as stored. */
+  storedRead?: StoredRead | undefined;
   /** For a constant: its value, so writers can work on it before binding (a `LIKE` pattern). */
   literal?:
     | {
@@ -113,8 +142,10 @@ export interface Compiled {
   /**
    * For a time truncated to a unit (`time-bucket`): the unit and the time
    * truncated, so a comparison with a constant can be a range of that time.
+   * A bucket read from the step that made it carries its unit alone: it is
+   * compared as it is, by its first reading.
    */
-  bucket?: { unit: TimeUnit; of: Compiled } | undefined;
+  bucket?: { unit: TimeUnit; of?: Compiled | undefined } | undefined;
   /**
    * For a number put in bins (`bin`): the bins and the number, for the same
    * reason, and whether the bins were found exactly (a whole or exact number
@@ -288,6 +319,12 @@ export interface Dialect extends RenderTarget {
   fence?: string | undefined;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
+  /**
+   * The longest statement text, in UTF-8 bytes, where the engine's
+   * transport limits it below `MAX_STATEMENT_SIZE`. A longer one is refused
+   * before it is sent.
+   */
+  maxStatementBytes?: number | undefined;
   /** The join strategies it can write. */
   joinStrategies: ReadonlySet<Join["strategy"]>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
@@ -324,6 +361,21 @@ export interface Dialect extends RenderTarget {
    */
   storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
   /**
+   * How a column a data source stores is read, where not as it is: given
+   * the column and what Novi knows of it, an expression every operation
+   * reads instead, and how a comparison with a constant still reads the
+   * column as stored (`StoredRead`). Asked on every path a stored column is
+   * read: a table's column, a hand-written question's, a saved question's,
+   * and each select that passes the column on. Undefined where the column
+   * is read as it is.
+   */
+  storedRead?:
+    | ((
+        column: Sql,
+        stored: { baseType: BaseType; databaseType: string | undefined },
+      ) => StoredRead | undefined)
+    | undefined;
+  /**
    * A double made missing where it is infinite or not a number, for an
    * engine whose double arithmetic gives those past the largest double
    * instead of failing. The compiler passes through it every function whose
@@ -341,6 +393,14 @@ export interface Dialect extends RenderTarget {
    * when the quotient is past it (`guardedDivide`).
    */
   divide(dividend: Sql, divisor: Sql): Sql;
+  /**
+   * True division the compiler knows needs no guard: by a divisor that is
+   * never zero (a constant, or a count made missing where it is zero), with
+   * a quotient it knows is in a double's range and not too small to hold (a
+   * bin's edges, a scaled sum over its count). Absent where `divide` writes
+   * no guard around the division, which is then used.
+   */
+  quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */

@@ -7,6 +7,7 @@ import {
   doubleHolds,
   engineError,
   errorField,
+  finiteRead,
   fitsInt64,
   limitClause,
   nullsLast,
@@ -96,7 +97,11 @@ const functions: Record<string, FunctionWriter> = {
     return { sql: negated, type: context.call.type };
   },
   // SQLite's `%` makes a fractional number whole first, so only whole numbers are binned by it.
-  bin: binWriter((left, right) => minus(left, right), undefined, ["integer"]),
+  bin: binWriter(
+    (left, right) => minus(left, right),
+    undefined,
+    (number) => number.type === "integer",
+  ),
   concat: (context) => ({
     sql: sql`(${join(
       context.args.map((arg) => sql`COALESCE(${arg.sql}, '')`),
@@ -153,18 +158,22 @@ export const sqlite: Dialect = {
     ],
   },
   quoteIdentifier: quoteWith('"'),
-  bind(_index, value, type) {
+  // `?N` names the parameter, so one value can be written twice.
+  namesParams: true,
+  bind(index, value, type) {
+    const placeholder = `?${index}`;
     switch (type) {
       case "boolean":
-        return { text: "?", value: value === true ? 1 : value === false ? 0 : value };
+        return { text: placeholder, value: value === true ? 1 : value === false ? 0 : value };
       case "local":
-        return { text: "?", value: spaced(String(value)) };
+        return { text: placeholder, value: spaced(String(value)) };
       case "exact": {
         // SQLite's integers hold 64 bits; its other numbers are doubles. Its
         // cast saturates a whole number past 64 bits, so such a number is
         // bound as the double that holds it exactly, or refused.
         const text = String(value);
-        if (scaleOf(text) === 0 && fitsInt64(text)) return { text: "CAST(? AS INTEGER)", value };
+        if (scaleOf(text) === 0 && fitsInt64(text))
+          return { text: `CAST(${placeholder} AS INTEGER)`, value };
         const whole = scaleOf(text) === 0;
         const exact = whole ? BigInt(Number(text)) === BigInt(text) : doubleHolds(text);
         if (!exact) {
@@ -176,10 +185,10 @@ export const sqlite: Dialect = {
               : "numbers with a fraction as doubles, to about 15 significant digits",
           );
         }
-        return { text: "?", value: Number(text) };
+        return { text: placeholder, value: Number(text) };
       }
       default:
-        return { text: "?", value };
+        return { text: placeholder, value };
     }
   },
   time: {
@@ -246,6 +255,16 @@ export const sqlite: Dialect = {
   },
   orderKey: nullsLast,
   // 9e999 is infinity to SQLite; it holds no NaN, which it makes missing.
+  // SQLite stores not-a-number as missing; an infinity is 9e999.
+  storedRead: (column, stored) =>
+    stored.baseType === "float"
+      ? finiteRead(
+          column,
+          sql`NULLIF(NULLIF(${column}, 9e999), -9e999)`,
+          raw("-9e999"),
+          raw("9e999"),
+        )
+      : undefined,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
   divide: (a, b) => sql`(CAST(${a} AS REAL) / NULLIF(${b}, 0))`,
   intDivide: (a, b) => sql`(CAST(${a} AS INTEGER) / CAST(${b} AS INTEGER))`,

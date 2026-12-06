@@ -1,8 +1,11 @@
 import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
 import {
   binEnd,
+  binIsRange,
   binStart,
-  bucketsAreSpans,
+  bucketEdgeIsExact,
+  bucketReading,
+  exactBin,
   formatDay,
   formatLocal,
   parseTime,
@@ -19,7 +22,7 @@ import type {
   TimeOps,
   TimeSettings,
 } from "../dialect.ts";
-import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql } from "../sql.ts";
 
 /**
  * Time in statements: conversions between kinds of time values, comparisons
@@ -319,16 +322,50 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     } else condition = conditionOf(operator, at);
     let subject = value;
     while (subject.bucket) {
-      // A bucket that is not one span of instants is compared as it is: by
-      // the instant its start stands for, which is what it is grouped by.
-      if (!bucketsAreSpans(at, subject.bucket.unit, report)) {
-        const start: Compiled = { sql: toInstant(subject), type: "datetime", time: "instant" };
-        return conditionSql(condition, start, compareInstant);
+      const { unit, of } = subject.bucket;
+      const through = throughBuckets(condition, timeBuckets(unit));
+      // A condition on buckets is one on the times in them where each bound
+      // is an edge no change of the clock sends readings back across; and a
+      // bucket a step before made is compared where it was made, if at all.
+      if (of !== undefined && boundsExact(through, unit)) {
+        condition = through;
+        subject = of;
+        continue;
       }
-      condition = throughBuckets(condition, timeBuckets(subject.bucket.unit));
-      subject = subject.bucket.of;
+      return labelCondition(through, subject, unit);
     }
     return conditionSql(condition, subject, compareInstant);
+  };
+
+  /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */
+  const boundsExact = (condition: Condition, unit: TimeUnit): boolean => {
+    if (condition.kind !== "range") return true;
+    return [condition.from, condition.to].every(
+      (bound) => bound === undefined || bucketEdgeIsExact(bound.at, unit, report),
+    );
+  };
+
+  /**
+   * A condition on buckets, written on the buckets themselves: each bound,
+   * a bucket's start, as the bucket's first reading, which is what the
+   * grouping truncated to and compares in the buckets' order. Exact for any
+   * bucket, and not a range of the stored column.
+   */
+  const labelCondition = (condition: Condition, bucket: Compiled, unit: TimeUnit): Sql => {
+    const label = (at: number): Sql => {
+      const reading = bucketReading(at, unit, report, weekStart);
+      return bucket.time === "date"
+        ? param(reading.slice(0, 10), "date")
+        : bucket.time === "instant"
+          ? param(at, "instant")
+          : param(reading, "local");
+    };
+    const compareLabel = (operator: Comparison, _value: Compiled, at: number): Sql =>
+      sql`(${bucket.sql} ${raw(operator)} ${label(at)})`;
+    if (condition.kind === "range" && condition.from === undefined && condition.to === undefined) {
+      return sql`(${bucket.sql} IS NOT NULL)`;
+    }
+    return conditionSql(condition, bucket, compareLabel);
   };
 
   const isTimeConstant = (value: Compiled): boolean =>
@@ -369,32 +406,172 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
 /**
  * Numbers put in bins compared with a constant, as a range of the numbers
  * (`bin`) between edges of `@novi/core`'s bins, the edges the grouping
- * compares with. Bins found in doubles are compared with the edges as
- * doubles, as the grouping compares them; exact ones exactly.
+ * compares with: exact edges as decimal text for bins found exactly, double
+ * edges for bins found in doubles. Undefined where a range would not select
+ * exactly the bins' rows, so the computed bin is compared instead: an edge
+ * the column's type cannot hold (past a 64-bit whole number, or 38 digits),
+ * or doubles where the edges round together (`binIsRange`).
  */
-export function compareBinned(operator: Comparison, value: Compiled, at: number): Sql | undefined {
+export function compareBinned(
+  operator: Comparison,
+  value: Compiled,
+  constant: number | string,
+): Sql | undefined {
   const binned = value.binned;
   if (!binned) return undefined;
-  const buckets: Buckets = {
-    start: (number) => binStart(number, binned),
-    next: (start) => binEnd(start, binned),
-  };
-  const condition = throughBuckets(conditionOf(operator, at), buckets);
-  const edge = (bound: number) => (binned.exact ? numberParam(bound) : param(bound, "number"));
-  const compareNumber = (op: Comparison, subject: Compiled, bound: number) =>
-    sql`(${subject.sql} ${raw(op)} ${edge(bound)})`;
+  // Exact digits compare with bins of doubles only where a double holds them.
+  const at = typeof constant === "number" ? constant : Number(constant);
+  if (!binned.exact && typeof constant === "string" && compareDecimal(String(at), constant) !== 0) {
+    return undefined;
+  }
+  // Bins of a whole number or decimal found in doubles (a width that is not
+  // whole) have double edges the column's type does not hold.
+  if (!binned.exact && binned.of.type !== "float") return undefined;
+  const condition = binned.exact
+    ? exactCondition(operator, constant, binned, binned.of.type === "integer")
+    : doubleCondition(operator, at, binned);
+  if (condition === undefined) return undefined;
+  // The column as stored where it is read through an expression (`StoredRead`).
+  const compareNumber = (op: Comparison, bound: Sql) =>
+    binned.of.storedRead?.compare?.(op, { sql: bound, type: binned.of.type }) ??
+    sql`(${binned.of.sql} ${raw(op)} ${bound})`;
   switch (condition.kind) {
     case "none":
       return FALSE();
-    case "point":
-      return compareNumber("=", binned.of, condition.at);
     case "range": {
       const parts: Sql[] = [];
-      if (condition.from) parts.push(compareNumber(">=", binned.of, condition.from.at));
-      if (condition.to) parts.push(compareNumber("<", binned.of, condition.to.at));
+      if (condition.from !== undefined) parts.push(compareNumber(">=", condition.from));
+      if (condition.to !== undefined) parts.push(compareNumber("<", condition.to));
+      if (parts.length === 0) return sql`(${binned.of.sql} IS NOT NULL)`;
       return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
     }
   }
+}
+
+/** A condition on numbers in bins as a range of the numbers, with each bound bound as the dialect holds it. */
+type BinCondition =
+  | { kind: "none" }
+  | { kind: "range"; from?: Sql | undefined; to?: Sql | undefined };
+
+/** `bin op at` for bins found in doubles; undefined where a bound is not an edge that holds exactly. */
+function doubleCondition(
+  operator: Comparison,
+  at: number,
+  binning: { width: number; origin: number },
+): BinCondition | undefined {
+  // Where bins are not ranges, which bin a number names says nothing of the
+  // bins beside it (a name need not be its own bin's start): compare the bin.
+  if (!binIsRange(binStart(at, binning), binning)) return undefined;
+  const buckets: Buckets = {
+    start: (number) => binStart(number, binning),
+    next: (start) => binEnd(start, binning),
+  };
+  const condition = throughBuckets(conditionOf(operator, at), buckets);
+  if (condition.kind === "none") return condition;
+  if (condition.kind === "point") return undefined;
+  // A bound is the start of a bin that is a range, or the end of one.
+  const exact = (bound: number) => {
+    if (binIsRange(bound, binning)) return true;
+    const before = binStart(nextDown(bound), binning);
+    return binIsRange(before, binning) && binEnd(before, binning) === bound;
+  };
+  const bounds = [condition.from, condition.to].filter((bound) => bound !== undefined);
+  if (!bounds.every((bound) => exact(bound.at))) return undefined;
+  return {
+    kind: "range",
+    from: condition.from === undefined ? undefined : param(condition.from.at, "number"),
+    to: condition.to === undefined ? undefined : param(condition.to.at, "number"),
+  };
+}
+
+/** The double just below `value`. */
+function nextDown(value: number): number {
+  if (value === 0) return -Number.MIN_VALUE;
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  view.setBigInt64(0, view.getBigInt64(0) + (value > 0 ? -1n : 1n));
+  return view.getFloat64(0);
+}
+
+const INT64_LOW = -(2n ** 63n);
+const INT64_HIGH = 2n ** 63n - 1n;
+
+/**
+ * `bin op at` for bins found exactly, with edges in exact arithmetic
+ * (`exactBin`); undefined where an edge is past what the column's type
+ * holds: a 64-bit whole number for whole numbers, 38 digits for decimals.
+ */
+function exactCondition(
+  operator: Comparison,
+  at: number | string,
+  binning: { width: number; origin: number },
+  whole: boolean,
+): BinCondition | undefined {
+  const bin = exactBin(at, binning);
+  if (bin === null) return undefined;
+  const isStart = compareDecimal(bin.start, String(at)) === 0;
+  const holds = (text: string) => {
+    const digits = text
+      .replace(/^-/, "")
+      .replace(".", "")
+      .replace(/^0+(?=\d)/, "");
+    if (!whole) return digits.length <= 38;
+    if (text.includes(".") && !/\.0*$/.test(text)) return true;
+    const value = BigInt(text.replace(/\.0*$/, ""));
+    return value >= INT64_LOW && value <= INT64_HIGH;
+  };
+  const bound = (text: string): Sql | undefined => {
+    if (!holds(text)) return undefined;
+    const number = Number(text);
+    return Number.isSafeInteger(number) && String(number) === text.replace(/\.0*$/, "")
+      ? param(number, "integer")
+      : param(text, "exact");
+  };
+  const range = (from: string | undefined, to: string | undefined): BinCondition | undefined => {
+    const low = from === undefined ? undefined : bound(from);
+    const high = to === undefined ? undefined : bound(to);
+    if ((from !== undefined && low === undefined) || (to !== undefined && high === undefined)) {
+      return undefined;
+    }
+    return { kind: "range", from: low, to: high };
+  };
+  // The first bin at or after `at`, and the first after it.
+  const ceil = isStart ? bin.start : bin.end;
+  switch (operator) {
+    case "=":
+      return isStart ? range(bin.start, bin.end) : { kind: "none" };
+    case ">=":
+      return range(ceil, undefined);
+    case ">":
+      return range(bin.end, undefined);
+    case "<=":
+      return range(undefined, bin.end);
+    case "<":
+      return range(undefined, ceil);
+  }
+}
+
+/** The sign of `a - b` for two decimals as text. */
+function compareDecimal(a: string, b: string): number {
+  const parse = (text: string) => {
+    const match = /^(-?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim());
+    if (match === null) return null;
+    const [, sign = "", whole = "", fraction = "", power = "0"] = match;
+    return {
+      units: BigInt(`${sign}${whole}${fraction}` || "0"),
+      scale: fraction.length - Number(power),
+    };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  if (x === null || y === null) return Number.NaN;
+  const scale = Math.max(x.scale, y.scale, 0);
+  const at = (value: { units: bigint; scale: number }) =>
+    scale - value.scale >= 0
+      ? value.units * 10n ** BigInt(scale - value.scale)
+      : value.units / 10n ** BigInt(value.scale - scale);
+  const difference = at(x) - at(y);
+  return difference === 0n ? 0 : difference > 0n ? 1 : -1;
 }
 
 const FLIPPED: Record<Comparison, Comparison> = {

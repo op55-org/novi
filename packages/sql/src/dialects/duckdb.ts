@@ -1,7 +1,9 @@
 import type { TimeUnit } from "@novi/core";
 import {
   binWriter,
+  doubleSum,
   roundDigits,
+  roundLarge,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
@@ -17,6 +19,7 @@ import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
+  finiteRead,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
@@ -35,37 +38,76 @@ import {
 
 /** DuckDB, with its ICU time zones. */
 
-/** DuckDB's whole-number types a `HUGEINT` holds and a `BIGINT` does not. */
-const HUGE = new Set(["UBIGINT", "HUGEINT"]);
-
 const UNSIGNED_HUGE =
   "DuckDB cannot compute with UHUGEINT numbers exactly, so Novi does not offer this calculation on them.";
 
 /**
- * A whole number as the type DuckDB computes it in without cutting it to
- * its own: `BIGINT`, or `HUGEINT` for the types a `BIGINT` cannot hold.
- * DuckDB keeps arithmetic on a type in that type and fails past it (two
- * `TINYINT`s cannot add up to 128); in the wider type a result fails only
- * past it. A value whose type is not known is taken as at most a `BIGINT`,
- * and fails, not wraps, where it is not. `UHUGEINT` is refused.
+ * A whole number as DuckDB's widest whole-number type, `HUGEINT` (128
+ * bits), for arithmetic. DuckDB keeps arithmetic on a type in that type and
+ * fails past it (two `TINYINT`s cannot add up to 128, and a `BIGINT` at its
+ * largest cannot add 1); in a `HUGEINT` a result fails only past 128 bits,
+ * which no sum, difference, or bin of 64-bit numbers reaches. `UHUGEINT`,
+ * which a `HUGEINT` does not hold, is refused.
  */
 function wide(value: Compiled, context: CallContext): Sql {
   const type = value.databaseType?.toUpperCase();
   if (type === "UHUGEINT") return context.unsupported(UNSIGNED_HUGE).sql;
-  if (type !== undefined && HUGE.has(type)) return sql`CAST(${value.sql} AS HUGEINT)`;
-  return sql`CAST(${value.sql} AS BIGINT)`;
+  return sql`CAST(${value.sql} AS HUGEINT)`;
 }
 
-/** Whole numbers widened (`wide`); the result says it is a `HUGEINT` where an operand became one. */
+/** Whole numbers widened (`wide`): the result is a `HUGEINT`. */
 const wideTagged =
   (writer: FunctionWriter): FunctionWriter =>
   (context) => {
     const written = writer(context);
-    const huge = context.args.some(
-      (arg) => arg.type === "integer" && HUGE.has(arg.databaseType?.toUpperCase() ?? ""),
-    );
-    return huge && written.type === "integer" ? { ...written, databaseType: "HUGEINT" } : written;
+    return written.type === "integer" ? { ...written, databaseType: "HUGEINT" } : written;
   };
+
+/** The digits of a `DECIMAL(p, s)`, and how many follow the point, where the type is known. */
+function decimalDigits(number: Compiled): { precision: number; scale: number } | undefined {
+  const found = /^DECIMAL\((\d+),\s*(\d+)\)$/i.exec(number.databaseType ?? "");
+  return found === null ? undefined : { precision: Number(found[1]), scale: Number(found[2]) };
+}
+
+/** The most places a decimal binned exactly may have: its remainder then stays within 31 digits. */
+const BIN_PLACES = 12;
+
+/**
+ * A decimal's remainder by a whole width, exactly. DuckDB computes the
+ * remainder of a decimal of 38 digits as a double, so it is taken in two
+ * parts that stay small: the whole part's, as a `HUGEINT`, and the
+ * fraction, which is less than one.
+ */
+function decimalRemainder(x: Sql, width: Sql, number: Compiled): Sql {
+  const places = decimalDigits(number)?.scale ?? 0;
+  const whole = sql`TRUNC(${x})`;
+  const fraction = sql`CAST(${x} - ${whole} AS DECIMAL(${raw(String(places + 1))}, ${raw(String(places))}))`;
+  return sql`(CAST(CAST(${whole} AS HUGEINT) % ${width} AS DECIMAL(19, 0)) + ${fraction})`;
+}
+
+/**
+ * Bins (`binWriter`) of whole numbers as `HUGEINT`s, and of decimals of at
+ * most `BIN_PLACES` places, whose remainders are found in parts
+ * (`decimalRemainder`). A decimal of more places, or whose type is not
+ * known, is refused.
+ */
+const bin: FunctionWriter = (context) => {
+  const number = context.args[0] as Compiled;
+  if (number.type === "decimal" && (decimalDigits(number)?.scale ?? BIN_PLACES + 1) > BIN_PLACES) {
+    return context.unsupported(
+      `DuckDB cannot put decimals of more than ${BIN_PLACES} places, or of a type it did not report, in bins exactly, so Novi does not offer bins of them.`,
+    );
+  }
+  return wideTagged(
+    binWriter(
+      undefined,
+      (value, inner) => (value.type === "integer" ? wide(value, inner) : value.sql),
+      undefined,
+      (x, width, value) =>
+        value.type === "decimal" ? decimalRemainder(x, width, value) : sql`(${x} % ${width})`,
+    ),
+  )(context);
+};
 
 const arithmetic = widenedArithmetic(wide);
 
@@ -186,16 +228,13 @@ const functions: Record<string, FunctionWriter> = {
   "-": wideTagged(arithmetic["-"]),
   "*": wideTagged(arithmetic["*"]),
   abs: wideTagged(arithmetic.abs),
-  bin: wideTagged(
-    binWriter(undefined, (value, context) =>
-      value.type === "integer" ? wide(value, context) : value.sql,
-    ),
-  ),
+  bin,
   sum: (context) => {
     const value = context.args[0] as Compiled;
     if (value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT") {
       return context.unsupported(UNSIGNED_HUGE);
     }
+    if (value.type === "float") return doubleSum(context);
     // DuckDB sums whole numbers as HUGEINTs.
     const summed: Compiled = { sql: sql`SUM(${value.sql})`, type: context.call.type };
     return value.type === "integer" ? { ...summed, databaseType: "HUGEINT" } : summed;
@@ -246,8 +285,14 @@ const functions: Record<string, FunctionWriter> = {
     const places = roundDigits(context);
     const text = sql`CAST(${value.sql} AS VARCHAR)`;
     const half = raw(`5e${-places - 1}`);
+    // From 1e19 a double is a whole number (`roundLarge`).
+    const large = roundLarge(
+      value.sql,
+      places,
+      sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
+    );
     return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
+      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`,
       type: context.call.type,
     };
   },
@@ -292,6 +337,7 @@ export const duckdb: Dialect = {
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier: quoteWith('"'),
+  namesParams: true,
   bind(index, value, type) {
     const placeholder = `$${index}`;
     switch (type) {
@@ -370,10 +416,22 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  // NaN equals itself in DuckDB, so NULLIF finds it.
-  finite: (value) =>
-    sql`NULLIF(NULLIF(NULLIF(${value}, CAST('Infinity' AS DOUBLE)), CAST('-Infinity' AS DOUBLE)), CAST('NaN' AS DOUBLE))`,
-  divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
+  storedRead: (column, stored) => {
+    if (stored.baseType !== "float") return undefined;
+    const read = sql`(CASE WHEN ISFINITE(${column}) THEN ${column} END)`;
+    return finiteRead(
+      column,
+      read,
+      raw("CAST('-Infinity' AS DOUBLE)"),
+      raw("CAST('Infinity' AS DOUBLE)"),
+    );
+  },
+  // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
+  // of the compiler's sharing (`share.ts`): nested, the copies multiply until
+  // binding runs out of memory. So each value is written where it is used.
+  finite: (value) => sql`(CASE WHEN ISFINITE(${value}) THEN ${value} END)`,
+  divide: (a, b) =>
+    sql`(CAST(${a} AS DOUBLE) / (CASE WHEN CAST(${b} AS DOUBLE) <> 0 THEN CAST(${b} AS DOUBLE) END))`,
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,

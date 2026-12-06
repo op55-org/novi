@@ -32,7 +32,10 @@ export function literalType(literal: LiteralExpr): BaseType {
   const value = literal.value;
   if (value === null) return "unknown";
   if (typeof value === "boolean") return "boolean";
-  if (typeof value === "number") return Number.isInteger(value) ? "integer" : "float";
+  // A whole number past 64 bits written as a number is a double (1e100).
+  if (typeof value === "number") {
+    return Number.isInteger(value) && Math.abs(value) < 2 ** 63 ? "integer" : "float";
+  }
   return "string";
 }
 

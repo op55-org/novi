@@ -126,13 +126,14 @@ export function ResultArea({
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
   const current = answersRequest(snapshot, request);
   const answered = snapshot.answers?.query;
-  const latestAnswer = useRef(answered);
-  latestAnswer.current = answered;
+  const latestAnswer = useRef({ query: answered, timeZone: result?.timeZone });
+  latestAnswer.current = { query: answered, timeZone: result?.timeZone };
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
-    const asked = latestAnswer.current;
+    const { query: asked, timeZone: zone } = latestAnswer.current;
     if (!drill || !asked) return;
-    const found = drills(asked, event.values, known.provider);
+    // A bucket is filtered as the zone the answer was cut in reads it.
+    const found = drills(asked, event.values, known.provider, { timeZone: zone });
     const returnTo =
       event.cause === "keyboard" && document.activeElement instanceof HTMLElement
         ? document.activeElement

@@ -1,8 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
+import {
+  type DuckDBConnection,
+  DuckDBInstance,
+  type DuckDBPreparedStatement,
+} from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
-import { parseTime, SQLITE_FUNCTIONS } from "@novi/core";
+import { clockStart, parseTime, SQLITE_FUNCTIONS, zonedParts } from "@novi/core";
 import mysql2 from "mysql2/promise";
 import pg from "pg";
 import { inject } from "vitest";
@@ -128,6 +132,17 @@ async function openSqlite(): Promise<Engine> {
   };
 }
 
+/** Binds values as the driver does: a whole double past 64 bits as the double it is. */
+function bindDuckdb(prepared: DuckDBPreparedStatement, params: readonly SqlParam[]): void {
+  params.forEach((value, index) => {
+    if (typeof value === "number" && (value >= 2 ** 63 || value < -(2 ** 63))) {
+      prepared.bindDouble(index + 1, value);
+    } else {
+      prepared.bindValue(index + 1, value);
+    }
+  });
+}
+
 async function openDuckdb(): Promise<Engine> {
   const instance = await DuckDBInstance.create(":memory:", { TimeZone: "UTC" });
   const connection: DuckDBConnection = await instance.connect();
@@ -157,11 +172,17 @@ async function openDuckdb(): Promise<Engine> {
       );
       const values = columns.map(([, t], index) => `CAST($${index + 1} AS ${t})`).join(", ");
       for (const row of rows) {
-        await connection.run(`INSERT INTO ${name} VALUES (${values})`, row as never);
+        const prepared = await connection.prepare(`INSERT INTO ${name} VALUES (${values})`);
+        bindDuckdb(prepared, row);
+        await prepared.run();
+        prepared.destroySync();
       }
     },
     async raw(text, params) {
-      const reader = await connection.runAndReadAll(text, params as never);
+      const prepared = await connection.prepare(text);
+      bindDuckdb(prepared, params);
+      const reader = await prepared.runAndReadAll();
+      prepared.destroySync();
       const kinds = reader.columnTypes().map((type) => String(type));
       return reader.getRowsJS().map((row) =>
         row.map((value, index) => {
@@ -308,6 +329,17 @@ async function openClickhouse(): Promise<Engine | null> {
     const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+)?Z$/;
     // One statement, so the table is one part, as a loaded table is.
     if (rows.length === 0) return;
+    // Past the thousand values ClickHouse takes as parameters, the rows go in the body.
+    if (rows.length * typed.length > 900) {
+      const body = rows.map((row) => JSON.stringify(row)).join("\n");
+      const query = new URLSearchParams({
+        ...Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, String(value)])),
+        query: `INSERT INTO ${name} FORMAT JSONCompactEachRow`,
+      });
+      const response = await fetch(`${url}/?${query}`, { method: "POST", body });
+      if (!response.ok) throw new Error(await response.text());
+      return;
+    }
     const tuples = rows.map(
       (_, row) =>
         `(${typed.map(([, t], index) => `{p${row * typed.length + index + 1}:${t}}`).join(", ")})`,
@@ -579,6 +611,19 @@ async function openRedshift(): Promise<Engine> {
 }
 
 /**
+ * Engines whose dialect does not keep doubles in range (R6): a sum, a
+ * difference, a product, or an aggregate of doubles past a double's range
+ * fails on MySQL and MariaDB, where the other engines give missing. The
+ * tests of that rule ask the engines that keep it (`keepingRange`).
+ */
+const FAILS_PAST_RANGE: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
+
+/** The engines that keep double arithmetic in range. */
+export function keepingRange(engines: readonly Engine[]): Engine[] {
+  return engines.filter((engine) => !FAILS_PAST_RANGE.has(engine.id));
+}
+
+/**
  * Opens every engine with the fixture data: the embedded ones, ClickHouse
  * and MariaDB when they are here, Redshift, and MySQL when a server is named.
  */
@@ -609,8 +654,11 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
     switch (time) {
       case "instant":
         return parseTime(text, "UTC");
-      case "report-local":
-        return parseTime(text, zones.reportTimeZone);
+      case "report-local": {
+        // A reading Novi computed: a bucket's first reading stands for its first moment.
+        const at = parseTime(text, "UTC");
+        return at === null ? null : clockStart(zonedParts(at, "UTC"), zones.reportTimeZone);
+      }
       case "source-local":
         return parseTime(text, zones.sourceTimeZone);
       case "date":

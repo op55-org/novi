@@ -870,7 +870,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         runValues,
       );
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
-        found = drills(applied.query, event.values, entry.metadata.provider);
+        found = drills(applied.query, event.values, entry.metadata.provider, {
+          timeZone:
+            snapshot && snapshot.status !== "failed" ? snapshot.result?.timeZone : undefined,
+        });
       }
     }
     const returnTo =

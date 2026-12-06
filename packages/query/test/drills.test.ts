@@ -1,6 +1,6 @@
-import { call, col, lit } from "@novi/core";
+import { call, col, lit, type StructuredQuery } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, resolve } from "../src/index.ts";
+import { drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
@@ -133,6 +133,89 @@ describe("drills", () => {
       call("and", [call(">=", [col("total"), lit(50)]), call("<", [col("total"), lit(100)])]),
     ]);
     valid(binZoom?.query);
+  });
+
+  it("filter a clicked bucket by its instants where it is one span, and by itself where it is not", () => {
+    const hours = ordersQuery({
+      breakouts: [
+        { name: "hour", expr: call("time-bucket", [col("created_at")], { unit: "hour" }) },
+      ],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: number, to: number, timeZone?: string) =>
+      drills(hours, [{ column: "hour", from, to }], metadata, { timeZone }).find(
+        (drill) => drill.kind === "underlying",
+      )?.query;
+    // New York's two 01:00 hours of 1 November 2026 are one span.
+    const once = behind(
+      Date.parse("2026-11-01T05:00:00Z"),
+      Date.parse("2026-11-01T07:00:00Z"),
+      "America/New_York",
+    );
+    expect(once?.stages[0]?.filters).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("2026-11-01T05:00:00.000Z", "datetime"),
+        lit("2026-11-01T07:00:00.000Z", "datetime"),
+      ]),
+    ]);
+    // Chatham's clock goes back from 03:45 to 02:45 on 5 April 2026, so its 02:00
+    // hour comes again after a part of its 03:00 hour: the click filters the hour.
+    const twice = behind(
+      Date.parse("2026-04-04T12:15:00Z"),
+      Date.parse("2026-04-04T13:15:00Z"),
+      "Pacific/Chatham",
+    );
+    const bucket = call("=", [
+      call("time-bucket", [col("created_at")], { unit: "hour" }),
+      lit("2026-04-04T12:15:00.000Z", "datetime"),
+    ]);
+    expect(twice?.stages[0]?.filters).toEqual([bucket]);
+    valid(twice);
+    const words = resolve(twice as Parameters<typeof resolve>[0], metadata).stages[0]?.filters[0];
+    expect(words && filterText(words)).toBe("Created at: Hour is April 4, 2026 at 12:15");
+    // Read in the filter editor, it is a filter of its own expression, kept whole.
+    expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
+  });
+
+  it("filter a clicked bin by its range where that range is exactly its numbers, and by itself where not", () => {
+    const behind = (query: StructuredQuery, from: number | string) =>
+      drills(query, [{ column: "b", from, to: 0 }], metadata).find(
+        (drill) => drill.kind === "underlying",
+      )?.query;
+    const count = { name: "count", expr: call("count", []) };
+    // Whole numbers: exact edges, as digits where a double would change them.
+    const tens = call("bin", [col("quantity")], { width: 10, origin: -10 });
+    const quantities = ordersQuery({
+      breakouts: [{ name: "b", expr: tens }],
+      aggregations: [count],
+    });
+    const near = behind(quantities, "9223372036854775790");
+    expect(near?.stages[0]?.filters).toEqual([
+      call("and", [
+        call(">=", [col("quantity"), lit("9223372036854775790", "number")]),
+        call("<", [col("quantity"), lit("9223372036854775800", "number")]),
+      ]),
+    ]);
+    valid(near);
+    // The last bin ends past 64 bits: the bin itself.
+    const last = behind(quantities, "9223372036854775800");
+    expect(last?.stages[0]?.filters).toEqual([
+      call("=", [tens, lit("9223372036854775800", "number")]),
+    ]);
+    valid(last);
+    // Doubles: a range where edges are exact, the bin where they round together.
+    const ones = call("bin", [col("price")], { width: 1, origin: 0 });
+    const prices: StructuredQuery = {
+      ...ordersQuery({ breakouts: [{ name: "b", expr: ones }], aggregations: [count] }),
+      source: { type: "table", schema: "public", table: "products" },
+    };
+    expect(behind(prices, 5)?.stages[0]?.filters).toEqual([
+      call("and", [call(">=", [col("price"), lit(5)]), call("<", [col("price"), lit(6)])]),
+    ]);
+    const far = behind(prices, 1e16);
+    expect(far?.stages[0]?.filters).toEqual([call("=", [ones, lit(1e16)])]);
+    valid(far);
   });
 
   it("break a summary down by other columns, filtered to the click", () => {

@@ -40,6 +40,122 @@ export function zonedToEpoch(parts: WallClockReading, timeZone: string): number 
 
 const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;
 
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+/** A reading as milliseconds on a clock that never changes: the instant it would be in UTC. */
+function wallMs(reading: WallClockReading): number {
+  const date = new Date(0);
+  date.setUTCFullYear(reading.year, reading.month - 1, reading.day);
+  date.setUTCHours(
+    reading.hour ?? 0,
+    reading.minute ?? 0,
+    reading.second ?? 0,
+    reading.millisecond ?? 0,
+  );
+  return date.getTime();
+}
+
+/**
+ * The first instant at which `timeZone`'s clock reads `reading` or later.
+ * Where the clock shows the reading, that is its first occurrence (as
+ * `zonedToEpoch` reads it). Where a change skips it, that is the instant of
+ * the change: in Chatham the clock goes from 02:45 to 03:45, so the first
+ * instant at or after 03:00 that night is the change, which reads 03:45.
+ * A bucket starts here (R3): its first moment.
+ */
+export function clockStart(reading: WallClockReading, timeZone: string): number {
+  const at = zonedToEpoch(reading, timeZone);
+  if (timeZone === "UTC" || !Number.isFinite(at)) return at;
+  const wall = wallMs(reading);
+  if (at + zoneOffset(at, timeZone) === wall) return at;
+  // Skipped: read with the offset before the change, `at` is past it, and
+  // a day earlier the clock read less. The change is the first instant
+  // between whose reading is not below.
+  let low = at - DAY;
+  let high = at;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (middle + zoneOffset(middle, timeZone) >= wall) high = middle;
+    else low = middle;
+  }
+  return high;
+}
+
+/** A change of a zone's clock: from `at` on, it is `after` ahead of UTC instead of `before` (milliseconds). */
+export interface ClockChange {
+  at: number;
+  before: number;
+  after: number;
+}
+
+/** Changes found per zone and UTC day, so repeated questions about one stretch of time look once. */
+const changesByDay = new Map<string, ClockChange[]>();
+const CHANGE_CACHE_LIMIT = 4096;
+
+/**
+ * The changes of `timeZone`'s clock during the UTC day `day` (days since
+ * 1970), each to the millisecond: its offset read every hour, and a change
+ * between two readings found by halving. Two changes within one hour that
+ * undo each other are not seen; the zone database has none.
+ */
+function changesOnDay(day: number, timeZone: string): ClockChange[] {
+  const key = `${timeZone}\u0000${day}`;
+  const known = changesByDay.get(key);
+  if (known !== undefined) return known;
+  const changes: ClockChange[] = [];
+  let from = day * DAY;
+  let before = zoneOffset(from, timeZone);
+  for (let step = 1; step <= 24; step++) {
+    const to = day * DAY + step * HOUR;
+    const after = zoneOffset(to, timeZone);
+    if (after !== before && Number.isFinite(after) && Number.isFinite(before)) {
+      let low = from;
+      let high = to;
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (zoneOffset(middle, timeZone) === before) low = middle;
+        else high = middle;
+      }
+      changes.push({ at: high, before, after });
+    }
+    from = to;
+    before = after;
+  }
+  if (changesByDay.size >= CHANGE_CACHE_LIMIT) changesByDay.clear();
+  changesByDay.set(key, changes);
+  return changes;
+}
+
+/** The changes of `timeZone`'s clock within two days of `epochMs`, in time order. */
+export function clockChangesNear(epochMs: number, timeZone: string): ClockChange[] {
+  if (timeZone === "UTC" || !Number.isFinite(epochMs)) return [];
+  const day = Math.floor(epochMs / DAY);
+  const changes: ClockChange[] = [];
+  for (let offset = -2; offset <= 2; offset++)
+    changes.push(...changesOnDay(day + offset, timeZone));
+  return changes;
+}
+
+/**
+ * Whether a change of `timeZone`'s clock sends its readings back across
+ * `reading`: from it or later to before it. Then the instants whose
+ * reading is `reading` or later are not one stretch from its first moment
+ * on. A change back from 03:45 to 02:45 crosses 03:00, and one from 02:00
+ * to 01:00 crosses nothing: the readings it repeats, 01:00 to 01:59, lie
+ * below 02:00 before and after.
+ */
+function crossedBack(reading: WallClockReading, timeZone: string): boolean {
+  const wall = wallMs(reading);
+  for (const change of clockChangesNear(wall, timeZone)) {
+    if (change.after >= change.before) continue;
+    const last = change.at - 1 + change.before;
+    const first = change.at + change.after;
+    if (first < wall && wall <= last) return true;
+  }
+  return false;
+}
+
 /** A wall-clock reading moved by whole days, with the month and year carried. */
 function addDays(reading: WallClockReading, days: number): WallClockReading {
   const date = new Date(0);
@@ -123,12 +239,12 @@ const MINUTE = 60_000;
 
 /**
  * The start of the bucket of `unit` that holds `epochMs`, on `timeZone`'s
- * clock. Buckets of an hour or longer are clock buckets: the bucket is
- * named by the instant of its first moment (a reading the clock shows twice
- * is its first occurrence; one it skips is the instant after the change),
- * and it holds every instant up to the first moment of the next. So the two
- * 01:00 hours of the day clocks go back are one bucket. Minutes are exact
- * spans of sixty seconds.
+ * clock. Buckets of an hour or longer are clock buckets: a bucket holds the
+ * instants whose reading falls in it, and is named by its first moment
+ * (`clockStart` of its first reading: a reading the clock shows twice is its
+ * first occurrence; where the clock skips the bucket's first reading, the
+ * change that skips it). So the two 01:00 hours of the day clocks go back
+ * are one bucket. Minutes are exact spans of sixty seconds.
  */
 export function startOf(
   epochMs: number,
@@ -137,7 +253,23 @@ export function startOf(
   weekStart: WeekStart = 1,
 ): number {
   if (unit === "minute") return Math.floor(epochMs / MINUTE) * MINUTE;
-  return zonedToEpoch(bucketLabel(epochMs, unit, timeZone, weekStart), timeZone);
+  return clockStart(bucketLabel(epochMs, unit, timeZone, weekStart), timeZone);
+}
+
+/**
+ * The first reading of the bucket of `unit` that holds `epochMs` on
+ * `timeZone`'s clock, as `YYYY-MM-DDTHH:MM:SS.sss`: what SQL truncation
+ * gives for it. Minutes are read on UTC's clock, as they are truncated.
+ */
+export function bucketReading(
+  epochMs: number,
+  unit: TimeUnit,
+  timeZone: string,
+  weekStart: WeekStart = 1,
+): string {
+  if (unit === "minute") return formatLocal(Math.floor(epochMs / MINUTE) * MINUTE, "UTC");
+  const label = bucketLabel(epochMs, unit, timeZone, weekStart);
+  return formatLocal(wallMs(label), "UTC");
 }
 
 /**
@@ -158,13 +290,13 @@ export function shiftBucket(
 ): number {
   if (unit === "minute") return startOf(epochMs, unit, timeZone) + amount * MINUTE;
   let label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
-  let start = zonedToEpoch(label, timeZone);
-  // A skipped bucket's label reads as the next bucket's start. A clock skips
-  // at most a day at once, so a couple of steps back always find a bucket.
+  let start = clockStart(label, timeZone);
+  // A bucket skipped whole starts where the next one does. A clock skips at
+  // most a day at once, so a couple of steps back always find a bucket.
   for (let step = 0; amount < 0 && step < 3; step++) {
     if (sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) break;
     label = moveLabel(label, -1, unit);
-    start = zonedToEpoch(label, timeZone);
+    start = clockStart(label, timeZone);
   }
   return start;
 }
@@ -180,35 +312,36 @@ export function bucketEnd(bucketStart: number, unit: TimeUnit, timeZone: string)
   return shiftBucket(bucketStart, 1, unit, timeZone, weekStart);
 }
 
-/** The shortest a bucket of each unit lasts, in milliseconds, on any clock. */
-const SHORTEST: Record<TimeUnit, number> = {
-  minute: MINUTE,
-  hour: 60 * MINUTE,
-  day: 23 * 60 * MINUTE,
-  week: 7 * 23 * 60 * MINUTE,
-  month: 28 * 23 * 60 * MINUTE,
-  quarter: 3 * 28 * 23 * 60 * MINUTE,
-  year: 365 * 23 * 60 * MINUTE,
-};
+/**
+ * Whether the instants of the buckets of `unit` from the one starting at
+ * `bucketStart` on are exactly the instants from `bucketStart` on: no change
+ * of `timeZone`'s clock sends its readings back across that bucket's first
+ * reading. A filter "from this bucket on" (or "before it") is then a range
+ * of instants. On the night Chatham's clocks go back from 03:45 to 02:45,
+ * the readings 02:45 to 03:44 come twice, so the 03:00 hour starts, then the
+ * 02:00 hour comes again: neither 03:00's edge nor, for the 02:00 hour, its
+ * end is one. A week's first reading is read from `bucketStart`'s day.
+ */
+export function bucketEdgeIsExact(bucketStart: number, unit: TimeUnit, timeZone: string): boolean {
+  if (unit === "minute" || timeZone === "UTC") return true;
+  const weekStart = zonedParts(bucketStart, timeZone).weekday as WeekStart;
+  return !crossedBack(bucketLabel(bucketStart, unit, timeZone, weekStart), timeZone);
+}
 
 /**
- * Whether each bucket of `unit` within two days of `epochMs` holds one
- * span of instants, from its start up to the next bucket's (R3). Not where
- * `timeZone`'s clock goes back by more than a bucket lasts: on the night
- * Troll's clocks go back two hours, the readings 01:00 and 02:00 each come
- * twice, one hour of each in turn, so the bucket of 01:00 is two spans with
- * an hour of the bucket of 02:00 between them.
+ * Whether the bucket of `unit` starting at `bucketStart` is one span of
+ * instants, from its start up to the next bucket's (R3): no change of
+ * `timeZone`'s clock sends readings back across either of its edges, so the
+ * readings a change repeats lie within one bucket. On the night New York's
+ * clocks go back an hour at 02:00, the 01:00 hour is one span holding both
+ * of its occurrences; on the night Troll's go back two hours at 03:00, the
+ * 01:00 hour is two spans with an hour of 02:00 between them.
  */
-export function bucketsAreSpans(epochMs: number, unit: TimeUnit, timeZone: string): boolean {
-  if (unit === "minute") return true;
-  const step = 30 * MINUTE;
-  let previous = zoneOffset(epochMs - 2 * 86_400_000, timeZone);
-  for (let at = epochMs - 2 * 86_400_000 + step; at <= epochMs + 2 * 86_400_000; at += step) {
-    const offset = zoneOffset(at, timeZone);
-    if (previous - offset > SHORTEST[unit]) return false;
-    previous = offset;
-  }
-  return true;
+export function bucketIsSpan(bucketStart: number, unit: TimeUnit, timeZone: string): boolean {
+  if (unit === "minute" || timeZone === "UTC") return true;
+  const weekStart = zonedParts(bucketStart, timeZone).weekday as WeekStart;
+  const label = bucketLabel(bucketStart, unit, timeZone, weekStart);
+  return !crossedBack(label, timeZone) && !crossedBack(moveLabel(label, 1, unit), timeZone);
 }
 
 const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>

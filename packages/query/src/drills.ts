@@ -9,7 +9,7 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
+import { binRange, bucketIsSpan, call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
@@ -53,6 +53,17 @@ interface Click {
   origin: Origin;
 }
 
+/** What drills need beyond resolving: where the clicked result came from. */
+export interface DrillOptions extends ResolveOptions {
+  /**
+   * The zone the clicked result's times were truncated in
+   * (`ResultSet.timeZone`). A click on a time bucket that is not one span of
+   * instants there (`bucketIsSpan`) filters the bucket itself, not the
+   * instants from its start to the next bucket's. UTC when absent.
+   */
+  timeZone?: string | undefined;
+}
+
 const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   year: "quarter",
   quarter: "month",
@@ -72,7 +83,7 @@ export function drills(
   query: StructuredQuery,
   clicked: readonly ClickedValue[],
   metadata: MetadataProvider,
-  options?: ResolveOptions,
+  options?: DrillOptions,
 ): Drill[] {
   const resolved = resolve(query, metadata, options);
   const lastIndex = resolved.stages.length - 1;
@@ -93,6 +104,7 @@ export function drills(
   if (clicks.length === 0) return [];
 
   const grouping = groupingStage(clicks);
+  const timeZone = options?.timeZone ?? "UTC";
   const result: Drill[] = [];
   const check = (next: StructuredQuery) => !hasErrors(resolve(next, metadata, options).diagnostics);
 
@@ -112,7 +124,7 @@ export function drills(
       (click) => click.origin.kind === "aggregation" && click.origin.stage === grouping,
     );
 
-    const underlying = underlyingRows(query, grouping, dimensions, measures);
+    const underlying = underlyingRows(query, grouping, dimensions, measures, timeZone);
     if (underlying && check(underlying))
       result.push({
         kind: "underlying",
@@ -121,14 +133,19 @@ export function drills(
       });
 
     for (const click of dimensions) {
-      const zoom = zoomDrill(query, grouping, click);
+      const zoom = zoomDrill(query, grouping, click, timeZone);
       if (zoom?.query && check(zoom.query)) result.push(zoom);
     }
 
     if (measures.length > 0 || dimensions.length > 0) {
-      const choices = breakoutChoices(query, resolved, grouping, dimensions, metadata).filter(
-        (choice) => check(choice.query),
-      );
+      const choices = breakoutChoices(
+        query,
+        resolved,
+        grouping,
+        dimensions,
+        metadata,
+        timeZone,
+      ).filter((choice) => check(choice.query));
       if (choices.length > 0)
         result.push({ kind: "breakout", label: "Break out by…", options: choices });
     }
@@ -241,8 +258,11 @@ function isField(expr: Expr): boolean {
   );
 }
 
-/** The condition a click puts on its column: equal to the value, or inside the range. */
-function condition(query: StructuredQuery, click: Click): Expr | undefined {
+/**
+ * The condition a click puts on its column: equal to the value, or inside
+ * the range. `timeZone` is the zone the clicked result's buckets were cut in.
+ */
+function condition(query: StructuredQuery, click: Click, timeZone: string): Expr | undefined {
   const expr = originExpr(query, click.origin);
   if (!expr) return undefined;
   const entry = click.clicked;
@@ -251,7 +271,19 @@ function condition(query: StructuredQuery, click: Click): Expr | undefined {
     const value = constant(entry.value, click.column.baseType);
     return value ? call("=", [expr, value]) : undefined;
   }
-  // A range stands for a bin or a bucket: compare what was binned or truncated.
+  // A range stands for a bin or a bucket: compare what was binned or truncated,
+  // where the range holds exactly the bucket's rows; otherwise the bucket itself.
+  const bucket = expr.type === "call" && expr.fn === "time-bucket" ? expr : undefined;
+  const unit = bucket?.options?.unit as TimeUnit | undefined;
+  if (
+    bucket !== undefined &&
+    unit !== undefined &&
+    typeof entry.from === "number" &&
+    !bucketIsSpan(entry.from, unit, timeZone)
+  ) {
+    const start = constant(entry.from, "datetime");
+    return start ? call("=", [bucket, start]) : undefined;
+  }
   const inner =
     expr.type === "call" && (expr.fn === "bin" || expr.fn === "time-bucket")
       ? (expr.args[0] ?? expr)
@@ -262,12 +294,31 @@ function condition(query: StructuredQuery, click: Click): Expr | undefined {
     const to = constant(entry.to, "datetime");
     return from && to ? call("time-range", [inner, from, to]) : undefined;
   }
+  // A bin is the range of its numbers where that range holds exactly them
+  // in the column's type (`binRange`); otherwise the bin itself.
+  const binning = click.column.binning;
+  if (expr.type === "call" && expr.fn === "bin" && binning !== undefined) {
+    const range = binRange(entry.from, binning, type);
+    if (range === null) {
+      const start = constant(entry.from, type);
+      return start ? call("=", [expr, start]) : undefined;
+    }
+    const from = constant(range.from, type);
+    const to = constant(range.to, type);
+    return from && to
+      ? call("and", [call(">=", [inner, from]), call("<", [inner, to])])
+      : undefined;
+  }
   return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
 }
 
 /** The conditions of several clicks; undefined when one of them has none, so no drill widens the click. */
-function conditions(query: StructuredQuery, clicks: readonly Click[]): Expr[] | undefined {
-  const exprs = clicks.map((click) => condition(query, click));
+function conditions(
+  query: StructuredQuery,
+  clicks: readonly Click[],
+  timeZone: string,
+): Expr[] | undefined {
+  const exprs = clicks.map((click) => condition(query, click, timeZone));
   return exprs.every((expr) => expr !== undefined) ? (exprs as Expr[]) : undefined;
 }
 
@@ -329,9 +380,10 @@ function underlyingRows(
   grouping: number,
   dimensions: readonly Click[],
   measures: readonly Click[],
+  timeZone: string,
 ): StructuredQuery | undefined {
   const stage = query.stages[grouping] ?? {};
-  const filters = conditions(query, dimensions);
+  const filters = conditions(query, dimensions, timeZone);
   if (!filters) return undefined;
   // A summary of the rows where something holds shows those rows.
   for (const click of measures) {
@@ -357,7 +409,12 @@ function underlyingRows(
 }
 
 /** A clicked time bucket or bin shown in finer pieces. */
-function zoomDrill(query: StructuredQuery, grouping: number, click: Click): Drill | undefined {
+function zoomDrill(
+  query: StructuredQuery,
+  grouping: number,
+  click: Click,
+  timeZone: string,
+): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
   const position = click.origin.index;
   const stage = query.stages[grouping] ?? {};
@@ -381,7 +438,7 @@ function zoomDrill(query: StructuredQuery, grouping: number, click: Click): Dril
     };
     label = "See this bin in smaller bins";
   } else return undefined;
-  const filter = condition(query, click);
+  const filter = condition(query, click, timeZone);
   if (!filter) return undefined;
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
@@ -399,6 +456,7 @@ function breakoutChoices(
   grouping: number,
   dimensions: readonly Click[],
   metadata: MetadataProvider,
+  timeZone: string,
 ): { label: string; query: StructuredQuery }[] {
   const stage = query.stages[grouping] ?? {};
   const used = new Set(
@@ -406,7 +464,7 @@ function breakoutChoices(
       JSON.stringify(named.expr.kind === "column" ? named.expr.expr : null),
     ),
   );
-  const filters = conditions(query, dimensions);
+  const filters = conditions(query, dimensions, timeZone);
   if (!filters) return [];
   const choices: { label: string; query: StructuredQuery }[] = [];
   for (const group of scopeOf(resolved, grouping, "breakouts", metadata)) {
