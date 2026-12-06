@@ -165,6 +165,17 @@ const inList: FunctionWriter = (context) => {
   return bool(parts.length === 1 ? sql`(${parts[0] as Sql})` : sql`(${join(parts, " OR ")})`);
 };
 
+/**
+ * `round` of a double of 1e19 or more, which is a whole number: itself to
+ * `places` of zero or more, and from 1e27 to any places `round` takes (its
+ * shortest decimal has no digit below 10^10 there); between, `between`,
+ * the dialect's rounding of its digits as a whole decimal.
+ */
+export function roundLarge(value: Sql, places: number, between: Sql): Sql {
+  if (places >= 0) return value;
+  return sql`(CASE WHEN ABS(${value}) >= 1e27 THEN ${value} ELSE ${between} END)`;
+}
+
 /** The digits a `round` call rounds to: its constant second argument, or none. */
 export function roundDigits(context: CallContext): number {
   const digits = context.call.args[1];

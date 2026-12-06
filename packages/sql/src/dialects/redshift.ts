@@ -5,6 +5,7 @@ import {
   likePattern,
   powerWriter,
   roundDigits,
+  roundLarge,
   STANDARD_FUNCTIONS,
   substringBounds,
   widenedArithmetic,
@@ -320,7 +321,12 @@ const functions: Record<string, FunctionWriter> = {
     let rounded: Sql;
     if (value.type === "float") {
       const written = fifteenDigits(value.sql);
-      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) ELSE ROUND(${value.sql}, ${digits}) END)`;
+      const large = roundLarge(
+        value.sql,
+        roundDigits(context),
+        sql`ROUND(${value.sql}, ${digits})`,
+      );
+      rounded = sql`(CASE WHEN ABS(${value.sql}) >= 0.0001 AND ABS(${value.sql}) < 1000000000000000 THEN CAST(ROUND(${written}, ${digits}) AS DOUBLE PRECISION) WHEN ABS(${value.sql}) >= 1e19 THEN ${large} ELSE ROUND(${value.sql}, ${digits}) END)`;
     } else if (value.type === "integer") {
       rounded = sql`ROUND(CAST(${value.sql} AS DECIMAL(19, 0)), ${digits})`;
     } else {

@@ -3,6 +3,7 @@ import {
   binWriter,
   doubleSum,
   roundDigits,
+  roundLarge,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
@@ -284,8 +285,14 @@ const functions: Record<string, FunctionWriter> = {
     const places = roundDigits(context);
     const text = sql`CAST(${value.sql} AS VARCHAR)`;
     const half = raw(`5e${-places - 1}`);
+    // From 1e19 a double is a whole number (`roundLarge`).
+    const large = roundLarge(
+      value.sql,
+      places,
+      sql`CAST(ROUND(CAST(${text} AS DECIMAL(38, 0)), ${digits}) AS DOUBLE)`,
+    );
     return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
+      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ${large} END)`,
       type: context.call.type,
     };
   },

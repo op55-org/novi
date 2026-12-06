@@ -1,5 +1,5 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type {
   ClockPart,
   Compiled,
@@ -323,10 +323,17 @@ const functions: Record<string, FunctionWriter> = {
       // as the shortest decimal that reads back as it, which is how it
       // shows, and rounded as that decimal.
       const value = first(context);
-      const digits = raw(String(roundDigits(context)));
+      const places = roundDigits(context);
+      const digits = raw(String(places));
       const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
+      // From 1e19 a double is a whole number (`roundLarge`).
+      const large = roundLarge(
+        value.sql,
+        places,
+        sql`toFloat64(round(toDecimal128OrNull(toString(${value.sql}), 0), ${digits}))`,
+      );
       return {
-        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
+        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), ${large})`,
         type: context.call.type,
       };
     },

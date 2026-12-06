@@ -307,7 +307,10 @@ with an optional decimal point (`5.`, `.5`), and an optional exponent of up
 to three digits, with spaces around; anything else (`1_000`, `0x10`, `1,5`,
 `Infinity`, text) is missing, as is a number past a double's range.
 `round(x, digits)` rounds the number as it is written (1.005 to two places
-is 1.01), once: no conversion on the way rounds it first. `approx-distinct`
+is 1.01), once: no conversion on the way rounds it first, over the whole
+range of its type (1e100 to two places is 1e100; a double from 1e19 is
+already whole, and its digits are rounded as a whole decimal). A number
+constant past 64 bits (1e100) is a double. `approx-distinct`
 is offered only where the engine has an approximate distinct count
 (DuckDB); it is not additive.
 

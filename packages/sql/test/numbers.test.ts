@@ -341,6 +341,22 @@ describe("rounding", () => {
     }
   });
 
+  it("keeps a double too large to have digits after the point as it is", async () => {
+    for (const engine of engines) {
+      for (const value of [1e100, -1.5e300, 1.7976931348623157e308, 123456789e30]) {
+        for (const digits of [2, 0, -2]) {
+          const outcome = await answer(engine, held(call("round", [lit(value), lit(digits)])));
+          expect({ engine: engine.id, value, digits, outcome }).toEqual({
+            engine: engine.id,
+            value,
+            digits,
+            outcome: { rows: [[value, false, value > 0]] },
+          });
+        }
+      }
+    }
+  });
+
   it("agrees with the shortest decimal rounded half away from zero, over generated doubles", async () => {
     const random = mulberry32(20261206);
     const values: number[] = [];
