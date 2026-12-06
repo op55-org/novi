@@ -634,8 +634,18 @@ export function buildCartesian(
     );
     drawn.info.line = markInfo(data, yNames);
   } else if (kind === "area") {
+    // A stack breaks where a series' continuity does, so it leaves the
+    // gaps lines leave; across a missing period it connects each series
+    // between its neighbors, as a line does, instead of dropping it to zero.
+    const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
     const stack =
-      settings.stack === "normalized" ? ("fill" as const) : settings.stack === "stacked";
+      settings.stack === "none"
+        ? undefined
+        : seriesColumn && settings.missing === "connect"
+          ? { offset, gaps: "interpolate" as const }
+          : offset === "fill"
+            ? ("fill" as const)
+            : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -644,8 +654,8 @@ export function buildCartesian(
         ...seriesOption,
         ...singleColor,
         curve,
-        ...(stack !== false ? { stack } : {}),
-        ...(continuity && stack === false ? { continuity } : {}),
+        ...(stack !== undefined ? { stack } : {}),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
