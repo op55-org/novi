@@ -3,7 +3,7 @@ import * as fixtures from "../../src/fixtures.ts";
 import { clickedValues } from "../../src/index.ts";
 import { area } from "../../src/visualizations/area/definition.ts";
 import { describeVisualization, GONE, namesOnly } from "../conformance.ts";
-import { type DrawingRead, readDrawing } from "../drawn.ts";
+import { axisMap, type DrawingRead, readDrawing } from "../drawn.ts";
 import { draw, itemClick, render, rowWhere } from "../helpers.ts";
 
 describeVisualization(area, {
@@ -152,5 +152,78 @@ describe("a stack's period alone between periods with no rows", () => {
     const marks = read.runs.filter((run) => run.points.every(([x]) => Math.abs(x - march) < 1));
     // One for each layer: A's top at 30, B's at 70.
     expect(marks).toHaveLength(2);
+  });
+});
+
+describe("a stack of values of both signs", () => {
+  // January: A below zero, B above; February: A above, B below.
+  const signed = () =>
+    teams([
+      [1, "A", -10],
+      [1, "B", 20],
+      [2, "A", 30],
+      [2, "B", -40],
+    ]);
+
+  /** Each polygon's lowest and highest value along the axis, by its ticks. */
+  const spans = (read: DrawingRead): [number, number][] => {
+    const map = axisMap(read, "left");
+    if (map === undefined) throw new Error("no value axis");
+    return read.polygons.map((polygon) => {
+      const values = polygon.points.map(([, y]) => map(y));
+      return [Math.round(Math.min(...values)), Math.round(Math.max(...values))];
+    });
+  };
+
+  for (const stack of ["stacked", "normalized"]) {
+    it(`is drawn overlapping when asked ${stack}, and says so beside it`, async () => {
+      const shown = signed();
+      const drawn = await draw("area", shown, { series: "team", stack });
+      expect(drawn.changed.map((issue) => issue.key)).toEqual(["stack"]);
+      expect(drawn.changed[0]?.message).toBe(
+        "Stacking areas needs values of one sign; the values are drawn overlapping.",
+      );
+      // Each series from zero to its own values: Herceg would pile B on A.
+      const read = readDrawing(render(drawn.drawing, shown));
+      expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
+        [-40, 20],
+        [-10, 30],
+      ]);
+    });
+  }
+
+  it("counts as cut off what is drawn past the ends, and only that", async () => {
+    const shown = signed();
+    const drawn = await draw("area", shown, {
+      series: "team",
+      stack: "stacked",
+      yMin: -20,
+      yMax: 40,
+    });
+    // B's February, at -40, passes the start; nothing else does.
+    expect(drawn.drawing.issues?.map((issue) => [issue.reason, issue.rows])).toEqual([
+      ["cut-off", 1],
+    ]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    const past = read.polygons.filter((polygon) =>
+      polygon.points.some(([, y]) => y > polygon.plot.y1 + 0.5 || y < polygon.plot.y0 - 0.5),
+    );
+    expect(past).toHaveLength(1);
+  });
+
+  it("stacks values of one sign, below zero too", async () => {
+    const shown = teams([
+      [1, "A", -10],
+      [1, "B", -20],
+      [2, "A", -30],
+      [2, "B", -5],
+    ]);
+    const drawn = await draw("area", shown, { series: "team", stack: "stacked" });
+    expect(drawn.changed).toEqual([]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
+      [-35, -10],
+      [-30, 0],
+    ]);
   });
 });

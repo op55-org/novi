@@ -3,7 +3,7 @@ import * as fixtures from "../../src/fixtures.ts";
 import type { StoredSettings } from "../../src/index.ts";
 import { bar } from "../../src/visualizations/bar/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
-import { beyond, readDrawing } from "../drawn.ts";
+import { axisMap, beyond, readDrawing } from "../drawn.ts";
 import { draw, render } from "../helpers.ts";
 
 describeVisualization(bar, {
@@ -66,5 +66,47 @@ describe("values written on bars", () => {
     expect(texts).not.toContain("412,870.40");
     const table = await draw("table", result);
     expect(render(table.drawing, result)).toContain("412,870.40");
+  });
+});
+
+describe("a stack of values of both signs", () => {
+  // January: A below zero, B above; February: A above, B below.
+  const signed = () =>
+    fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "string" },
+        { name: "team", displayName: "Team", baseType: "string" },
+        {
+          name: "count",
+          displayName: "Count",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        ["Jan", "A", -10],
+        ["Jan", "B", 20],
+        ["Feb", "A", 30],
+        ["Feb", "B", -40],
+      ],
+    );
+
+  it("is stacked as asked: values above zero up from it, below zero down", async () => {
+    const shown = signed();
+    const drawn = await draw("bar", shown, { x: "month", series: "team", stack: "stacked" });
+    expect(drawn.changed).toEqual([]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    const map = axisMap(read, "left");
+    if (map === undefined) throw new Error("no value axis");
+    const segments = read.boxes
+      .map((box) => [Math.round(map(box.y1)), Math.round(map(box.y0))])
+      .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0));
+    expect(segments).toEqual([
+      [-40, 0],
+      [-10, 0],
+      [0, 20],
+      [0, 30],
+    ]);
   });
 });

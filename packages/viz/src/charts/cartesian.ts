@@ -209,6 +209,16 @@ export function resolveCartesian(
     });
     stack = "none";
   }
+  // Herceg piles an area's layers each on the one before, which is a signed
+  // stack only where the values have one sign: values of both are drawn
+  // overlapping, each from zero. Bars it stacks positive up, negative down.
+  if (stack !== "none" && kind === "area" && bothSigns(stats, yDrawn)) {
+    reader.issues.push({
+      key: "stack",
+      message: "Stacking areas needs values of one sign; the values are drawn overlapping.",
+    });
+    stack = "none";
+  }
   // Shares of a whole have no meaning for negative values: they stack signed.
   if (stack === "normalized" && yDrawn.some((name) => !nonNegativeStats(stats, name))) {
     reader.issues.push({
@@ -294,6 +304,14 @@ export function resolveCartesian(
     seriesSettings,
   };
   return { settings, issues: reader.issues };
+}
+
+/** Whether the columns' numbers, together, hold values below zero and above it. */
+function bothSigns(stats: ResultStats, names: readonly string[]): boolean {
+  const ends = names.map((name) => statsOf(stats, name));
+  const below = ends.some(({ min }) => typeof min === "number" && min < 0);
+  const above = ends.some(({ max }) => typeof max === "number" && max > 0);
+  return below && above;
 }
 
 /** Whether a column's numbers are all zero or more (none counts). */
