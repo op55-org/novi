@@ -1566,7 +1566,14 @@ scheduled reports use.
   question carries its revision, and a saved question's answer (on its
   page or as a card) says which revision ran; an answer for another
   revision than the page shows is out of date, taking no clicks, and the
-  page reads the question (and the dashboard) again and runs it for that. Only the cards of the tab
+  page reads the question (and the dashboard) again and runs it for that.
+  What a card says of its question (its name, its chart, its columns) and
+  the request that answers it come from one reading, and move together:
+  an answer asked for anything else than what the page plans now is out
+  of date from that moment. A dashboard read again reaches a viewing page
+  whole; while editing, a question read anew reaches every card that
+  shows it, but for one of the dashboard's own questions the person
+  changed, and the person's changes stay theirs. Only the cards of the tab
   shown run, and none while a required filter is empty; other tabs'
   answers are kept, and shown again without a run when their tab comes
   back. Scrolling never runs a card again; a filter change runs again

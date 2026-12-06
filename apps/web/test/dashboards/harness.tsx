@@ -263,6 +263,8 @@ export class FakeDashboardApi {
   runsGate = new Gate();
   /** Closed: saves answer once it is released. */
   savesGate = new Gate();
+  /** Closed: reads of the dashboard answer once it is released. */
+  readsGate = new Gate();
   runs: RunCall[] = [];
   questionRuns: string[] = [];
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
@@ -305,6 +307,7 @@ export class FakeDashboardApi {
       );
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
+    if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,

@@ -597,4 +597,36 @@ describe("the dashboard's own questions", () => {
     }
     expect(run(changed, { type: "undo" }).present).toEqual(initialEditor(board).present);
   });
+
+  it("read anew, reaches the cards where the person did not change it, and leaves their change", () => {
+    const questionId = id();
+    const card = questionCard(shown("Weekly"), { x: 0, y: 0, w: 6, h: 4 }, { questionId });
+    const board = dashboard({ cards: [card], questions: [owned(questionId, 4)] });
+    const read = { ...shown("Weekly, as saved by someone else"), revision: 5 };
+
+    // Untouched: the card follows, in what is saved too, and nothing becomes unsaved.
+    const untouched = run(initialEditor(board), {
+      type: "question-read",
+      questionId,
+      question: read,
+    });
+    expect(untouched.present.cards[0]).toMatchObject({ question: read });
+    expect(untouched.saved.cards[0]).toMatchObject({ question: read });
+    expect(isDirty(untouched)).toBe(false);
+
+    // Changed by the person: their question stays on its card; undo goes back to the one read.
+    const changed = run(
+      initialEditor(board),
+      {
+        type: "change-owned",
+        question: { ...owned(questionId), name: "Every week", query: query(10) },
+        shown: shown("Every week"),
+        wiring: new Map([[card.id, []]]),
+      },
+      { type: "question-read", questionId, question: read },
+    );
+    expect(changed.present.cards[0]).toMatchObject({ question: { name: "Every week" } });
+    expect(changed.saved.cards[0]).toMatchObject({ question: read });
+    expect(run(changed, { type: "undo" }).present.cards[0]).toMatchObject({ question: read });
+  });
 });

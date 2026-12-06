@@ -93,7 +93,9 @@ import {
   type DraftCard,
   documentOf,
   type QuestionCard as QuestionCardData,
+  questionsRead,
   sameDraft,
+  sameRead,
   unsavedQueries,
 } from "./document.ts";
 import {
@@ -211,16 +213,26 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     });
   }, [state.replaced]);
 
-  // Viewing follows the dashboard as the server has it (after a save, a refetch).
+  // What a card says of its question and the request that answers it come from one reading: the
+  // editor's `saved`, which a new reading reaches as a whole. Viewing, it replaces the draft;
+  // editing, a question read anew reaches the cards that show it, and the person's changes stay.
   useEffect(() => {
-    if (!editing && state.revision !== dashboard.revision) dispatch({ type: "discard", dashboard });
+    const current = latestState.current;
+    if (!editing) {
+      if (current.revision !== dashboard.revision || !sameRead(current.saved, dashboard))
+        dispatch({ type: "discard", dashboard });
+      return;
+    }
+    for (const [questionId, question] of questionsRead(current.saved, dashboard))
+      dispatch({ type: "question-read", questionId, question });
   }, [dashboard, editing]);
+  const lastRead = state.saved;
 
   // -- Filters: the values the address sets --
   const values = useMemo(() => readValues(draft.parameters, search), [draft.parameters, search]);
   const savedIds = useMemo(
-    () => new Set(dashboard.parameters.map((parameter) => parameter.id)),
-    [dashboard.parameters],
+    () => new Set(lastRead.parameters.map((parameter) => parameter.id)),
+    [lastRead.parameters],
   );
   const runValues = useMemo(() => valuesFor(values, savedIds), [values, savedIds]);
   const setValue = useCallback(
@@ -270,12 +282,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     void preloadDrawing();
   }, []);
   const savedCards = useMemo(
-    () => new Map(dashboard.cards.map((card) => [card.id, card])),
-    [dashboard.cards],
+    () => new Map(lastRead.cards.map((card) => [card.id, card])),
+    [lastRead.cards],
   );
   const parametersById = useMemo(
-    () => new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter])),
-    [dashboard.parameters],
+    () => new Map(lastRead.parameters.map((parameter) => [parameter.id, parameter])),
+    [lastRead.parameters],
   );
   const shown = useMemo(() => readingOrder(cardsOn(draft, tabId)), [draft, tabId]);
   const missingFor = useCallback(
@@ -294,8 +306,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
   // The dashboard's own questions this draft made or changed answer with their query until saved.
   const unsaved = useMemo(
-    () => unsavedQueries(draft, dashboard.questions),
-    [draft.questions, dashboard.questions],
+    () => unsavedQueries(draft, lastRead.questions),
+    [draft.questions, lastRead.questions],
   );
   const routeOf = useCallback(
     (card: QuestionCardData): CardRoute => {
@@ -319,7 +331,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       const key = cardKey({
         route,
         card: keyed,
-        parameters: dashboard.parameters,
+        parameters: lastRead.parameters,
         values: runValues,
       });
       const revision =
@@ -327,7 +339,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       planned.push({ id: card.id, route, key, revision });
     }
     return planned;
-  }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
+  }, [shown, missingFor, routeOf, savedCards, lastRead.parameters, runValues]);
+  const plannedKeys = useMemo(() => new Map(plan.map((card) => [card.id, card.key])), [plan]);
   const planKey = JSON.stringify(plan) + JSON.stringify(runValues);
   // Every card's answer is kept for coming back to its tab; only the planned ones run.
   const cardIds = draft.cards.map((card) => card.id).join(",");
@@ -999,6 +1012,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             saved={routeOf(card).kind === "card"}
             missing={missingFor(card)}
             filtered={filtered(card)}
+            planned={plannedKeys.get(card.id) ?? null}
             onPlace={onPlace}
           />
         );

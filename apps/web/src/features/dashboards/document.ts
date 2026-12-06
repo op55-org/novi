@@ -122,6 +122,30 @@ export function unsavedQueries(
   return changed;
 }
 
+/**
+ * Whether `saved` is the dashboard as `read` has it, to what its cards say
+ * of their questions.
+ */
+export function sameRead(saved: DashboardDraft, read: Dashboard): boolean {
+  return sameExpr(saved, draftOf(read));
+}
+
+/**
+ * The questions `read` shows on cards otherwise than `saved` does, by
+ * question id: a card of the same id showing the same question, read anew.
+ */
+export function questionsRead(saved: DashboardDraft, read: Dashboard): Map<string, CardQuestion> {
+  const before = new Map(saved.cards.map((card) => [card.id, card]));
+  const changed = new Map<string, CardQuestion>();
+  for (const card of read.cards) {
+    if (card.kind !== "question") continue;
+    const was = before.get(card.id);
+    if (was?.kind !== "question" || was.questionId !== card.questionId) continue;
+    if (!sameExpr(was.question, card.question)) changed.set(card.questionId, card.question);
+  }
+  return changed;
+}
+
 /** Whether two drafts would save the same document. */
 export function sameDraft(a: DashboardDraft, b: DashboardDraft): boolean {
   return sameExpr(documentOf(a, 1), documentOf(b, 1));

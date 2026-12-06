@@ -41,6 +41,11 @@ export interface QuestionCardProps {
   missing: { id: string; name: string } | null;
   /** The filters with values that are wired to it, in words, for "No rows match". */
   filtered: string;
+  /**
+   * The key the page plans for it now (`PlannedCard.key`), or null when it
+   * is not planned: an answer asked with another key is out of date.
+   */
+  planned: string | null;
   onPlace: (id: string, box: Box) => void;
 }
 
@@ -59,6 +64,7 @@ export const QuestionCard = memo(function QuestionCard({
   saved,
   missing,
   filtered,
+  planned,
   onPlace,
 }: QuestionCardProps) {
   const { runner, dispatch, actions } = useDashboard();
@@ -118,8 +124,12 @@ export const QuestionCard = memo(function QuestionCard({
       ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
-  // An answer to another revision of the question takes no clicks until it is run again.
-  const outOfDate = state.outOfDate && run.status === "done";
+  // An answer to another revision of the question, or to what the page asked before, takes no
+  // clicks until it is run again.
+  const outOfDate =
+    run.status === "done" &&
+    (state.outOfDate ||
+      (planned !== null && state.answered !== null && state.answered !== planned));
   const refused = isNoviError(failure) && failure.code === "forbidden";
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;

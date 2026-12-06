@@ -99,7 +99,9 @@ export type EditorAction =
   /**
    * A question read again (it changed under its cards): every card that
    * shows it shows it as read now, in every draft of the history and in
-   * what is saved. Not a change of the person's, so not a step of undo.
+   * what is saved, but for a draft in which the person changed it (one of
+   * the dashboard's own). Not a change of the person's, so not a step of
+   * undo.
    */
   | { type: "question-read"; questionId: string; question: CardQuestion }
   | { type: "duplicate-card"; id: string; newId: string }
@@ -359,12 +361,16 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       });
     }
     case "question-read": {
-      const read = (each: DashboardDraft): DashboardDraft =>
-        mapCards(each, (card) =>
+      const savedOwned = state.saved.questions.find((each) => each.id === action.questionId);
+      const read = (each: DashboardDraft): DashboardDraft => {
+        const mine = each.questions.find((question) => question.id === action.questionId);
+        if (mine && !(savedOwned && sameOwned(mine, savedOwned))) return each;
+        return mapCards(each, (card) =>
           card.kind === "question" && card.questionId === action.questionId
             ? { ...card, question: action.question }
             : card,
         );
+      };
       return {
         ...state,
         saved: read(state.saved),
@@ -535,6 +541,13 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         ? initialEditor(action.dashboard)
         : { ...state, past: [], present: state.saved, future: [], merging: null };
   }
+}
+
+/** Whether two drafts of one of the dashboard's own questions are the same, whatever revision each was read at. */
+function sameOwned(a: OwnedQuestion, b: OwnedQuestion): boolean {
+  const { revision: _a, ...left } = a;
+  const { revision: _b, ...right } = b;
+  return sameExpr(left, right);
 }
 
 /** Overrides without the ones put back to the question's own. */
