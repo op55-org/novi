@@ -1134,7 +1134,7 @@ query work is rows in that database.
 
 | What | Where | Held while |
 | --- | --- | --- |
-| Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next heartbeat of any server deletes one that lapsed |
+| Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next round of any server deletes one that lapsed |
 | Its part of each source's limit | `source_shares`, by class of work | Its row in `servers` is |
 | The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed on each heartbeat, never past the run's deadline) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
@@ -1146,25 +1146,65 @@ second while its signals do not arrive (the connection is lost; PGlite).
 A signal says only "look again", so a lost one delays a waiter and never
 strands it.
 
+**Heartbeat.** The heartbeat is one statement on a connection of its own,
+on a timer of its own: it waits for no request, no rebalance, and no lock.
+What follows it (renewing claims' leases, dividing places again, deleting
+the rows of servers that died) runs on the pool, on its own.
+
+- A server counts itself **current** from when its last good heartbeat was
+  *sent* until 6 seconds later, measured on both its monotonic clock and
+  its wall clock: a process that was suspended (a paused virtual machine)
+  may find its monotonic clock stood still while time passed. A rebalance
+  also reads the database's clock in its transaction, and a server whose
+  row has lapsed by it is not current until a heartbeat succeeds. A server
+  that is not current starts nothing beyond what it runs.
+- A heartbeat that finds its row gone writes it again, and the server
+  holds nothing at any source (its rows went with the old one) before it
+  counts as current; the rebalance after the heartbeat writes what it
+  holds.
+
 **Limits.** A server takes places at a source only where the parts the
 servers that are up hold together stay within the limit: each server
-writes only its own part, inside a transaction holding the source's
-advisory lock, after reading the others'. The limit is divided among the
-servers that want places, the same way by each: one place at a time to
-the server holding fewest, and among equals to the one whose run has
-waited longest, within the class caps. A server holds what its statements
-use and up to its part where others leave room; one whose part shrank
-gives places back as its statements end, and the server whose part grew
-takes them then.
+writes only its own part, inside a transaction (read committed, whatever
+the database's default) holding the source's advisory lock, after reading
+the others'. Waiting for the lock is limited to 2 seconds; a rebalance
+that waits longer is given up and tried again a poll interval later.
 
+- **The division.** The limit is divided among the servers that want
+  places, the same way by each: one place at a time to the server holding
+  fewest, and among equals to the one whose run has waited longest (as
+  whole milliseconds, the same number in every server's division), within
+  the class caps. A server takes room only where the others neither hold
+  it nor are owed it by that division, so a place a server lets go goes to
+  the server owed it.
+- **Giving back.** A server holds what its statements use and up to its
+  part. One holding more than its part gives the rest back at once, and
+  the rest of what it runs as each statement ends; one whose place falls
+  idle gives it back after 100 ms. While another server wants more than it
+  holds, each statement that ends here starts the division again before
+  anything starts on the place it left.
+- **The snapshot.** A rebalance takes what its server runs, once it holds
+  the lock, as the least its row may say; from then until the commit is
+  known, its server starts nothing beyond what ran then. So what a
+  server's row says it holds is never less than what it runs when the row
+  is committed.
+- **The gate** is told whenever what any class may use changes.
 - **The guarantee:** the statements Novi runs on a source at once never
   exceed its limit, except (a) statements of a server whose row lapsed
-  (it died, or lost the database for 10 seconds), which are no longer
-  counted and may run on in the engine until it notices; and (b) after an
-  administrator lowers the limit, statements already running. A server
-  starts nothing once its last good heartbeat is 6 seconds old, and a
-  server that stops cancels its statements and gives its places back once
-  they have ended (or after 5 seconds).
+  (it died, was suspended, or lost the database for 10 seconds), which are
+  no longer counted and may run on in the engine until it notices; and
+  (b) after an administrator lowers the limit, statements already running.
+  A server starts nothing once its last good heartbeat was sent 6 seconds
+  ago, by either clock. A server frozen inside a rebalance holds the
+  source's lock until the database ends its idle transaction (5 seconds,
+  [With PostgreSQL](running.md#with-postgresql)); meanwhile the other
+  servers keep what they hold, their heartbeats go on, and a run that needs
+  a new place at that source waits.
+- **How fast places move.** With three servers asking one 20 ms question
+  after another on a source limited to one or two statements, at the
+  timings Novi ships with, no run is refused and none waits more than
+  2 seconds (one heartbeat); in the tests the longest wait was under half
+  a second, and the source ran 40 to 85% of what it could.
 - Places follow demand: a server holds none at a source it does not use,
   so one busy server may use the whole limit, and a limit smaller than
   the number of servers is shared by the servers that want it.

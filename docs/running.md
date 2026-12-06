@@ -97,10 +97,23 @@ it, and through it they act as one installation:
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
 | Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
 
-Each server listens for the others' signals on one connection of its own,
-besides its pool; a connection pooler in front of PostgreSQL must let
-`LISTEN` through (session pooling), or the servers fall back to looking
-five times a second while they wait.
+Each server opens three kinds of connection: its pool (10), one for its
+heartbeat, and one it listens for the others' signals on. A connection
+pooler in front of PostgreSQL must let `LISTEN` through (session
+pooling), or the servers fall back to looking five times a second while
+they wait.
+
+**Limits on every connection.** Novi sets these on each session as it
+opens (by statements, so a pooler that refuses connection parameters
+still works):
+
+| Limit | Value | So that |
+| --- | --- | --- |
+| A statement (`statement_timeout`) | 60 seconds; 5 for a heartbeat, which the server also gives up itself | No statement holds a connection or a lock indefinitely |
+| A transaction left idle (`idle_in_transaction_session_timeout`) | 5 seconds | A server frozen inside a transaction (a paused virtual machine, a stopped process) loses its session, and the locks it held |
+| Waiting for a data source's lock while dividing places | 2 seconds, then tried again | A stuck rebalance holds up no other |
+| Opening a connection | 10 seconds | |
+| Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
 **What an administrator sets per data source** (the admin form shows neither yet; set them through the API,
 `PATCH /api/v1/datasources/:id`):

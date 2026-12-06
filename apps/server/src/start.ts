@@ -82,7 +82,7 @@ async function runServer(
     logger,
     secrets: createSecretBox(runtime.secretKeys),
     webDist: DEFAULT_WEB_DIST,
-    cluster: signals === null ? null : { signals },
+    cluster: signals === null ? null : { signals, heartbeat: runtime.database.heartbeat },
   });
   await novi.start();
   try {
