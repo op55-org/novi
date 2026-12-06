@@ -10,6 +10,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  TLS_REFUSED,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -17,9 +18,13 @@ import { checkedSocket, connectChecked } from "../../net.ts";
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
+  CONFIRMED,
   RunControl,
   runLabel,
+  unconfirmed,
   untilStopped,
+  waitedOut,
 } from "../../run-control.ts";
 import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -29,10 +34,13 @@ import type {
   RunColumn,
   RunHandle,
   RunOptions,
+  RunRead,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import { type ServerSettings, tlsOptions } from "../server-settings.ts";
+import { type OversizeRow, type RowGate, rowGate } from "./row-gate.ts";
 
 /**
  * What engines that speak PostgreSQL's protocol share, through `pg`: a pool
@@ -46,8 +54,11 @@ const BATCH_SIZE = 2000;
 /** Rows of the first read, before the rows' size is known, where the types do not bound it. */
 const FIRST_READ = 64;
 /**
- * The most bytes of rows one read may bring, by the bound of the columns'
- * types (`WireEngine.rowBytes`); a read always brings at least one row.
+ * About how many bytes of rows one read asks for, by the columns' declared
+ * sizes (`WireEngine.rowBytes`); a read asks for at least one row. This
+ * sizes reads, to spare round trips; what the client holds is bounded by
+ * the run's budget through the row gate (`row-gate.ts`), whatever the
+ * types declare.
  */
 const FETCH_BYTES = 4 * BATCH_BYTES;
 /** How long the cancel request's own connection may take. */
@@ -59,6 +70,12 @@ const CONNECT_TIMEOUT_MS = 15_000;
  * A run waits for one as long as its own time limit allows.
  */
 const POOL_WAIT_MS = 15_000;
+/**
+ * How long, after a statement ended, the engine's record of it is asked for
+ * what it read (`WireEngine.recordedRead`), and the time limit of each ask.
+ */
+const RECORD_WAIT_MS = 15_000;
+const RECORD_ASK_MS = 10_000;
 
 /** What differs between engines that speak PostgreSQL's protocol. */
 export interface WireEngine {
@@ -95,12 +112,21 @@ export interface WireEngine {
    */
   cancelGraceMs: number | null;
   /**
-   * The most bytes one row of these columns can take as text, from their
-   * types; absent where a type has no such bound. Given, the first read
-   * brings one row and each read at most `FETCH_BYTES` by this bound, so
-   * the client never holds more than that, or one row.
+   * About how many bytes one row of these columns takes as text, from their
+   * declared sizes; absent where types declare none. Given, the first read
+   * asks for one row and each read for about `FETCH_BYTES` by this size. It
+   * sizes reads only: a declared size may be wrong (an expression's text
+   * without a length), and the row gate bounds what is held.
    */
   rowBytes?: ((fields: readonly pg.FieldDef[]) => number) | undefined;
+  /**
+   * What the statement labelled `label` read, from the engine's record of
+   * it, for an engine that records that only once a statement has ended:
+   * the totals once the record says it ended, null before. Asked on a
+   * client of the pool after the run's statement has ended, however it
+   * ended. Absent where the engine does not say.
+   */
+  recordedRead?: ((client: pg.PoolClient, label: string) => Promise<RunRead | null>) | undefined;
 }
 
 function readCursor(
@@ -118,6 +144,8 @@ function readCursor(
 /** A client checked out for one run, and how far the run got. */
 interface Lease {
   client: pg.PoolClient;
+  /** Keeps the client from taking in a row larger than the run may still read. */
+  gate: RowGate;
   cursor: Cursor | null;
   /** The read in flight, if any. */
   reading: Promise<unknown> | null;
@@ -137,12 +165,20 @@ interface Lease {
    * not say it ended, so it may run until `deadline`.
    */
   cut: boolean;
-  /** Settles once the client is given back and the statement has ended in the engine. */
-  ended: Promise<void>;
-  end: () => void;
+  /**
+   * Settles once the client is given back and the statement has ended in
+   * the engine: confirmed, or waited out to `deadline` where the connection
+   * was cut.
+   */
+  ended: Promise<StopOutcome>;
+  end: (outcome: StopOutcome) => void;
 }
 
 const ignore = () => undefined;
+
+/** Why a stop whose connection was cut is not confirmed. */
+const CUT =
+  "The database did not say the statement stopped before its connection was cut; Novi waited out the statement's own time limit.";
 
 /**
  * A client that gives up opening its connection, signing in included,
@@ -166,6 +202,7 @@ export class WirePool {
   readonly #where: string;
   /** Clients checked out, so that `close` can end their runs. */
   readonly #leases = new Set<Lease>();
+  #closed = false;
 
   constructor(settings: ServerSettings, context: ConnectContext, engine: WireEngine) {
     this.#settings = settings;
@@ -208,11 +245,7 @@ export class WirePool {
     if (network !== undefined) return unavailable(network);
     const tls = tlsMessage(error);
     if (tls !== undefined) return unavailable(tls);
-    if (/does not support SSL/i.test(message)) {
-      return unavailable(
-        "The server does not accept encrypted connections. Turn encryption off for this data source, or enable TLS on the server.",
-      );
-    }
+    if (/does not support SSL/i.test(message)) return unavailable(TLS_REFUSED);
     if (/timeout expired|timeout exceeded|connection timeout/i.test(message)) {
       return unavailable(
         `Novi could not connect to ${this.#where} in time. Check the host and port, and that a firewall lets Novi's server through.`,
@@ -288,12 +321,13 @@ export class WirePool {
     }
     // A checked-out client reports socket errors as events; the run sees them as failures.
     client.on("error", ignore);
-    let end: () => void = ignore;
-    const ended = new Promise<void>((resolve) => {
+    let end: (outcome: StopOutcome) => void = ignore;
+    const ended = new Promise<StopOutcome>((resolve) => {
       end = resolve;
     });
     const lease: Lease = {
       client,
+      gate: rowGate(client),
       cursor: null,
       reading: null,
       failed: false,
@@ -315,6 +349,7 @@ export class WirePool {
    */
   async #finish(lease: Lease): Promise<void> {
     const { client } = lease;
+    lease.gate.unwatch();
     try {
       // A read still in flight (the run was stopped) ends once the cancel
       // request or the grace timer has acted; a failed read leaves no portal.
@@ -344,9 +379,13 @@ export class WirePool {
       client.release(true);
     } finally {
       this.#leases.delete(lease);
-      const left = lease.cut && lease.deadline !== null ? lease.deadline - Date.now() : 0;
-      if (left > 0) setTimeout(lease.end, left).unref();
-      else lease.end();
+      // A statement whose connection was cut is not known to have ended
+      // before the engine's own time limit for it has passed.
+      if (lease.cut && lease.deadline !== null) {
+        void waitedOut(lease.deadline, unconfirmed(CUT)).then(lease.end);
+      } else {
+        lease.end(CONFIRMED);
+      }
     }
   }
 
@@ -419,6 +458,14 @@ export class WirePool {
       this.#stop(lease);
       options.lingering?.(lease.ended);
     });
+    // What the statement read, once it has ended, where the engine records it.
+    const recorded = engine.recordedRead;
+    const report = options.reportRead;
+    if (recorded !== undefined && report !== undefined) {
+      void lease.ended.then(() => {
+        if (lease.deadline !== null) void this.#reportRecorded(label, recorded, report);
+      });
+    }
     let first: { rows: unknown[][]; fields: pg.FieldDef[] };
     // Reads are sized from the rows read so far, so a batch holds about
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
@@ -461,10 +508,12 @@ export class WirePool {
       lease.cursor = cursor;
       // The engine's limit counts from the statement's start, a little after this.
       lease.deadline = Date.now() + limit;
+      lease.gate.watch(meter.rowLimit);
       const reading = readCursor(cursor, firstRead);
       lease.reading = reading;
       first = await untilStopped(reading, control);
       lease.reading = null;
+      markOversize(first.rows, lease.gate.take());
       lease.complete = first.rows.length < firstRead;
       const bound = engine.rowBytes?.(first.fields);
       if (bound !== undefined) {
@@ -484,15 +533,18 @@ export class WirePool {
     const source: BatchSource = {
       read: async () => {
         if (pending.length > 0) return take([]);
-        if (lease.complete || lease.cursor === null) return null;
+        // A read of fewer rows than asked for reached the portal's end.
+        if (lease.complete || lease.cursor === null) return COMPLETE;
         const size = readSize();
+        lease.gate.watch(meter.rowLimit);
         const reading = readCursor(lease.cursor, size);
         lease.reading = reading;
         try {
           const next = await untilStopped(reading, control);
           lease.reading = null;
+          markOversize(next.rows, lease.gate.take());
           if (next.rows.length < size) lease.complete = true;
-          return next.rows.length === 0 ? null : take(next.rows);
+          return next.rows.length === 0 ? COMPLETE : take(next.rows);
         } catch (error) {
           if (control.reason === null) {
             lease.reading = null;
@@ -511,14 +563,58 @@ export class WirePool {
     };
   }
 
+  /**
+   * Reports what the statement labelled `label` read, from the engine's
+   * record of it, once the record says it ended: asked again, less often
+   * each time, for up to `RECORD_WAIT_MS`. Nothing is reported where no
+   * final record appears by then, or where it cannot be read.
+   */
+  async #reportRecorded(
+    label: string,
+    recorded: NonNullable<WireEngine["recordedRead"]>,
+    report: (read: RunRead) => void,
+  ): Promise<void> {
+    const until = Date.now() + RECORD_WAIT_MS;
+    for (
+      let wait = 250;
+      !this.#closed && Date.now() + wait <= until;
+      wait = Math.min(wait * 2, 4000)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, wait).unref());
+      try {
+        const read = await this.session(RECORD_ASK_MS, (client) => recorded(client, label));
+        if (read !== null) {
+          report(read);
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+  }
+
   /** Ends runs in flight and closes the pool. */
   async close(): Promise<void> {
+    this.#closed = true;
     // Runs in flight end at once: their connections are cut, which fails
     // their reads, and they give the clients back destroyed.
     for (const lease of this.#leases) {
       if (lease.reading !== null) lease.client.connection.stream.destroy();
     }
     await withTimeout(this.#pool.end(), 5000).catch(ignore);
+  }
+}
+
+/**
+ * Rows the gate kept from the client, as they are handed over: the first
+ * value an `OversizeValue` of the row's size, the rest missing. The rows end
+ * there (`BatchStream`).
+ */
+function markOversize(rows: unknown[][], kept: readonly OversizeRow[]): void {
+  for (const { row, bytes } of kept) {
+    const fields = rows[row];
+    if (fields !== undefined)
+      rows[row] = fields.map((_, index) => (index === 0 ? { oversize: bytes } : null));
   }
 }
 

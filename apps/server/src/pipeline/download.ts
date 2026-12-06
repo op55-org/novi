@@ -196,8 +196,9 @@ function fileResponse(
           const next = await batches.next();
           if (ended) return;
           if (next.done) {
+            // Rows the driver says were cut end the file at a limit, as Novi's own do.
             controller.close();
-            end(undefined, true);
+            end(undefined, next.value.complete);
             return;
           }
           let text = "";

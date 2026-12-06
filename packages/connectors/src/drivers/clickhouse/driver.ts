@@ -27,9 +27,14 @@ import {
 import {
   type BatchSource,
   BatchStream,
+  COMPLETE,
+  CONFIRMED,
+  cutBy,
   RunControl,
   runLabel,
+  unconfirmed,
   untilStopped,
+  waitedOut,
 } from "../../run-control.ts";
 import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -41,11 +46,12 @@ import type {
   IntrospectedTable,
   IntrospectOptions,
   RunColumn,
+  RunEnd,
   RunHandle,
   RunOptions,
-  RunRead,
   RunRequest,
   SqlParam,
+  StopOutcome,
 } from "../../types.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
@@ -60,21 +66,26 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  */
 
 const ROWS_PER_BATCH = 2000;
-/** How long a run that stops may wait for the server to confirm its statement ended. */
+/** The longest line of a statement of Novi's own (the catalog, a stop) the driver reads. */
+const OWN_LINE_BYTES = 16 * 1024 * 1024;
+/** How long the server has to answer a request to stop a statement. */
 const KILL_GRACE_MS = 5000;
+/**
+ * The connections that carry requests to stop statements, besides the
+ * pool's: a stop never waits behind the statements it stops.
+ */
+const KILL_CONNECTIONS = 1;
+/**
+ * How long, after a statement ended other than at the end of its rows, the
+ * server's query log is asked for its totals: the log is written every
+ * 7.5 s by default.
+ */
+const QUERY_LOG_WAIT_MS = 15_000;
 /** A pooled connection unused this long is closed: the server closes them after 30 s idle. */
 const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog. */
 const INTROSPECT_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
-/**
- * The server's result limit in bytes, as a multiple of Novi's byte budget.
- * ClickHouse counts a block's bytes in memory, which for empty text in a
- * `Nullable` column is about 3.4 times what Novi counts; at 8 times, a
- * result the server cuts short has always passed Novi's own budget first,
- * so Novi knows it was cut.
- */
-const RESULT_BYTES_FACTOR = 8;
 /** The oldest ClickHouse whose SQL the dialect writes (the analyzer, `enable_analyzer`). */
 const OLDEST = [24, 3] as const;
 
@@ -116,6 +127,8 @@ const OUTPUT = {
   output_format_json_quote_denormals: 1,
   output_format_json_validate_utf8: 1,
   output_format_json_named_tuples_as_objects: 1,
+  // A line's bytes then track Novi's measure of its values, which bounds a read.
+  output_format_json_escape_forward_slashes: 0,
   output_format_decimal_trailing_zeros: 0,
   date_time_output_format: "iso",
   http_write_exception_in_output_format: 1,
@@ -288,7 +301,11 @@ export function clickhouseDriver(): Driver {
       // Each statement runs with `readonly = 2`; there are no transactions.
       readOnly: "statement",
       binds: true,
-      limits: { time: true, rows: true, bytes: true, read: true },
+      // ClickHouse counts a result's bytes as its blocks hold them, which
+      // cannot be related to Novi's measure (a `FixedString` of padding is
+      // large to ClickHouse and empty to Novi), and its limit ends a result
+      // without saying so: Novi's own measure is the only byte limit.
+      limits: { time: true, rows: true, bytes: false, read: true },
       billsByRead: false,
     },
     async connect(config, context) {
@@ -306,8 +323,14 @@ interface Lease {
   lines: LineReader | null;
   /** Whether every line was read. */
   complete: boolean;
-  /** The confirmation that the statement ended, once asked for. */
-  killing: Promise<void> | null;
+  /** When the server's own time limit ends the statement at the latest (epoch milliseconds). */
+  deadline: number;
+  /** Told how the statement ended once it was stopped (`RunOptions.lingering`). */
+  lingering: RunOptions["lingering"];
+  /** How the stop ended, once one was sent. */
+  stopped: Promise<StopOutcome> | null;
+  /** Called once the server confirmed a stopped statement ended. */
+  ended: (() => void) | null;
 }
 
 const ignore = () => undefined;
@@ -317,8 +340,13 @@ class ClickHouseConnection implements Connection {
   readonly #context: ConnectContext;
   readonly #client: ClickHouseClient;
   readonly #agent: http.Agent;
+  /** Sends the requests that stop statements, on connections of its own. */
+  readonly #killer: ClickHouseClient;
+  readonly #killAgent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
+  /** Requests to stop statements still waiting for the server's answer. */
+  readonly #kills = new Set<Promise<StopOutcome>>();
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
   #closed = false;
@@ -327,20 +355,10 @@ class ClickHouseConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
-    this.#agent = makeAgent(settings, context);
-    const scheme = settings.tls === "disable" ? "http" : "https";
-    this.#client = createClient({
-      url: `${scheme}://${settings.host}:${settings.port}`,
-      username: settings.user,
-      password: settings.password ?? "",
-      database: settings.database,
-      application: "Novi",
-      http_agent: this.#agent,
-      // Novi's own limits end requests; the client's would cut a slow statement short.
-      request_timeout: 2_147_483_647,
-      // Errors reach Novi through the run; the client logs nothing of its own.
-      log: { level: ClickHouseLogLevel.OFF },
-    });
+    this.#agent = makeAgent(settings, context, settings.size);
+    this.#client = makeClient(settings, this.#agent);
+    this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
+    this.#killer = makeClient(settings, this.#killAgent);
   }
 
   /** Maps a failure to a `NoviError` a person can act on, with secrets removed. */
@@ -447,6 +465,7 @@ class ClickHouseConnection implements Connection {
     text: string,
     params: readonly SqlParam[],
     settings: Record<string, string | number>,
+    client: ClickHouseClient = this.#client,
   ): Promise<LineReader> {
     await this.#check();
     const boundary = `----novi-${randomUUID()}`;
@@ -454,45 +473,83 @@ class ClickHouseConnection implements Connection {
     params.forEach((value, index) => {
       parts.push(part(boundary, `param_p${index + 1}`, paramText(value)));
     });
-    const result = await this.#client.exec({
+    const result = await client.exec({
       query: `${parts.join("")}--${boundary}--\r\n`,
       query_id: lease.queryId,
       abort_signal: lease.controller.signal,
       clickhouse_settings: settings as never,
       http_headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
     });
-    const lines = new LineReader(result.stream as Readable);
+    const tag = result.response_headers[EXCEPTION_TAG];
+    const lines = new LineReader(result.stream as Readable, typeof tag === "string" ? tag : null);
     lease.lines = lines;
     return lines;
   }
 
-  #lease(queryId: string): Lease {
+  /**
+   * A run's hold on a request: `queryId` names its statement in the server,
+   * which ends it by `deadline` at the latest; `lingering` is told how a
+   * stop ended.
+   */
+  #lease(queryId: string, deadline: number, lingering?: RunOptions["lingering"]): Lease {
     const lease: Lease = {
       queryId,
       controller: new AbortController(),
       lines: null,
       complete: false,
-      killing: null,
+      deadline,
+      lingering,
+      stopped: null,
+      ended: null,
     };
     this.#leases.add(lease);
     return lease;
   }
 
   /**
-   * Stops a run's statement in the server: the request is aborted, and
-   * `KILL QUERY` by its id returns once the statement has ended.
+   * Stops a run's statement in the server, once: the request is aborted at
+   * once, which frees its connection, and `KILL QUERY` by the statement's id
+   * asks the server to confirm it ended. The caller is not held up; how the
+   * stop ended goes to the lease's `lingering`.
    */
-  #stop(lease: Lease): Promise<void> {
-    if (lease.killing === null) {
+  #stop(lease: Lease): Promise<StopOutcome> {
+    if (lease.stopped === null) {
       lease.controller.abort();
       lease.lines?.destroy();
-      lease.killing = this.#kill(lease.queryId);
+      const attempt = this.#kill(lease.queryId);
+      this.#kills.add(attempt);
+      void attempt.then(() => this.#kills.delete(attempt));
+      // A stop the server did not confirm counts until the statement's own time limit has passed.
+      lease.stopped = attempt.then((outcome) => {
+        if (!outcome.confirmed) return waitedOut(lease.deadline, outcome);
+        lease.ended?.();
+        return outcome;
+      });
+      lease.lingering?.(lease.stopped);
     }
-    return lease.killing;
+    return lease.stopped;
   }
 
-  async #kill(queryId: string): Promise<void> {
-    const killer = this.#lease(`novi-kill-${randomUUID()}`);
+  /**
+   * Asks the server to stop the statement `queryId` and says how that went.
+   * `KILL QUERY … SYNC` answers once the statements it stopped have ended,
+   * one row each, and fails with `NOTHING_TO_KILL` when none by that id is
+   * running: either way the statement has ended. A statement the server had
+   * received but not yet started when its request was aborted is not in
+   * its list yet; it starts and stops at its first check that the request
+   * is gone (`cancel_http_readonly_queries_on_client_close`).
+   */
+  async #kill(queryId: string): Promise<StopOutcome> {
+    const killer: Lease = {
+      queryId: `novi-kill-${randomUUID()}`,
+      controller: new AbortController(),
+      lines: null,
+      complete: false,
+      deadline: Date.now() + KILL_GRACE_MS,
+      lingering: undefined,
+      stopped: null,
+      ended: null,
+    };
     const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
     timer.unref();
     try {
@@ -501,30 +558,86 @@ class ClickHouseConnection implements Connection {
         "KILL QUERY WHERE query_id = {p1:String} SYNC",
         [queryId],
         { readonly: 2, default_format: "JSONCompactEachRowWithProgress" },
+        this.#killer,
       );
-      while ((await lines.next()) !== null) {
-        // The answer lists the statements it stopped; it is enough that it came.
+      let status = -1;
+      const unfinished = new Set<string>();
+      for (;;) {
+        const message = await lines.next(OWN_LINE_BYTES);
+        if (message === null) break;
+        if (message === TOO_LONG) throw new Error("its answer was too long to read");
+        if (message.meta !== undefined) {
+          status = message.meta.findIndex((column) => column.name === "kill_status");
+        }
+        const value = message.row?.[status];
+        if (message.row !== undefined && value !== "finished") unfinished.add(String(value));
       }
-    } catch {
-      // The statement ends anyway when its request is gone (the server cancels it).
+      killer.complete = true;
+      if (unfinished.size === 0) return CONFIRMED;
+      return unconfirmed(
+        `ClickHouse answered the request to stop the statement with ${[...unfinished].join(", ")}; Novi waited out the statement's own time limit.`,
+      );
+    } catch (error) {
+      if (errorField(error, "code") === NOTHING_TO_KILL) return CONFIRMED;
+      const why = killer.controller.signal.aborted
+        ? `ClickHouse did not answer the request to stop the statement within ${KILL_GRACE_MS / 1000} seconds`
+        : `ClickHouse refused the request to stop the statement: ${messageOf(this.#translate(error))}`;
+      return unconfirmed(`${why}. Novi waited out the statement's own time limit.`);
     } finally {
       clearTimeout(timer);
-      this.#leases.delete(killer);
+      if (!killer.complete) killer.controller.abort();
     }
   }
 
-  /** Gives back what a run holds: its request read to the end, or stopped in the server. */
+  /**
+   * Gives back what a run holds: its request read to the end, or stopped.
+   * A stop frees the request at once; the statement's end is accounted for
+   * through `lingering`.
+   */
   async #release(lease: Lease): Promise<void> {
-    try {
-      if (!lease.complete) await this.#stop(lease);
-    } finally {
-      this.#leases.delete(lease);
+    if (!lease.complete) void this.#stop(lease);
+    this.#leases.delete(lease);
+  }
+
+  /**
+   * What the statement `queryId` read, from the server's query log, once it
+   * has ended other than at the end of its rows (stopped, cut, failed). The
+   * log is written a few seconds after a statement ends, so it is asked
+   * again, less often each time, for up to `QUERY_LOG_WAIT_MS`, on the
+   * connections kept for stops. Null where it has no entry by then (the
+   * log may be off, or not readable by this user).
+   */
+  async #loggedRead(queryId: string): Promise<{ rows: number; bytes: number } | null> {
+    const until = Date.now() + QUERY_LOG_WAIT_MS;
+    for (
+      let wait = 250;
+      !this.#closed && Date.now() + wait <= until;
+      wait = Math.min(wait * 2, 4000)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, wait).unref());
+      try {
+        const [row] = await this.#rows(
+          `SELECT read_rows, read_bytes FROM system.query_log
+           WHERE event_date >= yesterday() AND query_id = {p1:String} AND type != 'QueryStart'
+           LIMIT 1`,
+          [queryId],
+          this.#killer,
+        );
+        if (row !== undefined) return { rows: Number(row[0]), bytes: Number(row[1]) };
+      } catch {
+        return null;
+      }
     }
+    return null;
   }
 
   /** Every row of a statement of Novi's own (the catalog, the version). */
-  async #rows(text: string, params: readonly SqlParam[] = []): Promise<unknown[][]> {
-    const lease = this.#lease(runLabel(randomUUID()));
+  async #rows(
+    text: string,
+    params: readonly SqlParam[] = [],
+    client: ClickHouseClient = this.#client,
+  ): Promise<unknown[][]> {
+    const lease = this.#lease(runLabel(randomUUID()), Date.now() + INTROSPECT_TIMEOUT_MS);
     const timer = setTimeout(() => lease.controller.abort(), INTROSPECT_TIMEOUT_MS);
     timer.unref();
     try {
@@ -533,11 +646,15 @@ class ClickHouseConnection implements Connection {
         text,
         params,
         this.#statementSettings({ max_execution_time: INTROSPECT_TIMEOUT_MS / 1000 }),
+        client,
       );
       const rows: unknown[][] = [];
       for (;;) {
-        const message = await lines.next();
+        const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
+        if (message === TOO_LONG) {
+          throw unavailable("ClickHouse's catalog holds an entry too large to read.");
+        }
         if (message.row !== undefined) rows.push(message.row);
       }
       lease.complete = true;
@@ -700,32 +817,47 @@ class ClickHouseConnection implements Connection {
     const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();
-    const lease = this.#lease(label);
+    const limit = RunControl.engineLimit(options, startedAt);
+    const lease = this.#lease(label, startedAt + limit, options.lingering);
     control.onStop(() => {
       void this.#stop(lease);
     });
-    const read: { rows: number | null; bytes: number | null; final: boolean } = {
-      rows: null,
-      bytes: null,
-      final: false,
-    };
+    // What the statement read: its progress as it goes, its totals at the
+    // end of its rows, or from the query log once it ended otherwise.
+    const report = options.reportRead;
+    let reported: { rows: number; bytes: number } | null = null;
     const progress = (message: Message) => {
       if (message.progress === undefined) return;
-      read.rows = Number(message.progress.read_rows);
-      read.bytes = Number(message.progress.read_bytes);
+      reported = {
+        rows: Number(message.progress.read_rows),
+        bytes: Number(message.progress.read_bytes),
+      };
+      report?.({ ...reported, billedBytes: null, final: false });
     };
-    // The result limits are always Novi's: a profile's own, cut short with
-    // `break`, would end a result early without saying so. A limit on what is
+    if (report !== undefined) {
+      lease.ended = () => {
+        void this.#loggedRead(label).then((read) => {
+          if (read !== null) report({ ...read, billedBytes: null, final: true });
+        });
+      };
+    }
+    // The result limits are always Novi's: a profile's own would end a
+    // result early without saying so. The row limit stops with `break`,
+    // which returns at least the limit's rows before it stops, so a result
+    // of fewer rows reached its end and one of as many is said to be cut.
+    // There is no byte limit (see `capabilities.limits`). A limit on what is
     // read fails the statement (`read_overflow_mode` is `throw`), so the
     // profile's own stays when the run sets none.
+    const rowLimit = options.maxRows ?? 0;
     const settings = this.#statementSettings({
-      max_execution_time: RunControl.engineLimit(options, startedAt) / 1000,
-      max_result_rows: options.maxRows ?? 0,
-      max_result_bytes:
-        options.maxBytes === undefined ? 0 : Math.ceil(options.maxBytes * RESULT_BYTES_FACTOR),
+      max_execution_time: limit / 1000,
+      max_result_rows: rowLimit,
+      max_result_bytes: 0,
       result_overflow_mode: "break",
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
+    // What the run may still read bounds every line read, its columns' too.
+    const meter = new ByteMeter(options.maxBytes);
     let lines: LineReader;
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
@@ -734,8 +866,14 @@ class ClickHouseConnection implements Connection {
       // The columns come first; progress may come before them.
       let meta: Message["meta"];
       for (;;) {
-        const message = await untilStopped(lines.next(), control);
+        const message = await untilStopped(lines.next(meter.rowLimit), control);
         if (message === null) throw new Error("ClickHouse sent no columns.");
+        if (message === TOO_LONG) {
+          throw new NoviError(
+            "query-failed",
+            "This result's columns take more to describe than its size limit allows. Ask for fewer columns.",
+          );
+        }
         progress(message);
         if (message.meta !== undefined) {
           meta = message.meta;
@@ -750,29 +888,37 @@ class ClickHouseConnection implements Connection {
       readers = meta.map((column) => valueReader(column.type));
     } catch (error) {
       control.dispose();
-      const releasing = this.#release(lease);
-      if (control.reason === null) await releasing;
+      await this.#release(lease);
       throw control.settle(this.#translate(error));
     }
-    const meter = new ByteMeter(options.maxBytes);
+    let rows = 0;
+    let end: RunEnd | null = null;
     const source: BatchSource = {
       read: async () => {
+        if (end !== null) return end;
         const batch: DriverValue[][] = [];
         meter.begin();
         while (batch.length < ROWS_PER_BATCH) {
-          const message = await lines.next();
+          const message = await lines.next(meter.rowLimit);
           if (message === null) {
             lease.complete = true;
-            read.final = true;
+            if (reported !== null) report?.({ ...reported, billedBytes: null, final: true });
+            end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
+            break;
+          }
+          // A row past what the run may still read is not taken in.
+          if (message === TOO_LONG) {
+            end = cutBy("bytes");
             break;
           }
           progress(message);
           if (message.row === undefined) continue;
+          rows++;
           const row = message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
           batch.push(row);
           if (!meter.add(row)) break;
         }
-        return batch.length === 0 && lease.complete ? null : batch;
+        return batch.length > 0 ? batch : (end ?? COMPLETE);
       },
       release: () => this.#release(lease),
       translate: this.#translate,
@@ -781,23 +927,21 @@ class ClickHouseConnection implements Connection {
       columns,
       batches: new BatchStream(source, control, null),
       engineId: label,
-      read: (): RunRead => ({
-        rows: read.rows,
-        bytes: read.bytes,
-        billedBytes: null,
-        final: read.final,
-      }),
     };
   }
 
   async close(): Promise<void> {
     // Runs in flight end at once: their requests are aborted, and their
-    // statements killed; nothing new starts.
-    const stopping = [...this.#leases].map((lease) => this.#stop(lease).catch(ignore));
+    // statements killed; nothing new starts. The requests that stop them
+    // are answered (or time out) before their connections close.
+    for (const lease of this.#leases) void this.#stop(lease);
+    this.#leases.clear();
     this.#closed = true;
-    await Promise.all(stopping);
+    await Promise.all(this.#kills);
     await this.#client.close().catch(ignore);
+    await this.#killer.close().catch(ignore);
     this.#agent.destroy();
+    this.#killAgent.destroy();
   }
 }
 
@@ -929,7 +1073,28 @@ function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
  * TLS the form asks for, and whose idle sockets close before the server's
  * do.
  */
-function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
+/** ClickHouse's error when no statement by an id is running. */
+const NOTHING_TO_KILL = "785";
+
+/** A client of the server that sends its requests through `agent`. */
+function makeClient(settings: Settings, agent: http.Agent): ClickHouseClient {
+  const scheme = settings.tls === "disable" ? "http" : "https";
+  return createClient({
+    url: `${scheme}://${settings.host}:${settings.port}`,
+    username: settings.user,
+    password: settings.password ?? "",
+    database: settings.database,
+    application: "Novi",
+    http_agent: agent,
+    // Novi's own limits end requests; the client's would cut a slow statement short.
+    request_timeout: 2_147_483_647,
+    // Errors reach Novi through the run; the client logs nothing of its own.
+    log: { level: ClickHouseLogLevel.OFF },
+  });
+}
+
+/** The connections to the server, at most `size` at once, each host checked as it connects. */
+function makeAgent(settings: Settings, context: ConnectContext, size: number): http.Agent {
   const lookup = (
     hostname: string,
     options: { all?: boolean },
@@ -945,8 +1110,8 @@ function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
   };
   const common = {
     keepAlive: true,
-    maxSockets: settings.size,
-    maxFreeSockets: settings.size,
+    maxSockets: size,
+    maxFreeSockets: size,
     lookup,
   };
   const agent =
@@ -978,6 +1143,14 @@ function makeAgent(settings: Settings, context: ConnectContext): http.Agent {
   return agent;
 }
 
+/**
+ * The response header that names the tag framing an error the server writes
+ * after the response has begun (ClickHouse 25.11 and later). The tag is new
+ * for every response and is not in the body until the error is, so no value
+ * can imitate the frame.
+ */
+const EXCEPTION_TAG = "x-clickhouse-exception-tag";
+
 /** One line of `JSONCompactEachRowWithProgress`. */
 interface Message {
   meta?: { name: string; type: string }[];
@@ -985,69 +1158,130 @@ interface Message {
   progress?: { read_rows: string; read_bytes: string };
 }
 
+/** What `LineReader` gives for a line longer than it was allowed to take in. */
+const TOO_LONG = Symbol("too long");
+
 /**
- * The response's lines, as messages. A statement that fails after rows
- * were sent ends with an `exception` line (`http_write_exception_in_output_format`),
- * or with the tagged block newer servers write instead; either fails the
- * read, so a result cut short by an error never looks complete.
+ * The response's lines, as messages. An error is read from the protocol's
+ * own framing, never from what a row holds: the format's top-level
+ * `exception` object (`http_write_exception_in_output_format`), or the block
+ * newer servers write between `__exception__` lines carrying the response's
+ * tag (`EXCEPTION_TAG`). Either fails the read, so a result cut short by an
+ * error never looks complete. A line that is neither JSON nor that block is
+ * a response Novi cannot read, and fails the read too.
+ *
+ * Each read takes in at most `limit` bytes of a line: a longer one is not
+ * built (its pieces are dropped as they arrive past the limit) and the
+ * reader stops there. Each piece of the response is scanned once, so a line
+ * that arrives in many pieces costs time in proportion to its length.
  */
 class LineReader {
   readonly #stream: Readable;
   readonly #iterator: AsyncIterator<Buffer>;
   readonly #decoder = new TextDecoder();
-  #pending = "";
-  #lines: string[] = [];
-  #index = 0;
+  /** The response's exception tag; null where the server sends none. */
+  readonly #tag: string | null;
+  /** The pieces of the line being read, and how many bytes they hold. */
+  #pieces: Buffer[] = [];
+  #held = 0;
+  /** The piece being scanned, and where its unread part starts. */
+  #piece: Buffer | null = null;
+  #offset = 0;
   #done = false;
 
-  constructor(stream: Readable) {
+  constructor(stream: Readable, tag: string | null) {
     this.#stream = stream;
     this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#tag = tag;
   }
 
-  /** The next message; null once the response has ended. */
-  async next(): Promise<Message | null> {
+  /**
+   * The next message; null once the response has ended; `TOO_LONG` for a
+   * line of more than `limit` bytes, after which nothing more is read.
+   */
+  async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
     for (;;) {
-      if (this.#index < this.#lines.length) {
-        const line = this.#lines[this.#index++] as string;
-        if (line === "") continue;
-        return this.#parse(line);
-      }
-      if (this.#done) {
-        if (this.#pending.trim() === "") return null;
-        const line = this.#pending;
-        this.#pending = "";
-        return this.#parse(line);
-      }
-      const { done, value } = await this.#iterator.next();
-      if (done) {
-        this.#done = true;
-        this.#pending += this.#decoder.decode();
-        continue;
-      }
-      const text = this.#pending + this.#decoder.decode(value, { stream: true });
-      const lines = text.split("\n");
-      this.#pending = lines.pop() ?? "";
-      this.#lines = lines;
-      this.#index = 0;
+      const line = await this.#line(limit);
+      if (line === null || line === TOO_LONG) return line;
+      if (line === "") continue;
+      if (line.startsWith("{")) return parse(line);
+      throw await this.#failure(line, limit);
     }
   }
 
-  #parse(line: string): Message {
-    // JSON text never holds a bare carriage return: this is the tagged error block.
-    if (line.endsWith("\r") || line.includes("__exception__")) {
-      throw serverError([line, ...this.#lines.slice(this.#index), this.#pending].join("\n"));
+  /** The next line without its newline; null once the response has ended. */
+  async #line(limit: number): Promise<string | null | typeof TOO_LONG> {
+    for (;;) {
+      const piece = this.#piece;
+      if (piece !== null) {
+        const newline = piece.indexOf(NEWLINE, this.#offset);
+        const end = newline < 0 ? piece.length : newline;
+        const part = piece.subarray(this.#offset, end);
+        if (this.#held + part.length > limit) return this.#stop();
+        if (newline < 0) {
+          this.#piece = null;
+          if (part.length > 0) {
+            this.#pieces.push(part);
+            this.#held += part.length;
+          }
+        } else {
+          this.#offset = newline + 1;
+          return this.#take(part);
+        }
+      }
+      if (this.#done) return this.#held === 0 ? null : this.#take(Buffer.alloc(0));
+      const { done, value } = await this.#iterator.next();
+      if (done) this.#done = true;
+      else {
+        this.#piece = value;
+        this.#offset = 0;
+      }
     }
-    let message: unknown;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      throw serverError(line);
+  }
+
+  /** The line made of the pieces held and `last`, which ends it. */
+  #take(last: Buffer): string {
+    const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
+    this.#pieces = [];
+    this.#held = 0;
+    return this.#decoder.decode(bytes);
+  }
+
+  /** Stops reading: what is held is dropped, and the response is not read further. */
+  #stop(): typeof TOO_LONG {
+    this.#pieces = [];
+    this.#held = 0;
+    this.#piece = null;
+    this.#done = true;
+    this.destroy();
+    return TOO_LONG;
+  }
+
+  /**
+   * The error a line that is not JSON begins: the server's tagged error
+   * block (`\r`, `__exception__\r`, the tag, the message, the message's
+   * length and the tag, `__exception__\r`), or else the line itself, which
+   * older servers write as plain text.
+   */
+  async #failure(line: string, limit: number): Promise<Error> {
+    const tag = this.#tag;
+    const next = async () => {
+      const read = await this.#line(limit);
+      return read === TOO_LONG ? null : read;
+    };
+    if (tag !== null && (line === "\r" || line === "__exception__\r")) {
+      const opening = line === "\r" ? await next() : line;
+      if (opening === "__exception__\r" && (await next()) === `${tag}\r`) {
+        const message: string[] = [];
+        for (let read = 0; read < MAX_ERROR_LINES; read++) {
+          const text = await next();
+          if (text === null || text.endsWith(` ${tag}\r`)) break;
+          message.push(text);
+        }
+        return serverError(message.join("\n"));
+      }
     }
-    if (typeof message !== "object" || message === null) throw serverError(line);
-    const exception = (message as { exception?: unknown }).exception;
-    if (typeof exception === "string") throw serverError(exception);
-    return message as Message;
+    return serverError(line);
   }
 
   destroy(): void {
@@ -1055,9 +1289,28 @@ class LineReader {
   }
 }
 
+const NEWLINE = 0x0a;
+
+/** The most lines of an error message the driver reads. */
+const MAX_ERROR_LINES = 1000;
+
+/** A line of JSON: one of the format's messages, or the exception object that ends a failed response. */
+function parse(line: string): Message {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    throw serverError(line);
+  }
+  if (typeof message !== "object" || message === null) throw serverError(line);
+  const exception = (message as { exception?: unknown }).exception;
+  if (typeof exception === "string") throw serverError(exception);
+  return message as Message;
+}
+
 /** An error the server wrote into the response, with its code (`Code: 395. DB::Exception: …`). */
 function serverError(text: string): Error {
-  const code = /Code: (\d+)\./.exec(text)?.[1];
-  const message = text.replace(/__exception__|\r/g, "").trim();
+  const code = /^Code: (\d+)\./.exec(text.trim())?.[1];
+  const message = text.trim();
   return code === undefined ? new Error(message) : Object.assign(new Error(message), { code });
 }

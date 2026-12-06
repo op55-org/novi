@@ -189,8 +189,12 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
       param("value", "number"),
       param("digits", "number", { optional: true, literal: true }),
     ],
-    returns: (call) =>
-      call.args.length > 1 ? (firstType(call) === "decimal" ? "decimal" : "float") : "integer",
+    // A whole number rounded to any digits is a whole number; a decimal keeps its kind.
+    returns: (call) => {
+      if (call.args.length === 1) return "integer";
+      const type = firstType(call);
+      return type === "decimal" || type === "integer" ? type : "float";
+    },
     check: (call) => {
       const digits = literalNumber(call, 1);
       return digits !== undefined && (!Number.isInteger(digits) || digits < -10 || digits > 10)

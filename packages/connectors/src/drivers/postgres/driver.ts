@@ -77,7 +77,8 @@ function preamble(timeoutMs: number, label: string): string {
   ].join("; ");
 }
 
-const POSTGRES: WireEngine = {
+/** What PostgreSQL is to the module the engines of its protocol share. */
+export const POSTGRES: WireEngine = {
   displayName: "PostgreSQL",
   lexer: POSTGRES_LEXER,
   reads: new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]),

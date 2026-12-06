@@ -1,11 +1,17 @@
 import { createServer } from "node:net";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { POSTGRES } from "../src/drivers/postgres/driver.ts";
+import { WirePool } from "../src/drivers/postgres/wire.ts";
 import {
   assembleExternal,
   assembleLocal,
+  type CatalogSession,
+  LATE_BINDING_COLUMNS,
+  MATERIALIZED_VIEWS,
   PAGE_SIZE,
   parseSmallInts,
+  readCatalog,
   readLocalPage,
 } from "../src/drivers/redshift/catalog.ts";
 import {
@@ -20,8 +26,16 @@ import {
   redshiftTypeFromName,
   redshiftTypeParser,
 } from "../src/drivers/redshift/types.ts";
-import { createConnectContext, redshiftDriver } from "../src/index.ts";
+import { readRecorded, recordedRead } from "../src/drivers/redshift/usage.ts";
+import {
+  collect,
+  createConnectContext,
+  type RunRead,
+  redshiftDriver,
+  runLabel,
+} from "../src/index.ts";
 import { checkCapabilities, describeConformance, type Engine } from "./support/conformance.ts";
+import { startPglite } from "./support/pglite.ts";
 
 /**
  * The Redshift driver. Without a cluster, what can be checked without one:
@@ -44,7 +58,7 @@ const settings = (extra: Record<string, unknown> = {}) => ({
 /** The settings the Redshift dialect declares (`@novi/sql`'s `redshift.session`). */
 const DIALECT_SETTINGS = {
   timezone: "UTC",
-  extra_float_digits: 0,
+  extra_float_digits: 2,
   enable_numeric_rounding: "on",
   enable_case_sensitive_identifier: "true",
 };
@@ -85,7 +99,7 @@ describe("Redshift's session", () => {
     const statements = sessionStatements({ settings: DIALECT_SETTINGS });
     expect(statements).toEqual([
       "SET LOCAL timezone TO 'UTC'",
-      "SET LOCAL extra_float_digits TO 0",
+      "SET LOCAL extra_float_digits TO 2",
       "SET LOCAL enable_numeric_rounding TO 'on'",
       "SET LOCAL enable_case_sensitive_identifier TO 'true'",
     ]);
@@ -474,6 +488,191 @@ describe("Redshift's catalog", () => {
     expect(queries[1]?.values).toHaveLength(PAGE_SIZE);
     expect(parseSmallInts("{1,3}")).toEqual([1, 3]);
   });
+
+  /**
+   * A catalog with a table, a late-binding view, a materialized view, and
+   * an external table, behind a pool of one session that refuses a second
+   * while one is held. `failing` names a lookup that fails.
+   */
+  function poolOfOne(failing?: string) {
+    const asked: string[] = [];
+    let held = false;
+    const answer = (text: string): Record<string, unknown>[] => {
+      if (text === failing) throw new Error("permission denied");
+      if (text === LATE_BINDING_COLUMNS) {
+        return [
+          { view_schema: "s", view_name: "late", col_name: "x", col_type: "integer", col_num: 1 },
+        ];
+      }
+      if (text === MATERIALIZED_VIEWS) return [{ schema: "s", name: "daily" }];
+      if (/FROM pg_catalog\.pg_class c\n/.test(text)) {
+        return [
+          { oid: 1, schema: "s", name: "daily", kind: "v" },
+          { oid: 2, schema: "s", name: "late", kind: "v" },
+          { oid: 3, schema: "s", name: "orders", kind: "r" },
+        ];
+      }
+      if (/FROM pg_catalog\.pg_attribute a\nWHERE/.test(text)) {
+        return [1, 3].map((rel) => ({ rel, num: 1, name: "x", type: "integer", type_oid: 23 }));
+      }
+      if (/FROM svv_external_tables/.test(text)) return [{ schema: "spectrum", name: "events" }];
+      if (/FROM svv_external_columns/.test(text)) {
+        return [{ schema: "spectrum", name: "events", column_name: "x", type: "int", position: 1 }];
+      }
+      return [];
+    };
+    const client = {
+      query: async (text: string) => {
+        asked.push(text);
+        if (!held) throw new Error("A query ran outside the session it was given.");
+        return { rows: answer(text) };
+      },
+    } as unknown as pg.PoolClient;
+    const session: CatalogSession = async (work) => {
+      if (held) throw new Error("A second session was asked for while one was held.");
+      held = true;
+      try {
+        return await work(client);
+      } finally {
+        held = false;
+      }
+    };
+    return { session, asked };
+  }
+
+  it("reads a page and everything it needs on one session", async () => {
+    const { session, asked } = poolOfOne();
+    const tables = [];
+    for await (const page of readCatalog(session, null)) tables.push(...page);
+    expect(tables.map((table) => [table.schema, table.name, table.kind])).toEqual([
+      ["s", "daily", "materialized-view"],
+      ["s", "late", "view"],
+      ["s", "orders", "table"],
+      ["spectrum", "events", "external"],
+    ]);
+    expect(tables[1]?.columns.map((column) => column.name)).toEqual(["x"]);
+    // Asked once per read of the catalog, not once per page.
+    expect(asked.filter((text) => text === MATERIALIZED_VIEWS)).toHaveLength(1);
+    // Only the current database's external tables.
+    for (const text of asked.filter((each) => /svv_external/.test(each))) {
+      expect(text).toContain("redshift_database_name = current_database()");
+    }
+  });
+
+  it.each([
+    ["materialized views", MATERIALIZED_VIEWS],
+    ["late-binding views' columns", LATE_BINDING_COLUMNS],
+  ])("fails rather than describe tables wrongly when reading %s fails", async (_, failing) => {
+    const { session } = poolOfOne(failing);
+    const read = async () => {
+      for await (const _page of readCatalog(session, null)) {
+        // Every page is read.
+      }
+    };
+    await expect(read()).rejects.toThrow("permission denied");
+  });
+});
+
+describe("what a Redshift statement read", () => {
+  it("is said once every statement under the label has ended", () => {
+    expect(recordedRead([])).toBeNull();
+    expect(recordedRead([["running", "10"]])).toBeNull();
+    expect(recordedRead([["success", "120"]])).toEqual({
+      rows: 120,
+      bytes: null,
+      billedBytes: null,
+      final: true,
+    });
+    // A statement Redshift rewrote into several is counted whole.
+    expect(
+      recordedRead([
+        ["canceled", "5"],
+        ["failed", null],
+      ]),
+    ).toMatchObject({ rows: 5 });
+    expect(
+      recordedRead([
+        ["success", "5"],
+        ["returning", "7"],
+      ]),
+    ).toBeNull();
+  });
+
+  // Redshift's monitoring views, as stand-ins on PGlite: only the columns read.
+  const VIEWS = `
+CREATE TABLE sys_query_history (query_id bigint, query_label text, query_type text, status text);
+CREATE TABLE sys_query_detail (query_id bigint, step_name text, table_id integer, input_rows bigint);
+INSERT INTO sys_query_history VALUES
+  (1, '${runLabel("0193a000-0000-7000-8000-0000000000b1")}', 'SELECT', 'success   '),
+  (2, '${runLabel("0193a000-0000-7000-8000-0000000000b1")}', 'UTILITY', 'success'),
+  (3, 'another', 'SELECT', 'success');
+INSERT INTO sys_query_detail VALUES
+  (1, 'scan   ', 100, 300), (1, 'scan', 101, 200), (1, 'scan', 0, 999), (1, 'hash', 100, 77),
+  (2, 'scan', 100, 1), (3, 'scan', 100, 4000);
+`;
+  let child: Awaited<ReturnType<typeof startPglite>>["child"] | undefined;
+  let port = 0;
+  beforeAll(async () => {
+    ({ child, port } = await startPglite(VIEWS));
+  }, 30_000);
+  afterAll(() => {
+    child?.kill("SIGTERM");
+  });
+  const local = {
+    host: "127.0.0.1",
+    database: "postgres",
+    user: "postgres",
+    password: "secret-password",
+    tls: "disable" as const,
+    ca: undefined,
+    size: 1,
+  };
+
+  it("is the rows its scans of tables took in, from the query's own record", async () => {
+    const client = new pg.Client({ ...local, port });
+    await client.connect();
+    try {
+      const read = await readRecorded(
+        client as unknown as pg.PoolClient,
+        runLabel("0193a000-0000-7000-8000-0000000000b1"),
+      );
+      expect(read).toEqual({ rows: 500, bytes: null, billedBytes: null, final: true });
+      expect(await readRecorded(client as unknown as pg.PoolClient, "nothing")).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  it("reaches the run's report once its statement has ended", async () => {
+    const wire = new WirePool({ ...local, port }, createConnectContext(), {
+      ...POSTGRES,
+      recordedRead: readRecorded,
+    });
+    try {
+      const reads: RunRead[] = [];
+      const handle = await wire.run(
+        { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
+        {
+          runId: "0193a000-0000-7000-8000-0000000000b1",
+          signal: new AbortController().signal,
+          timeoutMs: 10_000,
+          reportRead: (read) => reads.push(read),
+        },
+      );
+      await collect(handle, {
+        maxRows: 10,
+        maxBytes: 1_000_000,
+        timeZone: "UTC",
+        sourceTimeZone: "UTC",
+      });
+      for (let waited = 0; reads.length === 0 && waited < 5000; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(reads).toEqual([{ rows: 500, bytes: null, billedBytes: null, final: true }]);
+    } finally {
+      await wire.close();
+    }
+  });
 });
 
 describe("Redshift's hosts", () => {
@@ -524,6 +723,17 @@ if (CLUSTER === undefined) {
   });
 } else {
   describeConformance("Redshift", () => startCluster(CLUSTER));
+}
+
+/**
+ * The whole numbers from 1 to `count`, as `g`, made from the fixture's
+ * `digits` table: Redshift runs `GENERATE_SERIES` on the leader node only.
+ */
+function numbers(count: number): string {
+  const places = Math.max(1, Math.ceil(Math.log10(count + 1)));
+  const tables = Array.from({ length: places }, (_, place) => `digits p${place}`).join(", ");
+  const value = Array.from({ length: places }, (_, place) => `p${place}.d * ${10 ** place}`);
+  return `(SELECT ${value.join(" + ")} + 1 AS g FROM ${tables}) AS numbers WHERE g <= ${count}`;
 }
 
 /**
@@ -591,15 +801,19 @@ INSERT INTO types_demo VALUES
     engineLimit:
       "SELECT CAST(setting AS integer) AS ms FROM pg_settings WHERE name = 'statement_timeout'",
     manyRows: (count) =>
-      `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
+      `SELECT g AS x, 'row ' || CAST(g AS VARCHAR(20)) AS label FROM ${numbers(count)} ORDER BY g`,
     wideRows: (count, width) =>
-      `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
+      `SELECT g AS x, REPEAT('x', ${width}) AS label FROM ${numbers(count)} ORDER BY g`,
+    denseRows: (count) => `SELECT CAST(g % 2 AS DECIMAL(38, 0)) AS x FROM ${numbers(count)}`,
     schema,
     comments: true,
     wideDecimals: true,
     createdAt: "local",
     declaresKeys: true,
     stopWithinMs: 3000,
+    // Reads the digits, then divides by zero at 500.
+    failsAfterReading:
+      "SELECT 1 / (a.d * 100 + b.d * 10 + c.d - 500) AS x FROM digits a, digits b, digits c",
     failures: [
       {
         name: "a port nothing listens on",

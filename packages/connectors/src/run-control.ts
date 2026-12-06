@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import type { DriverValue, RunOptions } from "./types.ts";
+import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";
 
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
 const ENGINE_MARGIN_MS = 2000;
@@ -148,13 +148,35 @@ export function untilStopped<T>(work: Promise<T>, control: RunControl): Promise<
   });
 }
 
+/** A stop the engine confirmed. */
+export const CONFIRMED: StopOutcome = Object.freeze({ confirmed: true });
+
+/** A stop the driver could not confirm, and why. */
+export const unconfirmed = (reason: string): StopOutcome => ({ confirmed: false, reason });
+
+/** Settles at `deadline` (epoch milliseconds) with `outcome`: a stop waited out to a bound. */
+export function waitedOut(deadline: number, outcome: StopOutcome): Promise<StopOutcome> {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(outcome);
+  return new Promise((resolve) => setTimeout(() => resolve(outcome), left).unref());
+}
+
+/** Rows that ended because the engine said there are no more. */
+export const COMPLETE: RunEnd = Object.freeze({ complete: true });
+
+/** Rows cut by `cut`. */
+export const cutBy = (cut: "rows" | "bytes"): RunEnd => ({ complete: false, cut });
+
 /**
  * Where a run's rows come from, for `BatchStream`. A driver implements the
  * three members over its engine's cursor.
  */
 export interface BatchSource {
-  /** The next batch of rows; null when there are no more. */
-  read(): Promise<DriverValue[][] | null>;
+  /**
+   * The next batch of rows, or how the rows ended: `COMPLETE` only when the
+   * engine said there are no more, else why they were cut (`cutBy`).
+   */
+  read(): Promise<DriverValue[][] | RunEnd>;
   /**
    * Gives back what the run holds (cursor, connection, worker). `complete` is
    * true when every row was read. It must not throw, and must leave nothing
@@ -165,19 +187,34 @@ export interface BatchSource {
   translate(error: unknown): unknown;
 }
 
+const STOPPED: RunEnd = Object.freeze({ complete: false, cut: "stopped" });
+
+/** Whether a batch ends with a row in which a value was too large to hand over. */
+function endsOversize(batch: readonly DriverValue[][]): boolean {
+  const last = batch[batch.length - 1];
+  return (
+    last?.some((value) => typeof value === "object" && value !== null && "oversize" in value) ??
+    false
+  );
+}
+
 /**
  * The rows of a run as an async iterator that releases its source exactly
  * once: when the rows run out, when reading fails, when the run is stopped,
  * or when the caller calls `return()` (as `for await` does on `break`),
- * including before reading anything.
+ * including before reading anything. It ends with the source's `RunEnd`,
+ * and as cut by bytes after a row holding a value too large to hand over
+ * (an `OversizeValue`): nothing after it is read.
  */
-export class BatchStream implements AsyncIterableIterator<DriverValue[][]> {
+export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
   #source: BatchSource;
   #control: RunControl;
   #first: DriverValue[][] | null;
-  #reading: Promise<DriverValue[][] | null> | null = null;
+  #reading: Promise<DriverValue[][] | RunEnd> | null = null;
   #released: Promise<void> | null = null;
   #ended = false;
+  /** How the rows ended once they have; `STOPPED` when the caller stopped them. */
+  #end: RunEnd | null = null;
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(source: BatchSource, control: RunControl, first: DriverValue[][] | null) {
@@ -195,28 +232,41 @@ export class BatchStream implements AsyncIterableIterator<DriverValue[][]> {
     return this;
   }
 
-  next(): Promise<IteratorResult<DriverValue[][]>> {
+  next(): Promise<IteratorResult<DriverValue[][], RunEnd>> {
     const result = this.#queue.then(() => this.#next());
     this.#queue = result.catch(() => undefined);
     return result;
   }
 
-  async return(): Promise<IteratorResult<DriverValue[][]>> {
+  async return(): Promise<IteratorResult<DriverValue[][], RunEnd>> {
     this.#ended = true;
+    this.#end ??= STOPPED;
     const released = this.#release(false);
     // A stopped run's clean-up (cancelling in the database) goes on without the caller.
     if (this.#control.reason === null) await released;
-    return { done: true, value: undefined };
+    return { done: true, value: this.#end };
   }
 
-  async throw(error?: unknown): Promise<IteratorResult<DriverValue[][]>> {
+  async throw(error?: unknown): Promise<IteratorResult<DriverValue[][], RunEnd>> {
     this.#ended = true;
+    this.#end ??= STOPPED;
     await this.#release(false);
     throw error;
   }
 
-  async #next(): Promise<IteratorResult<DriverValue[][]>> {
-    if (this.#ended && this.#control.reason === null) return { done: true, value: undefined };
+  /** Ends the rows with `end`, giving back what the run holds. */
+  async #finish(end: RunEnd): Promise<IteratorResult<DriverValue[][], RunEnd>> {
+    this.#ended = true;
+    this.#end = end;
+    await this.#release(end.complete);
+    return { done: true, value: end };
+  }
+
+  async #next(): Promise<IteratorResult<DriverValue[][], RunEnd>> {
+    if (this.#ended && this.#control.reason === null) {
+      if (this.#released !== null) await this.#released;
+      return { done: true, value: this.#end ?? STOPPED };
+    }
     if (this.#control.reason !== null) {
       this.#ended = true;
       void this.#release(false);
@@ -225,12 +275,12 @@ export class BatchStream implements AsyncIterableIterator<DriverValue[][]> {
     if (this.#first !== null) {
       const first = this.#first;
       this.#first = null;
-      if (first.length > 0) return { done: false, value: first };
+      if (first.length > 0) return this.#deliver(first);
     }
-    let rows: DriverValue[][] | null;
+    let read: DriverValue[][] | RunEnd;
     try {
       this.#reading = this.#source.read();
-      rows = await this.#reading;
+      read = await this.#reading;
     } catch (error) {
       this.#ended = true;
       const stopped = this.#control.reason !== null;
@@ -246,12 +296,18 @@ export class BatchStream implements AsyncIterableIterator<DriverValue[][]> {
       void this.#release(false);
       this.#control.throwIfStopped();
     }
-    if (rows === null) {
+    if (!Array.isArray(read)) return this.#finish(read);
+    return this.#deliver(read);
+  }
+
+  /** Hands a batch over; one that ends at a value too large to hand over ends the rows after it. */
+  #deliver(batch: DriverValue[][]): IteratorResult<DriverValue[][], RunEnd> {
+    if (endsOversize(batch)) {
       this.#ended = true;
-      await this.#release(true);
-      return { done: true, value: undefined };
+      this.#end = cutBy("bytes");
+      void this.#release(false);
     }
-    return { done: false, value: rows };
+    return { done: false, value: batch };
   }
 
   #release(complete: boolean): Promise<void> {

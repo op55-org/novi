@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SQLITE_FUNCTIONS, valueAt } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { collect, createConnectContext, sqliteDriver } from "../src/index.ts";
+import { collect, createConnectContext, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -72,6 +72,8 @@ describeConformance(
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
     wideRows: (count, width) =>
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob(${width})), '00', 'x') AS label FROM c`,
+    denseRows: (count) =>
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x % 2 AS x FROM c`,
     schema: null,
     comments: false,
     wideDecimals: false,
@@ -198,6 +200,31 @@ describe("SQLite specifics", () => {
     });
   });
 
+  it("binds whole numbers as integers, so arithmetic with them stays whole", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const result = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT 9223372036854775806 + ? AS whole, typeof(?) AS kind",
+            params: [1, 2],
+            kinds: ["integer", "integer"],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+      // As a double, the sum would be 9223372036854775808.
+      expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([
+        "9223372036854775807",
+        "integer",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("binds booleans as 1 and 0", async () => {
     const result = await run("SELECT ? AS yes, ? AS no", [true, false]);
     expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([1, 0]);
@@ -258,7 +285,7 @@ describe("a stopped SQLite run", () => {
     const connection = await sqliteDriver().connect({ path, maxConnections: 1 }, context);
     try {
       const controller = new AbortController();
-      const lingering: Promise<void>[] = [];
+      const lingering: Promise<StopOutcome>[] = [];
       const running = connection.run(
         { kind: "sql", text: LONG_STEP, params: [] },
         {

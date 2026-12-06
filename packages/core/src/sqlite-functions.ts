@@ -26,6 +26,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  * | `novi_lower(text)`, `novi_upper(text)` | Text in lowercase or uppercase, one character for one, as PostgreSQL and DuckDB write it. |
  * | `novi_to_number(value)` | A number, or text in the grammar of `to-number`, as a number; otherwise missing. |
  * | `novi_round(value, digits)` | `value` rounded to `digits` decimal places (negative for tens, hundreds…), halves away from zero. |
+ * | `novi_add(a, b)`, `novi_sub(a, b)`, `novi_mul(a, b)`, `novi_neg(a)` | Arithmetic that is exact for whole numbers and fails past 64 bits, where SQLite's own turns the result into a double. Other numbers as SQLite computes them. |
  * | `novi_var_samp(value)`, `novi_stddev_samp(value)` | Aggregates: the sample variance and standard deviation, computed stably. |
  *
  * Arguments of the wrong kind give null, as SQLite's own functions do.
@@ -105,6 +106,33 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
     if (whole === 0n) return 0;
     const result = Number(`${whole}e${-digits}`);
     return value < 0 ? -result : result;
+  };
+
+  // SQLite's integers are signed 64-bit.
+  const LARGEST = 2n ** 63n - 1n;
+  const SMALLEST = -(2n ** 63n);
+  /**
+   * `exact` of two whole numbers, failing past 64 bits; `approximate` of two
+   * numbers otherwise, as SQLite computes; missing where either is missing.
+   */
+  const whole = (
+    left: unknown,
+    right: unknown,
+    exact: (a: bigint, b: bigint) => bigint,
+    approximate: (a: number, b: number) => number,
+  ): number | bigint | null => {
+    if (left === null || right === null) return null;
+    if (typeof left === "bigint" && typeof right === "bigint") {
+      const result = exact(left, right);
+      if (result > LARGEST || result < SMALLEST) {
+        throw new Error("integer overflow: the result is past what SQLite holds (64 bits)");
+      }
+      return result;
+    }
+    const a = typeof left === "bigint" ? Number(left) : left;
+    const b = typeof right === "bigint" ? Number(right) : right;
+    if (typeof a !== "number" || typeof b !== "number") return null;
+    return approximate(a, b);
   };
 
   const roundInteger = (value: bigint, digits: number): bigint => {
@@ -196,6 +224,38 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
         if (typeof value !== "string" || !NUMBER.test(value)) return null;
         const number = Number(value.trim());
         return Number.isFinite(number) ? number : null;
+      },
+      novi_add(left: unknown, right: unknown): number | bigint | null {
+        return whole(
+          left,
+          right,
+          (a, b) => a + b,
+          (a, b) => a + b,
+        );
+      },
+      novi_sub(left: unknown, right: unknown): number | bigint | null {
+        return whole(
+          left,
+          right,
+          (a, b) => a - b,
+          (a, b) => a - b,
+        );
+      },
+      novi_mul(left: unknown, right: unknown): number | bigint | null {
+        return whole(
+          left,
+          right,
+          (a, b) => a * b,
+          (a, b) => a * b,
+        );
+      },
+      novi_neg(value: unknown): number | bigint | null {
+        return whole(
+          0n,
+          value,
+          (a, b) => a - b,
+          (a, b) => a - b,
+        );
       },
       novi_round(value: unknown, digits: unknown): number | bigint | null {
         const places = typeof digits === "bigint" ? Number(digits) : digits;

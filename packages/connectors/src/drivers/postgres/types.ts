@@ -84,6 +84,14 @@ function bytes(value: string): { byteLength: number } {
  * everything else (`int8`, `numeric`, dates, times, arrays, JSON) stays
  * PostgreSQL's text, for `collect`.
  */
+/**
+ * A `real` (a 32-bit float) as the double that is exactly its value: its
+ * text is the shortest that reads back as the 32-bit float, which as a
+ * double is a different number, so a filter by the value shown would find
+ * nothing.
+ */
+export const float32 = (value: string): number => Math.fround(Number(value));
+
 export function postgresTypeParser(oid: number): (value: string) => unknown {
   switch (oid) {
     case 16:
@@ -91,9 +99,10 @@ export function postgresTypeParser(oid: number): (value: string) => unknown {
     case 21:
     case 23:
     case 26:
-    case 700:
     case 701:
       return Number;
+    case 700:
+      return float32;
     case 17:
       return bytes;
     default:

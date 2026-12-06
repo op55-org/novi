@@ -5,6 +5,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  type RunEnd,
   type RunRead,
   stoppedError,
 } from "@novi/connectors";
@@ -224,8 +225,13 @@ export interface RunContext {
   result: ResultSet | null;
   /** For a download: the rows written. */
   downloaded: number | null;
-  /** What a download's statement read in the engine, where the engine says. */
-  downloadRead: RunRead | null;
+  /**
+   * What the run's statement read, by the engine's account, as last
+   * reported (`RunOptions.reportRead`); null where the engine said nothing.
+   */
+  read: RunRead | null;
+  /** Whether the run's record is written: a final read reported later updates it. */
+  recorded: boolean;
   error: NoviError | null;
 }
 
@@ -280,7 +286,8 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     cacheHit: false,
     result: null,
     downloaded: null,
-    downloadRead: null,
+    read: null,
+    recorded: false,
     error: null,
   };
 }
@@ -377,8 +384,8 @@ export interface OpenDownload {
   columns: DownloadColumn[];
   /** The most rows the file may hold. */
   maxRows: number;
-  /** The rows, a batch at a time, as the driver hands them over. */
-  batches: AsyncIterator<DriverValue[][]>;
+  /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
+  batches: AsyncIterator<DriverValue[][], RunEnd>;
   /** Stops the statement. */
   stop(): void;
   /**
@@ -400,11 +407,11 @@ export interface OpenDownload {
 export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
   const context = newContext(env, { ...spec, kind: "download" });
   const { services, subject } = env;
-  const { limits, gate } = services.pipeline;
+  const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
   const stopper = new AbortController();
   const signal = AbortSignal.any([env.signal, stopper.signal]);
-  const lingering: Promise<void>[] = [];
+  const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
   const giveBack = () => {
@@ -438,7 +445,14 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
         maxBytes: limits.downloadMaxBytes,
-        lingering: (stopped) => lingering.push(stopped),
+        reportRead: readReporter(context),
+        lingering: (stopped) =>
+          lingering.push(
+            stops.track(stopped, services.logger, {
+              runId: context.runId,
+              datasourceId: source.id,
+            }),
+          ),
       });
     });
     const columns = handle.columns.map((column, index): DownloadColumn => {
@@ -463,7 +477,6 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         if (finished) return;
         finished = true;
         context.downloaded = rows;
-        context.downloadRead = handle.read?.() ?? null;
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
         await record(context);
@@ -860,7 +873,7 @@ async function executeStatement(
   control: ExecutionControl,
 ): Promise<Executed> {
   const { services, subject } = context.env;
-  const { limits, gate, cache, memory } = services.pipeline;
+  const { limits, gate, cache, memory, stops } = services.pipeline;
   const { signal } = control;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
@@ -874,7 +887,7 @@ async function executeStatement(
   context.deadline += Date.now() - waitStarted;
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
-  const lingering: Promise<void>[] = [];
+  const lingering: Promise<unknown>[] = [];
   let hold: MemoryHold | undefined;
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
@@ -892,7 +905,14 @@ async function executeStatement(
         // One more than kept, so a result cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
         maxBytes: limits.maxResultBytes,
-        lingering: (stopped) => lingering.push(stopped),
+        reportRead: readReporter(context),
+        lingering: (stopped) =>
+          lingering.push(
+            stops.track(stopped, services.logger, {
+              runId: context.runId,
+              datasourceId: source.id,
+            }),
+          ),
       });
     });
     const collected = await collect(handle, {
@@ -907,7 +927,6 @@ async function executeStatement(
     hold.shrink(collected.bytes);
     const result: CachedResult = {
       collected,
-      read: handle.read?.() ?? null,
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
     };
@@ -1016,6 +1035,9 @@ function nativeColumns(collected: Collected): ResultColumn[] {
  */
 async function record(context: RunContext): Promise<void> {
   const { services, subject } = context.env;
+  // What the engine read for this run; a run answered by the cache or by
+  // another run's execution read nothing of its own.
+  const read = context.cacheHit ? null : context.read;
   try {
     await services.db.insert(queryExecutions).values({
       id: context.runId,
@@ -1032,10 +1054,13 @@ async function record(context: RunContext): Promise<void> {
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
-      // What the engine read for this run; a run answered by the cache or by
-      // another run's execution read nothing of its own.
-      ...readTotals(context.cacheHit ? null : (context.executed?.read ?? context.downloadRead)),
+      ...readTotals(read),
     });
+    context.recorded = true;
+    // Totals reported while the record was written.
+    if (!context.cacheHit && context.read !== read && context.read?.final) {
+      await updateRead(context, context.read);
+    }
     await rememberColumns(context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
@@ -1056,12 +1081,42 @@ function readTotals(read: RunRead | null): {
   rowsRead: number | null;
   bytesRead: number | null;
   bytesBilled: number | null;
+  readFinal: boolean | null;
 } {
   return {
     rowsRead: read?.rows ?? null,
     bytesRead: read?.bytes ?? null,
     bytesBilled: read?.billedBytes ?? null,
+    readFinal: read?.final ?? null,
   };
+}
+
+/**
+ * Keeps what the run's driver reports its statement read, however the run
+ * ends. Totals that arrive once the run is recorded (an engine that writes
+ * them only after the statement ended) update its record.
+ */
+function readReporter(context: RunContext): (read: RunRead) => void {
+  return (read) => {
+    context.read = read;
+    if (context.recorded && read.final && !context.cacheHit) void updateRead(context, read);
+  };
+}
+
+/** Writes a run's final read to its record; a failure is logged, never thrown. */
+async function updateRead(context: RunContext, read: RunRead): Promise<void> {
+  const { services } = context.env;
+  try {
+    await services.db
+      .update(queryExecutions)
+      .set(readTotals(read))
+      .where(eq(queryExecutions.id, context.runId));
+  } catch (error) {
+    services.logger.warn("Recording what a query run read failed.", {
+      runId: context.runId,
+      error,
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------

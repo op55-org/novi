@@ -345,6 +345,7 @@ function fieldFilter(
     name: field.column,
     displayName: tag.displayName ?? field.column,
     baseType: type,
+    databaseType: null,
     semanticType: null,
     temporalStorage: type === "datetime" ? dialect.defaultTemporalStorage : null,
     primaryKey: false,

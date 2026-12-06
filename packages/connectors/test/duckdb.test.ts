@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DuckDBInstance } from "@duckdb/node-api";
+import { DuckDBInstance, DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type Connection,
   collect,
@@ -84,6 +84,7 @@ describeConformance(
     manyRows: (count) => `SELECT i + 1 AS x, 'row ' || (i + 1) AS label FROM range(${count}) t(i)`,
     wideRows: (count, width) =>
       `SELECT i + 1 AS x, repeat('x', ${width}) AS label FROM range(${count}) t(i)`,
+    denseRows: (count) => `SELECT CAST(i % 2 AS UHUGEINT) AS x FROM range(${count}) t(i)`,
     schema: "main",
     comments: true,
     wideDecimals: true,
@@ -124,6 +125,37 @@ describeConformance(
     stop: async () => undefined,
   }),
 );
+
+describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
+  it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
+    const connection = await duckdbDriver().connect({ dataFiles: csv }, context);
+    const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
+    try {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT 'small' AS a, repeat('x', 16777216) AS b, NULL::VARCHAR AS c",
+          params: [],
+          kinds: [],
+        },
+        {
+          runId: TEST_RUN,
+          signal: new AbortController().signal,
+          timeoutMs: 10_000,
+          maxBytes: 1024,
+        },
+      );
+      const rows: unknown[][] = [];
+      for await (const batch of handle.batches) rows.push(...batch);
+      expect(rows).toEqual([["small", { oversize: 16777219 }, null]]);
+      const longest = Math.max(...made.mock.results.map((result) => String(result.value).length));
+      expect(longest).toBeLessThan(1024);
+    } finally {
+      made.mockRestore();
+      await connection.close();
+    }
+  });
+});
 
 describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
   let connection: Connection;

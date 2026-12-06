@@ -781,6 +781,11 @@ export const queryExecutions = pgTable(
     bytesRead: bigint("bytes_read", { mode: "number" }),
     /** Bytes the engine billed for, where it bills by data read. */
     bytesBilled: bigint("bytes_billed", { mode: "number" }),
+    /**
+     * Whether what the statement read is its totals (it had ended), rather
+     * than what it had read when the run ended; null where nothing was said.
+     */
+    readFinal: boolean("read_final"),
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),

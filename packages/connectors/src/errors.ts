@@ -114,6 +114,14 @@ export function networkMessage(error: unknown, where: string): string | undefine
   }
 }
 
+/** The other way on from a certificate that cannot be verified, and what it gives up. */
+const UNCHECKED =
+  "choose “Encrypted, certificate not checked”: still encrypted, but anyone in the path could pose as the server.";
+
+/** Shown when a server accepts no encrypted connections, which every engine starts by asking for. */
+export const TLS_REFUSED =
+  "The server does not accept encrypted connections. Turn TLS on at the server, or choose “Off (trusted networks only)”: passwords and data then cross the network in the clear.";
+
 /**
  * The message for a TLS failure, from Node's certificate error codes;
  * undefined when the error is not about TLS.
@@ -126,11 +134,14 @@ export function tlsMessage(error: unknown): string | undefined {
     case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
     case "UNABLE_TO_GET_ISSUER_CERT":
     case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
-      return "The server's certificate is not signed by an authority Novi trusts. Paste the CA certificate that signed it, or choose TLS without verification.";
+      return `The server's certificate is not signed by an authority Novi trusts. Paste the certificate of the authority that signed it (CA certificate, under advanced options), or ${UNCHECKED}`;
     case "ERR_TLS_CERT_ALTNAME_INVALID":
-      return "The server's certificate is for a different host name. Connect with the name on the certificate, or choose TLS without verification.";
+      return `The server's certificate is for a different host name. Connect with the name on the certificate, or ${UNCHECKED}`;
     case "CERT_HAS_EXPIRED":
-      return "The server's certificate has expired. Renew it on the database server.";
+      return `The server's certificate has expired. Renew it on the database server, or ${UNCHECKED}`;
+    // mysql2's, when the server offers no TLS.
+    case "HANDSHAKE_NO_SSL_SUPPORT":
+      return TLS_REFUSED;
     default:
       if (typeof code === "string" && code.startsWith("ERR_SSL_")) {
         return "The TLS connection failed. Check that the server accepts TLS, and the TLS setting here.";

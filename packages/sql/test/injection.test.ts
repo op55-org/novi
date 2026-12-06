@@ -43,6 +43,7 @@ const column = (name: string): ColumnInfo => ({
   name,
   displayName: `Display ${name}`,
   baseType: "string",
+  databaseType: null,
   semanticType: null,
   temporalStorage: null,
   primaryKey: false,

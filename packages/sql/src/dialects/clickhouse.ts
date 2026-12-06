@@ -1,8 +1,16 @@
 import { formatLocal, NoviError } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredText,
+  TextMatch,
+} from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
+import { exactWriters } from "./clickhouse-exact.ts";
 import {
   engineError,
   errorField,
@@ -37,9 +45,9 @@ import {
  * wall-clock time (see "Connecting ClickHouse" in docs/running.md).
  *
  * Text is compared byte for byte; ignoring case is Unicode simple case
- * folding, as on every engine. Whole numbers are added, subtracted, and
- * summed as 128-bit integers and multiplied as 256-bit ones, so they do not
- * wrap around as ClickHouse's 64-bit arithmetic does.
+ * folding, as on every engine. Exact numbers are computed in a type that
+ * holds every result (`clickhouse-exact.ts`), so they never wrap around as
+ * ClickHouse's own arithmetic does.
  */
 
 /**
@@ -176,18 +184,6 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
   }
 }
 
-const integers = (args: readonly Compiled[]): boolean =>
-  args.every((arg) => arg.type === "integer");
-
-/**
- * Whole numbers as `type`, so arithmetic on them cannot wrap around; other
- * numbers as they are.
- */
-function widened(args: readonly Compiled[], type: "Int128" | "Int256"): Sql[] {
-  if (!integers(args)) return args.map((arg) => arg.sql);
-  return args.map((arg) => sql`${raw(`to${type}`)}(${arg.sql})`);
-}
-
 const first = (context: { args: Compiled[] }): Compiled => context.args[0] as Compiled;
 
 /** An aggregate that is missing over no rows, as on other engines. */
@@ -201,6 +197,62 @@ const orNull =
       time: keepTime ? value.time : undefined,
     };
   };
+
+/** A type without the `Nullable` and `LowCardinality` around it. */
+function bare(type: string): string {
+  let inner = type.trim();
+  for (;;) {
+    const wrapped = /^(?:Nullable|LowCardinality)\((.*)\)$/s.exec(inner);
+    if (wrapped === null) return inner;
+    inner = (wrapped[1] as string).trim();
+  }
+}
+
+/** A UUID's text, as `toString` writes it. */
+const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+const OCTET = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+/** An IPv4 address's text, as `toString` writes it. */
+const IPV4_TEXT = `'^(${OCTET}[.]){3}${OCTET}$'`;
+
+/**
+ * ClickHouse's types offered as text that do not behave as text, read as
+ * text: an enum sorts by its numbers, a UUID and an address by their bits,
+ * a `FixedString` keeps the zero bytes it is padded with, and text
+ * functions refuse all but the last. Equality compares the stored column
+ * where the text converts to it exactly; a conversion that would fail on
+ * other text is guarded, so the comparison is false instead.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  const type = bare(databaseType);
+  const text = sql`toString(${column})`;
+  // Text that names no value of the enum equals none, without an error.
+  if (/^Enum(?:8|16)?\(/.test(type)) {
+    return { sql: text, column, key: type, equals: (value) => sql`(${column} = ${value})` };
+  }
+  if (type === "UUID") {
+    const equals = (value: Sql) =>
+      sql`(${column} = toUUIDOrNull(if(match(${value}, ${raw(UUID_TEXT)}), ${value}, '')))`;
+    return { sql: text, column, key: type, equals };
+  }
+  if (type === "IPv4") {
+    const equals = (value: Sql) =>
+      sql`(${column} = toIPv4OrNull(if(match(${value}, ${raw(IPV4_TEXT)}), ${value}, '')))`;
+    return { sql: text, column, key: type, equals };
+  }
+  if (type === "IPv6") return { sql: text, column, key: type };
+  const fixed = /^FixedString\((\d+)\)$/.exec(type);
+  if (fixed !== null) {
+    const size = raw(String(Number(fixed[1])));
+    return {
+      sql: sql`replaceRegexpOne(${text}, concat(char(0), '+$'), '')`,
+      column,
+      key: type,
+      equals: (value) =>
+        sql`(${column} = toFixedString(substring(${value}, 1, ${size}), ${size}) AND length(${value}) <= ${size})`,
+    };
+  }
+  return undefined;
+}
 
 /** The sample variance, stable far from zero; missing for fewer than two values. */
 const variance =
@@ -249,31 +301,26 @@ const functions: Record<string, FunctionWriter> = {
     )})`,
     type: "string",
   }),
-  "+": (context) => ({
-    sql: sql`(${join(widened(context.args, "Int128"), " + ")})`,
-    type: context.call.type,
-  }),
-  "-": (context) => {
-    const parts = widened(context.args, "Int128");
-    return {
-      sql: parts.length === 1 ? sql`(- ${parts[0] as Sql})` : sql`(${join(parts, " - ")})`,
-      type: context.call.type,
-    };
-  },
-  "*": (context) => ({
-    sql: sql`(${join(widened(context.args, "Int256"), " * ")})`,
-    type: context.call.type,
-  }),
   "count-distinct": (context) => ({ sql: sql`uniqExact(${first(context).sql})`, type: "integer" }),
   "approx-distinct": (context) => ({ sql: sql`uniq(${first(context).sql})`, type: "integer" }),
-  sum: (context) => {
-    const value = first(context);
-    const summed = value.type === "integer" ? sql`toInt128(${value.sql})` : value.sql;
-    return { sql: sql`sumOrNull(${summed})`, type: context.call.type };
-  },
-  avg: orNull("avg"),
-  min: orNull("min", true),
-  max: orNull("max", true),
+  ...exactWriters({
+    sum: (value) => sql`sumOrNull(${value})`,
+    min: orNull("min", true),
+    max: orNull("max", true),
+    roundDouble: (context) => {
+      // Doubles are rounded as written: ClickHouse rounds a double's halves
+      // to even, and a decimal's away from zero. A double is first written
+      // as the shortest decimal that reads back as it, which is how it
+      // shows, and rounded as that decimal.
+      const value = first(context);
+      const digits = raw(String(roundDigits(context)));
+      const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
+      return {
+        sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
+        type: context.call.type,
+      };
+    },
+  }),
   variance: variance(false),
   stddev: variance(true),
   median: quantile(raw("0.5")),
@@ -286,21 +333,6 @@ const functions: Record<string, FunctionWriter> = {
     return {
       sql: sql`if(${matches(value.sql, NUMBER_GRAMMAR)} AND isFinite(${number}), ${number}, NULL)`,
       type: "float",
-    };
-  },
-  round: (context) => {
-    // Decimals round halves away from zero; doubles round them to even. A
-    // double is first written as the shortest decimal that reads back as
-    // it, which is how it shows, and rounded as that decimal.
-    const value = first(context);
-    const digits = raw(String(roundDigits(context)));
-    if (value.type !== "float") {
-      return { sql: sql`round(${value.sql}, ${digits})`, type: context.call.type };
-    }
-    const decimal = sql`toDecimal128OrNull(toString(${value.sql}), 18)`;
-    return {
-      sql: sql`if(abs(${value.sql}) < 1e19, toFloat64(round(${decimal}, ${digits})), round(${value.sql}, ${digits}))`,
-      type: context.call.type,
     };
   },
   "to-text": (context) => {
@@ -438,6 +470,7 @@ export const clickhouse: Dialect = {
     output: (value, time) => (time === "date" ? value : sql`toString(${value}, 'UTC')`),
   },
   orderKey: nullsLast,
+  storedText,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,

@@ -190,6 +190,13 @@ export const columnInfoSchema = z.object({
   name: z.string(),
   displayName: z.string(),
   baseType: baseTypeSchema,
+  /**
+   * The type as the database names it, for the dialect alone: a dialect may
+   * read it to keep a column's meaning the same as on other engines (an
+   * enum's order, padded text, a whole number's width). Shared code never
+   * reads it. Null where it is not known.
+   */
+  databaseType: z.string().nullable(),
   semanticType: semanticTypeSchema.nullable(),
   temporalStorage: temporalStorageSchema.nullable(),
   /**

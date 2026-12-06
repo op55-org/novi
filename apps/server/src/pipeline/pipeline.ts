@@ -5,11 +5,12 @@ import { Executions } from "./executions.ts";
 import type { HookResults, HookViews } from "./hooks.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
 import { ResultMemory } from "./memory.ts";
+import { Stops } from "./stops.ts";
 
 /**
  * What every run of a server shares: its limits, the places for runs at
- * data sources, the statements executing, the bytes of results held, the
- * result cache, and the hooks extensions add. One per server, made by
+ * data sources, the statements executing, the stops sent to engines, the
+ * bytes of results held, the result cache, and the hooks extensions add. One per server, made by
  * `createApp` and passed in `Services`.
  */
 
@@ -47,6 +48,8 @@ export interface Pipeline {
   gate: RunGate;
   /** Statements executing, which identical ones join. */
   executions: Executions;
+  /** Stops sent to engines, and those not confirmed. */
+  stops: Stops;
   /** Bytes of results held at once. */
   memory: ResultMemory;
   cache: ResultCache;
@@ -69,6 +72,7 @@ export function createPipeline(limits: Partial<RunLimits> = {}): Pipeline {
     limits: resolved,
     gate: new RunGate(resolved),
     executions: new Executions(resolved.maxWaiters),
+    stops: new Stops(),
     memory: new ResultMemory(resolved.heldResultBytes, resolved.queueWaitMs),
     cache: new ResultCache(resolved.cacheBytes),
     functions,

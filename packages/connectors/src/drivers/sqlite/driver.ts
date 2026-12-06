@@ -2,7 +2,13 @@ import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
-import { type BatchSource, BatchStream, RunControl } from "../../run-control.ts";
+import {
+  type BatchSource,
+  BatchStream,
+  COMPLETE,
+  CONFIRMED,
+  RunControl,
+} from "../../run-control.ts";
 import type {
   ConnectContext,
   Connection,
@@ -134,9 +140,23 @@ function translate(error: unknown): unknown {
   return queryFailed(error instanceof Error ? error.message : String(error));
 }
 
-/** Parameters as SQLite binds them: booleans as 1 and 0. */
-function bindable(params: readonly SqlParam[]): (string | number | null)[] {
-  return params.map((param) => (typeof param === "boolean" ? (param ? 1 : 0) : param));
+/**
+ * Parameters as SQLite binds them: booleans as 1 and 0, and whole numbers
+ * (`kinds[i]` of `integer`) as BigInts, which SQLite holds as integers; a
+ * JavaScript number is bound as a double, and arithmetic with a double
+ * leaves whole numbers.
+ */
+export function bindable(
+  params: readonly SqlParam[],
+  kinds: readonly unknown[] = [],
+): (string | number | bigint | null)[] {
+  return params.map((param, index) => {
+    if (typeof param === "boolean") return param ? 1 : 0;
+    if (kinds[index] === "integer" && typeof param === "number" && Number.isSafeInteger(param)) {
+      return BigInt(param);
+    }
+    return param;
+  });
 }
 
 class SqliteConnection implements Connection {
@@ -221,7 +241,10 @@ class SqliteConnection implements Connection {
       throw new NoviError("unsupported", "SQLite runs SQL statements only.");
     }
     const text = request.text;
-    const params = bindable(request.params as SqlParam[]);
+    const params = bindable(
+      request.params as SqlParam[],
+      Array.isArray(request.kinds) ? request.kinds : [],
+    );
     checkSqliteStatement(text);
     const control = new RunControl(options);
     let worker: SqliteWorker;
@@ -236,7 +259,8 @@ class SqliteConnection implements Connection {
     // thread is stopped whether or not the caller asked to be told.
     control.onStop(() => {
       const exited = worker.stop();
-      options.lingering?.(exited);
+      // The thread's exit is the end of its work.
+      options.lingering?.(exited.then(() => CONFIRMED));
     });
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
@@ -273,12 +297,13 @@ class SqliteConnection implements Connection {
     const pool = this.#pool;
     const source: BatchSource = {
       async read() {
-        if (done) return null;
+        // The worker says `done` once its statement has no more rows.
+        if (done) return COMPLETE;
         const next = await worker.request({ type: "next", batchSize: BATCH_SIZE });
         if (next.type !== "rows")
           throw new NoviError("internal", "The SQLite worker answered out of turn.");
         done = next.done;
-        return next.rows as DriverValue[][];
+        return next.rows.length === 0 && done ? COMPLETE : (next.rows as DriverValue[][]);
       },
       async release(complete) {
         if (worker.stopped) {
