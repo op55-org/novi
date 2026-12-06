@@ -260,7 +260,10 @@ export async function getQuestion(
       "You may see this question's collection, but not the data it reads. Ask an administrator for access to the data.",
     );
   }
-  await recordView(services, services.db, subject.userId, "question", id);
+  // A dashboard's own question is opened from its dashboard, and listed with it alone.
+  if (row.dashboardId === null) {
+    await recordView(services, services.db, subject.userId, "question", id);
+  }
   return describeQuestion(services, checker, row);
 }
 

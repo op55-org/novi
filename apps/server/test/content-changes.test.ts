@@ -132,7 +132,6 @@ describe("what is in the trash", () => {
     for (const [kind, id, words] of [
       ["question", question.id, /collection this question is in .* Restore that collection first/],
       ["dashboard", board.id, /collection this dashboard is in .* Restore that collection first/],
-      ["question", own.id, /dashboard this question belongs to .* Restore the dashboard first/],
     ] as const) {
       const refused = await change(world, world.analyst, kind, "restore", id);
       expect(refused.body).toMatchObject({ error: { code: "conflict" } });
@@ -141,10 +140,10 @@ describe("what is in the trash", () => {
     expect((await change(world, world.analyst, "collection", "restore", folder.id)).status).toBe(
       200,
     );
-    const ownStill = await change(world, world.analyst, "question", "restore", own.id);
-    expect(ownStill.body).toMatchObject({ error: { code: "conflict" } });
     expect((await change(world, world.analyst, "dashboard", "restore", board.id)).status).toBe(200);
-    expect((await change(world, world.analyst, "question", "restore", own.id)).status).toBe(200);
+    // A dashboard's own question comes back only with a save of its dashboard.
+    const ownRestore = await change(world, world.analyst, "question", "restore", own.id);
+    expect(ownRestore.body).toMatchObject({ error: { code: "invalid-request" } });
     expect((await change(world, world.analyst, "question", "restore", question.id)).status).toBe(
       200,
     );

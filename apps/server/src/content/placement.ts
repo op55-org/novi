@@ -111,6 +111,7 @@ export async function collectionFacts(
     level: await checker.collectionLevel(collectionId),
     parentLevel: node.parentId === null ? null : await checker.collectionLevel(node.parentId),
     top: node.id === ROOT_COLLECTION_ID ? "root" : node.parentId === null ? "personal" : null,
+    administrator: checker.isAdmin,
     holdsBelowEdit: await checker.holdsBelowEdit(collectionId),
     trash: await collectionTrash(checker, collectionId),
   };

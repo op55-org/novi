@@ -105,6 +105,7 @@ function describeCard(
   card: CardRow,
   dashboardId: string,
   visible: Map<string, { row: QuestionRow; canEdit: boolean }>,
+  editing: "as-granted" | "read-only",
 ): Card {
   const layout = layoutOf(card);
   const content = card.content as { text?: string; url?: string; title?: string };
@@ -145,7 +146,7 @@ function describeCard(
       visualization: row.visualization,
       resultColumns: row.resultColumns,
       ownedByDashboard: row.dashboardId === dashboardId,
-      canEdit,
+      canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
     },
     overrides: card.overrides,
@@ -184,7 +185,10 @@ export async function describeDashboard(
     collectionId: row.collectionId,
     parameters: row.parameters,
     tabs,
-    cards: cards.map((card) => describeCard(card, row.id, visible)),
+    // Nothing on a dashboard in the trash is changed from it: its cards say so.
+    cards: cards.map((card) =>
+      describeCard(card, row.id, visible, isTrashed(facts.trash) ? "read-only" : "as-granted"),
+    ),
     questions: [...visible.values()]
       .filter((shown) => shown.row.dashboardId === row.id)
       .map((shown) => ownedDocument(shown.row)),
@@ -688,6 +692,12 @@ export async function saveDashboard(
         .returning();
       for (const question of trashed) {
         await writeQuestionRevision(services, tx, question, actor.subject.userId);
+        await audit(services, tx, actor, {
+          action: "question.trash",
+          entityType: "question",
+          entityId: question.id,
+          details: { dashboardId: id },
+        });
       }
     }
 

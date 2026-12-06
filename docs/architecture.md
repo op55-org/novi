@@ -1605,11 +1605,17 @@ scheduled reports use.
   own transaction: one listed is made or changed (each authorized as a
   query the saver composed, a change sent with the revision read), one
   left out is kept as it is, and one that a card showed at the revision
-  read and no card shows now goes to the trash. Nothing else changes it:
-  creating a question on a dashboard, or renaming, moving, or trashing one
-  that belongs to a dashboard, is refused and says to do it on the
-  dashboard. The document read lists those the person may see. Discarding
-  the dashboard's draft discards its changes to them.
+  read and no card shows now goes to the trash (recorded in the audit log
+  as any trashing is); one listed again with a card comes back. Nothing
+  else changes it: creating a question on a dashboard, or renaming,
+  moving, trashing, or restoring one that belongs to a dashboard, is
+  refused and says to do it on the dashboard, and its `actions` offer
+  none of these. It exists through its dashboard alone: search, recent
+  items, a collection's items, and the trash never list it; it is opened,
+  run, and downloaded by id by whoever may see the dashboard, with their
+  own data access. The document read lists those the person may see.
+  Discarding the dashboard's draft discards its changes to them. A
+  dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -1811,6 +1817,7 @@ and by the admin screens to explain):
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Rename the root collection | Being an administrator. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |

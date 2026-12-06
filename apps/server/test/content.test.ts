@@ -680,10 +680,6 @@ describe("dashboards", () => {
       true,
     );
     // Moving the dashboard moves the question's access with it.
-    await world.analyst.ok(questionRoutes.restore, {
-      params: { id: own.id },
-      body: { revision: await rev("question", own.id) },
-    });
     await world.admin.ok(dashboardRoutes.move, {
       params: { id: board.id },
       body: { revision: await rev("dashboard", board.id), collectionId: world.ids.finance },

@@ -1,25 +1,30 @@
 import {
   AUTO_VISUALIZATION,
   col,
+  collectionRoutes,
   dashboardRoutes,
   newId,
   type OwnedQuestion,
   questionRoutes,
   resultRows,
   runRoutes,
+  searchRoutes,
+  trashRoutes,
 } from "@novi/core";
 import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { questions, revisions } from "../src/db/schema.ts";
+import { auditEvents, questions, revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { buildSampleWorld, runEvents, type SampleWorld } from "./support/sample-world.ts";
+import { revisionOf } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
  * Questions that belong to a dashboard are part of its document: made,
  * changed, and put in the trash only by its save, in the save's own
  * transaction, each authorized as a query the saver composed; the
- * dashboard's runs and value lists read them as saved.
+ * dashboard's runs and value lists read them as saved. Apart from their
+ * dashboard they are listed nowhere, and their own routes change nothing.
  */
 
 describe("the dashboard's save", () => {
@@ -282,35 +287,6 @@ describe("the dashboard's save", () => {
     );
     const live = await world.analyst.ok(questionRoutes.get, { params: { id: second.id } });
     expect(live.archived).toBe(false);
-
-    // A question of the dashboard that is on no card (restored from the trash) is left alone.
-    const loose = await addOwnedQuestion(world.analyst, made.id, {
-      name: "Loose",
-      query: world.orders(),
-    });
-    const offCard = await world.analyst.ok(dashboardRoutes.save, {
-      params: { id: made.id },
-      body: {
-        ...documentOf(loose.dashboard),
-        cards: documentOf(loose.dashboard).cards.filter((card) => card.id !== loose.cardId),
-        questions: (loose.dashboard.questions ?? []).filter((question) => question.id !== loose.id),
-      },
-    });
-    const restored = await world.analyst.ok(questionRoutes.restore, {
-      params: { id: loose.id },
-      body: {
-        revision: (await world.analyst.ok(questionRoutes.get, { params: { id: loose.id } }))
-          .revision,
-      },
-    });
-    expect(restored.archived).toBe(false);
-    await world.analyst.ok(dashboardRoutes.save, {
-      params: { id: made.id },
-      body: { ...documentOf(offCard), name: "Saved again" },
-    });
-    expect(
-      (await world.analyst.ok(questionRoutes.get, { params: { id: loose.id } })).archived,
-    ).toBe(false);
   });
 
   it("shows its questions inline only to who may see them", async () => {
@@ -325,6 +301,113 @@ describe("the dashboard's save", () => {
     expect(JSON.stringify(asViewer)).not.toContain("salaries");
     const asAnalyst = await world.analyst.ok(dashboardRoutes.get, { params: { id: made.id } });
     expect(asAnalyst.questions.map((question) => question.name)).toEqual(["Pay by grade"]);
+  });
+});
+
+describe("a question of a dashboard, apart from it", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("is listed with its dashboard alone, and opened by those who may see the dashboard", async () => {
+    const board = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Own board", collectionId: world.ids.shared },
+    });
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Ownquestion zebra",
+      query: world.orders(),
+    });
+    for (const client of [world.analyst, world.viewer, world.admin]) {
+      const opened = await client.ok(questionRoutes.get, { params: { id: own.id } });
+      expect(opened.dashboardId).toBe(board.id);
+      expect(opened.actions).toEqual({
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: false,
+      });
+      const found = await client.ok(searchRoutes.search, { query: { q: "zebra" } });
+      expect(found.items).toEqual([]);
+      const recent = await client.ok(searchRoutes.recents, {});
+      expect(recent.items.map((item) => item.id)).not.toContain(own.id);
+      const items = await client.ok(collectionRoutes.items, {
+        params: { id: world.ids.shared },
+        query: { limit: 100 },
+      });
+      expect(items.items.map((item) => item.id)).not.toContain(own.id);
+    }
+    // Someone who may not see the dashboard may not open it either.
+    const closed = await world.admin.ok(dashboardRoutes.create, {
+      body: { name: "Sales board", collectionId: world.ids.salesTeam },
+    });
+    const hidden = await addOwnedQuestion(world.admin, closed.id, {
+      name: "Sales own",
+      query: world.orders(),
+    });
+    await world.viewer.fails(questionRoutes.get, { params: { id: hidden.id } }, "not-found");
+  });
+
+  it("goes to the trash with its card, recorded, and comes back only with its dashboard's save", async () => {
+    const board = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Board losing a card", collectionId: world.ids.shared },
+    });
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Removed with its card",
+      query: world.orders(),
+    });
+    const revision = await revisionOf(world.server, "question", own.id);
+    const refused = await world.analyst.fails(
+      questionRoutes.trash,
+      { params: { id: own.id }, body: { revision } },
+      "invalid-request",
+    );
+    expect(refused.message).toBe(
+      "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
+    );
+
+    const without = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: { ...documentOf(own.dashboard), cards: [], questions: [] },
+    });
+    const events = await world.server.services.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.entityId, own.id), eq(auditEvents.action, "question.trash")));
+    expect(events).toHaveLength(1);
+    expect(events[0]?.details).toEqual({ dashboardId: board.id });
+
+    const trashed = await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
+    expect(trashed.archived).toBe(true);
+    expect(trashed.actions.restore).toBe(false);
+    const restore = await world.analyst.fails(
+      questionRoutes.restore,
+      { params: { id: own.id }, body: { revision: trashed.revision } },
+      "invalid-request",
+    );
+    expect(restore.message).toBe(
+      "This question belongs to a dashboard. Add its card again on the dashboard to bring it back.",
+    );
+    const listed = await world.analyst.ok(trashRoutes.list, { query: { limit: 100 } });
+    expect(listed.items.map((item) => item.id)).not.toContain(own.id);
+
+    // Its dashboard's save brings it back, with its card.
+    const back = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...documentOf(without),
+        cards: documentOf(own.dashboard).cards,
+        questions: documentOf(own.dashboard).questions?.map((question) => ({
+          ...question,
+          revision: trashed.revision,
+        })),
+      },
+    });
+    expect(back.questions.map((question) => question.id)).toEqual([own.id]);
+    const live = await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
+    expect(live.archived).toBe(false);
   });
 });
 

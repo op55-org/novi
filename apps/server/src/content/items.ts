@@ -1,5 +1,5 @@
 import type { Item, Query } from "@novi/core";
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
@@ -334,7 +334,7 @@ export async function recentItems(
       : services.db
           .select(listedColumns.question)
           .from(questions)
-          .where(inIds(questions.id, idsOf("question"))),
+          .where(and(inIds(questions.id, idsOf("question")), isNull(questions.dashboardId))),
   ]);
   const items = await visibleItems(services, checker, {
     collections: collectionRows,

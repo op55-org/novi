@@ -114,3 +114,51 @@ describe("names before they had sort keys", () => {
     expect(people.rows).toEqual([{ name: "Zoë Zander", sort_key: nameSortKey("Zoë Zander") }]);
   });
 });
+
+describe("a dashboard's own questions on no card", () => {
+  it("go to the trash at a new revision, with their history", async () => {
+    const { client, upgrade } = await databaseBefore("0015_own_questions_on_cards");
+    const board = "0193a000-0000-7000-8000-0000000000c1";
+    const shown = "0193a000-0000-7000-8000-0000000000c2";
+    const loose = "0193a000-0000-7000-8000-0000000000c3";
+    const card = "0193a000-0000-7000-8000-0000000000c4";
+    await client.query(
+      `INSERT INTO dashboards (id, collection_id, name, sort_key, parameters, created_at, updated_at)
+       VALUES ($1, '${ROOT_COLLECTION_ID}', 'Board', 'board', '[]', now(), now())`,
+      [board],
+    );
+    for (const id of [shown, loose]) {
+      await client.query(
+        `INSERT INTO questions (id, dashboard_id, name, sort_key, query_type, query, visualization, result_columns, created_at, updated_at)
+         VALUES ($1, $2, 'Own', 'own', 'native', '{}', '{}', '[]', now(), now())`,
+        [id, board],
+      );
+      await client.query(
+        `INSERT INTO revisions (id, entity_type, entity_id, revision, snapshot, created_at)
+         VALUES (gen_random_uuid(), 'question', $1, 1, '{"version": 1, "name": "Own", "archived": false}', now())`,
+        [id],
+      );
+    }
+    await client.query(
+      `INSERT INTO dashboard_cards (id, dashboard_id, kind, question_id, x, y, w, h, content, overrides, wiring)
+       VALUES ($1, $2, 'question', $3, 0, 0, 4, 4, '{}', '{}', '[]')`,
+      [card, board, shown],
+    );
+    await upgrade();
+    const rows = await client.query<{ id: string; revision: number; archived: boolean }>(
+      "SELECT id, revision, archived_at IS NOT NULL AS archived FROM questions ORDER BY id",
+    );
+    expect(rows.rows).toEqual([
+      { id: shown, revision: 1, archived: false },
+      { id: loose, revision: 2, archived: true },
+    ]);
+    const history = await client.query<{ revision: number; snapshot: Record<string, unknown> }>(
+      "SELECT revision, snapshot FROM revisions WHERE entity_id = $1 ORDER BY revision",
+      [loose],
+    );
+    expect(history.rows).toEqual([
+      { revision: 1, snapshot: { version: 1, name: "Own", archived: false } },
+      { revision: 2, snapshot: { version: 1, name: "Own", archived: true } },
+    ]);
+  });
+});

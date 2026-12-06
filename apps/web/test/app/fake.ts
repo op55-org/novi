@@ -215,13 +215,33 @@ export class FakeBrowserNovi {
     const parentEdit = row.parentId !== null && this.level(personId, row.parentId) === "edit";
     const fixed = this.isTop(row);
     const live = !row.archived && !above;
+    // Moving, trashing, or restoring hands over everything inside: it needs edit on all of it.
+    const whole = !this.holdsBelowEdit(personId, row.id);
+    const admin = this.people.get(personId)?.isAdmin ?? false;
     return {
-      rename: live && row.ownerId === null,
+      rename: live && row.ownerId === null && (row.id !== ROOT_COLLECTION_ID || admin),
       edit: live,
-      move: live && !fixed && parentEdit,
-      trash: live && !fixed && parentEdit,
-      restore: row.archived && !above && !fixed && parentEdit,
+      move: live && !fixed && parentEdit && whole,
+      trash: live && !fixed && parentEdit && whole,
+      restore: row.archived && !above && !fixed && parentEdit && whole,
     };
+  }
+
+  /** Whether a collection holds, at any depth, one the person may not edit. */
+  private holdsBelowEdit(personId: string, id: string): boolean {
+    return [...this.collections.values()].some(
+      (other) =>
+        other.id !== id &&
+        this.path(other.id).some((step) => step.id === id) &&
+        this.level(personId, other.id) !== "edit",
+    );
+  }
+
+  /** Whether a collection, or one inside it, has grants of its own. */
+  private carriesGrants(id: string): boolean {
+    return [...this.grants.keys()].some((granted) =>
+      this.path(granted).some((step) => step.id === id),
+    );
   }
 
   /** What a person may do to a question or dashboard, as the server decides it. */
@@ -590,6 +610,8 @@ export class FakeBrowserNovi {
       const ordered = [...children, ...things].sort(itemOrder(sort, direction));
       return this.part(ordered, query, `${sort}:${direction}`);
     }
+    // As the server: access first, then the revision.
+    if (level !== "edit") return this.refusal(level, "collection");
     if (method === "PATCH") {
       if (body.revision !== row.revision) {
         return refuse(
@@ -598,9 +620,11 @@ export class FakeBrowserNovi {
           "Someone changed this collection since you opened it. Look at their changes, then make yours again.",
         );
       }
-      if (level !== "edit") return this.refusal(level, "collection");
       if (row.ownerId !== null && body.name !== undefined) {
         return refuse(403, "forbidden", "A personal collection is named after its owner.");
+      }
+      if (id === ROOT_COLLECTION_ID && !this.people.get(who)?.isAdmin) {
+        return refuse(403, "forbidden", "Only an administrator can rename the root collection.");
       }
       if (typeof body.name === "string") row.name = body.name;
       if (body.description !== undefined) row.description = body.description as string | null;
@@ -613,6 +637,18 @@ export class FakeBrowserNovi {
     const refused = this.manageable(who, row);
     if (refused) return refused;
     const may = this.collectionActions(who, row);
+    if (
+      (action === "move" || action === "trash" || action === "restore") &&
+      this.holdsBelowEdit(who, id)
+    ) {
+      return refuse(
+        403,
+        "forbidden",
+        `This collection holds collections you cannot change, so you cannot ${
+          action === "move" ? "move it" : action === "trash" ? "put it in the trash" : "restore it"
+        }. Ask an administrator.`,
+      );
+    }
     if (action === "restore" && !may.restore) {
       return refuse(
         409,
@@ -635,6 +671,13 @@ export class FakeBrowserNovi {
       if (toLevel !== "edit") return this.refusal(toLevel, "collection");
       if (this.path(to).some((step) => step.id === id)) {
         return refuse(400, "invalid-request", "A collection cannot go inside itself.");
+      }
+      if (this.path(to).at(-1)?.ownerId != null && this.carriesGrants(id)) {
+        return refuse(
+          400,
+          "invalid-request",
+          "This collection has its own sharing, or holds a collection that does. Remove that sharing before making it personal.",
+        );
       }
       row.parentId = to;
       row.revision++;
