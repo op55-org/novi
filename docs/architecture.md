@@ -1275,10 +1275,10 @@ not failed, and another run claims it.
 
 **Staleness.** A result is served from where it is kept until its
 expiry, never after it; an entry in demand is recomputed in the last
-tenth of its lifetime, before it expires ([Cache](#running-a-query)). A copy in a server's memory is served only
-while it is the entry the database holds, so a refresh anywhere replaces
-it everywhere; when the database cannot be asked, the copy is served until
-its own expiry.
+tenth of its lifetime, before it expires ([Cache](#running-a-query)). A
+copy in a server's memory is served only while it is the entry the
+database holds, so a refresh anywhere replaces it everywhere; when the
+database cannot be asked, the copy is served until its own expiry.
 
 Relative periods ("the previous 30 days", "this week") are instants on
 their unit's boundaries, computed from the request's one "now", so two
