@@ -62,9 +62,12 @@ export interface ScatterSettings extends CommonSettings, AxesSettings, GoalSetti
   seriesSettings: Record<string, SeriesSettings>;
 }
 
+/** Keys name rows; they are no amount to place or size a point by. */
+const KEYS = ["key", "foreign-key"];
+
 /** Numbers worth placing: not identifiers. */
 const numeric = (column: VizColumn) =>
-  isNumber(column) && column.semanticType !== "key" && column.semanticType !== "foreign-key";
+  isNumber(column) && !KEYS.includes(column.semanticType ?? "");
 
 export const implementation: VisualizationImplementation<ScatterSettings> = {
   panel: {
@@ -76,7 +79,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             kind: "column",
             key: "x",
             label: "X axis",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 1,
             max: 1,
             owns: ["xTitle"],
@@ -85,7 +88,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             kind: "column",
             key: "y",
             label: "Y axis",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 1,
             max: 1,
             owns: ["yTitle"],
@@ -94,7 +97,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             kind: "column",
             key: "size",
             label: "Bubble size",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 0,
             max: 1,
           },

@@ -57,7 +57,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             kind: "column",
             key: "bars",
             label: "Bars behind numbers",
-            accepts: { families: ["number"] },
+            accepts: { role: "measure", families: ["number"] },
             min: 0,
             max: 2000,
           },

@@ -15,6 +15,8 @@ export interface ColumnFilter {
   families?: readonly TypeFamily[] | undefined;
   /** Semantic types it takes; any when left out. */
   semanticTypes?: readonly string[] | undefined;
+  /** Semantic types it never takes: keys, which name rows rather than measure or group them. */
+  exceptSemanticTypes?: readonly string[] | undefined;
   /**
    * Only numbers whose values add up (sums and counts, `isAdditive`): for
    * what a visualization adds, stacks, or takes shares of.
@@ -142,6 +144,12 @@ export function accepts(
   if (
     filter.semanticTypes !== undefined &&
     (column.semanticType === undefined || !filter.semanticTypes.includes(column.semanticType))
+  ) {
+    return false;
+  }
+  if (
+    column.semanticType !== undefined &&
+    filter.exceptSemanticTypes?.includes(column.semanticType) === true
   ) {
     return false;
   }
