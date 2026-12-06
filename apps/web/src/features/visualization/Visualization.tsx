@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -105,6 +106,7 @@ export const Visualization = memo(function Visualization({
   className,
 }: VisualizationProps) {
   const registry = useVisualizationRegistry();
+  const noticeId = useId();
   // Shown from the misfit state when the page gives no way to store a type: this view only.
   const [shown, setShown] = useState<{ instead: string; type: string } | null>(null);
   const chosen = shown !== null && shown.instead === type ? shown.type : type;
@@ -282,6 +284,7 @@ export const Visualization = memo(function Visualization({
         changed = outcome.drawn.changed;
         content = (
           <DrawingView
+            describedBy={issues.length > 0 || changed.length > 0 ? noticeId : undefined}
             drawn={outcome.drawn}
             result={state.result}
             label={label}
@@ -308,7 +311,7 @@ export const Visualization = memo(function Visualization({
         {content}
       </div>
       {issues.length > 0 || changed.length > 0 ? (
-        <RowsNotShown issues={issues} changed={changed} />
+        <RowsNotShown id={noticeId} issues={issues} changed={changed} />
       ) : null}
       {truncated && result !== null ? <Truncated result={result} onDownload={onDownload} /> : null}
     </div>
@@ -347,14 +350,16 @@ function Truncated({
  * of an answer out, or draws otherwise than it was set, without saying so.
  */
 function RowsNotShown({
+  id,
   issues,
   changed,
 }: {
+  id: string;
   issues: readonly DrawingIssue[];
   changed: readonly SettingIssue[];
 }) {
   return (
-    <p className="viz__footer" role="note">
+    <p className="viz__footer" role="note" id={id}>
       {changed.map((issue, index) => (
         <span key={`setting-${issue.key}-${issue.column ?? ""}-${index}`}>{t(issue.message)}</span>
       ))}

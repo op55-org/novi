@@ -23,6 +23,12 @@ export interface ElementViewProps {
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
+  /**
+   * The id of the notice beside the drawing (what it does not show, and
+   * settings drawn otherwise), which describes a drawing that writes no
+   * description of its own.
+   */
+  describedBy?: string | undefined;
 }
 
 /** The page's colors, as variables that follow light and dark mode. */
@@ -43,6 +49,7 @@ export function ElementView({
   label,
   onClick,
   onRender,
+  describedBy,
 }: ElementViewProps) {
   const box = useRef<HTMLElement>(null);
   const mounted = useRef<{ renderer: ElementRenderer; view: MountedView } | null>(null);
@@ -108,7 +115,9 @@ export function ElementView({
   );
 
   if (failed) return <DrawFailure error={failure.error} />;
-  return <figure className="viz-element" ref={box} aria-label={label} />;
+  return (
+    <figure className="viz-element" ref={box} aria-label={label} aria-describedby={describedBy} />
+  );
 }
 
 /** Destroys a mounted view; a renderer's error in leaving is not the page's. */
