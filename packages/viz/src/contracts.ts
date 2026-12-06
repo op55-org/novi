@@ -284,10 +284,18 @@ export interface PivotDrawing {
   cells?: "sum" | "value" | undefined;
   /**
    * Measures that do not add up whose cells hold several rows: such a cell
-   * is not added up but left empty, and written `several` (its rows
-   * counted in the issues).
+   * is not added up but written `several` (its rows counted in the
+   * issues). A cell of one row with no value of it is blank, its row left
+   * out (`leftOut`); where that row could not be left out, `several` says
+   * both ("Several values or none").
    */
   apart?: { column: string; several: string }[] | undefined;
+  /**
+   * Rows of the result left out of the pivot's cells: rows of no value in
+   * any measure, each alone in its cell, whose row and column of the pivot
+   * other rows keep. Their cells are blank, as a cell with no rows is.
+   */
+  leftOut?: readonly number[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];

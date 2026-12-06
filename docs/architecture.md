@@ -1196,7 +1196,7 @@ How each visualization draws a missing measure:
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values" (or the column's missing text, where single cells of it are missing too) |
+| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
