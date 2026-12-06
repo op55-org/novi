@@ -1,8 +1,9 @@
 # Building a dashboard from nothing on the sample data, in a browser: nine
 # questions, a heading, a text, three filters wired to the questions, a
 # card dragged, then viewing, filtering, clicking, a save that someone
-# else's save got ahead of, and someone else's save while a new question
-# is built for it. Each state is shot.
+# else's save got ahead of, someone else's save while a new question is
+# built for it, and a card's question changed by someone else while the
+# dashboard is open. Each state is shot.
 #
 # Prepare the server with dashboard-prepare.mjs (it saves the questions),
 # then, signed in as an administrator (see the header of screenshot.mjs):
@@ -171,3 +172,18 @@
   eval=(async () => { const id = sessionStorage.getItem("walkthrough.dashboard"); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); if (read.name !== "Shop overview, weekly") throw new Error(`Saved name: ${read.name}`); if (read.description !== "Their description") throw new Error(`Their description was lost: ${read.description}`); })()
   wait=1500
   shot=18-saved-on-theirs
+
+# Someone changes a card's question while the dashboard is open: the page
+# reads it again, and the card's new answer never stands under its old name.
+/
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const question = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Before revision", collectionId: me.user.personalCollectionId, query }) })).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers, body: JSON.stringify({ name: "Revisions", collectionId: me.user.personalCollectionId }) })).json(); const document = { revision: made.revision, name: made.name, description: null, parameters: [], tabs: [], cards: [{ id: crypto.randomUUID(), tabId: null, x: 0, y: 0, w: 8, h: 4, kind: "question", questionId: question.id }], questions: [] }; const saved = await fetch(`/api/v1/dashboards/${made.id}`, { method: "PUT", headers, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`The dashboard: ${saved.status}`); sessionStorage.setItem("walkthrough.revision", question.id); location.assign(`/dashboard/${made.id}`); })()
+  expect=role=region[name="Before revision" s] >> css=.viz-tile
+  eval=(() => { window.walkthroughSeen = new Set(); const look = () => { const card = document.querySelector(".dash-card"); if (!card) return; const title = card.querySelector(".dash-card__title")?.textContent ?? ""; const value = card.querySelector(".viz-tile")?.textContent ?? ""; const marked = card.querySelector("[data-stale]") !== null ? true : card.querySelector(".viz[aria-busy=true]") !== null; if (value) window.walkthroughSeen.add(JSON.stringify([title, value, marked])); }; look(); new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); })()
+  eval=(async () => { const id = sessionStorage.getItem("walkthrough.revision"); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const stage = { ...read.query.stages[0], filters: [{ type: "call", fn: "=", args: [{ type: "column", name: "status" }, { type: "literal", value: "Completed" }] }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, name: "After revision", query: { ...read.query, stages: [stage] } }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); })()
+  click=role=button[name="Refresh"]
+  expect=role=region[name="After revision" s] >> css=.viz-tile
+  expect-none=css=.dash-card [data-stale]
+  expect-none=css=.dash-card .viz[aria-busy="true"]
+  wait=600
+  eval=(() => { const shown = [...window.walkthroughSeen].map((each) => JSON.parse(each)).filter((each) => !each[2]); const titles = new Map(); for (const [title, value] of shown) { const before = titles.get(value); if (before !== undefined && before !== title) throw new Error(`${value} was shown under ${before} and under ${title}`); titles.set(value, title); } if (![...titles.values()].includes("After revision")) throw new Error("The new name never stood over an answer."); })()
+  shot=19-question-read-again
