@@ -12,6 +12,23 @@ describeVisualization(pivot, {
   gone: { rows: GONE },
 });
 
+/** `(team, region, average)` rows; the average does not add up. */
+const averages = (rows: (string | number | null)[][]) =>
+  fixtures.makeResult(
+    [
+      { name: "team", displayName: "Team", baseType: "string" },
+      { name: "region", displayName: "Region", baseType: "string" },
+      {
+        name: "average",
+        displayName: "Average",
+        baseType: "float",
+        kind: "aggregation",
+        additive: false,
+      },
+    ],
+    rows,
+  );
+
 describe("a pivot's cells of several rows", () => {
   it("never add up a measure that does not add up: they say they hold several values", async () => {
     const result = fixtures.averageByTeamAndRegion();
@@ -31,6 +48,36 @@ describe("a pivot's cells of several rows", () => {
           "2 rows share a cell, and their Average of Total does not add up: it is not shown.",
       },
     ]);
+  });
+
+  it("say so cell by cell: a value missing in another cell hides nothing", async () => {
+    const result = averages([
+      ["A", "East", 10],
+      ["A", "East", 20],
+      ["A", "West", 30],
+      ["B", "East", null],
+      ["B", "West", 50],
+    ]);
+    const drawn = await draw("pivot", result, { rows: "team", pivot: "region" });
+    const [, a, b] = render(drawn.drawing, result).split("\n");
+    // Several values where two rows meet, and nothing where one row has none.
+    expect(a).toBe("A | Several values | 30");
+    expect(b).toBe("B |  | 50");
+  });
+
+  it("say both in one where Herceg can write a cell of one empty row only as the others", async () => {
+    // B's one row keeps B in the pivot, so its cell has a row: Herceg writes
+    // it as it writes the cell of several rows.
+    const result = averages([
+      ["A", "East", 10],
+      ["A", "East", 20],
+      ["A", "West", 30],
+      ["B", "East", null],
+    ]);
+    const drawn = await draw("pivot", result, { rows: "team", pivot: "region" });
+    const [, a, b] = render(drawn.drawing, result).split("\n");
+    expect(a).toBe("A | Several values or none | 30");
+    expect(b).toBe("B | Several values or none | ");
   });
 
   it("add up a measure that adds up", async () => {

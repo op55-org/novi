@@ -12,7 +12,7 @@ import {
 } from "../../charts/single.ts";
 import { isTemporal, isTimeDimension } from "../../columns.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, rowsMeeting } from "../../issues.ts";
+import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { paletteColor, themeFor } from "../../theme.ts";
 import { ONE_ROW_PER_PERIOD } from "./definition.ts";
@@ -107,6 +107,9 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
         throw new NoviError("unsupported", ONE_ROW_PER_PERIOD);
       }
     }
+    // One table of the periods in time order, which the comparison and the
+    // line both read: the line runs through the periods as they follow.
+    const periods = rowsOf(table, rows, [x.name, column.name]);
     const last = rows.at(-1);
     if (last === undefined) {
       throw new NoviError(
@@ -115,8 +118,9 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
       );
     }
     const previousRow = rows.at(-2);
-    const value = numberAt(table, column.name, last);
-    const previous = previousRow === undefined ? null : numberAt(table, column.name, previousRow);
+    const value = numberAt(periods, column.name, rows.length - 1);
+    const previous =
+      previousRow === undefined ? null : numberAt(periods, column.name, rows.length - 2);
     const written = writeValue(input, fields, column, value);
     const writtenPrevious = previous === null ? null : writeValue(input, fields, column, previous);
     const timeText = displayOf(
@@ -144,6 +148,8 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
           }).format(change);
 
     let sparkline: ChartConfig | null = null;
+    // Without the line, the tile shows the two periods it compares.
+    if (!settings.sparkline) issues.add("earlier", x.name, Math.max(0, rows.length - 2));
     if (settings.sparkline && rows.length >= 2) {
       sparkline = {
         theme: themeFor(context.theme),
@@ -152,16 +158,16 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
         fields,
         padding: 2,
         legend: false,
-        x: { show: false, nice: false },
-        y: { show: false, nice: false },
+        // Room for the stroke at the ends, inside the plot the line is cut to.
+        x: { show: false, nice: false, padding: { px: 2 } },
+        y: { show: false, nice: false, padding: { px: 2 } },
         animation: false,
         marks: [
-          line(table, {
+          line(periods, {
             id: "sparkline",
             x: x.name,
             y: column.name,
             color: paletteColor(0, context.theme),
-            clip: false,
           }),
         ],
       };
@@ -175,9 +181,11 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
         value,
         text: chosenText(written, settings.compact, context.width),
         compact: written.compact,
-        period: timeText.text(times[last] ?? Number.NaN),
+        period: timeText.text(periods.numbers(x.name)[rows.length - 1] ?? Number.NaN),
         previousPeriod:
-          previousRow === undefined ? null : timeText.text(times[previousRow] ?? Number.NaN),
+          previousRow === undefined
+            ? null
+            : timeText.text(periods.numbers(x.name)[rows.length - 2] ?? Number.NaN),
         previous,
         previousText: writtenPrevious
           ? chosenText(writtenPrevious, settings.compact, context.width)

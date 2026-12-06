@@ -339,6 +339,11 @@ alone, and its one action.
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 
+Beside a drawing, these and the settings it could not use are one line:
+the first, by what changes the reading most (rows cut short or not
+drawn, then values cut off, then settings not used), and where there are
+more, a count ("4 more") that opens them all.
+
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px

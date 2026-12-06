@@ -100,7 +100,10 @@ export function pivotModelOptions(
         : sum(measure.column);
     aggregates[measure.column] = { title: measure.title };
   }
-  const data = apart.size > 0 ? sharedCellsEmptied(table, drawing, apart) : table;
+  const data =
+    apart.size > 0 || (drawing.leftOut?.length ?? 0) > 0
+      ? sharedCellsEmptied(table, drawing, apart)
+      : table;
   const fields = [
     ...drawing.fields,
     ...(drawing.apart ?? []).map((entry) => ({ match: entry.column, missing: entry.several })),
@@ -122,7 +125,8 @@ export function pivotModelOptions(
 
 /**
  * The table with the measures kept apart emptied in every row that shares
- * its cell with another, so a cell of several of them shows none.
+ * its cell with another, so a cell of several of them shows none, and the
+ * rows the drawing leaves out (`PivotDrawing.leftOut`) gone.
  */
 function sharedCellsEmptied(
   source: HercegTable,
@@ -135,6 +139,9 @@ function sharedCellsEmptied(
   for (let row = 0; row < source.length; row++) {
     counts.set(key(row), (counts.get(key(row)) ?? 0) + 1);
   }
+  const out = new Set(drawing.leftOut ?? []);
+  const rows: number[] = [];
+  for (let row = 0; row < source.length; row++) if (!out.has(row)) rows.push(row);
   const columns: Record<string, ColumnInput> = {};
   for (const name of new Set([
     drawing.rows,
@@ -144,16 +151,18 @@ function sharedCellsEmptied(
     const kind = source.kind(name);
     if (kind === "category") {
       const own = source.categories(name);
-      columns[name] = encodedCategory(Int32Array.from(own.codes), [...own.dictionary]);
+      columns[name] = encodedCategory(
+        Int32Array.from(rows, (row) => own.codes[row] ?? -1),
+        [...own.dictionary],
+      );
       continue;
     }
-    const values = Float64Array.from(source.numbers(name));
-    if (apart.has(name)) {
-      for (let row = 0; row < source.length; row++) {
-        if ((counts.get(key(row)) ?? 0) > 1) values[row] = Number.NaN;
-      }
-    }
-    columns[name] = kind === "time" ? time(values) : values;
+    const values = source.numbers(name);
+    const shared = apart.has(name);
+    const kept = Float64Array.from(rows, (row) =>
+      shared && (counts.get(key(row)) ?? 0) > 1 ? Number.NaN : (values[row] ?? Number.NaN),
+    );
+    columns[name] = kind === "time" ? time(kept) : kept;
   }
   return table(columns, { origin: source });
 }

@@ -48,11 +48,17 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
   repeated: "{count} rows repeat the place of a later row and are not shown.",
   cycle: "{count} rows flow back to where they came from and are not shown.",
+  "outside-range":
+    "{count} rows have an open or close outside their low and high and are not shown.",
   "beyond-first": "Only the first of {count} rows is shown.",
+  earlier: "{count} earlier periods are not shown.",
   "shown-as-zero": "{count} cells have no {column} and show 0.",
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
 };
+
+/** Reasons whose rows are drawn, only not as they are: cut off at a set end, or drawn as zero. */
+const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set(["cut-off", "shown-as-zero"]);
 
 /**
  * The issues of one drawing, as they are found: rows counted by reason and
@@ -81,15 +87,22 @@ export class IssueList {
   /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
   get left(): number {
     return this.#found.reduce(
-      (sum, entry) =>
-        sum + (entry.reason === "shown-as-zero" || entry.reason === "cut-off" ? 0 : entry.rows),
+      (sum, entry) => sum + (DRAWN_OTHERWISE.has(entry.reason) ? 0 : entry.rows),
       0,
     );
   }
 
-  /** The issues, each with its message. */
+  /**
+   * The issues, each with its message, in the order they change the
+   * reading most: rows not drawn, then rows drawn otherwise (cut off at a
+   * set end, drawn as zero), each as found.
+   */
   get issues(): DrawingIssue[] {
-    return this.#found.map(({ reason, column, rows }) => {
+    const ordered = [
+      ...this.#found.filter((entry) => !DRAWN_OTHERWISE.has(entry.reason)),
+      ...this.#found.filter((entry) => DRAWN_OTHERWISE.has(entry.reason)),
+    ];
+    return ordered.map(({ reason, column, rows }) => {
       const found = columnNamed(this.#columns, column);
       const label = found ? labelOf(this.#fields, found) : column;
       // A tile's count is of every row; the others count the rows meant.
@@ -156,6 +169,19 @@ export function keptRows(
   if (count === source.length) return source;
   const rows: number[] = [];
   for (let row = 0; row < source.length; row++) if (kept[row]) rows.push(row);
+  return rowsOf(source, rows, fields);
+}
+
+/**
+ * Some rows of a table, in the order given, as a table of `fields` derived
+ * from it. Categories keep their dictionary's order, the empty group's
+ * key among them, less the values none of the rows hold.
+ */
+export function rowsOf(
+  source: HercegTable,
+  rows: readonly number[],
+  fields: readonly string[],
+): HercegTable {
   const columns: Record<string, ColumnInput> = {};
   for (const name of new Set(fields)) {
     const kind = source.kind(name);

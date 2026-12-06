@@ -125,11 +125,23 @@ export function VisualizationSettings({
     // A title written for a column stays with it (`ColumnControl.titles`).
     set: (path, value) =>
       onChange(
-        keepTitlesWithColumns(ready.panel, setAt(settings, path, value), path, resolved.settings),
+        keepTitlesWithColumns(
+          ready.panel,
+          settings,
+          setAt(settings, path, value),
+          path,
+          resolved.settings,
+        ),
       ),
     reset: (path) =>
       onChange(
-        keepTitlesWithColumns(ready.panel, removeAt(settings, path), path, resolved.settings),
+        keepTitlesWithColumns(
+          ready.panel,
+          settings,
+          removeAt(settings, path),
+          path,
+          resolved.settings,
+        ),
       ),
   };
   return (

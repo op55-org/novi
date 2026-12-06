@@ -1,4 +1,5 @@
 import { type ChartConfig, type ColumnInput, gauge, table } from "herceg";
+import { passes } from "../../charts/bounds.ts";
 import { baseOptions, niceCeil, requireColumn } from "../../charts/common.ts";
 import {
   numberAt,
@@ -8,10 +9,11 @@ import {
   withLabel,
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
-import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
+import { spanOf } from "../../variations.ts";
 
 /** A number on a dial from a least to a greatest value, with colored bands. */
 export interface GaugeSettings extends SingleSettings {
@@ -72,6 +74,20 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     return { settings: { ...single, min, max, bands }, issues: reader.issues };
   },
 
+  variations(columns, stats): StoredSettings[] {
+    // A dial that ends inside the values, starts past them, both, and ends
+    // that do not rise; bands to its end.
+    const value = columns.find((column) => column.role === "measure")?.name;
+    const { high, mid } = spanOf(stats, value) ?? { high: 1, mid: 0.5 };
+    return [
+      { max: mid },
+      { min: high + Math.abs(high) + 1 },
+      { min: 0, max: mid },
+      { min: high, max: 0 },
+      { bands: [{ to: mid }, { to: high * 2 + 1, color: "#e0464f" }] },
+    ];
+  },
+
   build(input): ChartDrawing {
     const { result, table: source, settings } = input;
     const column = requireColumn(result.columns, settings.value, "a number to show");
@@ -85,6 +101,10 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     // A dial shows the first row: the others are counted.
     const issues = new IssueList(input);
     beyondFirst(issues, column.name, result.rowCount);
+    // A value past the dial's ends fills it to that end, written as it is: cut off.
+    if (value !== null && passes(value, value, [settings.min, settings.max])) {
+      issues.add("cut-off", column.name, 1);
+    }
     const options: ChartConfig = {
       ...baseOptions(input, settings, { issues }),
       fields,

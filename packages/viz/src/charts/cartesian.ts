@@ -8,6 +8,7 @@ import {
   type ColumnInput,
   category,
   derive,
+  encodedCategory,
   type Format,
   line,
   rule,
@@ -32,10 +33,11 @@ import type {
   MarkInfo,
   Resolved,
   SeriesInfo,
+  SettingIssue,
   StoredSettings,
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
-import { IssueList, type Needed, rowsMeeting } from "../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import {
   type AxesSettings,
@@ -67,6 +69,8 @@ import {
 } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
+import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
+import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
   axisTitle,
   baseOptions,
@@ -117,11 +121,23 @@ export const MAX_SERIES = 20;
 const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(column);
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
+/**
+ * A chart's settings along an axis, read from what is stored.
+ * `seriesDefaults` gives each measure drawn what is not stored for it (a
+ * combo's display and axis), saying in `issues` what it could not keep,
+ * before the value axis is settled: a measure drawn from zero, as bars or
+ * an area, keeps that axis linear.
+ */
 export function resolveCartesian(
   kind: CartesianKind,
   columns: readonly VizColumn[],
   stats: ResultStats,
   stored: StoredSettings,
+  seriesDefaults?: (
+    y: readonly string[],
+    own: Record<string, SeriesSettings>,
+    issues: SettingIssue[],
+  ) => Record<string, SeriesSettings>,
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
   const common = readCommon(reader);
@@ -211,12 +227,27 @@ export function resolveCartesian(
     kind === "row"
       ? readAxes(reader, { xTitle: yTitle, yTitle: "" })
       : readAxes(reader, { xTitle, yTitle });
+  const ownSeries = readSeriesSettings(reader);
+  const seriesSettings = seriesDefaults
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues)
+    : ownSeries;
   if (axes.yScale === "log") {
-    const nonPositive = yDrawn.some((name) => {
+    // The log axis is the left one; a measure on the right is drawn on a linear axis.
+    const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
+    const nonPositive = onLog.some((name) => {
       const { min } = statsOf(stats, name);
       return typeof min === "number" && min <= 0;
     });
-    if (nonPositive || stack !== "none" || kind === "bar" || kind === "row" || kind === "area") {
+    // Bars and areas are drawn from zero, which a logarithmic axis does not have.
+    const fromZero =
+      kind === "bar" ||
+      kind === "row" ||
+      kind === "area" ||
+      onLog.some((name) => {
+        const display = seriesSettings[name]?.display;
+        return display === "bar" || display === "area";
+      });
+    if (nonPositive || stack !== "none" || fromZero) {
       reader.issues.push({
         key: "yScale",
         message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
@@ -224,6 +255,7 @@ export function resolveCartesian(
       axes.yScale = "linear";
     }
   }
+  usableBounds(reader, axes);
 
   const rowsPerSeries =
     series === null
@@ -232,6 +264,14 @@ export function resolveCartesian(
   const bars = stats.rowCount * (series === null ? yDrawn.length : 1);
   const labelsDefault =
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
+
+  // Values are written at their own height, which in a stack is not where
+  // the layer is: a stacked area writes none.
+  let labels = reader.boolean("labels", labelsDefault);
+  if (labels && kind === "area" && stack !== "none") {
+    reader.issues.push({ key: "labels", message: "Values are not written on stacked areas." });
+    labels = false;
+  }
 
   const settings: CartesianSettings = {
     ...common,
@@ -244,14 +284,14 @@ export function resolveCartesian(
     missing: reader.choice("missing", ["gap", "zero", "connect"] as const, "gap"),
     curve: reader.choice("curve", ["linear", "monotone", "step"] as const, "linear"),
     markers: reader.boolean("markers", rowsPerSeries <= 24),
-    labels: reader.boolean("labels", labelsDefault),
+    labels,
     legend: reader.choice("legend", LEGEND_PLACES, several ? "top" : "none"),
     sort: reader.choice(
       "sort",
       ["data", "descending", "ascending"] as const,
       kind === "row" && !stacking && yDrawn.length === 1 && !timeX ? "descending" : "data",
     ),
-    seriesSettings: readSeriesSettings(reader),
+    seriesSettings,
   };
   return { settings, issues: reader.issues };
 }
@@ -260,6 +300,52 @@ export function resolveCartesian(
 function nonNegativeStats(stats: ResultStats, name: string): boolean {
   const { min } = statsOf(stats, name);
   return min === null || typeof min !== "number" || min >= 0;
+}
+
+/**
+ * The settings a chart along an axis is worth drawing with besides its
+ * panel's choices (`VisualizationImplementation.variations`): its value
+ * axis' ends and scale, a goal, each stack with each way to treat missing
+ * periods, and a combo's measures as bars, areas, and on the right axis.
+ */
+export function cartesianVariations(
+  kind: CartesianKind,
+): (columns: readonly VizColumn[], stats: ResultStats) => StoredSettings[] {
+  return (columns, stats) => {
+    const measure = firstMeasure(columns);
+    const span = spanOf(stats, measure);
+    const tried: StoredSettings[] = [
+      ...endsToTry(span, kind === "line" || kind === "combo"),
+      { goal: span?.mid ?? 1 },
+    ];
+    if (kind === "area" || kind === "bar" || kind === "row") {
+      for (const stack of ["stacked", "normalized"]) {
+        tried.push({ stack, yMin: span?.mid ?? 0 });
+        if (kind === "area") {
+          for (const missing of ["gap", "zero", "connect"]) tried.push({ stack, missing });
+        }
+      }
+    }
+    if (kind === "line" || kind === "combo") {
+      tried.push({ missing: "zero", curve: "step" }, { missing: "connect", markers: true });
+    }
+    if (kind === "combo") {
+      const names = columns
+        .filter((column) => isNumber(column) && !isDimension(column))
+        .map((column) => column.name);
+      const [first, second] = names;
+      if (first !== undefined && second !== undefined) {
+        tried.push(
+          { seriesSettings: { [second]: { display: "area" } } },
+          { seriesSettings: { [second]: { display: "bar" } } },
+          { seriesSettings: { [second]: { axis: "right" } } },
+          { seriesSettings: { [second]: { display: "bar", axis: "right" } } },
+          { seriesSettings: { [first]: { display: "line" }, [second]: { display: "area" } } },
+        );
+      }
+    }
+    return tried;
+  };
 }
 
 export function cartesianPanel(kind: CartesianKind): SettingsPanel {
@@ -377,77 +463,183 @@ const LONGEST: Record<TimeUnit, number> = {
 /** Periods filled at most: a result spanning more draws as it is. */
 const MAX_FILLED = 20_000;
 
+/** A table a chart draws, and which of its rows it filled in: none of the result's. */
+export interface FilledTable {
+  table: HercegTable;
+  /** 1 for a row filled in where the result has none, 0 for a row of the result. */
+  filled: Uint8Array;
+}
+
 /**
- * The rows a line or area draws with missing periods filled in: every
- * period from the first to the last, for every series, with `fill` where
- * the result had no row. A row without a time has no period (the caller
- * counts it); one sharing its period and series with a later row is
- * counted in `issues` as repeated, the later one drawn.
+ * The periods from the first time of `times` to the last, by `unit`; undefined
+ * where there is no time, or more than `MAX_FILLED` periods.
  */
-export function fillPeriods(
-  source: HercegTable,
-  x: VizColumn,
-  series: string | null,
-  measures: readonly string[],
-  fill: number,
+function periodsOf(
+  times: ArrayLike<number>,
+  unit: TimeUnit,
   timeZone: string,
-  issues?: IssueList,
-): HercegTable | undefined {
-  const unit = x.unit;
-  if (unit === undefined) return undefined;
-  const times = source.numbers(x.name);
+): number[] | undefined {
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
-  for (let row = 0; row < source.length; row++) {
-    const value = times[row] ?? Number.NaN;
-    if (Number.isNaN(value)) continue;
+  for (let index = 0; index < times.length; index++) {
+    const value = times[index] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
     first = Math.min(first, value);
     last = Math.max(last, value);
   }
   if (!Number.isFinite(first)) return undefined;
   const periods: number[] = [];
-  for (
-    let at = first;
-    at <= last && periods.length <= MAX_FILLED;
-    at = bucketEnd(at, unit, timeZone)
-  ) {
+  for (let at = first; at <= last; at = bucketEnd(at, unit, timeZone)) {
+    if (periods.length >= MAX_FILLED) return undefined;
     periods.push(at);
   }
-  const seriesValues = series === null ? [null] : categoryValues(source, series);
-  if (periods.length * seriesValues.length > MAX_FILLED) return undefined;
-  const key = (at: number, value: string | null) => `${at}\u0000${value ?? ""}`;
-  const rowOf = new Map<string, number>();
-  const labels = series === null ? undefined : source.categories(series);
-  let repeated = 0;
+  return periods;
+}
+
+/**
+ * The rows a chart along an axis draws, filled in: at each of `positions`
+ * (in their order), each series (in `order`; one, unnamed, without a
+ * series) holds its rows there, in the result's order, or one row filled in
+ * of no amount (0) where it has none. Rows of the result at no position
+ * given are left out: the caller counts them.
+ */
+function filledTable(
+  source: HercegTable,
+  x: string,
+  positions: readonly (number | string)[],
+  series: string | null,
+  order: readonly string[],
+  measures: readonly string[],
+): FilledTable {
+  const named = source.kind(x) === "category";
+  const placeOf = (row: number): number | string | undefined => {
+    if (named) {
+      const { codes, dictionary } = source.categories(x);
+      return dictionary[codes[row] ?? -1];
+    }
+    const value = source.numbers(x)[row] ?? Number.NaN;
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const seriesOf = (row: number): string | null => {
+    if (series === null) return null;
+    const { codes, dictionary } = source.categories(series);
+    return dictionary[codes[row] ?? -1] ?? null;
+  };
+  const key = (at: number | string, value: string | null) => JSON.stringify([at, value ?? null]);
+  const rowsAt = new Map<string, number[]>();
   for (let row = 0; row < source.length; row++) {
-    const at = times[row] ?? Number.NaN;
-    if (!Number.isFinite(at)) continue;
-    const code = labels?.codes[row] ?? -1;
-    const value = labels === undefined ? null : (labels.dictionary[code] ?? null);
-    if (rowOf.has(key(at, value))) repeated++;
-    rowOf.set(key(at, value), row);
+    const at = placeOf(row);
+    if (at === undefined) continue;
+    const own = key(at, seriesOf(row));
+    const list = rowsAt.get(own);
+    if (list) list.push(row);
+    else rowsAt.set(own, [row]);
   }
-  issues?.add("repeated", x.name, repeated);
-  const outTimes: number[] = [];
-  const outSeries: (string | null)[] = [];
-  const outValues: number[][] = measures.map(() => []);
-  for (const value of seriesValues) {
-    for (const at of periods) {
-      const row = rowOf.get(key(at, value));
-      outTimes.push(at);
-      outSeries.push(value);
-      measures.forEach((measure, index) => {
-        const read = row === undefined ? fill : (source.numbers(measure)[row] ?? Number.NaN);
-        outValues[index]?.push(Number.isNaN(read) && row === undefined ? fill : read);
-      });
+  const places: (number | string)[] = [];
+  const seriesValues: (string | null)[] = [];
+  const values: number[][] = measures.map(() => []);
+  const filled: number[] = [];
+  const each = series === null ? [null] : order;
+  for (const at of positions) {
+    for (const value of each) {
+      const rows = rowsAt.get(key(at, value));
+      if (rows === undefined) {
+        places.push(at);
+        seriesValues.push(value);
+        for (const list of values) list.push(0);
+        filled.push(1);
+        continue;
+      }
+      for (const row of rows) {
+        places.push(at);
+        seriesValues.push(value);
+        measures.forEach((measure, index) => {
+          values[index]?.push(source.numbers(measure)[row] ?? Number.NaN);
+        });
+        filled.push(0);
+      }
     }
   }
-  const columns: Record<string, ColumnInput> = { [x.name]: time(outTimes) };
-  if (series !== null) columns[series] = category(outSeries);
+  const columns: Record<string, ColumnInput> = {
+    [x]: named
+      ? encodedCategory(
+          Int32Array.from(places, (at) => positions.indexOf(at)),
+          positions.map(String),
+        )
+      : source.kind(x) === "time"
+        ? time(Float64Array.from(places as number[]))
+        : Float64Array.from(places as number[]),
+  };
+  if (series !== null) columns[series] = category(seriesValues);
   measures.forEach((measure, index) => {
-    columns[measure] = new Float64Array(outValues[index] ?? []);
+    columns[measure] = new Float64Array(values[index] ?? []);
   });
-  return table(columns, { origin: source });
+  return { table: table(columns, { origin: source }), filled: Uint8Array.from(filled) };
+}
+
+/**
+ * The positions rows of a table have along `x`: a category's values in the
+ * order rows first hold them (the empty group last), or numbers and times
+ * ascending.
+ */
+function positionsOf(source: HercegTable, x: string): (number | string)[] {
+  if (source.kind(x) === "category") return categoryValues(source, x);
+  const values = source.numbers(x);
+  const seen = new Set<number>();
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isFinite(value)) seen.add(value);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+/**
+ * The table a stack of series draws: at every position any row has (and,
+ * with `periods`, every period from the first to the last), every series.
+ * A series with no row at a position contributes nothing there: a row of
+ * no amount is filled in, so no series is interpolated inside the stack
+ * and the stack breaks only where no series has a row.
+ */
+export function stackTable(
+  source: HercegTable,
+  x: VizColumn,
+  series: string,
+  order: readonly string[],
+  measures: readonly string[],
+  periods: boolean,
+  timeZone: string,
+): FilledTable {
+  const unit = x.unit;
+  const every =
+    periods && unit !== undefined && source.kind(x.name) !== "category"
+      ? periodsOf(source.numbers(x.name), unit, timeZone)
+      : undefined;
+  const positions = every ?? positionsOf(source, x.name);
+  return filledTable(source, x.name, positions, series, order, measures);
+}
+
+/**
+ * The rows a line or area draws with the periods a time grouping lacks
+ * filled in with zero: every period from the first to the last, for every
+ * series. Undefined where the grouping has no unit, or spans too many
+ * periods to fill: it draws as it is. A row without a time has no period
+ * (the caller counts it).
+ */
+export function zeroPeriods(
+  source: HercegTable,
+  x: VizColumn,
+  series: string | null,
+  order: readonly string[],
+  measures: readonly string[],
+  timeZone: string,
+): FilledTable | undefined {
+  const unit = x.unit;
+  if (unit === undefined) return undefined;
+  const periods = periodsOf(source.numbers(x.name), unit, timeZone);
+  if (periods === undefined || periods.length * Math.max(1, order.length) > MAX_FILLED) {
+    return undefined;
+  }
+  return filledTable(source, x.name, periods, series, order, measures);
 }
 
 /** Why a chart whose rows share places, and that could split them, does not draw them. */
@@ -616,28 +808,40 @@ export function buildCartesian(
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
   rowsMeeting(source, needs, issues);
 
-  // Rows: missing periods filled where asked, along a time grouping.
+  // Rows: a stack of series holds every series at every position any row
+  // has; elsewhere, missing periods are filled with zero where asked. The
+  // bounds, what is counted, and the drawing all read this one table.
   let data = source;
-  if (
-    timeX &&
-    settings.missing === "zero" &&
-    (kind === "line" || kind === "area" || kind === "combo")
-  ) {
-    data =
-      fillPeriods(
-        source,
-        x,
-        seriesColumn?.name ?? null,
-        measures.map((column) => column.name),
-        0,
-        result.timeZone,
-        issues,
-      ) ?? source;
+  let filled: Uint8Array | undefined;
+  const measureNames = measures.map((column) => column.name);
+  const zero = timeX && settings.missing === "zero";
+  if (kind === "area" && settings.stack !== "none" && seriesColumn) {
+    ({ table: data, filled } = stackTable(
+      source,
+      x,
+      seriesColumn.name,
+      seriesKeys,
+      measureNames,
+      zero,
+      result.timeZone,
+    ));
+  } else if (zero && (kind === "line" || kind === "area" || kind === "combo")) {
+    const made = zeroPeriods(
+      source,
+      x,
+      seriesColumn?.name ?? null,
+      seriesColumn ? seriesKeys : [],
+      measureNames,
+      result.timeZone,
+    );
+    if (made) ({ table: data, filled } = made);
   }
   // Herceg joins a line's points, and an area's, in the order of its rows:
   // along times and numbers they are handed in the axis' order, so a line
   // never runs back over the points it passed.
-  if (!categoryX && !ascending(data, x.name)) data = derive(data).sort(x.name).table();
+  if (filled === undefined && !categoryX && !ascending(data, x.name)) {
+    data = derive(data).sort(x.name).table();
+  }
   // Rows sharing a place along the axis (and a series) would be drawn over
   // each other, unless they stack: then they add up, as they may.
   if (settings.stack === "none" || kind === "line" || kind === "combo") {
@@ -723,6 +927,7 @@ export function buildCartesian(
     table,
     dimensions,
     measures: names,
+    ...(filled && table === data ? { filled } : {}),
   });
 
   if (kind === "line") {
@@ -740,18 +945,15 @@ export function buildCartesian(
     );
     drawn.info.line = markInfo(data, yNames);
   } else if (kind === "area") {
-    // A stack breaks where a series' continuity does, so it leaves the
-    // gaps lines leave; across a missing period it connects each series
-    // between its neighbors, as a line does, instead of dropping it to zero.
-    const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
+    // Every series holds every position of a stack (`stackTable`), so the
+    // stack breaks only across periods with no rows: there it leaves the gap
+    // a line leaves, or, without a `continuity`, connects across.
     const stack =
       settings.stack === "none"
         ? undefined
-        : seriesColumn && settings.missing === "connect"
-          ? { offset, gaps: "interpolate" as const }
-          : offset === "fill"
-            ? ("fill" as const)
-            : true;
+        : settings.stack === "normalized"
+          ? ("fill" as const)
+          : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -809,26 +1011,69 @@ export function buildCartesian(
     drawn.info.bar = markInfo(data, yNames);
   } else {
     drawCombo(drawn, data, x, measures, settings, scale.map, continuity, curve, dimensions);
+    if (filled) for (const info of Object.values(drawn.info)) info.filled = filled;
   }
 
   // Values written on lines and areas: text at each point.
+  // The empty group's values are written at its band's index: Herceg's
+  // text alternative names a text's band placed by index through the
+  // field's text, and one placed by its key by the key. The bands are then
+  // the axis' domain, so the index is the band's.
+  const emptyBand = categoryX ? bands.indexOf(EMPTY) : -1;
+  let labelBands = false;
   if (settings.labels && (kind === "line" || kind === "area") && !isSmall(context)) {
-    for (const name of yNames) {
-      drawn.marks.push(
-        text(data, {
-          x: x.name,
-          y: { field: name, offset: -10 },
-          label: {
-            field: name,
-            overlap: "hide",
-            ...(valueFormat !== undefined && typeof valueFormat !== "function"
-              ? { format: valueFormat }
-              : {}),
-          },
-          pick: false,
-          inspect: false,
-        }),
+    const fields = [...dimensions, ...yNames];
+    const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
+    if (filled) {
+      // Rows filled in are no rows of the result: no value is written there.
+      groups.push({
+        rows: keptRows(
+          data,
+          filled.map((flag) => 1 - flag),
+          fields,
+        ),
+        at: x.name,
+        id: "",
+      });
+    } else if (emptyBand >= 0) {
+      const { codes, dictionary } = data.categories(x.name);
+      const code = dictionary.indexOf(EMPTY);
+      const empty = Uint8Array.from(codes, (each) => (each === code ? 1 : 0));
+      groups.push(
+        {
+          rows: keptRows(
+            data,
+            empty.map((flag) => 1 - flag),
+            fields,
+          ),
+          at: x.name,
+          id: "",
+        },
+        { rows: keptRows(data, empty, fields), at: { data: emptyBand }, id: "-empty" },
       );
+      labelBands = true;
+    } else {
+      groups.push({ rows: data, at: x.name, id: "" });
+    }
+    for (const name of yNames) {
+      for (const group of groups) {
+        drawn.marks.push(
+          text(group.rows, {
+            id: `values-${name}${group.id}`,
+            x: group.at,
+            y: { field: name, offset: -10 },
+            label: {
+              field: name,
+              overlap: "hide",
+              ...(valueFormat !== undefined && typeof valueFormat !== "function"
+                ? { format: valueFormat }
+                : {}),
+            },
+            pick: false,
+            inspect: false,
+          }),
+        );
+      }
     }
   }
 
@@ -837,6 +1082,7 @@ export function buildCartesian(
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({
+        id: "goal",
         ...along,
         dash: "--",
         contributeDomain: true,
@@ -848,9 +1094,14 @@ export function buildCartesian(
 
   let domain: [number, number] | undefined;
   if (settings.yMin !== null || settings.yMax !== null) {
-    const set = valueDomain(settings, span);
+    const set = boundedDomain(
+      { min: settings.yMin, max: settings.yMax },
+      span,
+      settings.yScale,
+      true,
+    );
     domain = set;
-    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, data, source, set));
+    issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, set, filled));
   }
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
@@ -865,6 +1116,8 @@ export function buildCartesian(
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
+  } else if (labelBands) {
+    groupAxis.domain = bands;
   }
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
@@ -913,6 +1166,10 @@ export function buildCartesian(
     options,
     series: seriesInfo,
     marks: drawn.info,
+    annotations: drawn.marks.flatMap((mark) => {
+      const id = "spec" in mark ? mark.spec.id : undefined;
+      return typeof id === "string" && drawn.info[id] === undefined ? [id] : [];
+    }),
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,
@@ -1019,39 +1276,19 @@ function extentOf(extents: Extents): readonly [number, number] | undefined {
   return Number.isFinite(low) ? [low, high] : undefined;
 }
 
-/**
- * The value axis' ends where a person set one or both: the ends set, and
- * an end left open at what is drawn there (never inside zero, which bars
- * and areas stand on).
- */
-function valueDomain(
-  settings: Pick<CartesianSettings, "yMin" | "yMax">,
-  span: readonly [number, number] | undefined,
-): [number, number] {
-  const [low, high] = span ?? [0, 1];
-  const from = settings.yMin ?? Math.min(0, low);
-  const to = settings.yMax ?? Math.max(0, high);
-  return from < to ? [from, to] : [from, from + 1];
-}
-
-/**
- * The rows drawn past the axis' ends. Rows of zero a chart filled in for
- * missing periods are not the result's, and are not counted.
- */
+/** The rows drawn past the axis' ends; rows a chart `filled` in are not the result's. */
 function rowsCut(
   extents: Extents,
-  data: HercegTable,
-  source: HercegTable,
   [from, to]: readonly [number, number],
+  filled: Uint8Array | undefined,
 ): number {
-  const slack = (to - from) * 1e-9;
   let count = 0;
-  for (let row = 0; row < data.length; row++) {
+  for (let row = 0; row < extents.low.length; row++) {
+    if (filled?.[row]) continue;
     const low = extents.low[row] ?? Number.NaN;
     const high = extents.high[row] ?? Number.NaN;
     if (Number.isNaN(low) || Number.isNaN(high)) continue;
-    if (data !== source && low === 0 && high === 0) continue;
-    if (low < from - slack || high > to + slack) count++;
+    if (passes(low, high, [from, to])) count++;
   }
   return count;
 }

@@ -9,6 +9,7 @@ import type { Catalog } from "./translate.ts";
 export const en: Catalog = {
   ...VIZ_MESSAGES,
   "{count} rows": { one: "{count} row", other: "{count} rows" },
+  "{count} more": { one: "{count} more", other: "{count} more" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },
   "Showing the first {count} rows": {

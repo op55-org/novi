@@ -2,7 +2,7 @@ import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
 import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -112,6 +112,8 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
       issues: reader.issues,
     };
   },
+
+  variations: (): StoredSettings[] => [{ bins: 2 }, { bins: 7 }, { bins: 200 }],
 
   build(input): ChartDrawing {
     const { result, settings, context, stats } = input;

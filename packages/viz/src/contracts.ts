@@ -174,7 +174,9 @@ export interface BuildInput<S> {
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
+ * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
  * | `beyond-first` | Come after the one row a tile or dial shows. |
+ * | `earlier` | Come before the two periods a trend compares, where its line of every period is off. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
@@ -186,7 +188,9 @@ export type DrawingIssueReason =
   | "not-positive"
   | "repeated"
   | "cycle"
+  | "outside-range"
   | "beyond-first"
+  | "earlier"
   | "shown-as-zero"
   | "cut-off"
   | "shared";
@@ -228,6 +232,13 @@ export interface MarkInfo {
    * any other.
    */
   click?: ((target: ItemTarget) => ClickedValue[] | undefined) | undefined;
+  /**
+   * The rows of `table` the chart filled in where the result has none (a
+   * series' place in a stack, a missing period drawn as zero), flagged 1:
+   * no row of the result, never counted as shown, and a click on one
+   * stands for its groupings alone.
+   */
+  filled?: Uint8Array | undefined;
 }
 
 /** Herceg chart options, without a size: the page's container or an export gives it. */
@@ -236,8 +247,14 @@ export interface ChartDrawing {
   options: ChartConfig;
   /** The series drawn, in legend order. */
   series: SeriesInfo[];
-  /** The marks drawn, by their `id`. */
+  /** The marks drawn of the result's rows, by their `id`. */
   marks: Readonly<Record<string, MarkInfo>>;
+  /**
+   * The `id`s of the other marks: lines and words over the data (a goal
+   * line, the values written on marks, a donut's total), which stand for
+   * no row. Every mark of `options` is one of these or of `marks`.
+   */
+  annotations?: readonly string[] | undefined;
   /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
@@ -259,6 +276,14 @@ export interface GridDrawing {
   locale: string;
   /** Aggregates the totals row shows, by column name; null for no totals row. */
   totals: Record<string, "sum" | "count"> | null;
+  /**
+   * The measures shown under a totals row that do not add up: their
+   * totals cell is empty and says nothing on screen, and `name` (in the
+   * drawing's words, "Average is not totalled") is its accessible name.
+   * Herceg's grid writes "Total" in the first shown column without a
+   * total, and names no cell; the page empties and names these.
+   */
+  untotalled?: readonly { column: string; name: string }[] | undefined;
   rowCount: number;
   /** Whether rows were cut short: the app says so, and sorts by asking again. */
   truncated: boolean;
@@ -284,10 +309,18 @@ export interface PivotDrawing {
   cells?: "sum" | "value" | undefined;
   /**
    * Measures that do not add up whose cells hold several rows: such a cell
-   * is not added up but left empty, and written `several` (its rows
-   * counted in the issues).
+   * is not added up but written `several` (its rows counted in the
+   * issues). A cell of one row with no value of it is blank, its row left
+   * out (`leftOut`); where that row could not be left out, `several` says
+   * both ("Several values or none").
    */
   apart?: { column: string; several: string }[] | undefined;
+  /**
+   * Rows of the result left out of the pivot's cells: rows of no value in
+   * any measure, each alone in its cell, whose row and column of the pivot
+   * other rows keep. Their cells are blank, as a cell with no rows is.
+   */
+  leftOut?: readonly number[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];
@@ -463,6 +496,17 @@ export interface VisualizationImplementation<S = unknown> {
   resolve(columns: readonly VizColumn[], stats: ResultStats, stored: StoredSettings): Resolved<S>;
   /** What to draw. Throws a `NoviError` only when the result cannot be drawn this way at all. */
   build(input: BuildInput<S>): Drawing;
+  /**
+   * Settings worth drawing a result with, for the suite every visualization
+   * is held to: each number of the panel with values that fit the result
+   * (an end inside its values, one past them all, one its scale cannot
+   * have), and the settings that change one another (a stack with each way
+   * to treat missing periods, a measure moved to the other axis). The suite
+   * draws every result under each of these, and under each option of the
+   * panel's choices and toggles, which it reads from the panel; every
+   * number of the panel is in one of these.
+   */
+  variations?(columns: readonly VizColumn[], stats: ResultStats): StoredSettings[];
 }
 
 /**

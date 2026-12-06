@@ -9,7 +9,7 @@ import type {
   VizContext,
 } from "./contracts.ts";
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
-import type { SettingsPanel } from "./panel.ts";
+import type { ColumnControl, SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable } from "./table.ts";
@@ -79,7 +79,7 @@ export function drawWith(
   const resolved = implementation.resolve(result.columns, stats, settings);
   // A chart is never drawn as something it was not saved as: a column chosen
   // for a part of it that is gone is not filled with another.
-  const stale = staleOf(implementation.panel, resolved.issues, result);
+  const stale = staleOf(implementation.panel, resolved.issues, result, settings);
   if (stale.length > 0) {
     throw new NoviError("unsupported", staleMessage(stale, context), {
       details: { stale: stale.map((entry) => ({ ...entry })) },
@@ -130,6 +130,12 @@ export interface StaleSetting {
   column: string;
   /** The column's display name, where the result still has it. */
   columnLabel?: string | undefined;
+  /**
+   * The name a person saw the column by when the settings were saved,
+   * where they hold one: the column's own title, its series' title, or a
+   * title written for it on the part that chose it alone (an axis title).
+   */
+  savedName?: string | undefined;
   reason: "gone" | "unfit";
 }
 
@@ -138,28 +144,63 @@ function staleOf(
   panel: SettingsPanel,
   issues: readonly SettingIssue[],
   result: ResultSet,
+  stored: StoredSettings,
 ): StaleSetting[] {
-  const labels = new Map<string, string>();
+  const pickers = new Map<string, ColumnControl>();
   for (const section of panel.sections) {
     for (const control of section.controls) {
-      if (control.kind === "column") labels.set(control.key, control.label);
+      if (control.kind === "column") pickers.set(control.key, control);
     }
   }
   return issues.flatMap((issue) => {
-    const label = labels.get(issue.key);
-    if (label === undefined || issue.column === undefined) return [];
+    const picker = pickers.get(issue.key);
+    if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
+    const savedName = savedNameOf(stored, picker, issue.column);
     return [
       {
         key: issue.key,
-        label,
+        label: picker.label,
         column: issue.column,
         ...(column ? { columnLabel: column.displayName } : {}),
+        ...(savedName !== undefined ? { savedName } : {}),
         reason: issue.reason,
       },
     ];
   });
+}
+
+/**
+ * The name stored settings give a column, as a person saw it: its own
+ * title (`columns`), its series' title (`seriesSettings`), or a title the
+ * picker writes for what it chose (`ColumnControl.titles`) where it chose
+ * that column alone.
+ */
+function savedNameOf(
+  stored: StoredSettings,
+  picker: ColumnControl,
+  column: string,
+): string | undefined {
+  const text = (value: Json | undefined): string | undefined =>
+    typeof value === "string" && value.trim() !== "" ? value : undefined;
+  const entry = (key: string): Record<string, Json> | undefined => {
+    const settings = stored[key];
+    if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
+    const own = settings[column];
+    return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
+  };
+  const own = text(entry("columns")?.title) ?? text(entry("seriesSettings")?.title);
+  if (own !== undefined) return own;
+  const chosen = stored[picker.key];
+  const alone =
+    chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
+  if (!alone) return undefined;
+  for (const key of picker.titles ?? []) {
+    const title = text(stored[key]);
+    if (title !== undefined) return title;
+  }
+  return undefined;
 }
 
 /** One line saying which columns are gone, in the context's words. */
@@ -170,7 +211,7 @@ function staleMessage(stale: readonly StaleSetting[], context: VizContext): stri
       entry.reason === "gone"
         ? say("{setting}: “{column}” is no longer in the results.", {
             setting: say(entry.label),
-            column: entry.column,
+            column: entry.savedName ?? entry.column,
           })
         : say("{setting}: {column} can no longer be used there.", {
             setting: say(entry.label),
@@ -192,7 +233,7 @@ export function staleSettings(error: unknown): StaleSetting[] | undefined {
   const out: StaleSetting[] = [];
   for (const entry of stale) {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return undefined;
-    const { key, label, column, columnLabel, reason } = entry;
+    const { key, label, column, columnLabel, savedName, reason } = entry;
     if (typeof key !== "string" || typeof label !== "string" || typeof column !== "string") {
       return undefined;
     }
@@ -202,6 +243,7 @@ export function staleSettings(error: unknown): StaleSetting[] | undefined {
       label,
       column,
       ...(typeof columnLabel === "string" ? { columnLabel } : {}),
+      ...(typeof savedName === "string" ? { savedName } : {}),
       reason,
     });
   }

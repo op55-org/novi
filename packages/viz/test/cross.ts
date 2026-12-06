@@ -4,9 +4,11 @@ import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
 /**
  * Results made as a cross of what a drawing can get wrong: each kind of
  * grouping (a name, a time, a number, bins of a number) alone and in
- * pairs, with one or two measures that add up or not, and each of those
- * with a missing value in each column in turn, negative and zero values,
- * a group on two rows, and the rows cut short.
+ * pairs (two times among them), with one or two measures that add up or
+ * not, and each of those with a missing value in each column in turn,
+ * negative and zero values, a group on two rows, a row left out (so the
+ * series of two groupings do not cover the same positions), a period with
+ * no rows, and the rows cut short.
  */
 
 type Value = string | number | null;
@@ -17,6 +19,7 @@ interface Grouping {
 }
 
 const MONTHS = periods({ year: 2026, month: 1 }, 3, "month");
+const DAYS = periods({ year: 2026, month: 1, day: 5 }, 2, "day");
 
 const GROUPINGS = {
   name: {
@@ -30,6 +33,10 @@ const GROUPINGS = {
   time: {
     spec: { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
     values: MONTHS,
+  },
+  day: {
+    spec: { name: "day", displayName: "Day", baseType: "datetime", unit: "day" },
+    values: DAYS,
   },
   number: {
     spec: { name: "size", displayName: "Size", baseType: "integer" },
@@ -53,6 +60,13 @@ const COUNT: ColumnSpec = {
   kind: "aggregation",
   additive: true,
 };
+const TOTAL: ColumnSpec = {
+  name: "total",
+  displayName: "Total",
+  baseType: "float",
+  kind: "aggregation",
+  additive: true,
+};
 const AVERAGE: ColumnSpec = {
   name: "average",
   displayName: "Average",
@@ -70,9 +84,16 @@ const SHAPES: readonly (readonly Grouping[])[] = [
   [GROUPINGS.name, GROUPINGS.other],
   [GROUPINGS.time, GROUPINGS.name],
   [GROUPINGS.name, GROUPINGS.number],
+  [GROUPINGS.time, GROUPINGS.number],
+  [GROUPINGS.time, GROUPINGS.day],
 ];
 
-const MEASURES: readonly (readonly ColumnSpec[])[] = [[COUNT], [COUNT, AVERAGE], [AVERAGE]];
+const MEASURES: readonly (readonly ColumnSpec[])[] = [
+  [COUNT],
+  [COUNT, AVERAGE],
+  [COUNT, TOTAL],
+  [AVERAGE],
+];
 
 /** Every row of a grid of the groupings' values, with measures from a sequence. */
 function grid(groupings: readonly Grouping[], measures: readonly ColumnSpec[]): Value[][] {
@@ -144,6 +165,16 @@ export function crossResults(): { name: string; result: ResultSet }[] {
             ? [...copy, first.map((value, index) => (index < groupings.length ? value : 2))]
             : copy;
         });
+      }
+      if (groupings.length > 1) {
+        // One series lacks a position the others have.
+        changed("a row left out", (copy) => copy.filter((_, index) => index !== 1));
+      }
+      const time = groupings.findIndex((grouping) => grouping.spec.baseType === "datetime");
+      if (time >= 0) {
+        // A period between others that no row has.
+        const gap = groupings[time]?.values[1];
+        changed("a period with no rows", (copy) => copy.filter((row) => row[time] !== gap));
       }
       out.push({
         name: `${name}, cut short`,

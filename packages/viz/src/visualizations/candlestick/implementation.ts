@@ -2,7 +2,7 @@ import { type ChartConfig, candlestick } from "herceg";
 import { baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -125,18 +125,35 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     const close = requireColumn(result.columns, settings.close, "a closing value");
     const format = valueAxisFormat([open, high, low, close], settings.columns, stats);
     // A candle needs its period and all four prices; Herceg draws none
-    // missing one.
+    // missing one. Its open and close lie between its low and its high: a
+    // row whose do not cannot be drawn as a candle (Herceg would draw a
+    // high below the body nowhere), and is left out and counted.
     const issues = new IssueList(input);
-    rowsMeeting(
+    const kept = rowsMeeting(
       input.table,
       [x, open, high, low, close].map((column) => ({ column: column.name, need: "value" })),
       issues,
     );
+    const opens = input.table.numbers(open.name);
+    const highs = input.table.numbers(high.name);
+    const lows = input.table.numbers(low.name);
+    const closes = input.table.numbers(close.name);
+    let outside = 0;
+    for (let row = 0; row < input.table.length; row++) {
+      if (!kept[row]) continue;
+      const ends = [opens[row] ?? 0, closes[row] ?? 0];
+      if ((lows[row] ?? 0) > Math.min(...ends) || (highs[row] ?? 0) < Math.max(...ends)) {
+        kept[row] = 0;
+        outside++;
+      }
+    }
+    issues.add("outside-range", low.name, outside);
+    const table = keptRows(input.table, kept, [x.name, open.name, high.name, low.name, close.name]);
     const options: ChartConfig = {
       ...baseOptions(input, settings, { issues }),
       legend: false,
       marks: [
-        candlestick(input.table, {
+        candlestick(table, {
           id: "candles",
           x: x.name,
           open: open.name,
@@ -152,7 +169,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
       kind: "chart",
       options,
       series: [],
-      marks: { candles: { table: input.table, dimensions: [x.name], measures: [close.name] } },
+      marks: { candles: { table, dimensions: [x.name], measures: [close.name] } },
       truncated: result.truncated,
       issues: issues.issues,
     };

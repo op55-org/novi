@@ -3,8 +3,8 @@
  * (its guide "Export": SVG): the shapes inside each plot, so a test can
  * compare the drawing itself with the result. Herceg writes a plot's marks
  * in a group clipped to the plot; bars, bins, and rectangles as boxes
- * (subpaths whose straight sides are all level or upright, corners rounded
- * by curves), lines as runs of straight segments, areas as closed
+ * (subpaths of four corners whose sides are all level or upright, corners
+ * rounded by curves), lines as runs of straight segments, areas as closed
  * polygons, slices as subpaths with arcs, and points as circles. Text,
  * axes, gridlines, and legends are outside the plot's group.
  */
@@ -38,10 +38,17 @@ export interface Polygon {
   plot: Rect;
 }
 
-/** A slice of a pie or ring: its angles, clockwise from the top, in degrees. */
+/**
+ * A slice of a pie or ring, a dial's arc, or a bubble (a path of two half
+ * circles): its angles, clockwise from the top, in degrees, its outer
+ * radius, and the center its arcs turn about.
+ */
 export interface Sector {
   from: number;
   to: number;
+  r: number;
+  cx: number;
+  cy: number;
   fill: string;
   plot: Rect;
 }
@@ -87,6 +94,13 @@ const decoded = (text: string): string =>
     .replaceAll("&quot;", '"')
     .replaceAll("&#39;", "'")
     .replaceAll("&amp;", "&");
+
+/**
+ * How far a level or upright side may lean, in pixels: Herceg writes each
+ * step of a path to a tenth of a pixel, so a box's last side, closed back
+ * to its start, can lean by one tenth.
+ */
+const SKEW = 0.15;
 
 /** Reads a chart's SVG. */
 export function readDrawing(svg: string): DrawingRead {
@@ -182,7 +196,7 @@ export function readDrawing(svg: string): DrawingRead {
         } else if (subpath.arc) {
           const sector = sectorOf(subpath);
           if (sector) read.sectors.push({ ...sector, fill, plot });
-        } else if (subpath.level) {
+        } else if (subpath.level && (subpath.curved || corners(subpath.points) <= 4)) {
           const xs = subpath.points.map(([x]) => x);
           const ys = subpath.points.map(([, y]) => y);
           read.boxes.push({
@@ -207,6 +221,8 @@ interface Subpath {
   points: [number, number][];
   /** Whether every straight side is level or upright. */
   level: boolean;
+  /** Whether a curve is among its sides: a rounded corner. */
+  curved: boolean;
   arc: boolean;
   /** The arcs' radii and ends, for slices. */
   arcs: {
@@ -231,7 +247,7 @@ function subpaths(d: string): Subpath[] {
   const lineTo = (point: [number, number]) => {
     if (!current) return;
     const [x, y] = at;
-    if (Math.abs(point[0] - x) > 0.05 && Math.abs(point[1] - y) > 0.05) current.level = false;
+    if (Math.abs(point[0] - x) > SKEW && Math.abs(point[1] - y) > SKEW) current.level = false;
     current.points.push(point);
     at = point;
   };
@@ -243,7 +259,7 @@ function subpaths(d: string): Subpath[] {
       if (command === "Z" || command === "z") {
         if (current?.points[0]) {
           const first = current.points[0];
-          if (Math.abs(first[0] - at[0]) > 0.05 && Math.abs(first[1] - at[1]) > 0.05)
+          if (Math.abs(first[0] - at[0]) > SKEW && Math.abs(first[1] - at[1]) > SKEW)
             current.level = false;
           at = first;
         }
@@ -259,7 +275,7 @@ function subpaths(d: string): Subpath[] {
     switch (command.toUpperCase()) {
       case "M": {
         const point: [number, number] = [base[0] + next(), base[1] + next()];
-        current = { points: [point], level: true, arc: false, arcs: [] };
+        current = { points: [point], level: true, curved: false, arc: false, arcs: [] };
         out.push(current);
         at = point;
         // Pairs after a move are lines.
@@ -281,7 +297,10 @@ function subpaths(d: string): Subpath[] {
         next();
         next();
         const point: [number, number] = [base[0] + next(), base[1] + next()];
-        current?.points.push(point);
+        if (current) {
+          current.curved = true;
+          current.points.push(point);
+        }
         at = point;
         break;
       }
@@ -290,7 +309,10 @@ function subpaths(d: string): Subpath[] {
         next();
         next();
         const point: [number, number] = [base[0] + next(), base[1] + next()];
-        current?.points.push(point);
+        if (current) {
+          current.curved = true;
+          current.points.push(point);
+        }
         at = point;
         break;
       }
@@ -321,7 +343,9 @@ function subpaths(d: string): Subpath[] {
  * its center found as SVG finds an arc's (the specification's "Elliptical
  * arc implementation notes", for a circle): clockwise from the top.
  */
-function sectorOf(subpath: Subpath): { from: number; to: number } | undefined {
+function sectorOf(
+  subpath: Subpath,
+): { from: number; to: number; r: number; cx: number; cy: number } | undefined {
   const outer = subpath.arcs.reduce<Subpath["arcs"][number] | undefined>(
     (best, arc) => (best === undefined || arc.r > best.r ? arc : best),
     undefined,
@@ -349,7 +373,38 @@ function sectorOf(subpath: Subpath): { from: number; to: number } | undefined {
   const from = angle(start);
   let to = angle(end);
   if (to <= from) to += 360;
-  return { from, to };
+  return { from, to, r: outer.r, cx, cy };
+}
+
+/**
+ * The corners of a straight-sided outline: its points, less those that
+ * repeat the one before. A box has four; an area whose edges happen to be
+ * level, such as one of equal values or of steps, has more.
+ */
+function corners(points: readonly [number, number][]): number {
+  let count = 0;
+  let last: [number, number] | undefined;
+  for (const point of points) {
+    if (
+      last === undefined ||
+      Math.abs(point[0] - last[0]) > SKEW ||
+      Math.abs(point[1] - last[1]) > SKEW
+    ) {
+      count++;
+    }
+    last = point;
+  }
+  const first = points[0];
+  if (
+    count > 1 &&
+    first &&
+    last &&
+    Math.abs(first[0] - last[0]) <= SKEW &&
+    Math.abs(first[1] - last[1]) <= SKEW
+  ) {
+    count--;
+  }
+  return count;
 }
 
 /** The overlap of two rectangles, in square pixels. */
@@ -396,30 +451,48 @@ export function tickValue(text: string): number | undefined {
   return Number(match[1]) * scale;
 }
 
-/**
- * The value axis' scale, read from its ticks: value units per pixel along
- * it, from the two numeric ticks farthest apart. `along` is "y" for a
- * vertical value axis (its ticks beside the plot, at the left), "x" for a
- * horizontal one (below the plot). Undefined where the ticks do not say.
- */
-export function axisScale(read: DrawingRead, along: "x" | "y"): number | undefined {
+/** Where a value axis is read: below the plot (x), or beside it, left or right (y). */
+export type AxisSide = "x" | "left" | "right";
+
+/** The numeric ticks of a value axis: their values and where they stand, in pixels along it. */
+function ticksOf(read: DrawingRead, side: AxisSide): { value: number; at: number }[] {
   const plot = read.plots[0];
-  if (!plot) return undefined;
-  const ticks = read.labels.flatMap((label) => {
+  if (!plot) return [];
+  return read.labels.flatMap((label) => {
     const value = tickValue(label.text);
     if (value === undefined) return [];
-    if (along === "y" && label.anchor === "end" && label.x <= plot.x0) {
+    if (side === "left" && label.anchor === "end" && label.x <= plot.x0) {
       return [{ value, at: label.y }];
     }
-    if (along === "x" && label.anchor === "middle" && label.y >= plot.y1) {
+    if (side === "right" && label.anchor === "start" && label.x >= plot.x1) {
+      return [{ value, at: label.y }];
+    }
+    if (side === "x" && label.anchor === "middle" && label.y >= plot.y1) {
       return [{ value, at: label.x }];
     }
     return [];
   });
-  if (ticks.length < 2) return undefined;
-  ticks.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * A value axis read from its ticks: the value at a pixel along it, linear,
+ * or logarithmic (`log`). Undefined where fewer than two ticks say.
+ */
+export function axisMap(
+  read: DrawingRead,
+  side: AxisSide,
+  log = false,
+): ((pixel: number) => number) | undefined {
+  const ticks = ticksOf(read, side)
+    .filter((tick) => !log || tick.value > 0)
+    .sort((a, b) => a.at - b.at);
   const first = ticks[0];
   const last = ticks.at(-1);
   if (!first || !last || first.at === last.at) return undefined;
-  return Math.abs((last.value - first.value) / (last.at - first.at));
+  const of = (value: number) => (log ? Math.log10(value) : value);
+  const slope = (of(last.value) - of(first.value)) / (last.at - first.at);
+  return (pixel) => {
+    const value = of(first.value) + (pixel - first.at) * slope;
+    return log ? 10 ** value : value;
+  };
 }

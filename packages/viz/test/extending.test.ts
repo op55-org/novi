@@ -160,8 +160,12 @@ describeVisualization(ranked, {
 
 const registry = createVisualizationRegistry([...builtinVisualizations(), ranked]);
 
-// Held to what every built-in visualization is held to, with no test of its own.
-describeEveryVisualization(registry, ["ranked-list"]);
+// Held to what every built-in visualization is held to, with no test of its
+// own. It draws itself, so the suite cannot read its marks: its own tests do.
+describeEveryVisualization(registry, {
+  only: ["ranked-list"],
+  unread: { "ranked-list": "It draws itself; the tests below read what it draws." },
+});
 
 describe("a visualization from outside the package", () => {
   const result = fixtures.revenueByCategory();
