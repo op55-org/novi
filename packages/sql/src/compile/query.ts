@@ -25,6 +25,7 @@ import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { type ColumnReader, ExprCompiler, type Statement } from "./expr.ts";
+import { intoQuestion, withFiltersMoved } from "./move.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -230,17 +231,33 @@ export class QueryCompiler {
     this.options = options;
   }
 
+  /**
+   * `extra`: filters the query reading this one moved into its last stage
+   * (`withFiltersMoved`).
+   */
   query(
     resolved: ResolvedQuery,
     final: boolean,
     maxRows: number | undefined,
     depth = 0,
+    extra: readonly ResolvedExpr[] = [],
   ): CompiledSelect {
-    let input = this.relation(resolved.source, "source", depth);
+    const questions = this.options.questions ?? {};
+    const stages = withFiltersMoved(resolved, extra, questions);
+    // Filters of the first stage that move into the saved question it reads.
+    let intoSource: ResolvedExpr[] = [];
+    const first = stages[0];
+    if (first !== undefined) {
+      const { stage, moved } = intoQuestion(resolved, first, questions);
+      stages[0] = stage;
+      intoSource = moved;
+    }
+    const source = resolved.source;
+    let input = this.relation(source, "source", depth, intoSource);
     let inherited: OrderKey[] = [];
     let result: CompiledSelect = { sql: empty, columns: [], order: [] };
-    resolved.stages.forEach((stage, index) => {
-      const last = index === resolved.stages.length - 1;
+    stages.forEach((stage, index) => {
+      const last = index === stages.length - 1;
       result = this.stage(stage, input, {
         final: final && last,
         maxRows: last ? maxRows : undefined,
@@ -257,13 +274,18 @@ export class QueryCompiler {
     return result;
   }
 
-  /** The `FROM` item for what a stage or join reads. */
-  private relation(relation: ResolvedRelation, path: string, depth: number): FromItem {
+  /** The `FROM` item for what a stage or join reads; `extra` filters move into a saved question's last stage. */
+  private relation(
+    relation: ResolvedRelation,
+    path: string,
+    depth: number,
+    extra: readonly ResolvedExpr[] = [],
+  ): FromItem {
     switch (relation.type) {
       case "table":
         return this.table(relation.table, relation.relation, path);
       case "question":
-        return this.question(relation.questionId, relation.columns, path, depth);
+        return this.question(relation.questionId, relation.columns, path, depth, extra);
       default:
         this.statement.report(
           path,
@@ -315,7 +337,13 @@ export class QueryCompiler {
   }
 
   /** A saved question as a subquery (structured) or a common table expression (native). */
-  private question(id: string, columns: QueryColumn[], path: string, depth: number): FromItem {
+  private question(
+    id: string,
+    columns: QueryColumn[],
+    path: string,
+    depth: number,
+    extra: readonly ResolvedExpr[] = [],
+  ): FromItem {
     const nested = this.options.questions?.[id];
     if (!nested) {
       this.statement.report(
@@ -351,7 +379,7 @@ export class QueryCompiler {
       if (hasErrors(nested.resolved.diagnostics)) {
         this.statement.report(path, "invalid-clause", "A saved question this reads is not valid.");
       }
-      const compiled = this.query(nested.resolved, false, undefined, depth + 1);
+      const compiled = this.query(nested.resolved, false, undefined, depth + 1, extra);
       const outputs = nested.resolved.stages[nested.resolved.stages.length - 1]?.outputs ?? [];
       const byName = new Map(outputs.map((output, index) => [output.name, index]));
       const mapped = columns.map((column) => {

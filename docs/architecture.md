@@ -583,6 +583,15 @@ too. Tests assert the range form in the SQL of every dialect, and check it
 in DuckDB's query plan and in ClickHouse's account of the parts and
 granules it reads.
 
+A filter in a later step on a bin or a bucket a step before made (or a
+saved question it reads made) is moved into the step that made it, where
+it is a range of the stored column, when that gives the same rows: the
+earlier steps it passes have no limit; the later step has no right or full
+join; the filter is one of the step's filters and reads only that column
+and constants; and the column is one of the earlier step's groupings, or a
+row's own column where it does not group (`compile/move.ts`). Otherwise it
+stays, compared as computed.
+
 ## Data sources
 
 ### Drivers
