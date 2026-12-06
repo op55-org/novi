@@ -150,7 +150,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     category: "time",
     displayName: "Move a time",
     description:
-      "A time moved by whole units: minutes exactly, hours and longer on the report time zone's clock (a day later is the same time of day); the last day of a month stays in range.",
+      "A time moved by whole units: minutes and hours exactly, days and longer on the report time zone's clock (a day later is the same time of day); the last day of a month stays in range.",
     params: [param("time", "temporal"), param("amount", "number")],
     options: options.unit,
     returns: temporalResult,

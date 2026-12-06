@@ -304,14 +304,15 @@ describe("tag values on the engines", () => {
         { name: "a", kind: "value", type: "number" },
         { name: "b", kind: "value", type: "number" },
       ]);
-      const rows = await ids(engine, decimal, {
-        a: "0.1234567890123456789",
-        b: "0.1234567890123456788",
-      });
-      // SQLite has no exact decimals: both are the same double there.
-      expect({ engine: engine.id, rows }).toEqual({
+      const values = { a: "0.1234567890123456789", b: "0.1234567890123456788" };
+      // SQLite has no exact decimals: both would be the same double there, so it refuses them.
+      if (engine.id === "sqlite") {
+        await expect(ids(engine, decimal, values)).rejects.toThrow(/cannot hold the number/);
+        continue;
+      }
+      expect({ engine: engine.id, rows: await ids(engine, decimal, values) }).toEqual({
         engine: engine.id,
-        rows: engine.id === "sqlite" ? [] : [1],
+        rows: [1],
       });
     }
   });

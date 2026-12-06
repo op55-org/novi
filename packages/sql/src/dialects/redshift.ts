@@ -2,13 +2,15 @@ import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
   likePattern,
+  powerWriter,
   roundDigits,
   STANDARD_FUNCTIONS,
+  substringBounds,
   widenedArithmetic,
   without,
 } from "../compile/functions.ts";
-import type { Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import type { Compiled, Dialect, FunctionWriter, StoredText, TextMatch } from "../dialect.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   dateTrunc,
@@ -60,8 +62,9 @@ import {
  * - `timezone`: `TIMESTAMP` and `TIMESTAMPTZ` convert without moving an
  *   instant.
  * - `extra_float_digits`: a double arrives as it is stored (17 significant
- *   digits; a `REAL`'s 8 nearly always read back as it). How a number
- *   shows and what `round` means do not depend on it.
+ *   digits). A `REAL`'s 8 do not always identify it, so results send it
+ *   as the double that is exactly its value. How a number shows and what
+ *   `round` means do not depend on it.
  * - `enable_numeric_rounding`: a decimal cast to an integer or a smaller
  *   scale is rounded, as on other engines, not truncated.
  * - `enable_case_sensitive_identifier`: a quoted name is the name exactly as
@@ -102,12 +105,34 @@ const reading = (instant: Sql, at: Sql): Sql => sql`CONVERT_TIMEZONE('UTC', ${at
  */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
+  const { first, second } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
+}
+
+/** `local` read with the offset a day before (`first`) and a day after (`second`), as `fromLocal` says. */
+function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql } {
   const at = zone(name);
   const offset = (instant: Sql) => sql`DATEDIFF('second', ${instant}, ${reading(instant, at)})`;
   const back = (seconds: Sql) => sql`DATEADD('second', CAST(- ${seconds} AS INTEGER), ${local})`;
-  const first = back(offset(sql`DATEADD('day', -1, ${local})`));
-  const second = back(offset(sql`DATEADD('day', 1, ${local})`));
-  return sql`(CASE WHEN ${reading(first, at)} <> ${local} AND ${reading(second, at)} = ${local} THEN ${second} ELSE ${first} END)`;
+  return {
+    first: back(offset(sql`DATEADD('day', -1, ${local})`)),
+    second: back(offset(sql`DATEADD('day', 1, ${local})`)),
+  };
+}
+
+/**
+ * `TimeDialect.shownLocal`, with conversions from UTC alone, as
+ * `fromLocal`. A reading `second` shows is one the zone shows (its second
+ * instant when it shows it twice). Any other is one it skips, or one in
+ * the day before a change, where `second` has the offset after the change;
+ * `first` has the offset before, so it shows the reading in the second
+ * case and the reading past the change in the first.
+ */
+function shownLocal(local: Sql, name: string): Sql {
+  const { first, second } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN ${reading(second, at)} = ${local} THEN ${local} ELSE ${reading(first, at)} END)`;
 }
 
 const EPOCH = raw("TIMESTAMP '1970-01-01 00:00:00'");
@@ -126,11 +151,11 @@ function isoOffsetMinutes(text: Sql): Sql {
 
 /**
  * ISO text without its offset as a `TIMESTAMP`: `T` written as a space, and
- * a fraction of more than six digits cut to microseconds, Redshift's
- * resolution.
+ * a fraction cut to milliseconds, the precision Novi carries, so a cast
+ * never rounds it up.
  */
 const isoReading = (text: Sql): Sql =>
-  sql`CAST(LEFT(TRANSLATE(${text}, 'T', ' '), 26) AS TIMESTAMP)`;
+  sql`CAST(LEFT(TRANSLATE(${text}, 'T', ' '), 23) AS TIMESTAMP)`;
 
 const ADD_UNITS = { hour: "'hour'", day: "'day'", month: "'month'" } as const;
 
@@ -143,16 +168,19 @@ const translate = (text: Sql, table: CharTable): Sql =>
 /** Unicode's simple case folding, by Node's tables (Redshift's own are not documented). */
 const fold = (text: Sql): Sql => translate(text, foldTable());
 
-/** Text as a case-sensitive `VARCHAR`, which drops the padding of a `CHAR`. */
-const caseSensitive = (text: Sql): Sql =>
-  sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+/**
+ * Text under the case-sensitive collation. No cast with a length: a
+ * finished pattern is longer than its needle, and a cast would cut it.
+ */
+const caseSensitive = (text: Sql): Sql => sql`COLLATE(${text}, 'case_sensitive')`;
 
 /**
  * Whether `text` holds `needle` where asked, compared case-sensitively
  * whatever the column's or database's collation: both sides under the
  * same collation (Redshift refuses to compare a case-sensitive operand
  * with a case-insensitive one), and, when case is to be ignored, after
- * both are folded here, so the database folds nothing of its own.
+ * both are folded here, so the database folds nothing of its own. A
+ * `CHAR` column arrives without its padding (`storedText`).
  */
 function textMatch(text: Sql, needle: Compiled, where: TextMatch, withCase: boolean): Sql {
   const side = withCase ? caseSensitive : (value: Sql) => caseSensitive(fold(value));
@@ -253,12 +281,12 @@ const functions: Record<string, FunctionWriter> = {
   substring: (context) => {
     // SUBSTR runs only on the leader node.
     const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
-    const from = sql`CAST(${start.sql} AS INTEGER)`;
+    const { begin, count } = substringBounds(context, start, length);
     return {
       sql:
-        length === undefined
-          ? sql`SUBSTRING(${text.sql} FROM ${from})`
-          : sql`SUBSTRING(${text.sql} FROM ${from} FOR CAST(${length.sql} AS INTEGER))`,
+        count === undefined
+          ? sql`SUBSTRING(${text.sql} FROM ${begin})`
+          : sql`SUBSTRING(${text.sql} FROM ${begin} FOR ${count})`,
       type: "string",
     };
   },
@@ -298,6 +326,8 @@ const functions: Record<string, FunctionWriter> = {
     else if (type === "float") rounded = sql`CAST(${rounded} AS DOUBLE PRECISION)`;
     return { sql: rounded, type };
   },
+  // LN runs only on the leader node; DLN on every node.
+  power: powerWriter("DLN"),
   log: (context) => {
     // LOG runs only on the leader node; DLOG10 on every node.
     const value = first(context).sql;
@@ -315,6 +345,25 @@ const functions: Record<string, FunctionWriter> = {
     type: "integer",
   }),
 };
+
+/** Redshift's padded text types, as `format_type` names them. */
+const PADDED = /^(?:character|bpchar|char|nchar)(?:\(|$)/i;
+
+/**
+ * A `CHAR` column read as text without the spaces it is padded with, as a
+ * `VARCHAR` (a column's value is at most 65,535 bytes, so the cast cuts
+ * nothing). Redshift ignores trailing spaces when it compares text, so one
+ * value compares with the column as stored.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  if (!PADDED.test(databaseType)) return undefined;
+  return {
+    sql: sql`CAST(${column} AS VARCHAR(65535))`,
+    column,
+    key: "bpchar",
+    equals: (value) => sql`(${column} = ${value})`,
+  };
+}
 
 /** Aggregates Redshift computes by sorting the value (`WITHIN GROUP`). */
 const SORTED = ["median", "percentile"];
@@ -380,7 +429,14 @@ export const redshift: Dialect = {
       }
       case "exact": {
         // DECIMAL without a precision is DECIMAL(18, 0) in Redshift.
-        const decimal = decimalOf(String(value)) ?? { precision: 38, scale: 0 };
+        const decimal = decimalOf(String(value));
+        if (decimal === null) {
+          throw numberOutOfRange(
+            "Amazon Redshift",
+            String(value),
+            "at most 38 digits, 37 of them after the point",
+          );
+        }
         return {
           text: `CAST(${placeholder} AS DECIMAL(${decimal.precision}, ${decimal.scale}))`,
           value,
@@ -444,6 +500,7 @@ export const redshift: Dialect = {
     toLocal: (instant, name) =>
       name === "UTC" ? sql`CAST(${instant} AS TIMESTAMP)` : reading(instant, zone(name)),
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
@@ -470,11 +527,17 @@ export const redshift: Dialect = {
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch,
+  storedText,
   // IS TRUE is accepted only in a WHERE clause.
   definite: (condition, negate) =>
     negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,
   joinText: (parts) => sql`(${join(parts, " || ")})`,
-  output: (value) => plainOutput(redshift, value),
+  // A REAL arrives with eight digits, which do not always identify it; as a
+  // DOUBLE PRECISION, its exact value, it arrives with seventeen.
+  output: (value) =>
+    value.type === "float" && value.time === undefined
+      ? sql`CAST(${value.sql} AS DOUBLE PRECISION)`
+      : plainOutput(redshift, value),
   limit: limitClause,
   mapError(error) {
     const state = String(errorField(error, "code") ?? "");

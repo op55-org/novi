@@ -1,5 +1,15 @@
 import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
-import { formatDay, formatLocal, parseTime, shiftBucket, startOf, zoneOffset } from "@novi/core";
+import {
+  binEnd,
+  binStart,
+  bucketsAreSpans,
+  formatDay,
+  formatLocal,
+  parseTime,
+  shiftBucket,
+  startOf,
+  zoneOffset,
+} from "@novi/core";
 import type {
   CallContext,
   Comparison,
@@ -19,7 +29,11 @@ import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
  * Comparisons follow the rules of "Time" in docs/architecture.md:
  *
  * - A date and time compared with a date is compared by its day in the
- *   report zone (`created_at = 15 January` holds all that day).
+ *   report zone (`created_at = 15 January` holds all that day), and a date
+ *   compared with an instant is compared with the instant's day there.
+ * - A wall-clock reading a calculation makes is read through its instant
+ *   (R2) before anything reads it, and readings are ordered by their
+ *   instants, which their own order is not where a zone skips readings.
  * - A bucket (`time-bucket`) compared with a constant is the range of times
  *   the bucket holds, as `startOf` and `shiftBucket` of `@novi/core` give it,
  *   so a filter on a bar selects exactly the rows the bar counts.
@@ -125,12 +139,22 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     }
   };
 
+  /** A reading of the report zone's clock as the reading its instant shows (R2). */
+  const shown = (local: Sql): Sql =>
+    report === "UTC"
+      ? local
+      : t.shownLocal !== undefined
+        ? t.shownLocal(local, report)
+        : t.toLocal(t.fromLocal(local, report), report);
+
   const toReportLocal = (value: Compiled): Sql => {
     switch (value.time ?? "instant") {
       case "instant":
         return t.toLocal(value.sql, report);
       case "report-local":
-        return value.sql;
+        // A computed reading may be one the zone skips (the start of a day
+        // whose midnight it skips): read as the instant it stands for (R2).
+        return report === "UTC" || value.reading === "shown" ? value.sql : shown(value.sql);
       case "source-local":
         // A reading the zone skips becomes the reading it stands for, so even
         // in the same zone a stored reading is read as an instant first.
@@ -141,6 +165,27 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return t.dateToLocal(value.sql);
     }
   };
+
+  /**
+   * Whether readings of this kind are ordered as their instants are: only
+   * on a clock that never skips (UTC). Elsewhere a reading the zone skips
+   * stands for an instant after readings that come after it (02:30 on the
+   * night New York springs forward is 03:30 EDT, after 03:00 EDT).
+   */
+  const timeOrdered = (value: Compiled): boolean => {
+    if (value.reading !== undefined) return true;
+    switch (value.time) {
+      case "source-local":
+        return source === "UTC";
+      case "report-local":
+        return report === "UTC";
+      default:
+        return true;
+    }
+  };
+
+  const sortable = (value: Compiled): Compiled =>
+    timeOrdered(value) ? value : { ...value, sql: toInstant(value), time: "instant" };
 
   /** The instant a date or time constant stands for: a day is its midnight in the report zone. */
   const instantOf = (literal: NonNullable<Compiled["literal"]>): number | null => {
@@ -254,8 +299,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   /** A time compared with a date or time constant. */
   const compareConstant = (operator: Comparison, value: Compiled, constant: Compiled): Sql => {
     const literal = constant.literal as NonNullable<Compiled["literal"]>;
-    const at = instantOf(literal);
+    let at = instantOf(literal);
     if (at === null) return FALSE();
+    // A date compared with an instant is compared with the instant's day (R4).
+    if (value.time === "date" && literal.as === "datetime")
+      at = startOf(at, "day", report, weekStart);
     let condition: Condition;
     if (literal.as === "date" && value.time !== "date" && value.type !== "date") {
       // By the day: from its first moment to the next day's.
@@ -271,6 +319,12 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     } else condition = conditionOf(operator, at);
     let subject = value;
     while (subject.bucket) {
+      // A bucket that is not one span of instants is compared as it is: by
+      // the instant its start stands for, which is what it is grouped by.
+      if (!bucketsAreSpans(at, subject.bucket.unit, report)) {
+        const start: Compiled = { sql: toInstant(subject), type: "datetime", time: "instant" };
+        return conditionSql(condition, start, compareInstant);
+      }
       condition = throughBuckets(condition, timeBuckets(subject.bucket.unit));
       subject = subject.bucket.of;
     }
@@ -298,30 +352,37 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         value.time === "date" ? value.sql : t.localToDate(toReportLocal(value));
       return sql`(${day(left)} ${op} ${day(right)})`;
     }
+    // Readings of one kind compare as they read where that is their instants' order.
     const same =
       left.time === right.time &&
-      (left.time === "date" || left.time === "report-local" || left.time === "source-local");
+      (left.time === "date" ||
+        ((left.time === "report-local" || left.time === "source-local") && timeOrdered(left)));
     if (same) return sql`(${left.sql} ${op} ${right.sql})`;
     if (left.time === undefined || right.time === undefined)
       return sql`(${left.sql} ${op} ${right.sql})`;
     return sql`(${toInstant(left)} ${op} ${toInstant(right)})`;
   };
 
-  return { toInstant, toReportLocal, compare };
+  return { toInstant, toReportLocal, shown, compare, sortable };
 }
 
-/** Numbers put in bins compared with a constant, as a range of the numbers (`bin`). */
+/**
+ * Numbers put in bins compared with a constant, as a range of the numbers
+ * (`bin`) between edges of `@novi/core`'s bins, the edges the grouping
+ * compares with. Bins found in doubles are compared with the edges as
+ * doubles, as the grouping compares them; exact ones exactly.
+ */
 export function compareBinned(operator: Comparison, value: Compiled, at: number): Sql | undefined {
   const binned = value.binned;
   if (!binned) return undefined;
-  const { width, origin } = binned;
   const buckets: Buckets = {
-    start: (number) => Math.floor((number - origin) / width) * width + origin,
-    next: (start) => start + width,
+    start: (number) => binStart(number, binned),
+    next: (start) => binEnd(start, binned),
   };
   const condition = throughBuckets(conditionOf(operator, at), buckets);
+  const edge = (bound: number) => (binned.exact ? numberParam(bound) : param(bound, "number"));
   const compareNumber = (op: Comparison, subject: Compiled, bound: number) =>
-    sql`(${subject.sql} ${raw(op)} ${numberParam(bound)})`;
+    sql`(${subject.sql} ${raw(op)} ${edge(bound)})`;
   switch (condition.kind) {
     case "none":
       return FALSE();
@@ -404,7 +465,7 @@ const timeBucket: FunctionWriter = (context) => {
   }
   const local = context.time.toReportLocal(value);
   const truncated = t.truncate(local, unit, weekStartParam(context));
-  return { ...timeResult(context.call, truncated, t.localToDate), bucket };
+  return { ...timeResult(context.call, truncated, t.localToDate), bucket, reading: "ordered" };
 };
 
 const timePart: FunctionWriter = (context) => {
@@ -471,8 +532,11 @@ const timeDiff: FunctionWriter = (context) => {
 };
 
 /**
- * A time moved by whole units on the report zone's clock, as `addUnits` of
- * `@novi/core` moves it: minutes exactly, hours and longer by the reading.
+ * A time moved by whole units, as `addUnits` of `@novi/core` moves it:
+ * minutes and hours are spans of the instant; days and longer move the
+ * reading on the report zone's clock, which is then read as the instant it
+ * stands for (R2), so a reading the move lands on that the zone skips is
+ * never kept as a time. A date moved by days or longer stays a date.
  */
 const timeAdd: FunctionWriter = (context) => {
   const [value, amount] = context.args as [Compiled, Compiled];
@@ -480,18 +544,26 @@ const timeAdd: FunctionWriter = (context) => {
   const { dialect } = context;
   const t = dialect.time;
   const count = dialect.toInteger(amount.sql);
-  if (unit === "minute") {
+  if (unit === "minute" || unit === "hour") {
+    const minutes = unit === "hour" ? sql`(${count} * 60)` : count;
     return {
-      sql: t.addMinutes(context.time.toInstant(value), count),
+      sql: t.addMinutes(context.time.toInstant(value), minutes),
       type: "datetime",
       time: "instant",
     };
   }
   const scale = unit === "week" ? 7 : unit === "quarter" ? 3 : unit === "year" ? 12 : 1;
   const steps = scale === 1 ? count : sql`(${count} * ${raw(String(scale))})`;
-  const step = unit === "hour" ? "hour" : unit === "day" || unit === "week" ? "day" : "month";
-  const local = context.time.toReportLocal(value);
-  return timeResult(context.call, t.addLocal(local, steps, step), t.localToDate);
+  const step = unit === "day" || unit === "week" ? "day" : "month";
+  const moved = t.addLocal(context.time.toReportLocal(value), steps, step);
+  if (context.call.type === "date")
+    return { sql: t.localToDate(moved), type: "date", time: "date" };
+  return {
+    sql: context.time.shown(moved),
+    type: "datetime",
+    time: "report-local",
+    reading: "shown",
+  };
 };
 
 /** A time in a half-open range: from (included) up to (not included). */

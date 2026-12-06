@@ -1,4 +1,4 @@
-import type { BaseType } from "@novi/core";
+import { type BaseType, type Binning, binEdges } from "@novi/core";
 import type {
   CallContext,
   Comparison,
@@ -114,6 +114,8 @@ const notEqual: FunctionWriter = (context) => {
 /**
  * `value IN (…)`, split into several joined by `OR` past the dialect's
  * longest list. The missing constant in the list matches a missing value.
+ * Text read from a stored type compares each value as one value is
+ * compared (`storedEquality`), so the engine can still use the column.
  */
 const inList: FunctionWriter = (context) => {
   const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
@@ -122,6 +124,10 @@ const inList: FunctionWriter = (context) => {
   const parts: Sql[] = [];
   if (subject.time !== undefined) {
     for (const value of values) parts.push(context.time.compare("=", subject, value));
+  } else if (subject.storedText !== undefined) {
+    for (const value of values) {
+      parts.push(storedEquality(subject, value) ?? sql`(${subject.sql} = ${value.sql})`);
+    }
   } else {
     const size = Math.max(1, context.dialect.maxInList);
     for (let start = 0; start < values.length; start += size) {
@@ -268,14 +274,14 @@ export function widenedArithmetic(
 }
 
 /**
- * `bin` of a whole or exact number in bins of a whole-number width from a
- * whole-number origin, computed exactly: the value less how far it lies
- * past the start of its bin (a remainder made positive), so no division
- * through a double loses digits. `minus` writes a subtraction as the
- * dialect computes it exactly; `value` is the number as the dialect wants
- * it computed with; `exact` the kinds of number the engine's `%` keeps
- * exact. Other bins (a fractional width, a double) are the floor of a
- * division.
+ * `bin`: the lower edge of the bin a number is in, by the one definition of
+ * `@novi/core`'s bins. A whole or exact number in bins of a whole-number
+ * width from a whole-number origin is binned exactly: the value less how
+ * far it lies past the start of its bin (a remainder made positive), so no
+ * division through a double loses digits. `minus` writes a subtraction as
+ * the dialect computes it exactly; `value` is the number as the dialect
+ * wants it computed with; `exact` the kinds of number the engine's `%`
+ * keeps exact. Other bins are found in doubles (`binnedDouble`).
  */
 export function binWriter(
   minus: (left: Sql, right: Sql, context: CallContext) => Sql = (left, right) =>
@@ -287,11 +293,11 @@ export function binWriter(
     const [number] = context.args as [Compiled];
     const binning = context.call.binning;
     if (!binning) return context.unsupported("A bin needs a width.");
-    const binned = { width: binning.width, origin: binning.origin, of: number };
     const whole =
       exact.includes(number.type) &&
       Number.isSafeInteger(binning.width) &&
       Number.isSafeInteger(binning.origin);
+    const binned = { width: binning.width, origin: binning.origin, of: number, exact: whole };
     if (whole) {
       const x = value(number, context);
       const width = param(binning.width, "integer");
@@ -299,12 +305,71 @@ export function binWriter(
       const remainder = sql`(((${past} % ${width}) + ${width}) % ${width})`;
       return { sql: minus(x, remainder, context), type: context.call.type, binned };
     }
-    const toNumber = (amount: number) =>
-      param(amount, Number.isSafeInteger(amount) ? "integer" : "number");
-    const width = toNumber(binning.width);
-    const origin = toNumber(binning.origin);
-    const steps = sql`FLOOR(${context.dialect.divide(sql`(${number.sql} - ${origin})`, width)})`;
-    return { sql: sql`(${steps} * ${width} + ${origin})`, type: context.call.type, binned };
+    return {
+      sql: binnedDouble(context.dialect, number.sql, binning),
+      type: context.call.type,
+      binned,
+    };
+  };
+}
+
+/**
+ * The lower edge of the bin `number` is in, in doubles, as `binIndex` and
+ * `binEdge` of `@novi/core` find it: the floor of the quotient, corrected
+ * by comparing the number as it is with the edges either side, each edge
+ * computed with the same operations as core's. A filter on the bin compares
+ * the number with those edges too (`compareBinned`), so it selects the rows
+ * the bin counts.
+ */
+export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): Sql {
+  const edges = binEdges(binning);
+  const constant = (value: number) =>
+    param(value, Number.isSafeInteger(value) ? "integer" : "number");
+  const edge = (index: Sql) => {
+    const scaled = sql`(${index} * ${constant(edges.a)} + ${constant(edges.b)})`;
+    return edges.p === 1 ? scaled : dialect.divide(scaled, constant(edges.p));
+  };
+  const quotient = dialect.divide(
+    sql`(${number} - ${constant(binning.origin)})`,
+    constant(binning.width),
+  );
+  const guess = sql`FLOOR(${quotient})`;
+  const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
+  return edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
+}
+
+/**
+ * `exp` for an engine that fails a double past its range: missing past the
+ * largest double, and zero below the smallest, as where infinity is held.
+ */
+const guardedExp = (value: Sql): Sql =>
+  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} < -745.1332191019412 THEN 0.0 ELSE EXP(${value}) END)`;
+
+/**
+ * `power`, with arguments out of its domain made missing before the engine
+ * sees them, so none raises an error (PostgreSQL would, even inside a CASE
+ * branch it folds while planning). Where the engine fails a double past its
+ * range (no `Dialect.finite`), a power past the largest double is missing
+ * and one below the smallest is zero, decided from `ln` (the engine's
+ * natural logarithm) of the base, with no step that can leave the range.
+ */
+export function powerWriter(ln: string): FunctionWriter {
+  return (context) => {
+    const [base, exponent] = context.args as [Compiled, Compiled];
+    const b = base.sql;
+    const e = exponent.sql;
+    const power = sql`POWER(CASE WHEN (${b} < 0 AND ${e} <> FLOOR(${e})) OR (${b} = 0 AND ${e} < 0) THEN NULL ELSE ${b} END, ${e})`;
+    if (context.dialect.finite) return typed(power, "float");
+    // e × ln|b| past ln of the largest double, or below ln of the smallest.
+    const log = sql`NULLIF(${raw(ln)}(CASE WHEN ${b} <> 0 THEN ABS(${b}) END), 0)`;
+    const past = (bound: string) =>
+      sql`((${log} > 0 AND ${e} > ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} < ${raw(bound)} / ${log}))`;
+    const below = (bound: string) =>
+      sql`((${log} > 0 AND ${e} < ${raw(bound)} / ${log}) OR (${log} < 0 AND ${e} > ${raw(bound)} / ${log}))`;
+    return typed(
+      sql`(CASE WHEN ${past("709.782712893384")} THEN NULL WHEN ${below("-745.1332191019412")} THEN 0.0 ELSE ${power} END)`,
+      "float",
+    );
   };
 }
 
@@ -330,16 +395,49 @@ const infix =
   (context) =>
     typed(sql`(${join(args(context), ` ${operator} `)})`, context.call.type);
 
+/**
+ * An aggregate of one value. With `keepTime` (the smallest and largest) the
+ * result is the time it picks, picked in time order (`TimeOps.sortable`).
+ */
 const aggregate =
   (name: string, keepTime = false): FunctionWriter =>
   (context) => {
-    const [value] = context.args as [Compiled];
+    const [first] = context.args as [Compiled];
+    const value = keepTime && first.time !== undefined ? context.time.sortable(first) : first;
     return {
       sql: sql`${raw(name)}(${value.sql})`,
       type: context.call.type,
       time: keepTime ? value.time : undefined,
+      reading: keepTime ? value.reading : undefined,
     };
   };
+
+/**
+ * Where `substring` starts and how many characters it takes, as SQL counts
+ * them: a start before the first character counts the positions before it
+ * (from 0, 3 characters are the first 2), and a length below none takes
+ * none. Engines that count a negative start from the end of the text
+ * (SQLite, DuckDB, MySQL), or fail on a negative length (PostgreSQL), are
+ * given a start of at least 1 and a length of at least 0. Missing when
+ * either is missing.
+ */
+export function substringBounds(
+  context: CallContext,
+  start: Compiled,
+  length: Compiled | undefined,
+): { begin: Sql; count: Sql | undefined } {
+  const from = context.dialect.toInteger(start.sql);
+  const begin = sql`(CASE WHEN ${from} < 1 THEN 1 ELSE ${from} END)`;
+  if (length === undefined) return { begin, count: undefined };
+  const take = context.dialect.toInteger(length.sql);
+  // Before the first character, length + start - 1 of it remain; written so
+  // no step leaves a 32-bit whole number (the length is not negative there,
+  // and the start not positive).
+  return {
+    begin,
+    count: sql`(CASE WHEN ${take} < 0 THEN 0 WHEN ${from} >= 1 THEN ${take} WHEN ${take} + ${from} <= 1 THEN 0 ELSE ${take} + ${from} - 1 END)`,
+  };
+}
 
 /** The functions written the same way on every engine (through the dialect's hooks). */
 export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
@@ -365,10 +463,9 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   length: (context) => typed(sql`LENGTH(${(context.args[0] as Compiled).sql})`, "integer"),
   substring: (context) => {
     const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
-    const from = context.dialect.toInteger(start.sql);
-    const body = length
-      ? sql`${text.sql}, ${from}, ${context.dialect.toInteger(length.sql)}`
-      : sql`${text.sql}, ${from}`;
+    const { begin, count } = substringBounds(context, start, length);
+    const body =
+      count === undefined ? sql`${text.sql}, ${begin}` : sql`${text.sql}, ${begin}, ${count}`;
     return typed(sql`SUBSTR(${body})`, "string");
   },
   replace: simple("REPLACE"),
@@ -389,16 +486,7 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   abs: simple("ABS"),
   floor: wholeOr("FLOOR"),
   ceil: wholeOr("CEIL"),
-  // Out-of-domain arguments become missing before the function sees them, so
-  // no engine raises an error (PostgreSQL would, even inside a CASE branch it
-  // folds while planning).
-  power: (context) => {
-    const [base, exponent] = context.args as [Compiled, Compiled];
-    return typed(
-      sql`POWER(CASE WHEN (${base.sql} < 0 AND ${exponent.sql} <> FLOOR(${exponent.sql})) OR (${base.sql} = 0 AND ${exponent.sql} < 0) THEN NULL ELSE ${base.sql} END, ${exponent.sql})`,
-      "float",
-    );
-  },
+  power: powerWriter("LN"),
   sqrt: (context) => {
     const value = (context.args[0] as Compiled).sql;
     return typed(sql`SQRT(CASE WHEN ${value} >= 0 THEN ${value} END)`, "float");
@@ -407,7 +495,10 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
     const value = (context.args[0] as Compiled).sql;
     return typed(sql`LOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, "float");
   },
-  exp: simple("EXP"),
+  exp: (context) => {
+    const value = (context.args[0] as Compiled).sql;
+    return typed(context.dialect.finite ? sql`EXP(${value})` : guardedExp(value), "float");
+  },
 
   case: caseWriter,
   coalesce,

@@ -23,6 +23,8 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
+  numberOverflow,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -90,20 +92,96 @@ const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
   year: "'year'",
 };
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size. ICU reads a reading
+ * the zone skips with the offset before the change, as the rule does, but
+ * one it shows twice as the second instant. The reading read with the
+ * offset of a day before (`earlier`: the reading a day earlier, read, and
+ * 24 hours on) is the first instant whenever it shows the reading again;
+ * otherwise ICU's reading stands.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return sql`TIMEZONE('UTC', ${local})`;
-  // ICU reads a reading the zone shows twice (when clocks go back) as the
-  // second instant; an hour earlier is unambiguous, and an hour after that
-  // is the first.
-  return sql`LEAST(TIMEZONE(${zone(name)}, ${local}), TIMEZONE(${zone(name)}, ${local} - INTERVAL 1 HOUR) + INTERVAL 1 HOUR)`;
+  const at = zone(name);
+  const earlier = sql`(TIMEZONE(${at}, ${local} - INTERVAL 1 DAY) + INTERVAL 24 HOUR)`;
+  return sql`(CASE WHEN TIMEZONE(${at}, ${earlier}) = ${local} THEN ${earlier} ELSE TIMEZONE(${at}, ${local}) END)`;
 }
+
+/**
+ * `TimeDialect.shownLocal`: ICU's own reading moves a skipped reading past
+ * the change, as `fromLocal` does, and either of two instants shows a
+ * reading shown twice.
+ */
+const shownLocal = (local: Sql, name: string): Sql =>
+  sql`TIMEZONE(${zone(name)}, TIMEZONE(${zone(name)}, ${local}))`;
 
 const matches = (text: Sql, pattern: string): Sql =>
   sql`REGEXP_FULL_MATCH(${text}, ${quoted(pattern)})`;
 
+const isUnsignedHuge = (value: Compiled): boolean =>
+  value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT";
+
+/** A whole-number constant's value, exactly; undefined for anything else. */
+function wholeConstant(value: Compiled): bigint | undefined {
+  const constant = value.literal?.value;
+  if (typeof constant === "number" && Number.isInteger(constant)) return BigInt(constant);
+  if (
+    typeof constant === "string" &&
+    value.literal?.as === "number" &&
+    /^[-+]?\d+$/.test(constant.trim())
+  ) {
+    return BigInt(constant.trim());
+  }
+  return undefined;
+}
+
+/**
+ * A comparison with a `UHUGEINT`, which DuckDB makes by casting both sides
+ * to `HUGEINT` and fails on values past it: a whole-number constant of zero
+ * or more is cast to `UHUGEINT` instead, so the column is compared as
+ * stored; one below zero, which no such value equals, is compared with the
+ * column as a double, whose order is the same there, or left out of a
+ * list. Another whole number
+ * cannot be compared exactly and is refused; doubles compare as doubles.
+ */
+function unsignedHuge(writer: FunctionWriter): FunctionWriter {
+  return (context) => {
+    if (!context.args.some(isUnsignedHuge)) return writer(context);
+    const huge = context.args.find(isUnsignedHuge) as Compiled;
+    let negative = false;
+    const args: Compiled[] = [];
+    for (const arg of context.args) {
+      const constant = arg === huge ? undefined : wholeConstant(arg);
+      if (constant !== undefined && constant >= 0n) {
+        args.push({ ...arg, sql: sql`CAST(${arg.sql} AS UHUGEINT)` });
+      } else if (constant !== undefined) {
+        if (context.call.fn.name === "in") continue;
+        negative = true;
+        args.push(arg);
+      } else if (arg.type === "integer" && !isUnsignedHuge(arg) && arg.literal?.value !== null) {
+        return context.unsupported(UNSIGNED_HUGE);
+      } else args.push(arg);
+    }
+    const rewritten = negative
+      ? args.map((arg) =>
+          isUnsignedHuge(arg)
+            ? { ...arg, sql: sql`CAST(${arg.sql} AS DOUBLE)`, type: "float" as const }
+            : arg,
+        )
+      : args;
+    return writer({ ...context, args: rewritten });
+  };
+}
+
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
+  ...Object.fromEntries(
+    ["=", "!=", "<", "<=", ">", ">=", "in"].map((name) => [
+      name,
+      unsignedHuge(STANDARD_FUNCTIONS[name] as FunctionWriter),
+    ]),
+  ),
   "+": wideTagged(arithmetic["+"]),
   "-": wideTagged(arithmetic["-"]),
   "*": wideTagged(arithmetic["*"]),
@@ -159,9 +237,17 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type !== "float") {
       return { sql: sql`ROUND(${value.sql}, ${digits})`, type: context.call.type };
     }
-    const decimal = sql`CAST(CAST(${value.sql} AS VARCHAR) AS DECIMAL(38, 18))`;
+    // The decimal must hold every digit of the text, or the cast rounds it
+    // first and can carry it across the half (0.000000000049999999999 to
+    // 18 places is 0.000000000050000000). A double's text has at most 17
+    // significant digits: from 0.1 they end within 18 places; below, a
+    // number that rounds to more than zero starts within `places + 1`
+    // places and ends within 28, which 37 places hold.
+    const places = roundDigits(context);
+    const text = sql`CAST(${value.sql} AS VARCHAR)`;
+    const half = raw(`5e${-places - 1}`);
     return {
-      sql: sql`(CASE WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(${decimal}, ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
+      sql: sql`(CASE WHEN ABS(${value.sql}) < ${half} THEN CAST(0 AS DOUBLE) WHEN ABS(${value.sql}) < 0.1 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 37)), ${digits}) AS DOUBLE) WHEN ABS(${value.sql}) < 1e19 THEN CAST(ROUND(CAST(${text} AS DECIMAL(38, 18)), ${digits}) AS DOUBLE) ELSE ROUND(${value.sql}, ${digits}) END)`,
       type: context.call.type,
     };
   },
@@ -249,9 +335,11 @@ export const duckdb: Dialect = {
               time: "date",
             };
           }
-          const reading = fromLocal(sql`CAST(${column} AS TIMESTAMP)`, context.sourceZone);
+          // Cut to milliseconds first, the precision Novi carries.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '\\1')`;
+          const reading = fromLocal(sql`CAST(${cut} AS TIMESTAMP)`, context.sourceZone);
           return {
-            sql: sql`(CASE WHEN ${zoned} THEN CAST(${column} AS TIMESTAMPTZ) WHEN ${local} THEN ${reading} END)`,
+            sql: sql`(CASE WHEN ${zoned} THEN CAST(${cut} AS TIMESTAMPTZ) WHEN ${local} THEN ${reading} END)`,
             time: "instant",
           };
         }
@@ -264,6 +352,7 @@ export const duckdb: Dialect = {
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
@@ -273,7 +362,7 @@ export const duckdb: Dialect = {
     },
     part: (local, part) => sql`CAST(${word(PARTS, part)}(${local}) AS INTEGER)`,
     addLocal: (local, amount, unit) =>
-      sql`(${local} + ${raw(unit === "hour" ? "TO_HOURS" : unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
+      sql`(${local} + ${raw(unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
     addMinutes: (instant, minutes) => sql`(${instant} + TO_MINUTES(CAST(${minutes} AS INTEGER)))`,
     epochSeconds: (value) => sql`EPOCH(${value})`,
     now: () => raw("GET_CURRENT_TIMESTAMP()"),
@@ -281,6 +370,9 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
+  // NaN equals itself in DuckDB, so NULLIF finds it.
+  finite: (value) =>
+    sql`NULLIF(NULLIF(NULLIF(${value}, CAST('Infinity' AS DOUBLE)), CAST('-Infinity' AS DOUBLE)), CAST('NaN' AS DOUBLE))`,
   divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
@@ -295,6 +387,7 @@ export const duckdb: Dialect = {
     if (/^INTERRUPT/i.test(message) || /interrupted/i.test(message))
       return engineError("query-cancelled", error);
     if (/^IO Error/i.test(message)) return engineError("datasource-unavailable", error);
+    if (/^Out of Range Error/i.test(message)) return numberOverflow(error);
     return engineError("query-failed", error);
   },
   syntax: {

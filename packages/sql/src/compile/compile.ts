@@ -3,6 +3,7 @@ import { NoviError } from "@novi/core";
 import { type Diagnostic, hasErrors, outputColumns, type ResolvedQuery } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import {
+  isNumberOutOfRange,
   isStatementTooLarge,
   join,
   paramCount,
@@ -52,6 +53,14 @@ export function tryCompile(
   try {
     return compileStatement(resolved, dialect, options);
   } catch (error) {
+    if (isNumberOutOfRange(error)) {
+      return {
+        ok: false,
+        diagnostics: [
+          { path: "", code: "invalid-literal", message: error.message, severity: "error" },
+        ],
+      };
+    }
     if (!isStatementTooLarge(error)) throw error;
     return {
       ok: false,

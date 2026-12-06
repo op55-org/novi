@@ -47,9 +47,21 @@ const DECIMAL_SIZES: Record<string, number> = { "32": 9, "64": 18, "128": 38, "2
  * A whole number the dialect cannot place is taken as one of 20 digits: the
  * dialect tags every wider value it writes, and a column, a constant, and
  * a carried result all say theirs, so what is left (a count, a length, a
- * part of a time) is at most 64 bits.
+ * part of a time) is at most 64 bits. A column whose type the database did
+ * not report says so (`Compiled.widthUnknown`), and is not computed with.
  */
 const UNPLACED_WHOLE: Digits = { precision: 20, scale: 0 };
+
+const WIDTH_UNKNOWN =
+  "The database did not say how large these numbers may be, so Novi does not offer this calculation on them.";
+
+/** An exact operand read from the database without its type, and nothing else that says how wide it is. */
+const unplaceable = (value: Compiled): boolean =>
+  isExact(value) &&
+  value.widthUnknown === true &&
+  value.digits === undefined &&
+  value.literal === undefined &&
+  value.databaseType === undefined;
 
 /** Rows a table may have, as digits a sum may add: 15 holds 10^15 rows. */
 const ROW_DIGITS = 15;
@@ -92,6 +104,7 @@ function literalDigits(value: string | number): Digits | null {
 
 /** What is known of an exact operand's digits; null where it cannot be placed. */
 function digitsOf(value: Compiled): Digits | null {
+  if (unplaceable(value)) return null;
   if (value.digits !== undefined) return value.digits;
   const literal = value.literal?.value;
   if (typeof literal === "number" || typeof literal === "string") {
@@ -105,7 +118,11 @@ function digitsOf(value: Compiled): Digits | null {
   return value.type === "integer" ? UNPLACED_WHOLE : null;
 }
 
-const isExact = (value: Compiled): boolean => value.type === "integer" || value.type === "decimal";
+function isExact(value: Compiled): boolean {
+  return isExactType(value.type);
+}
+
+const isExactType = (type: string): boolean => type === "integer" || type === "decimal";
 
 /** The type to compute a result of `digits` in, as a conversion of an operand of `scale`; null past 76 digits. */
 function holder(digits: Digits, whole: boolean): ((value: Sql, scale: number) => Sql) | null {
@@ -138,6 +155,7 @@ function exactly(
   result: (digits: Digits[]) => Digits,
   write: (operands: Sql[]) => Sql,
 ): Compiled | null {
+  if (context.args.some(unplaceable)) return context.unsupported(WIDTH_UNKNOWN);
   if (!context.args.every(isExact)) return null;
   const digits = context.args.map(digitsOf);
   if (digits.some((each) => each === null)) return null;
@@ -181,6 +199,7 @@ const growing =
   (name: string, fallback: FunctionWriter): FunctionWriter =>
   (context) => {
     const value = context.args[0] as Compiled;
+    if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
     if (!isExact(value)) return fallback(context);
     const digits = digitsOf(value);
     if (digits === null) return fallback(context);
@@ -212,6 +231,38 @@ const tagged =
     const written = writer(context);
     const known = isExact(written) ? digits(context) : undefined;
     return known === undefined ? written : { ...written, digits: known };
+  };
+
+/**
+ * A choice between numbers (a case, a coalesce) with each in one type: for
+ * an exact result the type that holds them all, for a double `Float64`.
+ * ClickHouse makes a choice between numbers of different types with no
+ * common one (an `UInt64` or a `Float32` column, a bound `Int64`) a
+ * `Variant`, which it refuses to sort by. `values` are the arguments that
+ * are values rather than conditions.
+ */
+const oneType =
+  (writer: FunctionWriter, values: (context: CallContext) => number[]): FunctionWriter =>
+  (context) => {
+    const indexes = new Set(values(context));
+    const number = (arg: Compiled) => isExact(arg) || arg.type === "float";
+    if (context.call.type === "float") {
+      const args = context.args.map((arg, index) =>
+        indexes.has(index) && number(arg) ? { ...arg, sql: sql`toFloat64(${arg.sql})` } : arg,
+      );
+      return writer({ ...context, args });
+    }
+    const digits = isExactType(context.call.type)
+      ? widest(context.args.filter((_, index) => indexes.has(index)))
+      : undefined;
+    const convert = digits === undefined ? null : holder(digits, context.call.type === "integer");
+    if (digits === undefined || convert === null) return writer(context);
+    const args = context.args.map((arg, index) =>
+      indexes.has(index) && isExact(arg)
+        ? { ...arg, sql: convert(arg.sql, digits.scale), digits }
+        : arg,
+    );
+    return { ...writer({ ...context, args }), digits };
   };
 
 const first = (context: CallContext): Compiled => context.args[0] as Compiled;
@@ -258,6 +309,7 @@ export function exactWriters(options: {
     ),
     round: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       if (!isExact(value)) return options.roundDouble(context);
       const digits = digitsOf(value);
       if (digits === null) return options.roundDouble(context);
@@ -276,15 +328,18 @@ export function exactWriters(options: {
     ceil: growing("ceil", STANDARD_FUNCTIONS.ceil as FunctionWriter),
     bin: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       const digits = isExact(value) ? digitsOf(value) : null;
-      if (digits === null) return (STANDARD_FUNCTIONS.bin as FunctionWriter)(context);
       const binning = context.call.binning;
-      if (
-        value.type === "decimal" &&
+      const whole =
         binning !== undefined &&
         Number.isSafeInteger(binning.width) &&
-        Number.isSafeInteger(binning.origin)
-      ) {
+        Number.isSafeInteger(binning.origin);
+      // Other bins are found in doubles, and are not exact numbers.
+      if (digits === null || binning === undefined || !whole) {
+        return (STANDARD_FUNCTIONS.bin as FunctionWriter)(context);
+      }
+      if (value.type === "decimal") {
         // ClickHouse's `%` is wrong for decimals, and dividing one keeps its
         // scale, cutting digits off: with 19 more places (as many as a width
         // may have) the quotient's floor is exact.
@@ -297,7 +352,7 @@ export function exactWriters(options: {
           sql: sql`(floor((toDecimal256(${value.sql}, ${raw(String(scale))}) - ${origin}) / ${width}) * ${width} + ${origin})`,
           type: context.call.type,
           digits: needed,
-          binned: { width: binning.width, origin: binning.origin, of: value },
+          binned: { width: binning.width, origin: binning.origin, of: value, exact: true },
         };
       }
       // The value less a remainder smaller than the width: one more digit holds it.
@@ -309,6 +364,7 @@ export function exactWriters(options: {
     },
     sum: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       const digits = isExact(value) ? digitsOf(value) : null;
       if (digits === null) return { sql: options.sum(value.sql), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };
@@ -328,11 +384,14 @@ export function exactWriters(options: {
     },
     min: tagged(options.min, (context) => digitsOf(first(context)) ?? undefined),
     max: tagged(options.max, (context) => digitsOf(first(context)) ?? undefined),
-    coalesce: tagged(STANDARD_FUNCTIONS.coalesce as FunctionWriter, (context) =>
-      widest(context.args),
+    coalesce: oneType(STANDARD_FUNCTIONS.coalesce as FunctionWriter, (context) =>
+      context.args.map((_, index) => index),
     ),
-    case: tagged(STANDARD_FUNCTIONS.case as FunctionWriter, (context) =>
-      widest(context.args.filter((arg) => arg.type !== "boolean")),
+    // A case's values follow its conditions, and the last stands alone when there is one.
+    case: oneType(STANDARD_FUNCTIONS.case as FunctionWriter, (context) =>
+      context.args.flatMap((_, index) =>
+        index % 2 === 1 || (index === context.args.length - 1 && index % 2 === 0) ? [index] : [],
+      ),
     ),
   };
 }

@@ -14,6 +14,7 @@
  * | `DATEDIFF(part, a, b)` | https://docs.aws.amazon.com/redshift/latest/dg/r_DATEDIFF_function.html (second and microsecond boundaries crossed) |
  * | `GETDATE()` | https://docs.aws.amazon.com/redshift/latest/dg/r_GETDATE.html |
  * | `DLOG10(x)` | https://docs.aws.amazon.com/redshift/latest/dg/r_DLOG10.html |
+ * | `DLN(x)` | https://docs.aws.amazon.com/redshift/latest/dg/r_DLN.html |
  * | `ROUND(double, digits)` | https://docs.aws.amazon.com/redshift/latest/dg/r_ROUND.html (a `FLOAT8` rounds to a `FLOAT8`; the dialect gives it only values a decimal cannot hold well) |
  * | `COLLATE(text, 'case_sensitive')`, as `novi_collate` | https://docs.aws.amazon.com/redshift/latest/dg/r_COLLATE.html (PostgreSQL reserves the word; its default collation is case-sensitive) |
  * | `APPROXIMATE COUNT(DISTINCT x)`, as `COUNT(DISTINCT x)` | https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html (syntax PostgreSQL cannot parse; the exact count is what an approximation of a few values gives) |
@@ -67,6 +68,9 @@ CREATE FUNCTION getdate() RETURNS timestamp
 
 CREATE FUNCTION dlog10(double precision) RETURNS double precision
   LANGUAGE sql IMMUTABLE AS $$ SELECT log($1) $$;
+
+CREATE FUNCTION dln(double precision) RETURNS double precision
+  LANGUAGE sql IMMUTABLE AS $$ SELECT ln($1) $$;
 
 CREATE FUNCTION round(double precision, integer) RETURNS double precision
   LANGUAGE sql IMMUTABLE AS $$ SELECT CAST(round(CAST($1 AS numeric), $2) AS double precision) $$;

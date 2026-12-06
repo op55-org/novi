@@ -1,4 +1,5 @@
 import type {
+  BaseType,
   ColumnInfo,
   Expr,
   Join,
@@ -24,6 +25,7 @@ import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { type ColumnReader, ExprCompiler, type Statement } from "./expr.ts";
+import { intoQuestion, withFiltersMoved } from "./move.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -58,6 +60,13 @@ export interface StatementOptions {
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
+  /**
+   * Leave the rows that leave the statement in the engine's order: no sort
+   * is written for the last step, its own or a complete order, so a limit
+   * can stop the engine early. For lists of a column's values, sorted
+   * afterwards when complete, where which come first does not matter.
+   */
+  unordered?: boolean | undefined;
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -69,6 +78,12 @@ export const MAX_TABLE_READS = 256;
 interface SubqueryColumn extends Carried {
   /** Its generated alias in the subquery (`c3`). */
   alias: string;
+  /**
+   * Whether the value is as the database stores it, the dialect's
+   * treatment of its type (`Dialect.storedText`) not yet applied: a native
+   * question's column. A column a stage computed holds what it computed.
+   */
+  stored?: boolean | undefined;
 }
 
 /**
@@ -76,15 +91,23 @@ interface SubqueryColumn extends Carried {
  * the select or stage after: its type, how it reads as a time, and what a
  * dialect knows of its width.
  */
-type Carried = Pick<Compiled, "type" | "time" | "databaseType" | "digits">;
+type Carried = Pick<
+  Compiled,
+  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown"
+>;
 
 /** The facts of `value` that a column holding it keeps (`Carried`). */
 const carried = (value: Carried): Carried => ({
   type: value.type,
   time: value.time,
+  reading: value.reading,
   databaseType: value.databaseType,
   digits: value.digits,
+  widthUnknown: value.widthUnknown,
 });
+
+/** Whether a value of `type` is a number whose width a dialect may need to know. */
+const exactNumber = (type: Compiled["type"]): boolean => type === "integer" || type === "decimal";
 
 /** Something a stage reads from: a table, a subquery, or a common table expression. */
 interface FromItem {
@@ -163,6 +186,18 @@ const fromKey = (column: ScopeColumn): string =>
       ? `join:${column.from.alias}`
       : `via:${column.from.path.join("\u0000")}`;
 
+/** Base types every engine sorts, which a complete order may sort by. */
+const ORDERABLE: ReadonlySet<BaseType> = new Set<BaseType>([
+  "string",
+  "integer",
+  "float",
+  "decimal",
+  "boolean",
+  "date",
+  "datetime",
+  "time",
+]);
+
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
 
@@ -196,17 +231,33 @@ export class QueryCompiler {
     this.options = options;
   }
 
+  /**
+   * `extra`: filters the query reading this one moved into its last stage
+   * (`withFiltersMoved`).
+   */
   query(
     resolved: ResolvedQuery,
     final: boolean,
     maxRows: number | undefined,
     depth = 0,
+    extra: readonly ResolvedExpr[] = [],
   ): CompiledSelect {
-    let input = this.relation(resolved.source, "source", depth);
+    const questions = this.options.questions ?? {};
+    const stages = withFiltersMoved(resolved, extra, questions);
+    // Filters of the first stage that move into the saved question it reads.
+    let intoSource: ResolvedExpr[] = [];
+    const first = stages[0];
+    if (first !== undefined) {
+      const { stage, moved } = intoQuestion(resolved, first, questions);
+      stages[0] = stage;
+      intoSource = moved;
+    }
+    const source = resolved.source;
+    let input = this.relation(source, "source", depth, intoSource);
     let inherited: OrderKey[] = [];
     let result: CompiledSelect = { sql: empty, columns: [], order: [] };
-    resolved.stages.forEach((stage, index) => {
-      const last = index === resolved.stages.length - 1;
+    stages.forEach((stage, index) => {
+      const last = index === stages.length - 1;
       result = this.stage(stage, input, {
         final: final && last,
         maxRows: last ? maxRows : undefined,
@@ -223,13 +274,18 @@ export class QueryCompiler {
     return result;
   }
 
-  /** The `FROM` item for what a stage or join reads. */
-  private relation(relation: ResolvedRelation, path: string, depth: number): FromItem {
+  /** The `FROM` item for what a stage or join reads; `extra` filters move into a saved question's last stage. */
+  private relation(
+    relation: ResolvedRelation,
+    path: string,
+    depth: number,
+    extra: readonly ResolvedExpr[] = [],
+  ): FromItem {
     switch (relation.type) {
       case "table":
         return this.table(relation.table, relation.relation, path);
       case "question":
-        return this.question(relation.questionId, relation.columns, path, depth);
+        return this.question(relation.questionId, relation.columns, path, depth, extra);
       default:
         this.statement.report(
           path,
@@ -281,7 +337,13 @@ export class QueryCompiler {
   }
 
   /** A saved question as a subquery (structured) or a common table expression (native). */
-  private question(id: string, columns: QueryColumn[], path: string, depth: number): FromItem {
+  private question(
+    id: string,
+    columns: QueryColumn[],
+    path: string,
+    depth: number,
+    extra: readonly ResolvedExpr[] = [],
+  ): FromItem {
     const nested = this.options.questions?.[id];
     if (!nested) {
       this.statement.report(
@@ -317,7 +379,7 @@ export class QueryCompiler {
       if (hasErrors(nested.resolved.diagnostics)) {
         this.statement.report(path, "invalid-clause", "A saved question this reads is not valid.");
       }
-      const compiled = this.query(nested.resolved, false, undefined, depth + 1);
+      const compiled = this.query(nested.resolved, false, undefined, depth + 1, extra);
       const outputs = nested.resolved.stages[nested.resolved.stages.length - 1]?.outputs ?? [];
       const byName = new Map(outputs.map((output, index) => [output.name, index]));
       const mapped = columns.map((column) => {
@@ -349,6 +411,8 @@ export class QueryCompiler {
       nested: true,
     });
     this.ctes.push(sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`);
+    // What the driver said of each column travels with it, so the dialect
+    // treats it as it treats a table's column of that type.
     return {
       sql: sql`${raw(cte)} AS ${raw(alias)}`,
       alias,
@@ -356,6 +420,9 @@ export class QueryCompiler {
         alias: `c${index}`,
         type: column.baseType,
         time: nativeTime(column, this.statement.dialect),
+        databaseType: column.databaseType,
+        widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
+        stored: true,
       })),
     };
   }
@@ -366,11 +433,13 @@ export class QueryCompiler {
     const info = column.read.info;
     const databaseType = info.databaseType ?? undefined;
     if (column.baseType === "string" && databaseType !== undefined) {
-      const text = this.statement.dialect.storedText?.(reference, databaseType);
-      if (text !== undefined) return { sql: text.sql, type: "string", storedText: text };
+      const text = this.storedText(reference, databaseType);
+      if (text !== undefined) return text;
     }
-    if (!isTemporal(column.baseType))
-      return { sql: reference, type: column.baseType, databaseType };
+    if (!isTemporal(column.baseType)) {
+      const widthUnknown = exactNumber(column.baseType) && databaseType === undefined;
+      return { sql: reference, type: column.baseType, databaseType, widthUnknown };
+    }
     const storage =
       info.temporalStorage ??
       (column.baseType === "date" ? "date" : this.statement.dialect.defaultTemporalStorage);
@@ -385,6 +454,30 @@ export class QueryCompiler {
       stored: { storage, column: reference },
       databaseType,
     };
+  }
+
+  /**
+   * A subquery's column: as it holds it, or, for a value as the database
+   * stores it (a native question's), read as the dialect reads a table's
+   * column of that type.
+   */
+  private subqueryColumn(reference: Sql, found: SubqueryColumn): Compiled {
+    if (found.stored && found.type === "string" && found.databaseType !== undefined) {
+      const text = this.storedText(reference, found.databaseType);
+      if (text !== undefined) return text;
+    }
+    return { sql: reference, ...carried(found) };
+  }
+
+  /**
+   * A column stored as `databaseType` read as text (`Dialect.storedText`),
+   * or undefined where the type behaves as text. The type stays with the
+   * value, so a select that passes the stored column on can read it again.
+   */
+  private storedText(reference: Sql, databaseType: string): Compiled | undefined {
+    const text = this.statement.dialect.storedText?.(reference, databaseType);
+    if (text === undefined) return undefined;
+    return { sql: text.sql, type: "string", storedText: text, databaseType };
   }
 
   /** Refuses a step whose aggregates the dialect cannot compute together (`Dialect.aggregateConflict`). */
@@ -440,7 +533,7 @@ export class QueryCompiler {
       if (column.read.type === "table") return this.tableColumn(item.alias, column);
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
-      return { sql: sql`${raw(item.alias)}.${raw(found.alias)}`, ...carried(found) };
+      return this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
     };
 
     const inputReader: ColumnReader = {
@@ -493,6 +586,17 @@ export class QueryCompiler {
       }
       return { expr: filter, level };
     });
+    // The rows of one table, joined only through foreign keys, are told apart
+    // by its primary key, which completes their order (`completeOrder`).
+    const tableKey =
+      !stage.grouped && stage.input.type === "table" && stage.joins.length === 0
+        ? stage.inputColumns.filter(
+            (column) =>
+              column.from.kind === "source" &&
+              column.read.type === "table" &&
+              column.read.info.primaryKey,
+          )
+        : [];
     // Where the order the input keeps is read: the input, or the last of the layers.
     let carrier = input.alias;
     if (layered) {
@@ -501,6 +605,7 @@ export class QueryCompiler {
         from,
         filters: remaining,
         carry: how.inherited.map((key) => key.alias),
+        columns: tableKey,
         input: input.alias,
       });
       from = layers.from;
@@ -535,13 +640,37 @@ export class QueryCompiler {
     });
 
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
-    const keys: { value: Sql; direction: "asc" | "desc"; output?: number }[] =
+    // Each key, with the output it is when it sorts as that output does, or
+    // whether it is computed from outputs alone (`derived`).
+    type Key = { value: Sql; direction: "asc" | "desc"; output?: number; derived?: boolean };
+    const outputKey = (index: number, direction: "asc" | "desc"): Key => {
+      const written = compiled[index] as Compiled;
+      const sorted = this.statement.time.sortable(written);
+      if (sorted === written) {
+        return { value: raw(outputAliases[index] as string), direction, output: index };
+      }
+      // Times sort in time order, which readings near a skipped hour are not in;
+      // an output sorted another way is sorted by its expression, not its alias.
+      // Of a grouping, that expression is the same for the whole group, and is
+      // taken as an aggregate (`MIN`), which every engine accepts after grouping.
+      const grouping = stage.grouped && index < stage.breakouts.length;
+      return {
+        value: grouping ? sql`MIN(${sorted.sql})` : sorted.sql,
+        direction,
+        derived: true,
+      };
+    };
+    const keys: Key[] =
       stage.grouped || stage.orderBy.length > 0
-        ? stage.orderBy.map((order) => ({
-            value: compiler.compile(order.expr).sql,
-            direction: order.direction,
-            output: order.expr.kind === "output" ? order.expr.index : undefined,
-          }))
+        ? stage.orderBy.map(
+            (order): Key =>
+              order.expr.kind === "output" && compiled[order.expr.index] !== undefined
+                ? outputKey(order.expr.index, order.direction)
+                : {
+                    value: this.statement.time.sortable(compiler.compile(order.expr)).sql,
+                    direction: order.direction,
+                  },
+          )
         : how.inherited.map((key) => ({
             value: sql`${raw(carrier)}.${raw(key.alias)}`,
             direction: key.direction,
@@ -552,7 +681,7 @@ export class QueryCompiler {
       keys.forEach((key, index) => {
         if (key.output !== undefined) {
           order.push({ alias: outputAliases[key.output] as string, direction: key.direction });
-        } else if (!stage.grouped) {
+        } else if (!stage.grouped || key.derived) {
           const alias = `s${index}`;
           select.push(sql`${key.value} AS ${raw(alias)}`);
           order.push({ alias, direction: key.direction });
@@ -573,9 +702,31 @@ export class QueryCompiler {
 
     const limit =
       final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
-    // Order matters only where rows leave the statement or a limit picks them.
-    if (final || limit !== undefined) {
-      const sorted = keys.map((key) => dialect.orderKey(key.value, key.direction));
+    // Order matters only where rows leave the statement or a limit picks them,
+    // and there it is complete: rows that tie on what the person sorted by
+    // are told apart by the groupings, the table's key, or every column.
+    const unordered = final && this.options.unordered === true;
+    if (!unordered && (final || limit !== undefined)) {
+      const covered = new Set(
+        keys.flatMap((key) => (key.output === undefined ? [] : [key.output])),
+      );
+      const complete = [...keys];
+      if (stage.grouped) {
+        stage.breakouts.forEach((_, index) => {
+          if (!covered.has(index)) complete.push(outputKey(index, "asc"));
+        });
+      } else if (tableKey.length > 0) {
+        for (const column of tableKey) {
+          complete.push({ value: reader.column(column).sql, direction: "asc" });
+        }
+      } else {
+        stage.outputs.forEach((output, index) => {
+          if (!covered.has(index) && ORDERABLE.has(output.column.baseType)) {
+            complete.push(outputKey(index, "asc"));
+          }
+        });
+      }
+      const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
       if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
     }
     if (limit !== undefined) {
@@ -616,11 +767,14 @@ export class QueryCompiler {
       from: Sql;
       filters: { expr: ResolvedExpr; level: number }[];
       carry: readonly string[];
+      /** Columns the stage reads beyond its expressions (the table's key). */
+      columns: readonly ScopeColumn[];
       input: string;
     },
   ): { from: Sql; reader: ColumnReader; alias: string } {
     const { reader: inputReader, filters, carry } = start;
     const used = new Map<string, ScopeColumn>();
+    for (const column of start.columns) used.set(columnKey(column), column);
     const exprs: ResolvedExpr[] = [
       ...stage.custom.map((named) => named.expr),
       ...stage.filters,
@@ -649,7 +803,8 @@ export class QueryCompiler {
       for (const column of columns) {
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
-        select.push(sql`${value.stored?.column ?? value.sql} AS ${raw(alias)}`);
+        const stored = value.storedText?.column ?? value.stored?.column ?? value.sql;
+        select.push(sql`${stored} AS ${raw(alias)}`);
       }
       for (const index of known.keys()) {
         const value = known.get(index) as Compiled;
@@ -686,7 +841,11 @@ export class QueryCompiler {
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
           const reference = sql`${raw(alias)}.${raw(passed)}`;
           if (column.read.type === "table") return this.storedColumn(reference, column);
-          return { sql: reference, ...carried(inputReader.column(column)) };
+          const original = inputReader.column(column);
+          if (original.storedText !== undefined && original.databaseType !== undefined) {
+            return this.storedText(reference, original.databaseType) ?? original;
+          }
+          return { sql: reference, ...carried(original) };
         },
         output: () => ({ sql: raw("NULL"), type: "unknown" }),
       };

@@ -98,10 +98,16 @@ describe("startOf and addUnits", () => {
     const beforeChange = zonedToEpoch({ year: 2026, month: 3, day: 7, hour: 9 }, NY);
     expect(formatLocal(addUnits(beforeChange, 1, "day", NY), NY)).toBe("2026-03-08T09:00:00.000");
     expect(addUnits(beforeChange, 1, "day", NY) - beforeChange).toBe(23 * 3_600_000);
-    // Hours move the clock too: 24 hours on from 09:00 is 09:00 the next day.
-    expect(addUnits(beforeChange, 24, "hour", NY) - beforeChange).toBe(23 * 3_600_000);
-    // Minutes are exact spans.
+    // Hours and minutes are exact spans: 24 hours on from 09:00 is 10:00 the next day.
+    expect(addUnits(beforeChange, 24, "hour", NY) - beforeChange).toBe(24 * 3_600_000);
+    expect(formatLocal(addUnits(beforeChange, 24, "hour", NY), NY)).toBe("2026-03-08T10:00:00.000");
     expect(addUnits(beforeChange, 24 * 60, "minute", NY) - beforeChange).toBe(24 * 3_600_000);
+    // An hour after 01:30 on the night New York springs forward is 03:30, and another is 04:30.
+    const half = zonedToEpoch({ year: 2026, month: 3, day: 8, hour: 1, minute: 30 }, NY);
+    expect(formatLocal(addUnits(half, 1, "hour", NY), NY)).toBe("2026-03-08T03:30:00.000");
+    expect(formatLocal(addUnits(addUnits(half, 1, "hour", NY), 1, "hour", NY), NY)).toBe(
+      "2026-03-08T04:30:00.000",
+    );
     expect(formatLocal(addUnits(beforeChange, -2, "week", NY), NY)).toBe("2026-02-21T09:00:00.000");
   });
 

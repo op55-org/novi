@@ -31,7 +31,6 @@ import {
 } from "@novi/core";
 import {
   type ParameterWiring,
-  type ResolvedQuery,
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
@@ -68,7 +67,7 @@ import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, tableKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
-import { tablePolicy } from "./policies.ts";
+import { holdsNumber, tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 
@@ -680,8 +679,9 @@ async function prepare(context: RunContext): Promise<void> {
 
   const attributes = env.subject.type === "user" ? env.subject.attributes : {};
   const policies = new Map<string, Expr | undefined>();
+  const holds = holdsNumber(need(context.dialect, "load"));
   for (const [key, table] of access.tables)
-    policies.set(key, tablePolicy(table, attributes, options));
+    policies.set(key, tablePolicy(table, attributes, options, holds));
 
   // One "now" for the whole request; the function truncates it to each unit.
   const relative = (query: StructuredQuery) =>
@@ -773,12 +773,10 @@ async function compileStatement(context: RunContext): Promise<void> {
     }
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
-  const resolved = withoutLastSort(
-    await graph.metadata.resolve(prepared.root, columns, scope, options),
-    context.spec.unordered === true,
-  );
+  const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
   const compiled = compile(resolved, dialect, {
     ...times,
+    unordered: context.spec.unordered === true,
     // One more than kept, so a result cut by the limit is known to be.
     maxRows: prepared.maxRows + 1,
     now,
@@ -801,13 +799,6 @@ async function compileStatement(context: RunContext): Promise<void> {
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
   };
-}
-
-/** The resolved query without its last step's sort, when the run asked for no order. */
-function withoutLastSort(resolved: ResolvedQuery, unordered: boolean): ResolvedQuery {
-  const last = resolved.stages.at(-1);
-  if (!unordered || last === undefined || last.orderBy.length === 0) return resolved;
-  return { ...resolved, stages: [...resolved.stages.slice(0, -1), { ...last, orderBy: [] }] };
 }
 
 async function lookUpCache(context: RunContext): Promise<void> {

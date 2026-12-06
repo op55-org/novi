@@ -67,6 +67,27 @@ export interface ColumnReader {
  */
 export type Use = "value" | "condition";
 
+/**
+ * The functions whose double result can leave a double's range from finite
+ * arguments; on an engine that holds infinity, their result passes through
+ * `Dialect.finite`, so a statement never holds one.
+ */
+const OVERFLOWS = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "power",
+  "exp",
+  "to-number",
+  "sum",
+  "avg",
+  "variance",
+  "stddev",
+  "median",
+  "percentile",
+]);
+
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
   switch (call.fn.name) {
@@ -165,6 +186,9 @@ export class ExprCompiler {
         },
       };
       compiled = writer(context);
+      if (compiled.type === "float" && dialect.finite && OVERFLOWS.has(call.fn.name)) {
+        compiled = { ...compiled, sql: dialect.finite(compiled.sql) };
+      }
     } else {
       const expansion = expandCall(call, this.statement.functions);
       if (!expansion) {

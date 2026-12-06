@@ -371,14 +371,14 @@ describe("clock buckets", () => {
     );
   });
 
-  it("move an hour on New York's clock across its changes", () => {
-    // 01:30 EST plus an hour is 02:30, which the clock skips: 03:30 EDT.
+  it("move an hour as a span of the instant across New York's changes", () => {
+    // 01:30 EST plus an hour is 03:30 EDT: the clock skips 02:30.
     expect(iso(addUnits(utc("2026-03-08T06:30:00Z"), 1, "hour", NY))).toBe(
       "2026-03-08T07:30:00.000Z",
     );
-    // The second 01:30 minus an hour is 00:30 EDT.
+    // The second 01:30 minus an hour is the first 01:30.
     expect(iso(addUnits(utc("2026-11-01T06:30:00Z"), -1, "hour", NY))).toBe(
-      "2026-11-01T04:30:00.000Z",
+      "2026-11-01T05:30:00.000Z",
     );
     // A day after 01:30 EST on March 7th is 01:30 EST on the 8th: 23 hours later on the 8th's clock.
     expect(iso(addUnits(utc("2026-03-07T06:30:00Z"), 1, "day", NY))).toBe(

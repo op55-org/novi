@@ -10,6 +10,7 @@ import {
   walkExpr,
 } from "@novi/core";
 import { numberLiteral, type ResolveOptions, resolveTableExpression } from "@novi/query";
+import { holdsExactNumber } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { engineOf } from "../datasources/connections.ts";
 import { dataSources } from "../db/schema.ts";
@@ -42,9 +43,25 @@ import { type LoadedTable, loadRelations } from "./metadata.ts";
  * | Anything else | As it is |
  *
  * A value that cannot be read as what it is compared with refuses the run,
- * naming the attribute. A policy that does not resolve against its table,
- * or is not a condition, refuses the run: a policy is never skipped.
+ * naming the attribute, and so does a number with more digits than the
+ * data source's engine holds: it is never rounded to one the engine does
+ * hold, which could be another person's. A policy that does not resolve
+ * against its table, or is not a condition, refuses the run: a policy is
+ * never skipped.
  */
+
+/**
+ * Whether the data source's engine holds a number of these exact digits as
+ * written (`holdsExactNumber` of its dialect).
+ */
+export type HoldsNumber = (digits: string) => boolean;
+
+/** What `tablePolicy` asks of a data source's dialect; without one, every number is taken as held. */
+export function holdsNumber(
+  dialect: Parameters<typeof holdsExactNumber>[0] | undefined,
+): HoldsNumber {
+  return dialect ? (digits) => holdsExactNumber(dialect, digits) : () => true;
+}
 
 /** The types a number is compared as. */
 const NUMBERS: ReadonlySet<BaseType> = new Set<BaseType>(["integer", "decimal", "float"]);
@@ -54,10 +71,11 @@ export function tablePolicy(
   table: Pick<LoadedTable, "displayName" | "relation" | "access">,
   attributes: UserAttributes,
   options: ResolveOptions,
+  holds: HoldsNumber,
 ): Expr | undefined {
   const rows = table.access.rows;
   if (rows === "all") return undefined;
-  const applied = rows.map((policy) => applyAttributes(policy, attributes, table, options));
+  const applied = rows.map((policy) => applyAttributes(policy, attributes, table, options, holds));
   const [only] = applied;
   const policy =
     applied.length === 0 ? lit(false) : applied.length === 1 && only ? only : call("or", applied);
@@ -78,6 +96,7 @@ export function applyAttributes(
   attributes: UserAttributes,
   table: Pick<LoadedTable, "displayName" | "relation">,
   options: ResolveOptions = {},
+  holds: HoldsNumber = () => true,
 ): Expr {
   let missing = false;
   walkExpr(policy, (node) => {
@@ -124,6 +143,12 @@ export function applyAttributes(
     if (type !== undefined && NUMBERS.has(type) && typeof value === "string") {
       const number = numberLiteral(value);
       if (number === undefined) throw refuseValue(name, "a number");
+      if (number.as === "number" && !holds(number.value)) {
+        throw new NoviError(
+          "forbidden",
+          `The row policy on ${table.displayName} compares a number with the attribute "${name}", whose value ${number.value} this data source cannot hold exactly. Ask an administrator to correct the attribute.`,
+        );
+      }
       return lit(number.value, number.as);
     }
     if (type === "boolean" && typeof value === "string") {
@@ -207,7 +232,12 @@ export async function policyProblems(
     const table = relations.get(tableId);
     if (!table) continue;
     try {
-      tablePolicy({ ...table, access: { level: "view", rows: policies } }, attributes, options);
+      tablePolicy(
+        { ...table, access: { level: "view", rows: policies } },
+        attributes,
+        options,
+        holdsNumber(dialect),
+      );
     } catch (error) {
       if (!(error instanceof NoviError)) throw error;
       problems.set(tableId, error.message);

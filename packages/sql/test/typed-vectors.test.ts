@@ -1,4 +1,12 @@
-import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type {
+  ColumnInfo,
+  Expr,
+  NativeQuery,
+  QueryColumn,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+} from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -490,24 +498,71 @@ const TEXT: Record<EngineId, (column: string) => string> = {
 
 type Outcome = { value: unknown; text: unknown } | { failed: string } | { refused: string };
 
+/**
+ * How a question reads the test table: as a table, or as a native question
+ * (`SELECT *`) whose columns carry the types its driver reports, so the
+ * dialect treats them as it treats the table's.
+ */
+type Through = "table" | "native question";
+const THROUGH: Through[] = ["table", "native question"];
+
+/** The test table's columns as a native question returns them, with the driver's type names. */
+function nativeColumns(engine: EngineId): QueryColumn[] {
+  return typedRelation(engine).columns.map((column) => ({
+    name: column.name,
+    displayName: column.displayName,
+    baseType: column.baseType,
+    kind: "raw",
+    role: "dimension",
+    // ClickHouse names a column that may be missing as Nullable.
+    databaseType:
+      engine === "clickhouse" && column.name !== "id"
+        ? `Nullable(${column.databaseType})`
+        : (column.databaseType ?? undefined),
+  }));
+}
+
+const NATIVE = "typed";
+
+function nativeQuery(engine: EngineId): NativeQuery {
+  const schema = SCHEMAS[engine];
+  return {
+    type: "native",
+    version: 1,
+    datasourceId: DATASOURCE,
+    text: `select * from ${schema === null ? "" : `"${schema}".`}"${TABLE}"`,
+    tags: [],
+  };
+}
+
 /** Runs `stages` over the test table: each row's id and value, and the value's text. */
 async function runStages(
   engine: Engine,
   stages: Stage[],
+  through: Through = "table",
 ): Promise<Outcome[] | { refused: string }> {
+  const native = through === "native question";
   const query: StructuredQuery = {
     type: "structured",
     version: 1,
     datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine.id], table: TABLE },
+    source: native
+      ? { type: "question", questionId: NATIVE }
+      : { type: "table", schema: SCHEMAS[engine.id], table: TABLE },
     stages,
   };
-  const metadata = metadataFrom([...relations(engine.id), typedRelation(engine.id)]);
+  const metadata = metadataFrom([...relations(engine.id), typedRelation(engine.id)], {
+    [NATIVE]: { name: "Typed", columns: nativeColumns(engine.id) },
+  });
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
   let compiled: ReturnType<typeof compile>;
   try {
-    compiled = compile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
+    compiled = compile(resolved, engine.dialect, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      questions: { [NATIVE]: { type: "native", query: nativeQuery(engine.id), values: {} } },
+    });
   } catch (error) {
     if (isNoviError(error)) return { refused: error.message };
     throw error;
@@ -591,65 +646,101 @@ afterAll(async () => {
 
 const ENGINES: EngineId[] = ["sqlite", "duckdb", "postgres", "clickhouse", "redshift"];
 
-describe.each(ENGINES)("typed-column vectors on %s", (id) => {
-  it.each(SCALARS.map((scalar) => [scalar.name, scalar] as const))("%s", async (_, scalar) => {
-    const engine = engines.find((each) => each.id === id);
-    if (engine === undefined) return;
-    const wrong: string[] = [];
-    for (const [index, type] of TYPES[id].entries()) {
-      const values = valuesOf(type);
-      const stage = (row?: number): Stage => ({
-        custom: [{ name: "v", expr: scalar.expr(col(`n${index}`)) }],
-        ...(row === undefined ? {} : { filters: [call("=", [col("id"), lit(row)])] }),
-        fields: [col("id"), { type: "custom", name: "v" }],
-        orderBy: [{ by: col("id"), direction: "asc" }],
-      });
-      let outcomes = await runStages(engine, [stage()]);
-      // A failure of the whole column is looked for row by row.
-      if (
-        !("refused" in outcomes) &&
-        outcomes.length === 1 &&
-        "failed" in (outcomes[0] as Outcome)
-      ) {
-        const each: Outcome[] = [];
-        for (let row = 1; row <= values.length; row++) {
-          const single = await runStages(engine, [stage(row)]);
-          each.push("refused" in single ? single : (single[0] as Outcome));
-        }
-        outcomes = each;
-      }
-      values.forEach((value, row) => {
-        const expected = scalar.expect(value, type);
-        if (expected === undefined) return;
-        const outcome = "refused" in outcomes ? outcomes : outcomes[row];
-        const problem =
-          outcome === undefined
-            ? "no row"
-            : check(expected, outcome, type, Math.abs(Number(value)));
-        if (problem !== null) wrong.push(`${type.sql} ${value}: ${problem}`);
-      });
-    }
-    expect(wrong).toEqual([]);
-  });
-
-  it.each(AGGREGATES.map((aggregate) => [aggregate.name, aggregate] as const))(
-    "%s",
-    async (_, aggregate) => {
+describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through }))))(
+  "typed-column vectors on $id, read as a $through",
+  ({ id, through }) => {
+    it.each(SCALARS.map((scalar) => [scalar.name, scalar] as const))("%s", async (_, scalar) => {
       const engine = engines.find((each) => each.id === id);
       if (engine === undefined) return;
       const wrong: string[] = [];
       for (const [index, type] of TYPES[id].entries()) {
-        const outcomes = await runStages(engine, [
-          { aggregations: [{ name: "v", expr: aggregate.expr(col(`n${index}`)) }] },
-        ]);
-        const outcome = "refused" in outcomes ? outcomes : outcomes[0];
         const values = valuesOf(type);
-        const expected = aggregate.expect(values, type);
-        const scale = Math.max(...values.map((value) => Math.abs(Number(value))));
-        const problem = outcome === undefined ? "no row" : check(expected, outcome, type, scale);
-        if (problem !== null) wrong.push(`${type.sql}: ${problem}`);
+        const stage = (row?: number): Stage => ({
+          custom: [{ name: "v", expr: scalar.expr(col(`n${index}`)) }],
+          ...(row === undefined ? {} : { filters: [call("=", [col("id"), lit(row)])] }),
+          fields: [col("id"), { type: "custom", name: "v" }],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+        });
+        let outcomes = await runStages(engine, [stage()], through);
+        // A failure of the whole column is looked for row by row.
+        if (
+          !("refused" in outcomes) &&
+          outcomes.length === 1 &&
+          "failed" in (outcomes[0] as Outcome)
+        ) {
+          const each: Outcome[] = [];
+          for (let row = 1; row <= values.length; row++) {
+            const single = await runStages(engine, [stage(row)], through);
+            each.push("refused" in single ? single : (single[0] as Outcome));
+          }
+          outcomes = each;
+        }
+        values.forEach((value, row) => {
+          const expected = scalar.expect(value, type);
+          if (expected === undefined) return;
+          const outcome = "refused" in outcomes ? outcomes : outcomes[row];
+          const problem =
+            outcome === undefined
+              ? "no row"
+              : check(expected, outcome, type, Math.abs(Number(value)));
+          if (problem !== null) wrong.push(`${type.sql} ${value}: ${problem}`);
+        });
       }
       expect(wrong).toEqual([]);
-    },
-  );
-});
+    });
+
+    it("sort by a choice between a column and a constant", async () => {
+      const engine = engines.find((each) => each.id === id);
+      if (engine === undefined) return;
+      const wrong: string[] = [];
+      for (const [index, type] of TYPES[id].entries()) {
+        const x = col(`n${index}`);
+        for (const [name, expr] of [
+          ["coalesce", call("coalesce", [x, lit(0)])],
+          ["case", call("case", [call(">", [x, lit(0)]), x, lit(0)])],
+        ] as const) {
+          const outcomes = await runStages(
+            engine,
+            [
+              {
+                custom: [{ name: "v", expr }],
+                fields: [col("id"), { type: "custom", name: "v" }],
+                orderBy: [{ by: { type: "custom", name: "v" }, direction: "asc" }],
+              },
+            ],
+            through,
+          );
+          // As for every vector, only a type wider than 64 bits may fail.
+          const failed = "refused" in outcomes ? [] : outcomes.filter((each) => "failed" in each);
+          if (failed.length > 0 && !type.wide) {
+            wrong.push(`${type.sql} ${name}: ${JSON.stringify(failed[0])}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    it.each(AGGREGATES.map((aggregate) => [aggregate.name, aggregate] as const))(
+      "%s",
+      async (_, aggregate) => {
+        const engine = engines.find((each) => each.id === id);
+        if (engine === undefined) return;
+        const wrong: string[] = [];
+        for (const [index, type] of TYPES[id].entries()) {
+          const outcomes = await runStages(
+            engine,
+            [{ aggregations: [{ name: "v", expr: aggregate.expr(col(`n${index}`)) }] }],
+            through,
+          );
+          const outcome = "refused" in outcomes ? outcomes : outcomes[0];
+          const values = valuesOf(type);
+          const expected = aggregate.expect(values, type);
+          const scale = Math.max(...values.map((value) => Math.abs(Number(value))));
+          const problem = outcome === undefined ? "no row" : check(expected, outcome, type, scale);
+          if (problem !== null) wrong.push(`${type.sql}: ${problem}`);
+        }
+        expect(wrong).toEqual([]);
+      },
+    );
+  },
+);

@@ -180,16 +180,49 @@ export function bucketEnd(bucketStart: number, unit: TimeUnit, timeZone: string)
   return shiftBucket(bucketStart, 1, unit, timeZone, weekStart);
 }
 
+/** The shortest a bucket of each unit lasts, in milliseconds, on any clock. */
+const SHORTEST: Record<TimeUnit, number> = {
+  minute: MINUTE,
+  hour: 60 * MINUTE,
+  day: 23 * 60 * MINUTE,
+  week: 7 * 23 * 60 * MINUTE,
+  month: 28 * 23 * 60 * MINUTE,
+  quarter: 3 * 28 * 23 * 60 * MINUTE,
+  year: 365 * 23 * 60 * MINUTE,
+};
+
+/**
+ * Whether each bucket of `unit` within two days of `epochMs` holds one
+ * span of instants, from its start up to the next bucket's (R3). Not where
+ * `timeZone`'s clock goes back by more than a bucket lasts: on the night
+ * Troll's clocks go back two hours, the readings 01:00 and 02:00 each come
+ * twice, one hour of each in turn, so the bucket of 01:00 is two spans with
+ * an hour of the bucket of 02:00 between them.
+ */
+export function bucketsAreSpans(epochMs: number, unit: TimeUnit, timeZone: string): boolean {
+  if (unit === "minute") return true;
+  const step = 30 * MINUTE;
+  let previous = zoneOffset(epochMs - 2 * 86_400_000, timeZone);
+  for (let at = epochMs - 2 * 86_400_000 + step; at <= epochMs + 2 * 86_400_000; at += step) {
+    const offset = zoneOffset(at, timeZone);
+    if (previous - offset > SHORTEST[unit]) return false;
+    previous = offset;
+  }
+  return true;
+}
+
 const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>
   a.year === b.year && a.month === b.month && a.day === b.day && (a.hour ?? 0) === (b.hour ?? 0);
 
 /**
- * `epochMs` moved by `amount` units on `timeZone`'s clock. Minutes are exact
- * spans; hours and longer move the wall-clock reading and keep the rest of
- * it (a day later is the same time of day; a day of the month the target
- * month lacks becomes its last day), and the reading is then an instant as
- * `zonedToEpoch` reads it. A bucket's start moved by whole units lands in
- * the bucket that many later; `shiftBucket` gives that bucket's start.
+ * `epochMs` moved by `amount` units. Minutes and hours are exact spans of
+ * the instant; days and longer move the wall-clock reading on `timeZone`'s
+ * clock and keep the rest of it (a day later is the same time of day; a
+ * day of the month the target month lacks becomes its last day), and the
+ * reading is then an instant as `zonedToEpoch` reads it, so a reading the
+ * clock skips is never kept. A bucket's start moved by whole days or longer
+ * lands in the bucket that many later; `shiftBucket` gives that bucket's
+ * start.
  */
 export function addUnits(
   epochMs: number,
@@ -198,6 +231,7 @@ export function addUnits(
   timeZone: string,
 ): number {
   if (unit === "minute") return epochMs + amount * MINUTE;
+  if (unit === "hour") return epochMs + amount * 60 * MINUTE;
   const parts = zonedParts(epochMs, timeZone);
   const reading: WallClockReading = {
     year: parts.year,

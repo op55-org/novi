@@ -125,6 +125,9 @@ const PEOPLE: Record<string, { groups: string[]; attributes?: Record<string, unk
   oneElsewhere: { groups: ["ContainsAttribute"], attributes: { country: "Swed" } },
   // As an administrator's form writes numbers a double would change: text of their digits.
   numberAsText: { groups: ["ByNumber"], attributes: { customer: "7.0" } },
+  // More digits than a double keeps, and a whole number the engine holds: exact, and no customer's.
+  numberExact: { groups: ["ByNumber"], attributes: { customer: "9007199254740993" } },
+  // More digits than the engine holds at all.
   numberTooExact: { groups: ["ByNumber"], attributes: { customer: "9007199254740990.5" } },
   numbersMixed: { groups: ["ByNumber"], attributes: { customer: ["7.0", 8] } },
   notANumber: { groups: ["ByNumber"], attributes: { customer: "seven" } },
@@ -404,7 +407,7 @@ describe("combining grants: the screen, the explanation, and the server agree", 
     expect(await runs("numberAsText", countryCounts())).toEqual(countriesOf(7));
     expect(await runs("numbersMixed", countryCounts())).toEqual(countriesOf(7, 8));
     // No customer has it: no rows, and no refusal for holding more digits than a double.
-    expect(await runs("numberTooExact", countryCounts())).toEqual([]);
+    expect(await runs("numberExact", countryCounts())).toEqual([]);
     // A number against a text column: its text.
     expect(await runs("numberForText", countryCounts())).toEqual([]);
     // Text that is no number against a number column cannot be applied, and says which attribute.
@@ -418,9 +421,24 @@ describe("combining grants: the screen, the explanation, and the server agree", 
       rows: "limited",
       problem: error.message,
     });
-    for (const person of ["numberAsText", "numbersMixed", "numberTooExact", "numberForText"]) {
+    for (const person of ["numberAsText", "numbersMixed", "numberExact", "numberForText"]) {
       expect(await tableExplained(person, "customers")).not.toHaveProperty("problem");
     }
+  });
+
+  it("an attribute's number the engine cannot hold refuses the run as the policy's, never rounded", async () => {
+    const error = await runError(people.numberTooExact?.client as TestClient, runRoutes.adHoc, {
+      body: { query: countryCounts() },
+    });
+    // The person's question is not at fault, and the number is an administrator's to correct.
+    expect(error.code).toBe("forbidden");
+    expect(error.message).toMatch(
+      /compares a number with the attribute "customer", whose value 9007199254740990\.5 this data source cannot hold exactly/,
+    );
+    expect(await tableExplained("numberTooExact", "customers")).toMatchObject({
+      rows: "limited",
+      problem: error.message,
+    });
   });
 
   it("SQL needs the whole source: a narrower grant or a policy takes it away", async () => {

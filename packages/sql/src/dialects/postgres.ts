@@ -16,6 +16,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -27,14 +28,29 @@ import {
 
 const zone = (name: string): Sql => param(name, "zone");
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size. PostgreSQL reads a
+ * reading the zone skips with the offset before the change, as the rule
+ * does, but one it shows twice as the second instant. The reading read
+ * with the offset of a day before (`earlier`: the reading a day earlier,
+ * read, and 24 hours on) is the first instant whenever it shows the
+ * reading again; otherwise PostgreSQL's reading stands.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return sql`(${local} AT TIME ZONE 'UTC')`;
-  // PostgreSQL reads a reading the zone shows twice (when clocks go back) as
-  // the second instant; an hour earlier is unambiguous, and an hour after
-  // that is the first.
-  return sql`LEAST((${local} AT TIME ZONE ${zone(name)}), ((${local} - INTERVAL '1 hour') AT TIME ZONE ${zone(name)}) + INTERVAL '1 hour')`;
+  const at = zone(name);
+  const earlier = sql`(((${local} - INTERVAL '1 day') AT TIME ZONE ${at}) + INTERVAL '24 hours')`;
+  return sql`(CASE WHEN (${earlier} AT TIME ZONE ${at}) = ${local} THEN ${earlier} ELSE (${local} AT TIME ZONE ${at}) END)`;
 }
+
+/**
+ * `TimeDialect.shownLocal`: PostgreSQL's own reading moves a skipped reading
+ * past the change, as `fromLocal` does, and either of two instants shows a
+ * reading shown twice.
+ */
+const shownLocal = (local: Sql, name: string): Sql =>
+  sql`((${local} AT TIME ZONE ${zone(name)}) AT TIME ZONE ${zone(name)})`;
 
 /**
  * A whole number as a `bigint`. PostgreSQL keeps arithmetic on `smallint`s
@@ -71,6 +87,14 @@ const functions: Record<string, FunctionWriter> = {
       sql: sql`ROUND(${number}, ${raw(String(roundDigits(context)))})`,
       type: context.call.type,
     };
+  },
+  // PostgreSQL's AVG of doubles also sums their squares, which overflows a
+  // double at its extremes where the average does not; the sum alone does not.
+  avg: (context) => {
+    const value = context.args[0] as Compiled;
+    if (value.type !== "float") return { sql: sql`AVG(${value.sql})`, type: "float" };
+    const number = sql`CAST(${value.sql} AS double precision)`;
+    return { sql: sql`(SUM(${number}) / NULLIF(COUNT(${number}), 0))`, type: "float" };
   },
   median: (context) => ({
     sql: sql`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${(context.args[0] as Compiled).sql})`,
@@ -184,9 +208,11 @@ export const postgres: Dialect = {
               time: "date",
             };
           }
-          const reading = fromLocal(sql`CAST(${column} AS timestamp)`, context.sourceZone);
+          // Cut to milliseconds first: PostgreSQL's cast rounds to microseconds.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '\\1')`;
+          const reading = fromLocal(sql`CAST(${cut} AS timestamp)`, context.sourceZone);
           return {
-            sql: sql`(CASE WHEN ${zoned} THEN CAST(${column} AS timestamptz) WHEN ${local} THEN ${reading} END)`,
+            sql: sql`(CASE WHEN ${zoned} THEN CAST(${cut} AS timestamptz) WHEN ${local} THEN ${reading} END)`,
             time: "instant",
           };
         }
@@ -199,6 +225,7 @@ export const postgres: Dialect = {
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
     toLocal: (instant, name) => sql`(${instant} AT TIME ZONE ${zone(name)})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => sql`CAST(${date} AS timestamp)`,
     localToDate: (local) => sql`CAST(${local} AS date)`,
     truncate(local, unit, weekStart) {
@@ -208,7 +235,7 @@ export const postgres: Dialect = {
     },
     part: extractPart,
     addLocal: (local, amount, unit) =>
-      sql`(${local} + MAKE_INTERVAL(${raw(unit === "hour" ? "hours" : unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
+      sql`(${local} + MAKE_INTERVAL(${raw(unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
     addMinutes: (instant, minutes) =>
       sql`(${instant} + MAKE_INTERVAL(mins => CAST(${minutes} AS integer)))`,
     epochSeconds: (value) => sql`EXTRACT(EPOCH FROM ${value})`,

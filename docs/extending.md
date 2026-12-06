@@ -658,6 +658,22 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
+- **No infinity inside a statement** (`finite`): an engine whose double
+  arithmetic gives infinity past the largest double names how a value is
+  made missing instead, and the compiler passes every double result that
+  can overflow through it. An engine that fails such arithmetic leaves it
+  out; its division (`guardedDivide`), powers, and exponentials are then
+  guarded. Bind an exact number as written or refuse it with
+  `numberOutOfRange`, never saturate or round it, and map the engine's
+  error for a number past its range to `numberOverflow`.
+- **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
+  R2 says for a change of any size, checking a candidate instant by the
+  reading it shows rather than assuming an hour; where the engine does not
+  document what it gives at a change, use conversions from UTC alone. Give
+  `shownLocal` where the reading can be written with the time once, so a
+  time moved several times grows the statement by a step a move, not a
+  multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
+  whose changes are two hours, half an hour, and a day.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,

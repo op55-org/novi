@@ -57,6 +57,47 @@ const CASED = (() => {
   return chars;
 })();
 
+describe("part of text", () => {
+  it("counts a start before the first character as SQL does, and takes none for a length below none", async () => {
+    // Row 1's label is "100% Off_Sale" and its count 4, so these starts and lengths are computed.
+    const minusCount = (k: number) => call("-", [lit(k), col("count")]);
+    const label = "100% Off_Sale";
+    /** SQL's substring: the characters at positions start to start + length - 1 that exist. */
+    const part = (start: number, length?: number) =>
+      [...label]
+        .filter(
+          (_, index) => index + 1 >= start && (length === undefined || index + 1 < start + length),
+        )
+        .join("");
+    const cases: [Expr, string][] = [
+      [call("substring", [col("label"), minusCount(1), lit(6)]), part(-3, 6)],
+      [call("substring", [col("label"), minusCount(1), lit(2)]), part(-3, 2)],
+      [call("substring", [col("label"), minusCount(1)]), part(-3)],
+      [call("substring", [col("label"), minusCount(4), lit(3)]), part(0, 3)],
+      [call("substring", [col("label"), lit(2), minusCount(1)]), part(2, -3)],
+      [call("substring", [col("label"), minusCount(9), minusCount(7)]), part(5, 3)],
+      // Starts and lengths at the ends of a 32-bit whole number.
+      [call("substring", [col("label"), minusCount(2147483651), lit(2)]), part(2147483647, 2)],
+      [call("substring", [col("label"), minusCount(-2147483644), lit(5)]), part(-2147483648, 5)],
+      [call("substring", [col("label"), lit(1), minusCount(2147483651)]), part(1, 2147483647)],
+    ];
+    expect(cases.map(([, expected]) => expected)).toEqual([
+      "10",
+      "",
+      label,
+      "10",
+      "",
+      " Of",
+      "",
+      "",
+      label,
+    ]);
+    for (const [expr, expected] of cases) {
+      expect(await valueOn(expr)).toBe(expected);
+    }
+  });
+});
+
 describe("case", () => {
   it("maps every cased character the same way on every engine", async () => {
     expect(CASED.length).toBeGreaterThan(2000);

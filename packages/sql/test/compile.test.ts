@@ -69,7 +69,8 @@ describe("the SQL each dialect writes", () => {
         'LEFT JOIN "public"."products" AS t1 ON t0."product_id" = t1."id"',
         'WHERE (t0."status" = CAST($2 AS text)) AND ((t0."created_at" >= CAST($3 AS timestamptz)))',
         "GROUP BY 1, 2",
-        "ORDER BY c2 DESC NULLS LAST",
+        // Groups that tie on the sum are told apart by the groupings.
+        "ORDER BY c2 DESC NULLS LAST, c0 ASC NULLS LAST, c1 ASC NULLS LAST",
         "LIMIT 10",
       ].join("\n"),
     );
@@ -101,7 +102,7 @@ describe("the SQL each dialect writes", () => {
         "LEFT JOIN `shop`.`products` AS t1 ON t0.`product_id` = t1.`id`",
         "WHERE (t0.`status` = ?) AND ((t0.`created_at` >= CAST(? AS DATETIME(6))))",
         "GROUP BY 1, 2",
-        "ORDER BY (c2 IS NULL), c2 DESC",
+        "ORDER BY (c2 IS NULL), c2 DESC, (c0 IS NULL), c0 ASC, (c1 IS NULL), c1 ASC",
         "LIMIT 10",
       ].join("\n"),
     );
@@ -127,6 +128,8 @@ describe("the SQL each dialect writes", () => {
         "FROM `shop`.`orders` AS t0",
         "LEFT JOIN `shop`.`people` AS t1 ON t0.`user_id` = t1.`id`",
         "WHERE (t1.`active` = ?)",
+        // Rows cut by a limit come in the order of the table's key.
+        "ORDER BY (t0.`id` IS NULL), t0.`id` ASC",
         "LIMIT 5",
       ].join("\n"),
     );
@@ -156,9 +159,9 @@ describe("the SQL each dialect writes", () => {
       ...options,
       reportTimeZone: "UTC",
     });
-    const [select, from, where, limit] = compiled.request.text.split("\n");
+    const [select, from, where, order, limit] = compiled.request.text.split("\n");
     expect(select).toBe(
-      "SELECT (CAST(t0.`count` AS DOUBLE) / NULLIF(CAST(t0.`amount` AS DOUBLE), 0)) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - ?, 7) DAY) AS DATETIME(6))) AS c1",
+      "SELECT (CASE WHEN ABS(CAST(t0.`count` AS DOUBLE)) > LEAST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 1.7976931348623157e308 THEN NULL WHEN ABS(CAST(t0.`amount` AS DOUBLE)) > 1 AND ABS(CAST(t0.`count` AS DOUBLE)) <= GREATEST(ABS(CAST(t0.`amount` AS DOUBLE)), 1) * 4.9406564584124654e-324 THEN CAST(t0.`count` AS DOUBLE) * 0 ELSE CAST(t0.`count` AS DOUBLE) / NULLIF(CAST(t0.`amount` AS DOUBLE), 0) END) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(t0.`day` AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(t0.`day` AS DATETIME(6))) - 1 + 7 - ?, 7) DAY) AS DATETIME(6))) AS c1",
     );
     expect(from).toBe("FROM `shop`.`events` AS t0");
     // Both sides are case-folded the same way and compared by code point.
@@ -168,6 +171,7 @@ describe("the SQL each dialect writes", () => {
     expect(where).toContain("'ẛ', 'ṡ') COLLATE utf8mb4_bin) LIKE (");
     expect(where).toContain("LOWER(REPLACE(?, 'İ', '\ufdd0'))");
     expect(where).toMatch(/ESCAPE '!'\) AND \(CAST\(t0\.`label` AS BINARY\) LIKE \? ESCAPE '!'\)$/);
+    expect(order).toBe("ORDER BY (t0.`id` IS NULL), t0.`id` ASC");
     expect(limit).toBe("LIMIT 2000");
     expect(compiled.request.params).toEqual([1, "%50!%!_off%", "A%"]);
   });

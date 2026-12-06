@@ -1,18 +1,21 @@
 import { formatLocal } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
   errorField,
   FOLD_FROM,
   FOLD_KEEP,
   FOLD_TO,
+  guardedDivide,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  numberOverflow,
+  PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
@@ -60,12 +63,47 @@ const TRUNC_FORMATS: Record<"minute" | "hour" | "month", string> = {
 const matches = (text: Sql, pattern: string): Sql =>
   sql`REGEXP_LIKE(${text}, ${quoted(pattern)}, 'c')`;
 
-/** A wall-clock time in `name` as an instant, by the rule of `TimeDialect.fromLocal`. */
+/**
+ * A wall-clock time in `name` as an instant, by the rule of
+ * `TimeDialect.fromLocal`, for a change of any size, found with
+ * conversions from UTC alone (MySQL does not document what `CONVERT_TZ`
+ * from a zone gives at a change): the reading read with the offset a day
+ * before (`earlier`) and a day after (`later`). The first of them that
+ * shows the reading again is the instant; a reading neither shows is one
+ * the zone skips, read with the offset before.
+ */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
-  // A reading the zone shows twice is the first of the two instants (see the
-  // PostgreSQL dialect).
-  return sql`LEAST(CONVERT_TZ(${local}, ${zone(name)}, '+00:00'), CONVERT_TZ(${local} - INTERVAL 1 HOUR, ${zone(name)}, '+00:00') + INTERVAL 1 HOUR)`;
+  const { earlier, later } = readWithOffsets(local, name);
+  const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
+  return sql`(CASE WHEN ${shows(earlier)} THEN ${earlier} WHEN ${shows(later)} THEN ${later} ELSE ${earlier} END)`;
+}
+
+/** `local` read with the offset a day before (`earlier`) and a day after (`later`), as `fromLocal` says. */
+function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
+  const at = zone(name);
+  const read = (offsetAt: Sql) => {
+    const seconds = sql`TIMESTAMPDIFF(MICROSECOND, ${offsetAt}, CONVERT_TZ(${offsetAt}, '+00:00', ${at}))`;
+    return sql`(${local} - INTERVAL ${seconds} MICROSECOND)`;
+  };
+  return {
+    earlier: read(sql`(${local} - INTERVAL 1 DAY)`),
+    later: read(sql`(${local} + INTERVAL 1 DAY)`),
+  };
+}
+
+/**
+ * `TimeDialect.shownLocal`, with conversions from UTC alone, as
+ * `fromLocal`. A reading `later` shows is one the zone shows (its second
+ * instant when it shows it twice). Any other is one it skips, or one in
+ * the day before a change, where `later` has the offset after the change;
+ * `earlier` has the offset before, so it shows the reading in the second
+ * case and the reading past the change in the first.
+ */
+function shownLocal(local: Sql, name: string): Sql {
+  const { earlier, later } = readWithOffsets(local, name);
+  const at = zone(name);
+  return sql`(CASE WHEN CONVERT_TZ(${later}, '+00:00', ${at}) = ${local} THEN ${local} ELSE CONVERT_TZ(${earlier}, '+00:00', ${at}) END)`;
 }
 
 /**
@@ -156,7 +194,11 @@ export const mysql: Dialect = {
       case "date":
         return { text: "CAST(? AS DATE)", value };
       case "exact":
-        return { text: `CAST(? AS DECIMAL(65, ${Math.min(30, scaleOf(value))}))`, value };
+        // A DECIMAL holds 30 digits after the point; a cast to it rounds the rest.
+        if (scaleOf(value) > 30) {
+          throw numberOutOfRange("MySQL", String(value), "at most 30 digits after the point");
+        }
+        return { text: `CAST(? AS DECIMAL(65, ${scaleOf(value)}))`, value };
       case "local":
         return { text: "CAST(? AS DATETIME(6))", value: spaced(String(value)) };
       case "instant":
@@ -186,9 +228,11 @@ export const mysql: Dialect = {
               time: "date",
             };
           }
-          const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '', 1, 1, 'c')`;
+          // Cut to milliseconds first: MySQL's cast rounds the fraction it cannot hold.
+          const cut = sql`REGEXP_REPLACE(${column}, ${quoted(PAST_MILLISECONDS)}, '$1', 1, 0, 'c')`;
+          const written = sql`REGEXP_REPLACE(${cut}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '', 1, 1, 'c')`;
           const instant = sql`CONVERT_TZ(${datetime(written)}, ${isoOffset(column)}, '+00:00')`;
-          const reading = fromLocal(datetime(column), context.sourceZone);
+          const reading = fromLocal(datetime(cut), context.sourceZone);
           return {
             sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
             time: "instant",
@@ -210,6 +254,7 @@ export const mysql: Dialect = {
     toLocal: (instant, name) =>
       name === "UTC" ? instant : sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)})`,
     fromLocal,
+    shownLocal,
     dateToLocal: (date) => datetime(date),
     localToDate: (local) => sql`DATE(${local})`,
     truncate(local, unit, weekStart) {
@@ -235,7 +280,7 @@ export const mysql: Dialect = {
     part: (local, part) =>
       part === "dow" ? sql`(DAYOFWEEK(${local}) - 1)` : sql`${word(PARTS, part)}(${local})`,
     addLocal: (local, amount, unit) =>
-      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "hour" ? "HOUR" : unit === "day" ? "DAY" : "MONTH")})`,
+      sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
     addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
     epochSeconds: (value) => sql`(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) / 1000000)`,
     now: () => raw("UTC_TIMESTAMP(6)"),
@@ -246,7 +291,7 @@ export const mysql: Dialect = {
     sql`(${value} IS NULL), ${value} ${raw(direction === "asc" ? "ASC" : "DESC")}`,
   storedText,
   // Exact operands would divide with a limited scale (`div_precision_increment`).
-  divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
+  divide: (a, b) => guardedDivide(sql`CAST(${a} AS DOUBLE)`, sql`CAST(${b} AS DOUBLE)`),
   intDivide: (a, b) => sql`(${a} DIV ${b})`,
   truncate: (value) => sql`TRUNCATE(${value}, 0)`,
   toInteger: (value) => sql`CAST(${value} AS SIGNED)`,
@@ -262,6 +307,8 @@ export const mysql: Dialect = {
     const details = Number.isNaN(errno) ? undefined : { errno: String(errno) };
     if (errno === 3024) return engineError("query-timeout", error, details);
     if (errno === 1317) return engineError("query-cancelled", error, details);
+    // ER_DATA_OUT_OF_RANGE: a BIGINT or DOUBLE value past its range.
+    if (errno === 1690) return numberOverflow(error, details);
     if ([1040, 1045, 1049, 2002, 2003, 2005, 2006, 2013].includes(errno)) {
       return engineError("datasource-unavailable", error, details);
     }
