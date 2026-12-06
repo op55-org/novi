@@ -1,4 +1,5 @@
 import {
+  type ChangedQuestion,
   isNoviError,
   type Question,
   questionRoutes,
@@ -26,7 +27,6 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
-import { takeChangedQuestion } from "./changes.ts";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
@@ -241,30 +241,41 @@ export function DashboardQuestionDialog({
 
 /**
  * Saves changes to a saved question, sending the revision the draft was
- * started from: refused when someone saved it since.
+ * started from (or the one the page's own saves made of it since): refused
+ * when someone else saved it since. `send` sends it in turn with the
+ * page's other saves of the question, and takes its answer.
  */
 export function useSaveChanges(
   question: Question | null,
-  onSaved: (question: Question, sent: { draft: QuestionDraft; revision: number }) => void,
+  send: (
+    from: number,
+    change: (revision: number) => Promise<ChangedQuestion>,
+    sent: QuestionDraft,
+  ) => Promise<unknown>,
+  onSaved: () => void,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
-      return call(questionRoutes.update, {
-        params: { id: question.id },
-        body: {
-          revision: input.revision,
-          query: input.draft.query,
-          visualization: input.draft.visualization,
-          resultColumns: describeQuery(input.draft.query, input.metadata.provider),
-        },
-      });
+      const body = {
+        query: input.draft.query,
+        visualization: input.draft.visualization,
+        resultColumns: describeQuery(input.draft.query, input.metadata.provider),
+      };
+      return send(
+        input.revision,
+        (revision) =>
+          call(questionRoutes.update, {
+            params: { id: question.id },
+            body: { revision, ...body },
+          }),
+        input.draft,
+      );
     },
-    onSuccess: async (answer, sent) => {
-      const saved = takeChangedQuestion(queryClient, answer);
+    onSuccess: async () => {
       await invalidateContent(queryClient);
-      if (saved) onSaved(saved, sent);
+      onSaved();
     },
   });
 }

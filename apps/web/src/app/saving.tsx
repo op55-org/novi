@@ -212,6 +212,56 @@ export function useOneAtATime<K = string>(): OneAtATime<K> {
   return { run, isPending };
 }
 
+/** Saves of one thing that go in turn (see `useInTurn`). */
+export interface InTurn {
+  /**
+   * Sends a change of the thing that was asked for at revision `from`,
+   * once every change of it asked for before this one has answered.
+   * `send` is given the revision to send: `from`, or, when the page's own
+   * saves have since replaced `from`, the revision the last of them made.
+   * It resolves with what the server answered, which says the revision the
+   * change made; `run` resolves or rejects as `send` does.
+   */
+  run: <T extends { revision: number }>(
+    from: number,
+    send: (revision: number) => Promise<T>,
+  ) => Promise<T>;
+}
+
+/**
+ * Saves of one thing (a question, a dashboard) that go in turn, whatever
+ * sends them: a rename, Save changes, a move. Each starts once the one
+ * before it has answered, and one asked for from a revision that the
+ * page's own earlier save has since replaced goes on top of that save. The
+ * page knows which revisions its own saves made, and only those: a save
+ * someone else got ahead of is still refused with `conflict`. What each
+ * save sends is what it was asked to send.
+ */
+export function useInTurn(): InTurn {
+  // The last save asked for, settled or not: the next waits for it.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  // Each revision a save of this page's was sent from, and the revision that save made.
+  const made = useRef(new Map<number, number>());
+  const run = useCallback(
+    <T extends { revision: number }>(from: number, send: (revision: number) => Promise<T>) => {
+      const turn = last.current.then(async () => {
+        let revision = from;
+        for (let next = made.current.get(revision); next !== undefined && next > revision; ) {
+          revision = next;
+          next = made.current.get(revision);
+        }
+        const answer = await send(revision);
+        made.current.set(revision, answer.revision);
+        return answer;
+      });
+      last.current = turn.catch(() => undefined);
+      return turn;
+    },
+    [],
+  );
+  return useMemo(() => ({ run }), [run]);
+}
+
 /** Someone else saved first: what to ask the person, and what each choice does. */
 export interface Conflict {
   /** "Someone else saved these permissions". */

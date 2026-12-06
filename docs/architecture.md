@@ -1818,10 +1818,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   undo and redo), and saving sends that one: a newer version read in the
   background changes nothing on screen while there are unsaved changes,
   and saving then meets the server's conflict. With nothing unsaved, the
-  page takes the newer version. Only the person's own save or rename
-  moves a draft to a newer revision, carrying what changed since it was
-  sent (`app/drafts.ts`). A rename changes the name alone and goes on top
-  of the version last read.
+  page takes the newer version. Only the person's own saves (Save
+  changes, a rename, a move) move a draft to a newer revision, carrying
+  what changed since each was sent (`app/drafts.ts`). A rename changes
+  the name alone and goes on top of the version last read. Saves of one
+  question go in turn (`useInTurn` in `app/saving.tsx`), whatever sent
+  them: each starts once the one before has answered, and one asked for
+  from a revision the page's own save has since replaced goes on top of
+  that save. A save someone else got ahead of is still refused.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.

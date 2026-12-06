@@ -1,4 +1,5 @@
 import {
+  type ChangedQuestion,
   type Collection,
   collectionRoutes,
   type DownloadFormat,
@@ -35,7 +36,7 @@ import {
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
-import { useLeaveSignal } from "../../app/saving.tsx";
+import { useInTurn, useLeaveSignal } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -75,6 +76,7 @@ import {
   sameDraft,
   savedDraft,
 } from "./draft.ts";
+import { takeChangedQuestion } from "./changes.ts";
 import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
@@ -333,30 +335,47 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
-  // A save's answer acts on what was sent: what changed since stays a change, on the new revision.
-  const saveChanges = useSaveChanges(question, (next, sent) => {
-    const draft = savedDraft(next);
-    if (!draft) return;
-    known.current.set(next.revision, draft);
-    replaceNext.current = true;
-    dispatch({ type: "carried", from: sent.revision, sent: sent.draft, saved: draft });
-    toast({ title: t("Saved"), tone: "success" });
-  });
-  // A rename from the revision a draft started from is the person's own: the draft moves onto it.
-  const onRenamed = useCallback((next: Question, sent: number) => {
-    const draft = savedDraft(next);
-    if (!draft) return;
-    known.current.set(next.revision, draft);
-    replaceNext.current = true;
-    dispatch({ type: "carried", from: sent, sent: draft, saved: draft });
-  }, []);
+  // Every save of the question goes in turn (a rename, Save changes, a move, the trash), each on
+  // top of the page's own saves before it. Its answer acts on what was sent: every draft started
+  // from the revision it was sent at moves onto the revision it made, and what changed since it
+  // was sent stays a change.
+  const inTurn = useInTurn();
+  const sendChange = useCallback(
+    (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
+      inTurn.run(from, async (revision) => {
+        const answer = await change(revision);
+        const next = takeChangedQuestion(queryClient, answer);
+        const draft = next ? savedDraft(next) : null;
+        if (next && draft) {
+          const before = known.current.get(revision) ?? draft;
+          known.current.set(next.revision, draft);
+          replaceNext.current = true;
+          dispatch({ type: "carried", from: revision, sent: sent ?? before, saved: draft });
+        }
+        return answer;
+      }),
+    [inTurn, queryClient],
+  );
+  const saveChanges = useSaveChanges(question, sendChange, () =>
+    toast({ title: t("Saved"), tone: "success" }),
+  );
+  const rename = useCallback(
+    (name: string) => {
+      if (!question) return Promise.reject(new Error("There is no saved question."));
+      const id = question.id;
+      return sendChange(question.revision, (revision) =>
+        call(questionRoutes.update, { params: { id }, body: { revision, name } }),
+      );
+    },
+    [question, sendChange],
+  );
   const trash = useMutation({
     mutationFn: () => {
       if (!question) throw new Error("There is no saved question.");
-      return call(questionRoutes.trash, {
-        params: { id: question.id },
-        body: { revision: question.revision },
-      });
+      const id = question.id;
+      return sendChange(question.revision, (revision) =>
+        call(questionRoutes.trash, { params: { id }, body: { revision } }),
+      );
     },
     onSuccess: async () => {
       await invalidateContent(queryClient);
@@ -557,7 +576,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.actions.rename ? (
-                  <TitleField question={question} onRenamed={onRenamed} />
+                  <TitleField question={question} rename={rename} />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
@@ -680,6 +699,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             collectionId: question.collectionId,
             revision: question.revision,
           }}
+          move={(to) =>
+            sendChange(question.revision, (revision) =>
+              call(questionRoutes.move, {
+                params: { id: question.id },
+                body: { revision, collectionId: to },
+              }),
+            )
+          }
           onMoved={() => {
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });

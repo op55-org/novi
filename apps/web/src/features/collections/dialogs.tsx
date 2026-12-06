@@ -399,6 +399,11 @@ export interface MoveDialogProps {
   /** For a collection: its own id and every collection inside it, which it cannot move into. */
   exclude?: ReadonlySet<string>;
   onMoved?: (to: string) => void;
+  /**
+   * Sends the move, where the page sends its saves of the item in turn
+   * (`useInTurn`); by default it is sent at once over `item.revision`.
+   */
+  move?: (to: string) => Promise<unknown>;
 }
 
 /**
@@ -407,7 +412,14 @@ export interface MoveDialogProps {
  * stays, and Cancel and Escape do nothing; when the screen goes away first,
  * a line says what was moved.
  */
-export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveDialogProps) {
+export function MoveDialog({
+  open,
+  onOpenChange,
+  item,
+  exclude,
+  onMoved,
+  move: sendMove,
+}: MoveDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
@@ -425,6 +437,10 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
 
   // Sent over the revision the item was read at: a change since is refused, never undone.
   const send = async (to: string) => {
+    if (sendMove) {
+      await sendMove(to);
+      return to;
+    }
     const params = { id: item.id };
     const revision = item.revision;
     if (item.type === "collection") {
