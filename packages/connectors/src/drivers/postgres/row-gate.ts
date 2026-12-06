@@ -13,6 +13,12 @@ import type pg from "pg";
  * size are kept, for the driver to hand that row over as an
  * `OversizeValue`. The protocol stays whole, so the connection is reused.
  *
+ * A watch lasts as long as the read it was begun for: a run can be stopped
+ * while the rows of its last read are still on their way, and those are
+ * kept out like any others. The gate knows a read has ended by the message
+ * the server ends its answer with, so `unwatch` asked for earlier takes
+ * effect then.
+ *
  * A row is counted by its values' bytes, without the protocol's framing
  * (seven bytes a row, four a value), which is never more than `valueBytes`
  * counts for text, numbers, or missing values; binary is sent as hex text,
@@ -26,6 +32,11 @@ export interface OversizeRow {
 }
 
 const DATA_ROW = 0x44;
+/**
+ * The messages that end the server's answer to a read: `PortalSuspended`,
+ * `CommandComplete`, `EmptyQueryResponse`, and `ErrorResponse`.
+ */
+const ENDS_READ: ReadonlySet<number> = new Set([0x73, 0x43, 0x49, 0x45]);
 
 export class RowGate {
   /** Bytes of rows the read in progress may still take in; unlimited when not watching. */
@@ -33,6 +44,10 @@ export class RowGate {
   /** Rows seen since `watch`. */
   #rows = 0;
   #oversize: OversizeRow[] = [];
+  /** Whether the answer to the read last watched is still arriving. */
+  #reading = false;
+  /** Whether to stop watching once it has arrived. */
+  #unwatching = false;
   /** The message being read: its type, its length, and for a row its field count. */
   readonly #header = Buffer.alloc(7);
   #have = 0;
@@ -44,16 +59,22 @@ export class RowGate {
   #pass = 0;
   #drop = 0;
 
-  /** Starts a read that may take in `limit` bytes of rows. */
+  /** Starts a read that may take in `limit` bytes of rows. Call it before the read is asked for. */
   watch(limit: number): void {
     this.#left = limit;
     this.#rows = 0;
     this.#oversize = [];
+    this.#reading = true;
+    this.#unwatching = false;
   }
 
-  /** Ends watching: everything passes. */
+  /**
+   * Ends watching, so everything passes: at once when no read's answer is
+   * arriving, and otherwise when the one that is has ended.
+   */
   unwatch(): void {
-    this.#left = Number.POSITIVE_INFINITY;
+    if (this.#reading) this.#unwatching = true;
+    else this.#left = Number.POSITIVE_INFINITY;
   }
 
   /** The rows kept out since `watch`, and forgets them. */
@@ -112,6 +133,13 @@ export class RowGate {
           continue;
         }
         this.#left -= values;
+      } else if (ENDS_READ.has(this.#header[0] as number)) {
+        // The read's answer ends with this message; what follows it belongs to other work.
+        this.#reading = false;
+        if (this.#unwatching) {
+          this.#unwatching = false;
+          this.#left = Number.POSITIVE_INFINITY;
+        }
       }
       if (this.#carried > 0) {
         if (start > from) deliver(chunk.subarray(from, start));

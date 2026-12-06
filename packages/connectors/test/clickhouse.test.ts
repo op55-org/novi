@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -10,6 +10,7 @@ import {
   type ReadReport,
   type RunRead,
   runLabel,
+  type StopOutcome,
 } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
 
@@ -586,5 +587,81 @@ describe("ClickHouse's error framing", () => {
       `${META}{"row":["a"]}\n{"exception":"Code: 241. DB::Exception: Memory limit exceeded"}\n`,
     );
     expect(outcome.error).toMatchObject({ code: "query-failed", details: { databaseCode: "241" } });
+  });
+});
+
+describe("ClickHouse's account of a stop it did not confirm", { timeout: 20_000 }, () => {
+  it("still asks what the statement read, once its own time limit has passed", async () => {
+    // A server that sends progress and holds the statement open, will not say the
+    // statement stopped when asked to kill it, and keeps a log of what it read.
+    const asked = { kill: 0, log: 0 };
+    const held = new Set<ServerResponse>();
+    const listening: Server = createServer((request, response) => {
+      const parts: Buffer[] = [];
+      request.on("data", (part: Buffer) => parts.push(part));
+      request.on("end", () => {
+        const text = Buffer.concat(parts).toString("utf8");
+        response.writeHead(200, { "content-type": "application/json; charset=UTF-8" });
+        if (text.includes("KILL QUERY")) {
+          asked.kill++;
+          response.end('{"meta":[{"name":"kill_status","type":"String"}]}\n{"row":["waiting"]}\n');
+        } else if (text.includes("system.query_log")) {
+          asked.log++;
+          response.end(
+            '{"meta":[{"name":"read_rows","type":"UInt64"},{"name":"read_bytes","type":"UInt64"}]}\n{"row":["301000","2408000"]}\n',
+          );
+        } else {
+          held.add(response);
+          response.write(
+            '{"meta":[{"name":"x","type":"String"}]}\n{"progress":{"read_rows":"7","read_bytes":"70"}}\n{"row":["a"]}\n',
+          );
+        }
+      });
+    });
+    await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+    const connection = await clickhouseDriver().connect(
+      {
+        host: "127.0.0.1",
+        port: (listening.address() as AddressInfo).port,
+        user: "novi",
+        tls: "disable",
+      },
+      createConnectContext(),
+    );
+    try {
+      const reads: RunRead[] = [];
+      let stop: Promise<StopOutcome> | null = null;
+      const stopping = new AbortController();
+      const handle = await connection.run(
+        { kind: "sql", text: "SELECT x FROM t", params: [], kinds: [] },
+        {
+          runId: "0193a000-0000-7000-8000-00000000e002",
+          signal: stopping.signal,
+          timeoutMs: 500,
+          reportRead: (read) => reads.push(read),
+          lingering: (ending) => {
+            stop = ending;
+          },
+        },
+      );
+      // The rows never end, so the person stops the run.
+      setTimeout(() => stopping.abort(), 100);
+      const reading = (async () => {
+        for await (const _ of handle.batches);
+      })();
+      await expect(reading).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(stop).not.toBeNull();
+      expect(await stop).toMatchObject({ confirmed: false });
+      expect(asked.kill).toBe(1);
+      // The statement's own time limit has passed: it has ended, and its record says what it read.
+      await expect
+        .poll(() => reads.at(-1), { timeout: 5000 })
+        .toMatchObject({ rows: 301000, bytes: 2408000, final: true });
+      expect(asked.log).toBeGreaterThan(0);
+    } finally {
+      await connection.close();
+      for (const response of held) response.destroy();
+      await new Promise((resolve) => listening.close(resolve));
+    }
   });
 });

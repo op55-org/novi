@@ -35,6 +35,9 @@ function missing(fields: number): Buffer {
   return message("D", body);
 }
 
+/** `PortalSuspended`: the server has sent the rows a read asked for, and there are more. */
+const SUSPENDED = message("s", Buffer.alloc(0));
+
 /** A small random number generator, so a failure can be run again. */
 function random(seed: number): () => number {
   let state = seed;
@@ -108,13 +111,53 @@ describe("the PostgreSQL row gate", () => {
     gate.watch(9);
     const row = dataRow(["0123456789"]);
     const out: Buffer[] = [];
-    gate.feed(row, (piece) => out.push(Buffer.from(piece)));
-    expect(Buffer.concat(out).equals(missing(1))).toBe(true);
+    gate.feed(Buffer.concat([row, SUSPENDED]), (piece) => out.push(Buffer.from(piece)));
+    expect(Buffer.concat(out).equals(Buffer.concat([missing(1), SUSPENDED]))).toBe(true);
     expect(gate.take()).toEqual([{ row: 0, bytes: 10 }]);
     gate.unwatch();
     out.length = 0;
     gate.feed(row, (piece) => out.push(Buffer.from(piece)));
     expect(Buffer.concat(out).equals(row)).toBe(true);
     expect(gate.take()).toEqual([]);
+  });
+
+  it("keeps out what a read still sends after it was told to stop watching", () => {
+    // A run is stopped while a read is on its way: the rows already sent still arrive.
+    const large = dataRow(["x".repeat(4096)]);
+    for (const [name, end] of [
+      ["the portal suspended", SUSPENDED],
+      ["the command complete", message("C", Buffer.from("SELECT 2\0"))],
+      ["an error", message("E", Buffer.from("SERROR\0C57014\0\0"))],
+    ] as const) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const next = random(seed);
+        const gate = new RowGate();
+        gate.watch(16);
+        const first = feed(gate, dataRow(["ab"]), next);
+        gate.unwatch();
+        const rest = feed(gate, Buffer.concat([large, end]), next);
+        const after = feed(gate, large, next);
+        expect({
+          name,
+          seed,
+          first: first.equals(dataRow(["ab"])),
+          rest: rest.equals(Buffer.concat([missing(1), end])),
+          // The read has ended: the connection's next use is not watched.
+          after: after.equals(large),
+        }).toEqual({ name, seed, first: true, rest: true, after: true });
+      }
+    }
+  });
+
+  it("stops watching at once when no read is on its way", () => {
+    const gate = new RowGate();
+    const large = dataRow(["x".repeat(4096)]);
+    gate.watch(16);
+    const out: Buffer[] = [];
+    gate.feed(Buffer.concat([dataRow(["ab"]), SUSPENDED]), (piece) => out.push(Buffer.from(piece)));
+    gate.unwatch();
+    out.length = 0;
+    gate.feed(large, (piece) => out.push(Buffer.from(piece)));
+    expect(Buffer.concat(out).equals(large)).toBe(true);
   });
 });
