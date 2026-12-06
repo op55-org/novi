@@ -1,6 +1,6 @@
 import { authRoutes, isNoviError } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
 import { LogIn } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
@@ -9,7 +9,7 @@ import { t } from "../../i18n/index.ts";
 import { Button, Field, PasswordField, TextField, useToast } from "../../ui/index.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { tryAgainIn, useWait } from "./rateLimit.ts";
-import { rememberSignIn } from "./session.ts";
+import { useSession } from "./session.ts";
 
 const route = getRouteApi("/auth/sign-in");
 
@@ -17,9 +17,8 @@ const route = getRouteApi("/auth/sign-in");
 export function SignInPage() {
   useDocumentTitle(t("Sign in"));
   const { next } = route.useSearch();
-  const navigate = useNavigate();
+  const session = useSession();
   const toast = useToast();
-  const queryClient = useQueryClient();
   const status = useQuery({ ...authStatusQuery(), staleTime: 60_000 });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -27,10 +26,7 @@ export function SignInPage() {
 
   const signIn = useMutation({
     mutationFn: () => call(authRoutes.signIn, { body: { email: email.trim(), password } }),
-    onSuccess: async (me) => {
-      rememberSignIn(queryClient, me);
-      await navigate({ href: next ?? "/" });
-    },
+    onSuccess: (me) => session.signedIn(me, session.whereAfterSignIn(me, next)),
   });
   const wait = useWait(signIn.error);
 

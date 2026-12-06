@@ -7,14 +7,10 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
-import { vi } from "vitest";
-import { createQueryClient } from "../../src/api/queries.ts";
-import { createAppRouter } from "../../src/app/router.tsx";
-import { VisualizationRegistryProvider } from "../../src/features/visualization/index.ts";
-import { ToastProvider, TooltipProvider } from "../../src/ui/index.ts";
+import { onTestFinished, vi } from "vitest";
+import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { registry } from "../visualization/harness.tsx";
@@ -184,23 +180,14 @@ export function openQuestion(
 ) {
   vi.stubGlobal("fetch", api.fetch);
   if (!options.reload) sessionStorage.clear();
-  const queryClient = createQueryClient();
-  queryClient.setDefaultOptions({
-    queries: { ...queryClient.getDefaultOptions().queries, retry: false },
-  });
-  const router = createAppRouter(queryClient, {
+  const app = createNoviApp({
     history: createMemoryHistory({ initialEntries: [path] }),
+    retry: false,
+    visualizations: registry,
   });
-  const view = render(
-    <QueryClientProvider client={queryClient}>
-      <VisualizationRegistryProvider registry={registry}>
-        <TooltipProvider>
-          <ToastProvider>
-            <RouterProvider router={router} />
-          </ToastProvider>
-        </TooltipProvider>
-      </VisualizationRegistryProvider>
-    </QueryClientProvider>,
-  );
+  onTestFinished(() => app.close());
+  const view = render(<NoviApp app={app} />);
+  const router = app.router();
+  const queryClient = app.queryClient();
   return { ...view, router, queryClient };
 }

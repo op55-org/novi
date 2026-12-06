@@ -22,7 +22,7 @@ import {
   TextField,
   useToast,
 } from "../../ui/index.ts";
-import { rememberSignIn, useSignOut } from "../auth/session.ts";
+import { rememberMe, useSignOut } from "../auth/session.ts";
 
 /**
  * The signed-in person's own settings: who they are and their name, their
@@ -137,7 +137,7 @@ function PasswordForm() {
     mutationFn: () =>
       call(meRoutes.changePassword, { body: { currentPassword: current, newPassword: next } }),
     onSuccess: (me) => {
-      rememberSignIn(queryClient, me);
+      rememberMe(queryClient, me);
       setCurrent("");
       setNext("");
       setTried(false);

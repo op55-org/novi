@@ -10,13 +10,10 @@ import {
   TABLE_EDITS,
   type TableMetadata,
 } from "@novi/core";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
-import { vi } from "vitest";
-import { createQueryClient } from "../../src/api/queries.ts";
-import { createAppRouter } from "../../src/app/router.tsx";
-import { ToastProvider, TooltipProvider } from "../../src/ui/index.ts";
+import { onTestFinished, vi } from "vitest";
+import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { ENGINES } from "./engines.ts";
 
 /**
@@ -430,22 +427,12 @@ export function savedSource(
 /** Opens the app at `path` over `api`. */
 export function openApp(path: string, api: Pick<FakeNovi, "fetch">) {
   vi.stubGlobal("fetch", api.fetch);
-  const queryClient = createQueryClient();
-  // A failure is shown at once, not after the retries a real network deserves.
-  queryClient.setDefaultOptions({
-    queries: { ...queryClient.getDefaultOptions().queries, retry: false },
-  });
-  const router = createAppRouter(queryClient, {
+  const app = createNoviApp({
     history: createMemoryHistory({ initialEntries: [path] }),
+    // A failure is shown at once, not after the retries a real network deserves.
+    retry: false,
   });
-  const view = render(
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <ToastProvider>
-          <RouterProvider router={router} />
-        </ToastProvider>
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-  return { ...view, router, queryClient };
+  onTestFinished(() => app.close());
+  const view = render(<NoviApp app={app} />);
+  return { ...view, router: app.router(), queryClient: app.queryClient() };
 }

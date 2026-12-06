@@ -1466,6 +1466,16 @@ Every response carries one (`apps/server/src/http/security.ts`).
   or to the element a page names with `FloatingContainer`: a dashboard in
   full screen names itself, since the browser shows nothing outside it.
   Toasts move into whatever is full screen.
+- Everything a page holds belongs to one session (`app/session.ts`): the
+  cache of server answers, requests on their way, drafts kept in the
+  browser, toasts and their actions, and the router's state. When the
+  session ends or changes, in the tab or another (a sign out, a sign in, a
+  request answered `unauthenticated`, an answer for "me" naming someone
+  else), the page draws nothing, stops every request (their answers are
+  disowned), forgets what it kept, and starts again with a new cache and
+  router: at sign-in, coming back afterwards only for the same person, or
+  at home for a new one. Tabs of a browser tell each other on a
+  `BroadcastChannel`, or through a storage event where there is none.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, live in the URL (`?q=`: the query and
   its visualization as a versioned draft, base64url), so drills, reloads,

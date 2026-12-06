@@ -1,37 +1,37 @@
-import { type AuthStatus, authRoutes, type Me } from "@novi/core";
+import { authRoutes, type Me } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { authStatusQuery, call, meQuery } from "../../api/index.ts";
+import { call, meQuery } from "../../api/index.ts";
+import type { Session } from "../../app/session.ts";
 
-/** Records a sign-in: the person and the status, so the guard lets them in without asking again. */
-export function rememberSignIn(queryClient: QueryClient, me: Me): void {
-  queryClient.setQueryData(meQuery().queryKey, me);
-  queryClient.setQueryData(authStatusQuery().queryKey, (status: AuthStatus | undefined) =>
-    status ? { ...status, signedIn: true, setupRequired: false } : status,
-  );
+/** The page's session (see `app/session.ts`): who it holds things for. */
+export function useSession(): Session {
+  return useRouter().options.context.session;
 }
 
 /**
- * Forgets everything cached for the person who was signed in, keeping only
- * the status (now signed out), so the next person sees nothing of theirs.
+ * Records a newer answer for the person signed in here, such as the one a
+ * password change gives with the session it starts. The same person: the
+ * page keeps what it holds.
  */
-export function forgetSession(queryClient: QueryClient): void {
-  const status = queryClient.getQueryData(authStatusQuery().queryKey);
-  queryClient.clear();
-  if (status) queryClient.setQueryData(authStatusQuery().queryKey, { ...status, signedIn: false });
+export function rememberMe(queryClient: QueryClient, me: Me): void {
+  queryClient.setQueryData(meQuery().queryKey, me);
+}
+
+/** The signed-in person's answer, kept up to date in this session's cache. */
+export function useRememberMe(): (me: Me) => void {
+  const queryClient = useQueryClient();
+  return (me) => rememberMe(queryClient, me);
 }
 
 /**
- * Signs out of this browser, or everywhere, then goes to the sign-in page
- * and forgets what was cached. Leaving the page first keeps it from asking
- * for its data again without a session.
+ * Signs out of this browser, or everywhere. The page then drops everything
+ * it held, every tab of this browser with it, and goes to sign in.
  */
 export function useSignOut(): (options?: { everywhere?: boolean }) => Promise<void> {
-  const queryClient = useQueryClient();
-  const router = useRouter();
+  const session = useSession();
   return async ({ everywhere = false } = {}) => {
     await call(everywhere ? authRoutes.signOutEverywhere : authRoutes.signOut);
-    await router.navigate({ to: "/auth/sign-in", search: {} });
-    forgetSession(queryClient);
+    await session.signedOut();
   };
 }

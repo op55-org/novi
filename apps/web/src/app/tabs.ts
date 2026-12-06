@@ -1,0 +1,85 @@
+/**
+ * How tabs of one browser tell each other that its session ended or
+ * changed: they share one cookie, so what happens in one happens to all.
+ * A `BroadcastChannel` where the browser has one; otherwise a key in local
+ * storage, whose changes other tabs hear as `storage` events.
+ */
+
+/** What a tab tells the others. */
+export type TabMessage = { kind: "signed-out" } | { kind: "signed-in"; person: string };
+
+export interface TabChannel {
+  /** Tells every other tab of this browser. */
+  post(message: TabMessage): void;
+  /** Hears what other tabs tell; returns what stops listening. */
+  listen(handler: (message: TabMessage) => void): () => void;
+  close(): void;
+}
+
+const NAME = "novi.session";
+
+/** A message as another tab sent it, or null when it is not one. */
+function read(data: unknown): TabMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { kind, person } = data as Record<string, unknown>;
+  if (kind === "signed-out") return { kind };
+  if (kind === "signed-in" && typeof person === "string" && person !== "") return { kind, person };
+  return null;
+}
+
+/** The channel between this browser's tabs. */
+export function browserTabs(): TabChannel {
+  if (typeof BroadcastChannel === "function") {
+    const channel = new BroadcastChannel(NAME);
+    return {
+      post: (message) => channel.postMessage(message),
+      listen(handler) {
+        const hear = (event: MessageEvent) => {
+          const message = read(event.data);
+          if (message) handler(message);
+        };
+        channel.addEventListener("message", hear);
+        return () => channel.removeEventListener("message", hear);
+      },
+      close: () => channel.close(),
+    };
+  }
+  const listeners = new Set<() => void>();
+  return {
+    post(message) {
+      try {
+        // A new value each time, so the same message twice is heard twice;
+        // removed at once, since only the change is the message.
+        localStorage.setItem(
+          NAME,
+          JSON.stringify({ ...message, at: Date.now(), n: Math.random() }),
+        );
+        localStorage.removeItem(NAME);
+      } catch {
+        // Storage is off: other tabs learn from their next request.
+      }
+    },
+    listen(handler) {
+      const hear = (event: StorageEvent) => {
+        if (event.key !== NAME || event.newValue === null) return;
+        try {
+          const message = read(JSON.parse(event.newValue));
+          if (message) handler(message);
+        } catch {
+          // Not a message.
+        }
+      };
+      window.addEventListener("storage", hear);
+      const stop = () => window.removeEventListener("storage", hear);
+      listeners.add(stop);
+      return () => {
+        listeners.delete(stop);
+        stop();
+      };
+    },
+    close() {
+      for (const stop of [...listeners]) stop();
+      listeners.clear();
+    },
+  };
+}

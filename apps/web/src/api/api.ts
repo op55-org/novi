@@ -1,10 +1,17 @@
 import type { NoviError } from "@novi/core";
 import { createApiClient } from "./client.ts";
 
-let sessionEnded: ((error: NoviError) => void) | null = null;
+const sessionEndedListeners = new Set<(error: NoviError) => void>();
 
-/** The app's API client. */
-export const api = createApiClient({ onUnauthenticated: (error) => sessionEnded?.(error) });
+/**
+ * The app's API client: one per page, as the browser's cookie is one per
+ * page. Every request it sends belongs to the session it was sent in.
+ */
+export const api = createApiClient({
+  onUnauthenticated: (error) => {
+    for (const listener of [...sessionEndedListeners]) listener(error);
+  },
+});
 
 /** Sends one request described by a route contract; see `client.ts`. */
 export const call = api.call;
@@ -12,10 +19,16 @@ export const call = api.call;
 /** Reads the JSON-lines stream of a query run; see `client.ts`. */
 export const runStream = api.runStream;
 
+/** Stops every request on its way, for when the session they belong to ends; see `client.ts`. */
+export const endRequests = api.endRequests;
+
 /**
- * Sets what happens when a request finds the session has ended. The app sets
- * it once, to send the person to sign in and back.
+ * Listens for a request finding that the session has ended. Returns what
+ * stops listening.
  */
-export function onSessionEnded(listener: (error: NoviError) => void): void {
-  sessionEnded = listener;
+export function onSessionEnded(listener: (error: NoviError) => void): () => void {
+  sessionEndedListeners.add(listener);
+  return () => {
+    sessionEndedListeners.delete(listener);
+  };
 }

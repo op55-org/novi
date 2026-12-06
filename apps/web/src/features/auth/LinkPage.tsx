@@ -1,6 +1,6 @@
 import { authRoutes, isNoviError } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { call } from "../../api/index.ts";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
@@ -17,11 +17,10 @@ import {
   PasswordField,
   SkeletonText,
   serverFieldErrors,
-  useToast,
 } from "../../ui/index.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { linkToken } from "./next.ts";
-import { rememberSignIn } from "./session.ts";
+import { useSession } from "./session.ts";
 
 /**
  * An invitation or password reset link (`/auth/invitation#token=...`,
@@ -109,27 +108,24 @@ function ChoosePassword({
   email: string;
   expiresAt: string;
 }) {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const toast = useToast();
+  const session = useSession();
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
 
   const complete = useMutation({
     mutationFn: () => call(authRoutes.completeLink, { body: { token, password } }),
-    onSuccess: async (me) => {
-      rememberSignIn(queryClient, me);
-      window.history.replaceState(null, "", window.location.pathname);
-      await navigate({ to: "/" });
-      toast({
+    // The page starts clean at home, in place of the used link and its token.
+    onSuccess: (me) =>
+      session.signedIn(me, "/", {
         tone: "success",
         title:
           kind === "invitation"
             ? t("Welcome to Novi, {name}", { name: me.user.name })
             : t("Password changed"),
-        description: kind === "invitation" ? undefined : t("You were signed out everywhere else."),
-      });
-    },
+        ...(kind === "invitation"
+          ? {}
+          : { description: t("You were signed out everywhere else.") }),
+      }),
   });
 
   const server =

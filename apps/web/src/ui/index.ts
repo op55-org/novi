@@ -59,5 +59,11 @@ export { Switch } from "./Switch.tsx";
 export { Table, type TableColumn, type TableSort } from "./Table.tsx";
 export { Tab, TabList, TabPanel, Tabs } from "./Tabs.tsx";
 export { TextArea, TextField } from "./TextField.tsx";
-export { ToastProvider, useToast } from "./Toast.tsx";
+export {
+  createToaster,
+  type Toaster,
+  type ToastOptions,
+  ToastProvider,
+  useToast,
+} from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";

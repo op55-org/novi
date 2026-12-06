@@ -21,6 +21,10 @@ import { t } from "../i18n/index.ts";
  * says the server could not be reached or answered something unexpected.
  * Aborting a call's signal rejects with the signal's reason, untouched, so
  * callers (and TanStack Query) can tell a cancellation from a failure.
+ *
+ * Every request also belongs to the session it was sent in: `endRequests`
+ * stops all of them at once, as an abort, and an answer that arrives after
+ * that is never handed over.
  */
 
 export interface CallOptions {
@@ -60,6 +64,17 @@ export type CallArgs<R extends RouteContract> =
 export interface ApiClient {
   call<R extends RouteContract>(contract: R, ...args: CallArgs<R>): Promise<RouteResponse<R>>;
   runStream(url: string, body: unknown, options: RunStreamOptions): Promise<void>;
+  /**
+   * Stops every request on its way, which rejects as aborted with `reason`;
+   * requests sent afterwards are not affected. For when the session they
+   * were sent in ends: their answers belong to no one on the page.
+   */
+  endRequests(reason?: unknown): void;
+}
+
+/** The reason requests are stopped with when their session ends. */
+export function sessionEnded(): DOMException {
+  return new DOMException("The session these requests belong to ended.", "AbortError");
 }
 
 /** Why a request did not reach the server, in `NoviError.details.reason`. */
@@ -121,6 +136,13 @@ async function errorFrom(response: Response): Promise<NoviError> {
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const doFetch: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  // Aborted, and replaced, when the session ends; every request listens to it.
+  let session = new AbortController();
+
+  /** The signal a request listens to: its caller's, and its session's. */
+  function requestSignal(signal: AbortSignal | undefined): AbortSignal {
+    return signal ? AbortSignal.any([signal, session.signal]) : session.signal;
+  }
 
   async function send(
     url: string,
@@ -147,8 +169,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     }
   }
 
-  async function fail(response: Response, needsSession: boolean): Promise<never> {
+  async function fail(
+    response: Response,
+    needsSession: boolean,
+    signal: AbortSignal,
+  ): Promise<never> {
     const error = await errorFrom(response);
+    if (aborted(signal)) throw signal.reason;
     if (error.code === "unauthenticated" && needsSession) options.onUnauthenticated?.(error);
     throw error;
   }
@@ -159,14 +186,14 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       ...args: CallArgs<R>
     ): Promise<RouteResponse<R>> {
       const [input, callOptions] = args;
-      const signal = callOptions?.signal;
+      const signal = requestSignal(callOptions?.signal);
       const url = routeUrl(
         contract.path,
         input?.params as Record<string, string | number> | undefined,
         input?.query as Record<string, unknown> | undefined,
       );
       const response = await send(url, contract.method, input?.body, "application/json", signal);
-      if (!response.ok) return fail(response, contract.access !== "public");
+      if (!response.ok) return fail(response, contract.access !== "public", signal);
 
       let json: unknown;
       try {
@@ -175,6 +202,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         if (aborted(signal)) throw signal?.reason ?? error;
         throw unexpected("The body is not JSON.");
       }
+      // The session ended while the answer was read: it is no one's to see.
+      if (aborted(signal)) throw signal.reason;
       const parsed = contract.response.safeParse(json);
       if (!parsed.success) {
         throw unexpected(
@@ -187,9 +216,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       return parsed.data as RouteResponse<R>;
     },
 
-    async runStream(url, body, { signal, onEvent }) {
+    async runStream(url, body, { signal: callerSignal, onEvent }) {
+      const signal = requestSignal(callerSignal);
       const response = await send(url, "POST", body, "application/x-ndjson", signal);
-      if (!response.ok) return fail(response, true);
+      if (!response.ok) return fail(response, true, signal);
       if (!response.body) throw unexpected("The answer has no body.");
 
       const reader = response.body.getReader();
@@ -224,6 +254,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         else if ((data.type === "result" || data.type === "error") && data.key === undefined) {
           finished = true;
         }
+        if (aborted(signal)) throw signal.reason;
         onEvent(data.type === "result" && whole !== null ? { ...data, result: whole } : data);
       };
 
@@ -255,12 +286,19 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         if (!ended) await reader.cancel(signal?.reason).catch(() => {});
       }
       if (!finished) {
+        if (aborted(signal)) throw signal.reason;
         throw new NoviError(
           "unavailable",
           t("The connection to Novi's server closed before the answer arrived. Try again."),
           { details: { reason: UNREACHABLE } satisfies Record<string, Json> },
         );
       }
+    },
+
+    endRequests(reason = sessionEnded()) {
+      const ending = session;
+      session = new AbortController();
+      ending.abort(reason);
     },
   };
 }
