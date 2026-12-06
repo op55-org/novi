@@ -182,6 +182,7 @@ export function ResultArea({
         onClick={onDrill ? onClick : undefined}
         onRetry={onRetry}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
+        onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
       />

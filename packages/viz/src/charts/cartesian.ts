@@ -264,6 +264,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension" },
       min: 1,
       max: 1,
+      titles: [kind === "row" ? "yTitle" : "xTitle"],
     },
     {
       kind: "column",
@@ -272,6 +273,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "measure", families: ["number"] },
       min: kind === "combo" ? 2 : 1,
       max: 12,
+      titles: [kind === "row" ? "xTitle" : "yTitle"],
     },
   ];
   if (kind !== "combo") {

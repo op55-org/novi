@@ -42,6 +42,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["xTitle"],
           },
           {
             kind: "column",
@@ -51,6 +52,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             accepts: { role: "measure", families: ["number"], additive: true },
             min: 0,
             max: 1,
+            titles: ["yTitle"],
           },
           {
             kind: "number",

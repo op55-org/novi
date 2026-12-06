@@ -77,12 +77,13 @@ describe("the settings panel", () => {
 
     await user.clear(title);
     await user.type(title, "Takings");
-    expect(stored()).toEqual({ yTitle: "Takings" });
+    // The title was written for the column drawn: that column stays chosen with it.
+    expect(stored()).toEqual({ yTitle: "Takings", y: ["sum_total"] });
     // The resolved settings reach the drawing: the axis is titled as typed.
     await waitFor(() => expect(drawnText()).toContain("Takings"));
 
     await user.click(screen.getByRole("switch", { name: "Dots at each value" }));
-    expect(stored()).toEqual({ yTitle: "Takings", markers: true });
+    expect(stored()).toEqual({ yTitle: "Takings", y: ["sum_total"], markers: true });
 
     // A changed setting is marked, for sight and for screen readers, and resets on its own.
     const row = title.closest(".viz-setting");
@@ -90,7 +91,7 @@ describe("the settings panel", () => {
     expect(row.dataset.changed).toBe("");
     expect(within(row).getByText(", changed")).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Put “Y axis title” back to automatic" }));
-    expect(stored()).toEqual({ markers: true });
+    expect(stored()).toEqual({ y: ["sum_total"], markers: true });
     await waitFor(() => expect(drawnText()).toContain("Sum of Total"));
     expect(row.dataset.changed).toBeUndefined();
   });

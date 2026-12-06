@@ -162,6 +162,7 @@ function Drawn({
   type,
   settings = EMPTY,
   onClick,
+  onEditSettings,
 }: {
   size: "card" | "page";
   title: string;
@@ -170,6 +171,7 @@ function Drawn({
   type: string;
   settings?: StoredSettings;
   onClick?: (event: VisualizationClickEvent) => void;
+  onEditSettings?: () => void;
 }) {
   const [rendered, setRendered] = useState<string | null>(null);
   const onRender = useCallback(
@@ -186,6 +188,7 @@ function Drawn({
         label={title}
         onClick={onClick}
         onRender={onRender}
+        onEditSettings={onEditSettings}
       />
     </Frame>
   );
@@ -361,6 +364,7 @@ function ExactSection({ onClick }: { onClick: (event: VisualizationClickEvent) =
             type={entry.type}
             settings={entry.settings}
             onClick={onClick}
+            onEditSettings={() => undefined}
           />
         ))}
       </div>

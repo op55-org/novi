@@ -32,6 +32,13 @@ export interface ColumnControl {
   /** How many may be chosen; with `max` 1 the setting is one name or null. */
   min: number;
   max: number;
+  /**
+   * Text settings written for the column it chooses (an axis' title, a
+   * number's label), which go with that column: choosing another removes
+   * them, and writing one while the column is chosen automatically keeps
+   * that column chosen.
+   */
+  titles?: readonly string[] | undefined;
   visibleWhen?: FormControl["visibleWhen"];
   advanced?: boolean | undefined;
 }

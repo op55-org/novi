@@ -77,6 +77,7 @@ export type {
   Resolved,
   SeriesInfo,
   SettingIssue,
+  SettingIssueReason,
   SkeletonShape,
   StoredSettings,
   Suitability,
@@ -97,6 +98,8 @@ export {
   drawsAsImage,
   drawVisualization,
   drawWith,
+  type StaleSetting,
+  staleSettings,
   type VisualizationChoice,
 } from "./draw.ts";
 export {

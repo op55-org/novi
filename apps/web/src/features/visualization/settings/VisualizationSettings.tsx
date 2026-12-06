@@ -31,6 +31,7 @@ import {
   ToggleSetting,
 } from "./controls.tsx";
 import { FormatSetting } from "./FormatSetting.tsx";
+import { keepTitlesWithColumns } from "./titles.ts";
 
 export interface VisualizationSettingsProps {
   /** The result the settings are resolved against; none while the first run goes. */
@@ -121,8 +122,15 @@ export function VisualizationSettings({
     stored: settings,
     resolved: resolved.settings,
     series,
-    set: (path, value) => onChange(setAt(settings, path, value)),
-    reset: (path) => onChange(removeAt(settings, path)),
+    // A title written for a column stays with it (`ColumnControl.titles`).
+    set: (path, value) =>
+      onChange(
+        keepTitlesWithColumns(ready.panel, setAt(settings, path, value), path, resolved.settings),
+      ),
+    reset: (path) =>
+      onChange(
+        keepTitlesWithColumns(ready.panel, removeAt(settings, path), path, resolved.settings),
+      ),
   };
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>

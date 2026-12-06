@@ -72,6 +72,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["xTitle"],
           },
           {
             kind: "column",
@@ -80,6 +81,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["yTitle"],
           },
           {
             kind: "column",

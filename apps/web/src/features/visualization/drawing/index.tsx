@@ -3,7 +3,9 @@ import {
   type Drawn,
   drawWith,
   type ResultStats,
+  type StaleSetting,
   type StoredSettings,
+  staleSettings,
   type VisualizationImplementation,
   type VizContext,
 } from "@novi/viz";
@@ -23,6 +25,11 @@ import { TileView } from "./TileView.tsx";
 /** What drawing a result came to. */
 export type DrawOutcome =
   | { status: "drawn"; drawn: Drawn }
+  /**
+   * A column it was saved with for a part of it is gone (or no longer
+   * fits there): it is not drawn as something it was not saved as.
+   */
+  | { status: "stale"; stale: StaleSetting[]; reason: string }
   /** The visualization cannot draw this result (a `NoviError` "unsupported"): why, in words. */
   | { status: "unsupported"; reason: string }
   | { status: "failed"; error: unknown };
@@ -47,6 +54,10 @@ export function draw(
       drawn: drawWith(implementation, type, result, settings, context, stats),
     };
   } catch (error) {
+    const stale = staleSettings(error);
+    if (stale !== undefined && isNoviError(error)) {
+      return { status: "stale", stale, reason: error.message };
+    }
     if (isNoviError(error) && error.code === "unsupported") {
       return { status: "unsupported", reason: error.message };
     }
