@@ -68,11 +68,21 @@ export const datasourcesQuery = () => ({
   },
 });
 
-/** One data source as administrators see it, followed while it syncs. */
+/**
+ * One data source as administrators see it, followed while it syncs. A
+ * read that fails while the source is shown is asked again until it
+ * answers, so what is shown does not stay behind without saying so.
+ */
 export const datasourceQuery = (id: string) => ({
   ...apiQuery(datasourceRoutes.get, { params: { id } }),
-  refetchInterval: (query: { state: { data?: DatasourceDetail | undefined } }) =>
-    pollFor(query.state.data?.sync),
+  refetchInterval: (query: {
+    state: { data?: DatasourceDetail | undefined; status: string; error: unknown };
+  }) => {
+    const { data, status, error } = query.state;
+    const behind =
+      status === "error" && data !== undefined && !isForbidden(error) && !isNotFound(error);
+    return behind ? SYNC_POLL_MS : pollFor(data?.sync);
+  },
 });
 
 /** A source's tables and fields. */

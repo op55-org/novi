@@ -188,6 +188,41 @@ describe("connecting", () => {
   });
 });
 
+describe("a read in the background that fails", () => {
+  it("leaves the form, and what is typed in it, where they are", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Warehouse, renamed");
+
+    // The person starts a sync; the reads that follow it fail while the server restarts.
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/datasources\/[^/]+$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Warehouse, renamed",
+    );
+    expect(screen.queryByText("Novi could not load this data source")).toBeNull();
+
+    // The server is back: the line goes, and the typing is still there to save.
+    recover();
+    await waitFor(
+      () => expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+      { timeout: 8000 },
+    );
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Warehouse, renamed",
+    );
+  });
+});
+
 describe("secrets", () => {
   it("removes a stored secret the person removed, even when its control is then hidden", async () => {
     const user = userEvent.setup();

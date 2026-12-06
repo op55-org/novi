@@ -13,6 +13,7 @@ import {
   DialogFooter,
   EmptyState,
   ErrorState,
+  errorMessage,
   Field,
   IconButton,
   Link,
@@ -69,7 +70,12 @@ export function DatasourcePage() {
       </AdminDataPage>
     );
   }
-  if (source.isError) {
+  // A read that fails once the source is shown leaves it shown, with what is typed in its
+  // form: only an answer that the source is gone, or not theirs to see, takes the page.
+  const lost =
+    source.isError &&
+    (source.data === undefined || isForbidden(source.error) || isNotFound(source.error));
+  if (lost) {
     return (
       <AdminDataPage title={title} crumbs={crumbs}>
         {isForbidden(source.error) ? (
@@ -102,7 +108,7 @@ export function DatasourcePage() {
   const engine = engines.data?.engines.find((candidate) => candidate.id === detail.engine);
   return (
     <AdminDataPage title={title} crumbs={crumbs}>
-      <DatasourceHeader detail={detail} />
+      <DatasourceHeader detail={detail} unread={source.isError ? source.error : null} />
       <div className="ds-page">
         {syncWords(detail.sync).tone === "danger" ? (
           <Notice tone="danger" role="status" title={syncWords(detail.sync).title}>
@@ -141,9 +147,11 @@ export function DatasourcePage() {
 
 /**
  * The source's name, its engine and where its sync stands (announced as it
- * changes), and its actions: its tables, a sync, and removing it.
+ * changes), and its actions: its tables, a sync, and removing it. `unread`
+ * is why the latest read of the source failed, when it did: what is shown
+ * may then be behind, and the row says why.
  */
-function DatasourceHeader({ detail }: { detail: DatasourceDetail }) {
+function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread: unknown }) {
   const [removing, setRemoving] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
   return (
@@ -157,6 +165,7 @@ function DatasourceHeader({ detail }: { detail: DatasourceDetail }) {
               {words.tone === "danger" ? null : <SyncSummary sync={detail.sync} />}
             </span>
             {words.tone === "danger" || words.detail === null ? null : <span>{words.detail}</span>}
+            {unread === null ? null : <span role="status">{errorMessage(unread)}</span>}
           </span>
         }
         actions={
