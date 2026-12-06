@@ -269,6 +269,8 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
+- **Full screen** shows the dashboard without the app around it; its
+  filters, menus, dialogs, and messages open there.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or break out by another field.

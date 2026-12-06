@@ -6,6 +6,7 @@ import { Search } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { t } from "../i18n/index.ts";
+import { useFloatingContainer } from "./floating.tsx";
 import { Kbd } from "./Kbd.tsx";
 import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
 import { useReturnFocus } from "./returnFocus.ts";
@@ -151,9 +152,10 @@ export function CommandPalette({
     group.items.push({ command, index });
   });
 
+  const container = useFloatingContainer();
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Overlay className="ui-dialog__overlay" />
         <Primitive.Content
           className="ui-palette"

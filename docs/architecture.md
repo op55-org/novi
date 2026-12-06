@@ -1437,6 +1437,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
+- Menus, popovers, dialogs, tooltips, and lists attach to the page's body,
+  or to the element a page names with `FloatingContainer`: a dashboard in
+  full screen names itself, since the browser shows nothing outside it.
+  Toasts move into whatever is full screen.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, live in the URL (`?q=`: the query and
   its visualization as a versioned draft, base64url), so drills, reloads,
