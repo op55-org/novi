@@ -1,6 +1,6 @@
 # Looking at the dashboard dashboard.steps built, at every size: answered,
-# its menu, while its answers come, and when they cannot. Run it after
-# dashboard.steps, signed in as the same administrator:
+# its menu, full screen, while its answers come, and when they cannot. Run
+# it after dashboard.steps, signed in as the same administrator:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
 #     --sizes desktop,phone --script scripts/walkthroughs/dashboard-view.steps
@@ -18,12 +18,27 @@
   wait=300
   shot=02-card-menu
   press=Escape
+  # Full screen: the dashboard alone, and what floats over it shows inside it.
+  click=role=button[name="Full screen"]
+  wait=500
+  click=role=button[name="Options for Orders" s]
+  expect=role=menuitem[name="Show as table"]
+  wait=300
+  shot=03-full-screen-menu
+  press=Escape
+  click-if-visible=role=button[name=/^Filters/]
+  click=role=button[name=/^Status/]
+  expect=role=checkbox[name="Completed"]
+  wait=300
+  shot=04-full-screen-filter
+  press=Escape
+  click-if-visible=role=button[name="Leave full screen"]
   # While the answers come: each card in its place, in the shape of what it will draw.
   api-hold=**/run
   eval=location.reload()
   expect=role=region[name="Orders" s]
   wait=1500
-  shot=03-loading
+  shot=05-loading
   api-reset
   # When they cannot come, all for one reason: the page says it once, with
   # Retry, and each card only that it could not run.
@@ -32,5 +47,5 @@
   expect=role=alert >> role=button[name="Retry"]
   expect=role=region[name="Orders" s] >> text=Could not run
   wait=500
-  shot=04-failed
+  shot=06-failed
   api-reset

@@ -1,12 +1,22 @@
 import {
   type Collection,
   collectionRoutes,
+  type DownloadFormat,
   type Question,
   questionRoutes,
+  routeUrl,
+  runRoutes,
   type Visualization as StoredVisualization,
   type StructuredQuery,
 } from "@novi/core";
-import { type EditResult, hasErrors, resolve, sameExpr, sentence } from "@novi/query";
+import {
+  type EditResult,
+  hasErrors,
+  requiredMetadata,
+  resolve,
+  sameExpr,
+  sentence,
+} from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
@@ -20,6 +30,7 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { useKeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -27,23 +38,34 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  errorMessage,
   IconButton,
   isMac,
   Link,
   Loading,
   Menu,
   type MenuEntry,
+  NoAccess,
   Notice,
   Skeleton,
   useToast,
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { collectionName, collectionParam } from "../collections/items.tsx";
+import { useReportZone } from "../filters/index.ts";
+import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
-import { decodeDraft, draftOf, encodeDraft, type QuestionDraft, sameDraft } from "./draft.ts";
+import {
+  draftAddress,
+  draftOf,
+  type QuestionDraft,
+  readDraftAddress,
+  sameDraft,
+  savedDraft,
+} from "./draft.ts";
 import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
-import { useQuestionMetadata } from "./metadata.ts";
+import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
@@ -53,8 +75,13 @@ import { TitleField } from "./TitleField.tsx";
 export interface QuestionEditorProps {
   /** The draft to start from: the address's, the saved question's, or a new one on a table. */
   initial: QuestionDraft;
-  /** The saved question being looked at or changed; null for a new one. */
+  /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
+  /**
+   * The revision of the saved question the draft was started from, when
+   * the address says; the question's own otherwise.
+   */
+  baseRevision?: number | undefined;
   /**
    * The dashboard a new question is built for: saving puts it on that
    * dashboard, and the page goes back to it with the question placed.
@@ -73,22 +100,36 @@ const isTyping = (target: EventTarget | null) =>
  * and a shared link all bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  baseRevision,
+  forDashboard,
+}: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
   const search = useSearch({ strict: false }) as { q?: string | undefined };
+  const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
   const query = present.query;
 
-  const saved = useMemo<QuestionDraft | null>(
-    () =>
-      question && question.query.type === "structured"
-        ? { query: question.query, visualization: question.visualization }
-        : null,
-    [question],
-  );
+  // The saved question the draft was started from: what saving sends, until a save of the
+  // person's own succeeds or a newer version is taken while nothing is unsaved.
+  const [base, setBase] = useState<{ revision: number; draft: QuestionDraft } | null>(() => {
+    const draft = question ? savedDraft(question) : null;
+    return question && draft ? { revision: baseRevision ?? question.revision, draft } : null;
+  });
+  useEffect(() => {
+    if (!question || !base || question.revision <= base.revision) return;
+    const draft = savedDraft(question);
+    if (!draft || !sameDraft(present, base.draft)) return;
+    setBase({ revision: question.revision, draft });
+    if (!sameDraft(present, draft)) dispatch({ type: "reset", draft });
+  }, [question, present, base]);
+
+  const saved = base?.draft ?? null;
   const dirty = saved === null || !sameDraft(present, saved);
   const changed = question !== null && dirty;
 
@@ -99,6 +140,10 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
 
   const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(query);
   const canQuery = metadata?.canQuery(query) ?? false;
+  // Someone who may build on this data source keeps the sentence's controls even on a draft
+  // they may not run (a question opened with less access, or access that changed): they repair
+  // it by removing parts, choosing other data, or Undo. What is offered is what they may run.
+  const mayBuild = metadata?.datasource?.access.canQuery ?? canQuery;
   const canChangeChart = canQuery || question?.canEdit === true;
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
@@ -107,14 +152,15 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   useEffect(() => {
     const q = search.q;
     let holds: boolean;
+    const revision = base?.revision;
     if (!changed && question !== null) holds = q === undefined;
     else if (q === undefined) holds = false;
     else {
-      const read = decodeDraft(q);
-      holds = !("error" in read) && sameDraft(read, present);
+      const read = readDraftAddress(keep, q);
+      holds = !("error" in read) && sameDraft(read, present) && read.revision === revision;
     }
     if (holds || q !== seen.current) return;
-    const next = question !== null && !changed ? undefined : encodeDraft(present);
+    const next = question !== null && !changed ? undefined : draftAddress(keep, present, revision);
     seen.current = next;
     void navigate({
       to: ".",
@@ -122,11 +168,11 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       replace: replaceNext.current,
     });
     replaceNext.current = false;
-  }, [present, changed]);
+  }, [present, changed, base?.revision]);
   useEffect(() => {
     if (search.q === seen.current) return;
     seen.current = search.q;
-    const next = search.q === undefined ? saved : decodeDraft(search.q);
+    const next = search.q === undefined ? saved : readDraftAddress(keep, search.q);
     if (next === null || "error" in next) return;
     if (!sameDraft(next, present)) dispatch({ type: "replace", draft: next });
   }, [search.q]);
@@ -172,44 +218,87 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     (next: StructuredQuery) => {
       void navigate({
         to: "/question/new",
-        search: { q: encodeDraft(draftOf(next)), dashboard: forDashboard },
+        search: { q: draftAddress(keep, draftOf(next)), dashboard: forDashboard },
       });
     },
-    [navigate, forDashboard],
+    [navigate, forDashboard, keep],
   );
 
   // -- Running --
   const problems = useMemo(
-    () => (metadata ? resolve(query, metadata.provider).diagnostics : []),
+    () =>
+      metadata
+        ? resolve(query, metadata.provider, { supports: metadata.supports }).diagnostics
+        : [],
     [query, metadata],
   );
   const broken = hasErrors(problems);
-  const asSaved = question !== null && sameExpr(query, question.query);
+  const asSaved = question !== null && base !== null && sameExpr(query, base.draft.query);
   const request = useMemo<RunRequest | null>(() => {
-    if (question !== null && asSaved) return { kind: "question", questionId: question.id };
+    if (question !== null && base !== null && asSaved) {
+      return {
+        kind: "question",
+        questionId: question.id,
+        revision: base.revision,
+        query: base.draft.query,
+      };
+    }
     if (!metadata || broken || !canQuery) return null;
     return { kind: "query", query };
-  }, [question, asSaved, metadata, broken, canQuery, query]);
-  const runKey =
-    request === null
-      ? null
-      : request.kind === "question"
-        ? `question:${request.questionId}:${question?.revision ?? 0}`
-        : `query:${JSON.stringify(request.query)}`;
-  const { runner, snapshot } = useQuestionRun(request, runKey);
+  }, [question, base, asSaved, metadata, broken, canQuery, query]);
+  const { runner, snapshot } = useQuestionRun(request);
+  // Dates and times in filters are the report's, the zone its answers are in.
+  const timeZone = useReportZone(
+    snapshot.result?.timeZone,
+    query?.type === "structured" ? query.options?.timeZone : undefined,
+  );
 
   // -- Names and saving --
   const parts = useMemo(
-    () => (metadata ? sentence(query, metadata.provider) : []),
+    () => (metadata ? sentence(query, metadata.provider, { supports: metadata.supports }) : []),
     [query, metadata],
   );
   const suggestedName = sentenceText(parts);
   const name = question?.name ?? (suggestedName || t("New question"));
+  // Every row of what the page runs: the saved question by its route, a draft as a query.
+  const onDownload = useCallback(
+    (format: DownloadFormat) => {
+      if (!request) return;
+      const download =
+        request.kind === "question"
+          ? downloadRun(
+              routeUrl(runRoutes.downloadQuestion.path, { id: request.questionId }),
+              { format },
+              name,
+            )
+          : downloadRun(
+              routeUrl(runRoutes.downloadAdHoc.path),
+              { format, query: request.query },
+              name,
+            );
+      download.catch((error: unknown) =>
+        toast({
+          title: t("Novi could not download this question"),
+          description: errorMessage(error),
+          tone: "error",
+        }),
+      );
+    },
+    [request, name, toast],
+  );
   const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
-  const saveChanges = useSaveChanges(question, () => {
+  const saveChanges = useSaveChanges(question, (next) => {
+    const draft = savedDraft(next);
+    if (draft) setBase({ revision: next.revision, draft });
     replaceNext.current = true;
     toast({ title: t("Saved"), tone: "success" });
   });
+  // A rename from the revision the draft started from is the person's own: the draft moves onto it.
+  const onRenamed = useCallback((next: Question, sent: number) => {
+    setBase((current) =>
+      current && current.revision === sent ? { ...current, revision: next.revision } : current,
+    );
+  }, []);
   const trash = useMutation({
     mutationFn: () => {
       if (!question) throw new Error("There is no saved question.");
@@ -264,7 +353,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
           }
         />
       ) : null}
-      {canQuery || canChangeChart ? (
+      {mayBuild || canChangeChart ? (
         <>
           <IconButton
             label={t("Undo")}
@@ -315,7 +404,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
               loading={saveChanges.isPending}
               onClick={() =>
                 saveChanges.mutate(
-                  { draft: present, metadata },
+                  { draft: present, metadata, revision: base?.revision ?? question.revision },
                   {
                     onError: (error) =>
                       toast({
@@ -354,7 +443,8 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     <QuestionSentence
       query={query}
       metadata={metadata}
-      onEdit={canQuery ? onEdit : undefined}
+      timeZone={timeZone}
+      onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
     />
   ) : (
@@ -363,8 +453,20 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     </Loading>
   );
 
+  // A draft that is not the saved question as saved runs as a query: one reading a table the
+  // person may not build on cannot, and says which and who can change that.
+  const blocked =
+    metadata && !broken && !canQuery && !asSaved ? blockedTable(query, metadata) : undefined;
   let stageNotice: ReactNode;
-  if (metadata && broken) {
+  if (blocked !== undefined) {
+    stageNotice = (
+      <NoAccess
+        size="compact"
+        what={t("build questions on {table}", { table: blocked })}
+        headingLevel={2}
+      />
+    );
+  } else if (metadata && broken) {
     stageNotice = (
       <EmptyState
         size="compact"
@@ -390,7 +492,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.canEdit ? (
-                  <TitleField question={question} />
+                  <TitleField question={question} onRenamed={onRenamed} />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
@@ -415,6 +517,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
           <ResultArea
             snapshot={snapshot}
             runner={runner}
+            request={request}
             query={query}
             metadata={metadata}
             visualization={present.visualization}
@@ -422,6 +525,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
             label={name}
             onEdit={canQuery ? onEdit : undefined}
             onDrill={canQuery ? onDrill : undefined}
+            onDownload={request && !stageNotice ? onDownload : undefined}
             notice={stageNotice}
           />
         ) : null}
@@ -521,6 +625,15 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       />
     </Page>
   );
+}
+
+/** The name of a table the query reads that the person may not build on; undefined when none. */
+function blockedTable(query: StructuredQuery, metadata: QuestionMetadata): string | undefined {
+  for (const ref of requiredMetadata(query, metadata.provider).tables) {
+    const table = metadata.table(ref);
+    if (table && table.access.level !== "query") return table.displayName;
+  }
+  return metadata.datasource?.access.canQuery === false ? metadata.datasource.name : undefined;
 }
 
 /** Where a saved question is: its collection's path, then its name; for a new question, its name. */

@@ -131,15 +131,15 @@ describe("viewing a dashboard", () => {
     expect(within(orders).getByText("29,521")).toBeDefined();
   });
 
-  it("says a failure every card shares once, above quiet cards, and retries them all", async () => {
+  it("says once that the cards' run failed, above quiet cards, and retries them all", async () => {
     const api = shop();
-    api.answer = () => ({ code: "unavailable", message: "The data source could not be reached." });
+    api.runsFail = "unreachable";
     openDashboard(api);
     const orders = await screen.findByRole("region", { name: "Orders" });
     await waitFor(() => expect(within(orders).getByText("Could not run")).toBeDefined());
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]?.textContent).toContain("The data source could not be reached.");
+    expect(alerts[0]?.textContent).toContain("Novi's server could not be reached.");
     expect(within(orders).queryByRole("button", { name: "Retry" })).toBeNull();
     // No trail above the title: it would only repeat it.
     expect(screen.queryByRole("navigation", { name: "Breadcrumbs" })).toBeNull();
@@ -151,6 +151,31 @@ describe("viewing a dashboard", () => {
     expect((await nextRun(api, before))?.cardIds).toEqual(
       [ORDERS, BROKEN, BY_STATUS, CUSTOMERS].sort(),
     );
+  });
+
+  it("leaves each card to say its own failure, though every card failed in the same words", async () => {
+    const api = shop();
+    api.answer = () => ({ code: "unavailable", message: "The data source could not be reached." });
+    openDashboard(api);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() =>
+      expect(within(orders).getByText("The data source could not be reached.")).toBeDefined(),
+    );
+    expect(within(orders).getByRole("button", { name: "Retry" })).toBeDefined();
+    const customers = screen.getByRole("region", { name: "Customers" });
+    expect(within(customers).getByText("The data source could not be reached.")).toBeDefined();
+  });
+
+  it("says once that a run ended before it answered the cards", async () => {
+    const api = shop();
+    api.runsFail = "ends early";
+    openDashboard(api);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(orders).getByText("Could not run")).toBeDefined());
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain("closed before the answer arrived");
+    expect(within(orders).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("refreshes every card past the cache", async () => {
@@ -216,7 +241,7 @@ describe("filtering a dashboard", () => {
 
     // A number.
     await user.click(chip("Total"));
-    await user.type(within(popover()).getByRole("spinbutton", { name: "Total" }), "100");
+    await user.type(within(popover()).getByRole("textbox", { name: "Total" }), "100");
     await user.click(within(popover()).getByRole("button", { name: "Apply" }));
     run = await nextRun(api, 2);
     expect(run?.cardIds).toEqual([ORDERS]);
@@ -308,6 +333,10 @@ describe("filtering a dashboard", () => {
     const required = { ...gift, required: true };
     const api = shop([required]);
     openDashboard(api);
+    const chip = (name: string) =>
+      within(screen.getByRole("group", { name: "Filters" })).getByRole("button", {
+        name: new RegExp(`^${name}`),
+      });
     const orders = await screen.findByRole("region", { name: "Orders" });
     expect(
       await within(orders).findByRole("heading", { name: "Gift needs a value" }),
@@ -322,5 +351,16 @@ describe("filtering a dashboard", () => {
     );
     const run = await nextRun(api, 1);
     expect(run?.cardIds).toEqual([ORDERS]);
+
+    // Cleared again, then refreshed: the card waits for its value and is not asked for.
+    await user.click(chip("Gift"));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear" }));
+    expect(
+      await within(orders).findByRole("heading", { name: "Gift needs a value" }),
+    ).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    const refreshed = await nextRun(api, 2);
+    expect(refreshed?.cardIds).not.toContain(ORDERS);
+    expect(refreshed?.fresh).toBe(true);
   });
 });

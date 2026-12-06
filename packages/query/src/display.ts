@@ -95,7 +95,22 @@ export interface TextOptions {
   unit?: TimeUnit | undefined;
 }
 
-/** A constant in words. */
+/** What stands for a blank at either end of a value shown, so one typed by accident is seen. */
+export const BLANK_MARK = "\u2423";
+
+/**
+ * Text as a value is shown: each blank (a space, a tab) at either end
+ * written as `␣`, so " ACME " reads "␣ACME␣" and a value of blanks alone
+ * shows. Blanks inside are left as they are.
+ */
+export function markBlanks(text: string): string {
+  const lead = /^\s*/.exec(text)?.[0].length ?? 0;
+  if (lead === text.length) return BLANK_MARK.repeat(text.length);
+  const trail = /\s*$/.exec(text)?.[0].length ?? 0;
+  return BLANK_MARK.repeat(lead) + text.slice(lead, text.length - trail) + BLANK_MARK.repeat(trail);
+}
+
+/** A constant in words; text in a sentence with its blanks at either end marked (`markBlanks`). */
 export function literalText(
   value: string | number | boolean | null,
   as: "date" | "datetime" | "number" | undefined,
@@ -107,7 +122,7 @@ export function literalText(
   // An exact number is written with all its digits.
   if (as === "number") return value.trim();
   if (as !== undefined) return formatTimeText(value, options.unit);
-  return options.quote ? JSON.stringify(value) : value;
+  return options.quote ? JSON.stringify(value) : markBlanks(value);
 }
 
 const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);

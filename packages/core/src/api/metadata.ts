@@ -34,13 +34,17 @@ export type TableMetadata = z.infer<typeof tableMetadataSchema>;
 
 /**
  * What `@novi/query` needs of a table, from the metadata API's form: its
- * active fields in their order, with foreign keys as references.
+ * active fields in their order, with foreign keys as references, and
+ * whether the person may build on it when the table says what they may do.
  */
-export function toRelationInfo(table: TableWithFields): RelationInfo {
+export function toRelationInfo(
+  table: TableWithFields & { access?: Pick<TableMetadata["access"], "level"> },
+): RelationInfo {
   return {
     schema: table.schema,
     name: table.name,
     displayName: table.displayName,
+    ...(table.access ? { buildable: table.access.level === "query" } : {}),
     columns: table.fields
       .filter((field) => field.active)
       .sort((a, b) => a.position - b.position)

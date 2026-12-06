@@ -1,5 +1,6 @@
 import type { Parameter, ParameterValue, Question, ResultColumn } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import { parseExactJson } from "../../src/app/search.ts";
 import {
   decodeValue,
   encodeValue,
@@ -15,6 +16,7 @@ import {
   type CardTargets,
   clickFilters,
   columnName,
+  targetFor,
   targetsFor,
 } from "../../src/features/dashboards/wiring.ts";
 import { DATASOURCE, metadata, ordersQuery } from "../questions/fixtures.tsx";
@@ -69,9 +71,28 @@ describe("filters in the address", () => {
   });
 
   it("reads numbers and yes or no from the text an address holds", () => {
-    expect(decodeValue(total, "12.5")).toBe(12.5);
+    expect(decodeValue(total, 12.5)).toBe(12.5);
+    expect(decodeValue(total, " 12.50 ")).toBe("12.50");
     expect(decodeValue(gift, "true")).toBe(true);
     expect(decodeValue(status, ["Paid", 3])).toEqual(["Paid", "3"]);
+  });
+
+  it("keeps every digit of a number a double would change, through the address and back", () => {
+    const large = "9007199254740993";
+    const long = "0.12345678901234567891";
+    expect(decodeValue(total, large)).toBe(large);
+    expect(decodeValue(total, [long, 3])).toEqual([long, 3]);
+    for (const value of [large, long, [large, long]] as ParameterValue[]) {
+      expect(readValues([total], writeValue({}, total, value))).toEqual({ [total.id]: value });
+    }
+    // One a double holds is written as a number, so the address stays plain.
+    expect(writeValue({}, total, "250")).toEqual({ total: 250 });
+    // The address itself: a bare number keeps its digits; one a double holds is a number.
+    expect(parseExactJson(large)).toBe(large);
+    expect(parseExactJson(`[${large}, 2, "${long}"]`)).toEqual([large, 2, long]);
+    expect(parseExactJson(long)).toBe(long);
+    expect(parseExactJson("12.5")).toBe(12.5);
+    expect(parseExactJson('"9007199254740993"')).toBe(large);
   });
 
   it("leaves out a value that does not fit its filter, so the default holds", () => {
@@ -201,6 +222,31 @@ describe("wiring a filter", () => {
     expect(autoWire([], "Date range")).toEqual({ name: "Date range", wiring: new Map() });
   });
 
+  it("leaves a card alone when two keys reach the field equally, and wires the one that is its own", () => {
+    const country = { schema: null, table: "addresses", column: "country" };
+    const shipTo = { ...country, via: ["ship_to_id"] };
+    const billTo = { ...country, via: ["bill_to_id"] };
+    const cards: CardTargets[] = [
+      {
+        cardId: "addresses",
+        targets: [{ target: columnTarget("country"), label: "Country", field: country, rank: 0 }],
+      },
+      {
+        cardId: "shipments",
+        targets: [
+          { target: columnTarget("ship"), label: "Ship to → Country", field: shipTo, rank: 0 },
+          { target: columnTarget("bill"), label: "Bill to → Country", field: billTo, rank: 0 },
+        ],
+      },
+    ];
+    const wired = autoWire(cards, "Country");
+    expect(wired.name).toBe("Country");
+    expect([...wired.wiring.entries()]).toEqual([["addresses", columnTarget("country")]]);
+    // Its own column is nearer than any reached through a key.
+    const own = { target: columnTarget("own"), label: "Country", field: country, rank: 0 };
+    expect(targetFor([...(cards[1]?.targets ?? []), own], { field: country })).toBe(own);
+  });
+
   it("names a filter after the column, not the path to it", () => {
     expect(columnName("Product → Category")).toBe("Category");
     expect(columnName("{{status}}")).toBe("status");
@@ -242,6 +288,47 @@ describe("what a click filters", () => {
       { parameter: one, value: "Paid", label: "Status is Paid" },
       { parameter: several, value: ["Paid"], label: "State is Paid" },
     ]);
+  });
+
+  it("sets only the filter wired to the clicked column, though another key reaches the same table", () => {
+    const country = { schema: null, table: "addresses", column: "country" };
+    const shipColumn = {
+      name: "ship_country",
+      displayName: "Ship to → Country",
+      baseType: "string",
+      field: { ...country, via: ["ship_to_id"] },
+    } as ResultColumn;
+    const shipping = parameter("Shipping country", "text");
+    const billing = parameter("Billing country", "text");
+    const found = clickFilters(
+      [{ column: "ship_country", value: "France" }],
+      [shipColumn],
+      [
+        { parameter: billing, field: { ...country, via: ["bill_to_id"] } },
+        { parameter: shipping, field: { ...country, via: ["ship_to_id"] } },
+      ],
+      format,
+      formatRange,
+    );
+    expect(found.map((each) => each.parameter.name)).toEqual(["Shipping country"]);
+  });
+
+  it("sets a number filter to the digits clicked, never through a double", () => {
+    const id = parameter("Customer", "number");
+    const customerColumn = {
+      name: "customer_id",
+      displayName: "Customer ID",
+      baseType: "integer",
+      field: { schema: null, table: "orders", column: "customer_id" },
+    } as ResultColumn;
+    const found = clickFilters(
+      [{ column: "customer_id", value: "9007199254740993" }],
+      [customerColumn],
+      [{ parameter: id, field: customerColumn.field }],
+      format,
+      formatRange,
+    );
+    expect(found.map((each) => each.value)).toEqual(["9007199254740993"]);
   });
 
   it("sets a date range from a brushed range, and nothing from a value it cannot take", () => {

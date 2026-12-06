@@ -9,14 +9,9 @@ import type {
 } from "@novi/core";
 import { newId } from "@novi/core";
 import { sameExpr } from "@novi/query";
-import {
-  type DashboardDraft,
-  type DraftCard,
-  draftOf,
-  type QuestionCard,
-  sameDraft,
-} from "./document.ts";
-import { type Box, clampBox, firstFreeSpot, isPacked, packUp, withoutOverlaps } from "./layout.ts";
+import { type DashboardDraft, type DraftCard, draftOf, sameDraft } from "./document.ts";
+import { type Box, clampBox, firstFreeSpot, isPacked, packUp } from "./layout.ts";
+import { mergeDrafts, type ReplacedThing } from "./merge.ts";
 
 /**
  * Editing a dashboard: one draft of its document, changed by the actions
@@ -42,6 +37,11 @@ export interface EditorState {
    * gaps keeps them.
    */
   packed: boolean;
+  /**
+   * What of someone else's changes the last merge replaced with this
+   * person's, for the page to say once; a new array at each merge.
+   */
+  replaced: readonly ReplacedThing[];
 }
 
 /** A card to add, before it has a place. */
@@ -99,9 +99,17 @@ export type EditorAction =
   | { type: "rename"; name: string; merge?: string }
   | { type: "undo" }
   | { type: "redo" }
-  /** Saved: what the server returned becomes the dashboard as saved, and the draft. */
-  | { type: "saved"; dashboard: Dashboard }
-  /** Someone else saved first: their dashboard with these changes on top of it. */
+  /**
+   * Saved: what the server returned becomes the dashboard as saved. `sent`
+   * is the draft that was saved; changes made since it was sent are carried
+   * onto what was saved, and stay unsaved.
+   */
+  | { type: "saved"; dashboard: Dashboard; sent?: DashboardDraft }
+  /**
+   * Someone else saved first: their dashboard with these changes on top of
+   * it, and every step of undo and redo carried over the same way, so undo
+   * takes back only this person's changes.
+   */
   | { type: "rebase"; dashboard: Dashboard }
   /** Puts the draft back to the dashboard as saved, or as someone else saved it. */
   | { type: "discard"; dashboard?: Dashboard };
@@ -119,6 +127,7 @@ export function initialEditor(dashboard: Dashboard): EditorState {
     future: [],
     merging: null,
     packed: packedDraft(draft),
+    replaced: [],
   };
 }
 
@@ -421,20 +430,15 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         merging: null,
       };
     }
-    case "saved":
-      return initialEditor(action.dashboard);
+    case "saved": {
+      const sent = action.sent;
+      if (sent === undefined || sameDraft(state.present, sent))
+        return initialEditor(action.dashboard);
+      return carriedOnto(state, action.dashboard, sent).state;
+    }
     case "rebase": {
-      const theirs = draftOf(action.dashboard);
-      const merged = rebase(state.saved, state.present, theirs);
-      return {
-        saved: theirs,
-        revision: action.dashboard.revision,
-        past: [...state.past, state.present].slice(-HISTORY_LIMIT),
-        present: merged,
-        future: [],
-        merging: null,
-        packed: state.packed && packedDraft(merged),
-      };
+      const { state: next, replaced } = carriedOnto(state, action.dashboard, state.saved);
+      return { ...next, packed: state.packed && packedDraft(next.present), replaced };
     }
     case "discard":
       return action.dashboard
@@ -474,84 +478,29 @@ function moved<T extends { id: string }>(list: readonly T[], id: string, to: num
 }
 
 /**
- * My changes (from `base` to `mine`) on top of `theirs`: every card, tab,
- * and filter I added, changed, or removed is added, changed, or removed in
- * theirs; everything I did not touch is as they left it. Where we both
- * changed the same thing, mine wins: the person is still editing and sees
- * the result before saving. Cards that now overlap are moved down.
+ * The editor on `dashboard` as saved: every draft of its history, and the
+ * present one, with the changes made since `base` put on top of it.
  */
-export function rebase(
+function carriedOnto(
+  state: EditorState,
+  dashboard: Dashboard,
   base: DashboardDraft,
-  mine: DashboardDraft,
-  theirs: DashboardDraft,
-): DashboardDraft {
-  const tabs = mergeById(base.tabs, mine.tabs, theirs.tabs);
-  const parameters = mergeById(base.parameters, mine.parameters, theirs.parameters);
-  const tabIds = new Set(tabs.map((tab) => tab.id));
-  const parameterIds = new Set(parameters.map((parameter) => parameter.id));
-  const cards = mergeById(base.cards, mine.cards, theirs.cards).map((card): DraftCard => {
-    const tabId =
-      tabs.length === 0
-        ? null
-        : card.tabId !== null && tabIds.has(card.tabId)
-          ? card.tabId
-          : (tabs[0]?.id ?? null);
-    const placedCard = { ...card, tabId };
-    if (placedCard.kind !== "question") return placedCard;
-    return {
-      ...placedCard,
-      wiring: placedCard.wiring.filter((wire) => parameterIds.has(wire.parameterId)),
-    } satisfies QuestionCard;
-  });
+): { state: EditorState; replaced: ReplacedThing[] } {
+  const saved = draftOf(dashboard);
+  const onto = (draft: DashboardDraft) => mergeDrafts(base, draft, saved).draft;
+  const present = mergeDrafts(base, state.present, saved);
   return {
-    name: mine.name !== base.name ? mine.name : theirs.name,
-    description: mine.description !== base.description ? mine.description : theirs.description,
-    parameters,
-    tabs,
-    cards: withoutOverlapsByTab(cards),
+    state: {
+      ...state,
+      saved,
+      revision: dashboard.revision,
+      past: state.past.map(onto),
+      present: present.draft,
+      future: state.future.map(onto),
+      merging: null,
+    },
+    replaced: present.replaced,
   };
-}
-
-/** A three-way merge of lists by id, keeping theirs' order and adding mine's new entries at the end. */
-function mergeById<T extends { id: string }>(
-  base: readonly T[],
-  mine: readonly T[],
-  theirs: readonly T[],
-): T[] {
-  const inBase = new Map(base.map((entry) => [entry.id, entry]));
-  const inMine = new Map(mine.map((entry) => [entry.id, entry]));
-  const result: T[] = [];
-  for (const entry of theirs) {
-    const before = inBase.get(entry.id);
-    const now = inMine.get(entry.id);
-    if (before && !now) continue; // I removed it.
-    if (before && now && !sameExpr(before, now))
-      result.push(now); // I changed it.
-    else result.push(entry);
-  }
-  const kept = new Set(result.map((entry) => entry.id));
-  for (const entry of mine) {
-    if (!inBase.has(entry.id) && !kept.has(entry.id))
-      result.push(entry); // I added it.
-    else if (
-      inBase.has(entry.id) &&
-      !kept.has(entry.id) &&
-      !theirs.some((other) => other.id === entry.id)
-    ) {
-      // They removed what I changed: mine stays.
-      if (!sameExpr(inBase.get(entry.id), entry)) result.push(entry);
-    }
-  }
-  return result;
-}
-
-function withoutOverlapsByTab(cards: DraftCard[]): DraftCard[] {
-  const byTab = new Map<string | null, DraftCard[]>();
-  for (const card of cards) byTab.set(card.tabId, [...(byTab.get(card.tabId) ?? []), card]);
-  const moved = new Map<string, DraftCard>();
-  for (const list of byTab.values())
-    for (const card of withoutOverlaps(list)) moved.set(card.id, card);
-  return cards.map((card) => moved.get(card.id) ?? card);
 }
 
 /** The tabs a draft has, for a tab removal's choice of where its cards go. */

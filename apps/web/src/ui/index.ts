@@ -16,6 +16,7 @@ export { cx } from "./cx.ts";
 export { ConfirmDialog, Dialog, DialogError, DialogFooter } from "./Dialog.tsx";
 export { Field, FieldSet, useFieldControl } from "./Field.tsx";
 export { Form } from "./Form.tsx";
+export { FloatingContainer, useFloatingContainer } from "./floating.tsx";
 export {
   type FormErrors,
   formValueToSubmit,
@@ -26,9 +27,11 @@ export {
   validateForm,
 } from "./formValue.ts";
 export { IconButton } from "./IconButton.tsx";
+export { InlineTextField, type InlineTextFieldProps } from "./InlineTextField.tsx";
 export { isMac, Kbd, shortcut } from "./Kbd.tsx";
 export { ExternalLink, isSafeUrl, Link, LinkButton } from "./Link.tsx";
 export { LinkList, LinkListItem } from "./LinkList.tsx";
+export { LoadMore, useShownPart } from "./LoadMore.tsx";
 export { Logo, LogoMark } from "./Logo.tsx";
 export { fold, matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
 export { Markdown } from "./Markdown.tsx";

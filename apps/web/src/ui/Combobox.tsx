@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "rea
 import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
+import { useFloatingContainer } from "./floating.tsx";
 import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
 
 export interface ComboboxOption {
@@ -124,6 +125,7 @@ export function Combobox({
   }, [open]);
 
   let index = -1;
+  const container = useFloatingContainer();
   return (
     <Primitive.Root
       open={open}
@@ -168,7 +170,7 @@ export function Combobox({
         )}
         <ChevronsUpDown aria-hidden />
       </Primitive.Trigger>
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating ui-combobox__content"
           data-padding="none"

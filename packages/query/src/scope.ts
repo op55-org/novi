@@ -6,6 +6,7 @@ import type {
   MetadataProvider,
   OutputRef,
   QueryColumn,
+  RelationInfo,
   StructuredQuery,
 } from "@novi/core";
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
@@ -76,16 +77,23 @@ export function scope(
   metadata: MetadataProvider,
   options?: ResolveOptions,
 ): ScopeGroup[] {
-  return scopeOf(resolve(query, metadata, options), stage, point, metadata);
+  return scopeOf(resolve(query, metadata, options), stage, point, metadata, options);
 }
 
-/** `scope` for a query already resolved. */
+/**
+ * `scope` for a query already resolved. With `buildableOnly`, the columns
+ * of a table the person may not build on are left out: the source's, a
+ * join's, and those one foreign key away.
+ */
 export function scopeOf(
   resolved: ResolvedQuery,
   stageIndex: number,
   point: ScopePoint,
   metadata: MetadataProvider,
+  options: Pick<ResolveOptions, "buildableOnly"> = {},
 ): ScopeGroup[] {
+  const offered = (relation: RelationInfo | undefined) =>
+    !options.buildableOnly || relation?.buildable !== false;
   const stage = resolved.stages[stageIndex];
   if (!stage || !Number.isInteger(stageIndex)) return [];
   if (typeof point === "object") {
@@ -101,16 +109,19 @@ export function scopeOf(
       },
     ];
   }
+  const source = resolved.source;
+  const inputOffered = stageIndex > 0 || source.type !== "table" || offered(source.relation);
   const groups: ScopeGroup[] = [
     {
       kind: "input",
       displayName: inputName(resolved, stage),
-      columns: stage.inputColumns.flatMap(entry),
+      columns: inputOffered ? stage.inputColumns.flatMap(entry) : [],
     },
   ];
   const joinLimit =
     typeof point === "object" && point.clause === "joins" ? point.index + 1 : stage.joins.length;
   for (const join of stage.joins.slice(0, joinLimit)) {
+    if (join.source.type === "table" && !offered(join.source.relation)) continue;
     groups.push({
       kind: "join",
       displayName: join.columns[0]?.prefix ?? humanize(join.alias),
@@ -118,7 +129,7 @@ export function scopeOf(
       columns: join.columns.flatMap(entry),
     });
   }
-  if (stageIndex === 0) groups.push(...viaGroups(stage, metadata));
+  if (stageIndex === 0 && inputOffered) groups.push(...viaGroups(stage, metadata, offered));
   const inJoins = typeof point === "object" && point.clause === "joins";
   if (!inJoins) {
     const customLimit =
@@ -185,15 +196,19 @@ function outputEntry(column: QueryColumn): ScopeEntry {
   };
 }
 
-/** The tables one foreign key away from the first stage's input, each as a group. */
-function viaGroups(stage: ResolvedStage, metadata: MetadataProvider): ScopeGroup[] {
+/** The tables one foreign key away from the first stage's input that are offered, each as a group. */
+function viaGroups(
+  stage: ResolvedStage,
+  metadata: MetadataProvider,
+  offered: (relation: RelationInfo) => boolean,
+): ScopeGroup[] {
   const groups: ScopeGroup[] = [];
   for (const key of stage.inputColumns) {
     if (key.visibility === "hidden") continue;
     const target = foreignKeyOf(key, metadata);
     if (!target) continue;
     const relation = metadata.table({ schema: target.schema, table: target.table });
-    if (!relation) continue;
+    if (!relation || !offered(relation)) continue;
     const prefix = foreignKeyLabel(key.displayName);
     const columns = relation.columns.flatMap((info) =>
       entry(

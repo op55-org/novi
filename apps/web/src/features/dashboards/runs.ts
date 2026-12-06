@@ -1,6 +1,9 @@
 import {
+  type Card,
+  type CardQuestion,
   isNoviError,
   NoviError,
+  type Parameter,
   type ParameterValues,
   type ResultSet,
   routeUrl,
@@ -10,6 +13,7 @@ import { type RunStreamEvent, type RunStreamOptions, runStream } from "../../api
 import { t } from "../../i18n/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/index.ts";
 import type { VisualizationRun } from "../visualization/index.ts";
+import { currentValue } from "./filters.ts";
 
 /**
  * Running a dashboard's cards. The page says what each card needs (its key:
@@ -27,6 +31,12 @@ import type { VisualizationRun } from "../visualization/index.ts";
  * - A change that makes a card in the stream under way stale (a filter
  *   wired to it, a refresh) cancels that stream; its cards that are still
  *   current are asked again with the next batch.
+ * - What the runner keeps is apart from what it may run. It keeps the
+ *   answers of every card on the dashboard, so coming back to a tab shows
+ *   them without a run; it runs only the cards the page plans now (on the
+ *   tab shown, with their required filters set). Work waiting for a card
+ *   that left the plan is dropped, and a stream that serves only such
+ *   cards is ended.
  * - Results stay out of React state: each card reads its own snapshot,
  *   which changes once per event about it.
  */
@@ -54,25 +64,39 @@ export interface CardRunState {
   startedAt: number | null;
   /** When the answer shown arrived (`Date.now()`). */
   finishedAt: number | null;
+  /**
+   * The run failed with its whole stream (the request failed, ended early,
+   * or the server refused it as a whole), not for anything about the card.
+   */
+  failedWithStream: boolean;
 }
 
-const IDLE: CardRunState = { run: null, phase: null, startedAt: null, finishedAt: null };
+const IDLE: CardRunState = {
+  run: null,
+  phase: null,
+  startedAt: null,
+  finishedAt: null,
+  failedWithStream: false,
+};
+
+/** A card's state once a run of it is let go: the answer it had, or none. */
+function settledBefore(state: CardRunState): Partial<CardRunState> {
+  const result = state.run?.status === "running" ? state.run.result : undefined;
+  return {
+    run: result ? { status: "done", result } : state.run?.status === "running" ? null : state.run,
+    phase: null,
+    startedAt: null,
+  };
+}
 
 /**
- * Every card that ran failed, and for one reason (the server cannot be
- * reached): the page says it once, and the cards stay quiet.
+ * Every card that ran failed with its stream (the server could not be
+ * reached, or ended the run early): the page says it once, and the cards
+ * stay quiet.
  */
 export interface SharedFailure {
-  /** One of the errors, for its message. */
+  /** A failed stream's error, for its message. */
   error: unknown;
-  /** What the failures share: the error's code and message. */
-  reason: string;
-}
-
-/** What makes two failures one: their code and message. */
-export function failureReason(error: unknown): string {
-  if (isNoviError(error)) return `${error.code}\u0000${error.message}`;
-  return error instanceof Error ? error.message : String(error);
 }
 
 interface Entry {
@@ -155,9 +179,10 @@ export class DashboardRunner {
   };
 
   /**
-   * Set when at least two cards ran, none has an answer, and every one
-   * that failed failed for the same reason; a refusal is not shared, since
-   * access is card by card. The same object until that changes.
+   * Set when at least two planned cards ran, none has an answer, and every
+   * one that failed did so with its stream and was not refused. A card's
+   * own error, whatever its words, stays the card's. The same object until
+   * that changes.
    */
   get sharedFailure(): SharedFailure | null {
     return this.#shared;
@@ -171,10 +196,13 @@ export class DashboardRunner {
   // -- What the page says ---------------------------------------------------
 
   /**
-   * The cards and the filters' values now. A card whose key changed has a
-   * stale answer; the stream under way is cancelled when it holds one.
+   * The cards that may run now and the filters' values. A card whose key
+   * changed has a stale answer; the stream under way is cancelled when it
+   * holds one, or when every card it serves left the plan. `kept` names the
+   * cards whose answers are kept for coming back (the dashboard's cards);
+   * every planned card is kept too.
    */
-  plan(cards: readonly PlannedCard[], values: ParameterValues): void {
+  plan(cards: readonly PlannedCard[], values: ParameterValues, kept: Iterable<string> = []): void {
     this.#stopped = false;
     this.#values = values;
     const planned = new Set<string>();
@@ -185,9 +213,16 @@ export class DashboardRunner {
       entry.key = card.key;
       entry.route = card.route;
     }
+    const keep = new Set(kept);
     for (const id of [...this.#entries.keys()]) {
       const entry = this.#entries.get(id);
-      if (!planned.has(id) && entry && entry.listeners.size === 0 && entry.runningKey === null) {
+      if (
+        entry &&
+        !planned.has(id) &&
+        !keep.has(id) &&
+        entry.listeners.size === 0 &&
+        entry.runningKey === null
+      ) {
         this.#entries.delete(id);
       }
     }
@@ -285,47 +320,56 @@ export class DashboardRunner {
   }
 
   #updateShared(): void {
-    let shared: SharedFailure | null = null;
+    let error: unknown;
     let failed = 0;
     let other = false;
     for (const id of this.#planned) {
-      const run = this.#entries.get(id)?.state.run;
-      if (!run) continue;
+      const state = this.#entries.get(id)?.state;
+      const run = state?.run;
+      if (!state || !run) continue;
       if (run.status !== "failed") {
         if (run.result !== undefined) other = true;
         continue;
       }
-      const reason = failureReason(run.error);
+      // A refusal is not something to try again, and access is card by card.
       const refused = isNoviError(run.error) && run.error.code === "forbidden";
-      if (refused || (shared !== null && shared.reason !== reason)) other = true;
-      shared ??= { error: run.error, reason };
+      if (!state.failedWithStream || refused) other = true;
+      if (failed === 0) error = run.error;
       failed += 1;
     }
-    const next = !other && failed >= 2 ? shared : null;
-    if (next?.reason === this.#shared?.reason) return;
-    this.#shared = next;
+    const next = !other && failed >= 2 ? error : undefined;
+    if (next === this.#shared?.error) return;
+    this.#shared = next === undefined ? null : { error: next };
     for (const listener of this.#sharedListeners) listener();
   }
 
   #needs(entry: Entry): boolean {
-    if (entry.key === "" || entry.visibility === "far") return false;
+    if (!this.#planned.has(entry.id) || entry.key === "" || entry.visibility === "far")
+      return false;
     const key = this.#fullKey(entry);
     return entry.doneKey !== key && entry.runningKey !== key;
   }
 
-  /** Cancels the stream under way when one of its cards is now asked for with another key. */
+  /**
+   * Cancels the stream under way when one of its cards is now asked for
+   * with another key, or when none of the cards it still serves is planned.
+   */
   #cancelStale(): void {
     const batch = this.#batch;
     if (!batch) return;
     const stale = [...batch.pending].some((id) => {
       const entry = this.#entries.get(id);
-      return !entry || this.#fullKey(entry) !== batch.keys.get(id);
+      return !entry || (this.#planned.has(id) && this.#fullKey(entry) !== batch.keys.get(id));
     });
-    if (!stale) return;
+    const unplanned = [...batch.pending].every((id) => !this.#planned.has(id));
+    if (!stale && !unplanned) return;
     batch.controller.abort();
     for (const id of batch.pending) {
       const entry = this.#entries.get(id);
-      if (entry) entry.runningKey = null;
+      if (!entry) continue;
+      entry.runningKey = null;
+      // A card no longer planned shows what it showed before it was asked for, until it is again.
+      if (!this.#planned.has(id)) this.#set(entry, settledBefore(entry.state));
     }
     this.#finish(batch);
   }
@@ -397,6 +441,7 @@ export class DashboardRunner {
         run: shown ? { status: "running", result: shown } : { status: "running" },
         phase: null,
         startedAt: now,
+        failedWithStream: false,
       });
     }
     const generation = this.#generation;
@@ -425,8 +470,11 @@ export class DashboardRunner {
       entry.doneAt = generation;
       this.#set(entry, { ...next, phase: null, startedAt: null });
     };
+    /** The stream failed as a whole: every card still waiting fails with it, and says so. */
     const failAll = (error: unknown) => {
-      for (const id of [...batch.pending]) settle(id, { run: { status: "failed", error } });
+      for (const id of [...batch.pending]) {
+        settle(id, { run: { status: "failed", error }, failedWithStream: true });
+      }
     };
     this.#stream(url, body, {
       signal: controller.signal,
@@ -484,16 +532,95 @@ export class DashboardRunner {
   }
 }
 
+/** A question card as a key reads it: the saved card, or a card of the draft. */
+export type KeyedCard = Pick<
+  Extract<Card, { kind: "question" }>,
+  "id" | "tabId" | "x" | "y" | "w" | "h" | "questionId" | "question" | "overrides" | "wiring"
+>;
+
 /**
- * A card's key: the run route it uses and the values of the filters wired
- * to it, so a change of any other filter leaves its answer current.
+ * A card's key: everything that decides its answer, read from the documents
+ * it is run from, so an answer is current only for all of it.
+ *
+ * - A card run as the dashboard's (`card`): the card, its question as the
+ *   dashboard shows it, and each wire's target with the filter it carries
+ *   and that filter's value now (its default when the address sets none).
+ * - A card not saved yet runs its question alone: the card's question is
+ *   all that decides it.
+ *
+ * Each document is taken whole, less what is known not to change the
+ * statement: a card's place and what it overrides of the drawing; a
+ * question's words and drawing; a filter's name, address name, list of
+ * values, and whether it must have a value (a card without its required
+ * value is not run). So a property added to any of them decides the answer
+ * until it is said here that it does not. The question carries no revision
+ * on a dashboard: a change to it that leaves its columns as they were is
+ * seen at the next refresh.
  */
-export function cardKey(
-  route: CardRoute,
-  wired: readonly { id: string; value: unknown }[],
-): string {
-  const values = [...wired]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((entry) => [entry.id, entry.value]);
-  return JSON.stringify([route.kind === "question" ? route.questionId : "card", values]);
+export function cardKey(input: {
+  route: CardRoute;
+  card: KeyedCard;
+  parameters: readonly Parameter[];
+  values: ParameterValues;
+}): string {
+  const {
+    id: _id,
+    tabId: _tabId,
+    x: _x,
+    y: _y,
+    w: _w,
+    h: _h,
+    overrides: _overrides,
+    question,
+    wiring,
+    ...card
+  } = input.card;
+  const shown = questionDecides(question);
+  if (input.route.kind === "question") return stableJson(["question", card, shown]);
+  const wires = [...wiring]
+    .sort((a, b) => a.parameterId.localeCompare(b.parameterId))
+    .map((wire) => {
+      const parameter = input.parameters.find((each) => each.id === wire.parameterId);
+      return { ...wire, filter: parameter ? filterDecides(parameter, input.values) : null };
+    });
+  return stableJson(["card", card, shown, wires]);
+}
+
+/** What of a card's question decides its answer: all but its words and drawing. */
+function questionDecides(question: CardQuestion): unknown {
+  if (!question.available) return question;
+  const {
+    name: _name,
+    description: _description,
+    visualization: _visualization,
+    canEdit: _canEdit,
+    ownedByDashboard: _owned,
+    ...rest
+  } = question;
+  return rest;
+}
+
+/** What of a filter decides the statements of the cards wired to it, with its value now. */
+function filterDecides(parameter: Parameter, values: ParameterValues): unknown {
+  const {
+    id: _id,
+    name: _name,
+    slug: _slug,
+    default: _default,
+    values: _values,
+    required: _required,
+    ...rest
+  } = parameter;
+  return { ...rest, value: currentValue(parameter, values) };
+}
+
+/** JSON with every object's keys in order, so two equal documents give one text. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : item,
+  );
 }

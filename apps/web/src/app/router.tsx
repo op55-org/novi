@@ -5,6 +5,7 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  parseSearchWith,
   type RouterHistory,
   type SearchSchemaInput,
 } from "@tanstack/react-router";
@@ -19,8 +20,10 @@ import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
 import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
+import { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
+import { parseExactJson } from "./search.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
 import { Shell, ShellPending } from "./shell/Shell.tsx";
 
@@ -32,6 +35,8 @@ import { Shell, ShellPending } from "./shell/Shell.tsx";
 
 export interface RouterContext {
   queryClient: QueryClient;
+  /** Work kept in this tab while its page is left (see `keep.ts`). */
+  keep: KeptWork;
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -232,22 +237,63 @@ const adminTableModelRoute = createRoute({
   component: lazyRouteComponent(dataModel, "DataModelPage"),
 });
 
+/** The people, groups, permissions, and settings screens, loaded when one of their routes is opened. */
+const people = () => import("../features/admin/people/index.ts");
+const groups = () => import("../features/admin/groups/index.ts");
+const permissions = () => import("../features/admin/permissions/index.ts");
+const settings = () => import("../features/admin/settings/index.ts");
+
+/** An id in the address's search, as the server makes them; anything else is dropped. */
+const idSearch = (id: unknown): string | undefined =>
+  typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
+
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "people",
-  component: () => <AdminAreaPage area="people" />,
+  component: lazyRouteComponent(people, "PeoplePage"),
+});
+
+const adminPersonRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "people/$id",
+  component: lazyRouteComponent(people, "PersonPage"),
 });
 
 const adminGroupsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "groups",
-  component: () => <AdminAreaPage area="groups" />,
+  component: lazyRouteComponent(groups, "GroupsPage"),
+});
+
+const adminGroupRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "groups/$id",
+  component: lazyRouteComponent(groups, "GroupPage"),
 });
 
 const adminPermissionsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "permissions",
-  component: () => <AdminAreaPage area="permissions" />,
+  validateSearch: (search: { source?: string } & SearchSchemaInput) => ({
+    source: idSearch(search.source),
+  }),
+  component: lazyRouteComponent(permissions, "DataPermissionsPage"),
+});
+
+const adminCollectionPermissionsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "permissions/collections",
+  component: lazyRouteComponent(permissions, "CollectionPermissionsPage"),
+});
+
+const adminAccessRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "permissions/access",
+  validateSearch: (search: { person?: string; source?: string } & SearchSchemaInput) => ({
+    person: idSearch(search.person),
+    source: idSearch(search.source),
+  }),
+  component: lazyRouteComponent(permissions, "AccessPage"),
 });
 
 const adminSignInRoute = createRoute({
@@ -259,7 +305,7 @@ const adminSignInRoute = createRoute({
 const adminSettingsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "settings",
-  component: () => <AdminAreaPage area="settings" />,
+  component: lazyRouteComponent(settings, "SettingsPage"),
 });
 
 /** Any other path, shown inside the app so the way back is at hand. */
@@ -319,8 +365,12 @@ const routeTree = rootRoute.addChildren([
       adminSourceModelRoute,
       adminTableModelRoute,
       adminPeopleRoute,
+      adminPersonRoute,
       adminGroupsRoute,
+      adminGroupRoute,
       adminPermissionsRoute,
+      adminCollectionPermissionsRoute,
+      adminAccessRoute,
       adminSignInRoute,
       adminSettingsRoute,
     ]),
@@ -336,12 +386,13 @@ export function createAppRouter(
 ) {
   return createRouter({
     routeTree,
-    context: { queryClient },
+    context: { queryClient, keep: new KeptWork() },
     ...(options.history ? { history: options.history } : {}),
     // TanStack Query decides when data is fresh; the router keeps no cache of its own.
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: RouteError,
     scrollRestoration: true,
+    parseSearch: parseSearchWith(parseExactJson),
   });
 }
 

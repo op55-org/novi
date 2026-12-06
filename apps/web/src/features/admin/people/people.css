@@ -1,0 +1,147 @@
+/* People and groups: lists, a person's form, and the chips of their groups. No boxes around forms. */
+
+.people-page {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.people-gap {
+  height: var(--space-4);
+}
+
+/* -- Searching a list ------------------------------------------------------ */
+
+.people-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.people-search > .ui-input {
+  flex: 0 1 320px;
+  min-width: 0;
+}
+
+.people-search__count {
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- The list -------------------------------------------------------------- */
+
+.people-groups-cell {
+  display: block;
+  max-width: 32ch;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.people-status {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.people-status[data-status="deactivated"] {
+  color: var(--danger);
+}
+
+.people-never {
+  color: var(--ink-3);
+}
+
+/* -- One person ------------------------------------------------------------ */
+
+.people-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.people-facts > :not(:first-child)::before {
+  margin-right: var(--space-2);
+  color: var(--ink-3);
+  content: "·";
+}
+
+.people-form {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 560px;
+}
+
+.people-form__actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+/* A group a person is in: its name, where it comes from, and a way to remove it. */
+.people-groups__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 0 2px 0 var(--space-2);
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+}
+
+.people-chip[data-given] {
+  padding-right: var(--space-2);
+}
+
+.people-chip__source {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.people-groups__add {
+  max-width: 280px;
+}
+
+/* An attribute: its name, its value, and removing it. */
+.people-attributes__rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-attributes__row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.people-attributes__error {
+  grid-column: 1 / -1;
+}
+
+.people-attributes__add {
+  justify-self: start;
+}
+
+@media (max-width: 639px) {
+  .people-search > .ui-input {
+    flex-basis: 100%;
+  }
+
+  .people-form__actions > * {
+    flex: 1 1 auto;
+  }
+}

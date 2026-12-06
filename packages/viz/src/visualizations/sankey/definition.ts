@@ -1,4 +1,5 @@
 import type { VizColumn } from "../../columns.ts";
+import { isAdditive } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
@@ -6,12 +7,14 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import type { ResultStats } from "../../stats.ts";
-import { fit, misfit, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
+import { fit, misfit, NEEDS_ADDITIVE, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
   if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
+  // A node is as large as the flows into and out of it add up to.
+  if (!shape.measures.some(isAdditive)) return misfit(NEEDS_ADDITIVE);
   if (shape.names.length < 2)
     return misfit("Needs two groupings of names: where flows start, and where they go.");
   return fit(shape.dimensions.length === 2 ? 0.3 : 0.1);

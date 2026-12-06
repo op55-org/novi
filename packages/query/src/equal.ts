@@ -1,3 +1,5 @@
+import type { FieldOrigin } from "@novi/core";
+
 /**
  * Structural equality of query documents: two values are the same when they
  * have the same JSON shape. A property set to `undefined` counts as absent,
@@ -17,4 +19,37 @@ export function sameExpr(a: unknown, b: unknown): boolean {
     if (!sameExpr(left[key], right[key])) return false;
   }
   return true;
+}
+
+/**
+ * Whether two columns of one query are the same field: the same column of
+ * the same table, reached through the same foreign keys from the query's
+ * source. Two keys to one table (a shipping and a billing address) reach
+ * two fields, though they read one column of it.
+ */
+export function sameField(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
+  return sameTableColumn(a, b) && samePath(a?.via, b?.via);
+}
+
+/**
+ * Whether two columns read the same column of the same table, however it
+ * was reached. Between two questions, whose sources differ, this is all
+ * that can be compared: a path of keys means something only from its own
+ * source.
+ */
+export function sameTableColumn(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.schema === b.schema &&
+    a.table === b.table &&
+    a.column === b.column
+  );
+}
+
+/** Two paths of foreign keys; none and an empty one are the same: the column is the source's own. */
+function samePath(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((key, index) => key === right[index]);
 }

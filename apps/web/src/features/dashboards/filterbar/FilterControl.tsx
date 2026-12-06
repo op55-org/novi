@@ -5,17 +5,19 @@ import {
   type DateRange as RangeValue,
 } from "@novi/core";
 import { hasValue } from "@novi/query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, NumberField } from "../../../ui/index.ts";
+import { Button, TextField } from "../../../ui/index.ts";
 import {
   type ChosenValue,
   DateRange,
+  type DayRange,
   pickPeriods,
   samePeriod,
   ValuesEditor,
   type ValuesSource,
 } from "../../filters/index.ts";
+import { numberValue } from "../filters.ts";
 import { QUICK_RANGES } from "./words.ts";
 
 export interface FilterControlProps {
@@ -28,6 +30,8 @@ export interface FilterControlProps {
   onApply: (value: ParameterValue) => void;
   /** Names the action that takes the value: "Apply" in the bar, "Use as default" in the settings. */
   applyLabel?: string;
+  /** The report's zone, the one its answers are in: the calendar's days are its days. */
+  timeZone: string;
 }
 
 /**
@@ -96,7 +100,13 @@ function ListControl({
   const numeric = parameter.type === "number";
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const typed = numeric ? chosen.map(Number).filter(Number.isFinite) : chosen.map(String);
+    // Numbers keep the text they were typed or listed as: no digit is read through a double.
+    const typed = numeric
+      ? chosen.flatMap((item) => {
+          const number = numberValue(item);
+          return number === undefined ? [] : [number];
+        })
+      : chosen.map(String);
     onApply(typed.length === 0 ? null : parameter.multiple ? typed : (typed[0] ?? null));
   };
   return (
@@ -114,37 +124,64 @@ function ListControl({
   );
 }
 
-/** A number, or two for "between". */
+/**
+ * A number, or two for "between", typed as text and kept as written, so a
+ * number a double cannot hold (an identifier past 2^53, a long decimal)
+ * reaches the server exact.
+ */
 function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
-  const list = listOf(value).map(Number);
+  const list = listOf(value).map(String);
   const between = parameter.operator === "between";
-  const [from, setFrom] = useState<number | null>(list[0] ?? null);
-  const [to, setTo] = useState<number | null>(list[1] ?? null);
+  const [from, setFrom] = useState(list[0] ?? "");
+  const [to, setTo] = useState(list[1] ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const read = (text: string) => (text.trim() === "" ? null : numberValue(text));
+    const first = read(from);
+    const last = between ? read(to) : null;
+    if (first === undefined || last === undefined) {
+      setError(t("Type a number, such as 1500 or 12.5."));
+      return;
+    }
     if (between) {
-      if (from === null && to === null) onApply(null);
-      else if (from !== null && to !== null) onApply([from, to]);
-      else onApply(from ?? to);
-    } else onApply(from);
+      if (first === null && last === null) onApply(null);
+      else if (first !== null && last !== null) onApply([first, last]);
+      else onApply(first ?? last);
+    } else onApply(first);
   };
+  const field = (label: string, text: string, set: (text: string) => void, focus: boolean) => (
+    <TextField
+      aria-label={label}
+      size="compact"
+      inputMode="decimal"
+      value={text}
+      onChange={(event) => {
+        set(event.target.value);
+        setError(null);
+      }}
+      invalid={error !== null}
+      aria-describedby={error ? errorId : undefined}
+      autoFocus={focus}
+    />
+  );
   return (
     <form className="dash-filter__form" onSubmit={submit} noValidate>
       <div className="filter-pair">
-        <NumberField
-          aria-label={between ? t("From") : parameter.name}
-          size="compact"
-          value={from}
-          onValueChange={setFrom}
-          autoFocus
-        />
+        {field(between ? t("From") : parameter.name, from, setFrom, true)}
         {between ? (
           <>
             <span aria-hidden>–</span>
-            <NumberField aria-label={t("To")} size="compact" value={to} onValueChange={setTo} />
+            {field(t("To"), to, setTo, false)}
           </>
         ) : null}
       </div>
+      {error ? (
+        <p className="dash-filter__error" id={errorId} role="alert">
+          {error}
+        </p>
+      ) : null}
       <Actions canClear={hasValue(value)} onClear={() => onApply(null)} applyLabel={applyLabel} />
     </form>
   );
@@ -207,14 +244,16 @@ function BooleanControl({ value, onApply }: FilterControlProps) {
   );
 }
 
-/** A range of dates: quick ranges first, taken at once, then two days on the calendar. */
-function RangeControl({ value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
+/**
+ * A range of dates: quick ranges first, taken at once, then two days on
+ * the calendar. A range of instants (brushed on a chart) is kept as it is
+ * until a day is changed.
+ */
+function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: FilterControlProps) {
   const parsed = dateRangeSchema.safeParse(value);
   const range: RangeValue | undefined = parsed.success ? parsed.data : undefined;
-  const [days, setDays] = useState<{ from: string | null; to: string | null }>(
-    range?.type === "absolute"
-      ? { from: range.from?.slice(0, 10) ?? null, to: range.to?.slice(0, 10) ?? null }
-      : { from: null, to: null },
+  const [days, setDays] = useState<DayRange>(
+    range?.type === "absolute" ? { from: range.from, to: range.to } : { from: null, to: null },
   );
   const [error, setError] = useState<string | null>(null);
   const quick = pickPeriods(QUICK_RANGES);
@@ -256,7 +295,7 @@ function RangeControl({ value, onApply, applyLabel = t("Apply") }: FilterControl
         }}
         noValidate
       >
-        <DateRange input={days} onChange={(next) => setDays({ from: next.from, to: next.to })} />
+        <DateRange input={days} onChange={setDays} timeZone={timeZone} />
         {error ? (
           <p className="dash-filter__error" role="alert">
             {error}

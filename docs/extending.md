@@ -75,7 +75,7 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 
 **The automatic choice.** A question draws as "automatic" until someone
@@ -115,14 +115,18 @@ export const implementation: VisualizationImplementation<DotSettings> = {
   },
   build(input) {
     const { settings, table } = input;
+    // Herceg leaves out a dot with no number: count those rows.
+    const issues = new IssueList(input);
+    rowsMeeting(table, [{ column: settings.value, need: "value" }], issues);
     return {
       kind: "chart",
       options: {
-        ...baseOptions(input, settings),
+        ...baseOptions(input, settings, { issues }),
         marks: [point(table, { id: "dots", x: settings.label, y: settings.value })],
       },
       series: [],
       marks: { dots: { table, dimensions: [settings.label], measures: [settings.value] } },
+      issues: issues.issues,
       truncated: input.result.truncated,
     };
   },
@@ -135,7 +139,7 @@ app renders it, so a visualization writes no UI for its settings.
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, and semantic type. |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type, and `additive` (numbers that add up). `titles` names the text settings written for the column it chooses (an axis title), which go with that column. |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -151,8 +155,12 @@ sections: `titleSection()`, `axesSection()`, `columnsSection()`,
 
 **`resolve(columns, stats, stored)`** returns complete settings: what was
 stored and still makes sense, the rest chosen from the result. It never
-throws for stale settings: `SettingsReader` drops a stored column the
-result no longer has and adds an issue saying so. `readCommon` reads the
+throws for stale settings: `SettingsReader` leaves out a stored column the
+result no longer has, with an issue. Where the setting chose what a part
+shows (`gone`), the visualization is not drawn, since drawing another
+column would draw something it was not saved as: the page says which and
+offers to choose again. Where it was one of a list that keeps the rest
+(`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
 **`build(input)`** returns a drawing from the result, its Herceg table
@@ -182,6 +190,13 @@ the input:
   `issues: issues.issues` with the drawing. Give the list to
   `baseOptions(input, settings, { issues })` so the description says it
   too. The page shows the issues under the drawing.
+- Only measures that add up (sums and counts) are added in the browser:
+  stacked, taken as shares, binned, totalled, or summed where several
+  rows meet. Offer only those (`accepts: { additive: true }`,
+  `isAdditiveMeasure`), and refuse others in `build` (`"unsupported"`
+  with `NEEDS_ADDITIVE`). Draw a measure that does not add up side by side.
+- No mark covers another: rows that would share a place are refused
+  with the reason `covering` gives, or stacked where they add up.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the
@@ -267,9 +282,48 @@ this visualization" in its place.
 
 ### Tests
 
-Every visualization runs the conformance tests in
-`packages/viz/test/conformance.ts`. A visualization's test file gives its
-case:
+Every visualization in a registry is held to one suite without a test of
+its own: `describeEveryVisualization(registry)` in
+`packages/viz/test/every.ts`. Over the fixtures (`@novi/viz/fixtures`, the
+sample shop's results) and a cross of what goes wrong (`test/cross.ts`:
+names, times, numbers, and bins as groupings, alone and in pairs; one or
+two measures that add up or not; a value missing in each column in turn;
+negative and zero values; a group on two rows; a result cut short), for
+every result it says it fits, a visualization:
+
+- draws, as Herceg's static renderer (or its renderer's `toSVG`) accepts;
+- draws every row or counts it in its issues (`test/accounting.ts`, by
+  what each mark hands Herceg and Herceg's documented rules);
+- draws what the numbers are, read from the SVG Herceg draws
+  (`test/drawn.ts`): one bar for each value, their sum along the value
+  axis where the measure adds up, no bar over another or past the plot,
+  no line running back along its axis, each slice its share, and each
+  issue in the chart's description in the notice's words;
+- is refused naming the column, or drawn without it in a list, when a
+  column it was saved with is gone; never drawn with another, or under a
+  title written for the one gone.
+
+And every result draws as its automatic choice. For that, a definition
+declares:
+
+| Declare | So the suite can |
+| --- | --- |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures` | Read what each mark draws, and of which rows |
+| Rows left out, in `issues` (`IssueList`), and `baseOptions(input, settings, { issues })` | Count them, and find them in the description |
+| `truncated` from the result | See a result cut short said |
+| Column pickers in `panel`, with `titles` | Save each chosen column with a title, then take it away |
+| An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
+
+A mark the accounting's rules do not cover fails until `accounting.ts`
+learns what it draws. A visualization registered from outside the package
+runs the suite in one line, as `test/extending.test.ts` does:
+
+```ts
+describeEveryVisualization(registry, ["ranked-list"]);
+```
+
+Each built-in visualization also has a case for the conformance tests
+(`test/conformance.ts`), which `definitions.test.ts` requires:
 
 ```ts
 import * as fixtures from "../../src/fixtures.ts";
@@ -287,35 +341,26 @@ describeVisualization(pie, {
 
 They check that it fits the result it is for and says why it does not fit
 another; resolves complete settings from none without issues, keeps stored
-settings that make sense, and drops a column the result no longer has;
-draws with its defaults, the stored settings, and stale ones, as Herceg's
-static renderer (or the renderer's `toSVG`) accepts, in the page's colors
-and an export's; and accounts for every row. The accounting
-(`test/accounting.ts`) draws the result with missing values in each
-column in turn, every value of each column missing, infinite, negative,
-and zero values in each number column, and one row; reads what each mark
-it hands Herceg draws, by Herceg's documented rules (a missing category,
-a missing position, a negative slice, a repeated radar spoke...); and
-fails where what is drawn and what the issues count do not add up to the
-result's rows, or where a key such as `EMPTY` is written as text. A mark
-those rules do not cover fails until `accounting.ts` learns what it draws.
-`definitions.test.ts` fails if a built-in visualization has no test file.
-Fixtures (`@novi/viz/fixtures`) are the sample shop's results.
+settings that make sense, and refuses a stored column the result no longer
+has; draws with its defaults and the stored settings, in the page's colors
+and an export's; and accounts for every row over its own result with
+missing, infinite, negative, and zero values in each column in turn, and
+one row.
 
 The web app's tests draw every registered visualization in happy-dom
 without console errors or warnings, each on its gallery sample: the one
 `EVERY_VISUALIZATION` names, or else the sample it fits best.
 
 ```sh
-pnpm --filter @novi/viz test     # the conformance tests, and the rest of viz
+pnpm --filter @novi/viz test     # the suite, the conformance tests, and the rest of viz
 pnpm --filter @novi/web test     # every visualization drawn, clicks, panel, picker
 ```
 
 To see it, `pnpm dev` and open `/dev/visualizations`: every registered
 visualization at a card's size and a page's, the picker and the settings
-panel live, every state, and an added visualization.
-`apps/web/scripts/screenshot.mjs --strict` shoots the gallery a section at
-a time and fails on console errors and warnings.
+panel live, every state, the cases drawn exactly ("Drawn exactly"), and an
+added visualization. `apps/web/scripts/screenshot.mjs --strict` shoots the
+gallery a section at a time and fails on console errors and warnings.
 
 ### The example
 
@@ -324,8 +369,8 @@ public API, and registered:
 
 | Where | What it shows |
 | --- | --- |
-| `apps/web/test/visualization/extending.test.tsx` | A dot plot (Herceg options) and a ranked list (draws itself), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, every state, the table view, and clicks. |
-| `packages/viz/test/extending.test.ts` | The ranked list through the conformance tests, ranked and grouped by the registry, drawn as SVG for exports, and its clicks read. |
+| `apps/web/test/visualization/extending.test.tsx` | A dot plot (Herceg options) and a ranked list (draws itself), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, the rows the dot plot leaves out said beside it, every state, the table view, and clicks. |
+| `packages/viz/test/extending.test.ts` | The ranked list through the conformance tests and the suite, ranked and grouped by the registry, drawn as SVG for exports with a bar for each number it can draw and the other rows counted, and its clicks read. |
 | `apps/web/src/features/dev/rankedList.ts` | The ranked list in the developer gallery ("An added visualization"). |
 
 ### What still takes shared code

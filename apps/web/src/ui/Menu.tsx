@@ -2,6 +2,7 @@ import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
+import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 
 /**
@@ -115,10 +116,11 @@ export function Menu({
   open,
   onOpenChange,
 }: MenuProps) {
+  const container = useFloatingContainer();
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <Primitive.Trigger asChild>{trigger}</Primitive.Trigger>
-      <Primitive.Portal>
+      <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating"
           align={align}
@@ -148,12 +150,13 @@ export interface ContextMenuProps {
 
 /** A menu opened on an area by right-click, a long press, or the context-menu key. */
 export function ContextMenu({ entries, children, disabled }: ContextMenuProps) {
+  const container = useFloatingContainer();
   return (
     <ContextPrimitive.Root>
       <ContextPrimitive.Trigger asChild disabled={disabled}>
         {children}
       </ContextPrimitive.Trigger>
-      <ContextPrimitive.Portal>
+      <ContextPrimitive.Portal container={container}>
         <ContextPrimitive.Content className="ui-floating" collisionPadding={8} loop>
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}
         </ContextPrimitive.Content>

@@ -79,11 +79,13 @@
   expect=role=button[name="Save changes"]
   wait=600
   shot=16-changed
-  # Never lose work: leaving asks first.
+  # Never lose work: leaving asks first. On a phone, Home is in the menu.
+  click-if-visible=role=button[name="Open menu"]
   click=role=link[name="Home"]
   expect=role=alertdialog
   shot=17-leave
   click=role=alertdialog >> role=button[name="Cancel"]
+  click-if-visible=role=button[name="Close menu"]
   click=role=button[name="Undo"]
   expect-none=role=button[name="Save changes"]
   wait=400

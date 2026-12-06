@@ -613,9 +613,94 @@ export const LARGE: readonly (Sample & { type: string; change: StoredSettings })
   },
 ];
 
+/**
+ * Results of shapes a drawing can get wrong, each drawn as the
+ * visualization and settings that once drew it wrong: what is drawn must be
+ * what the numbers are, and every row drawn or counted.
+ */
+export const EXACT: readonly (Sample & { type: string; settings?: StoredSettings })[] = [
+  {
+    key: "bins-around-origin",
+    title: "Bins on both sides of their origin",
+    type: "histogram",
+    result: once("bins-around-origin", fixtures.binsAroundOrigin),
+  },
+  {
+    key: "average-pie",
+    title: "A pie of an average, two slices at most",
+    type: "pie",
+    settings: { maxSlices: 2 },
+    result: once("average-by-team", fixtures.averageByTeam),
+  },
+  {
+    key: "two-by-two",
+    title: "Bars of two counts by two groupings",
+    type: "bar",
+    result: once("two-counts-by-team-and-region", fixtures.twoCountsByTeamAndRegion),
+  },
+  {
+    key: "column-gone",
+    title: "Bars saved for Sum of Total, titled Revenue, which the results no longer have",
+    type: "bar",
+    settings: { y: ["sum_total"], yTitle: "Revenue" },
+    result: once("orders-by-status", fixtures.ordersByStatus),
+  },
+  {
+    key: "stack-from-zero",
+    title: "Stacked bars with the axis set to start at 0",
+    type: "bar",
+    settings: { stack: "stacked", yMin: 0 },
+    result: once("two-counts-by-group", fixtures.twoCountsByGroup),
+  },
+  {
+    key: "pivot-repeated",
+    title: "A pivot of an average, two rows in one cell",
+    type: "pivot",
+    result: once("average-by-team-and-region", fixtures.averageByTeamAndRegion),
+  },
+  {
+    key: "stack-across-gap",
+    title: "Stacked areas across a month with no rows, leaving a gap",
+    type: "area",
+    settings: { stack: "stacked", missing: "gap" },
+    result: once("counts-with-missing-month", fixtures.countsWithMissingMonth),
+  },
+  {
+    key: "year-number",
+    title: "Drawn automatically: revenue by month and year, the year a number",
+    type: "auto",
+    result: once("revenue-by-month-and-year-number", fixtures.revenueByMonthAndYearNumber),
+  },
+  {
+    key: "trend-two-times",
+    title: "A trend of two time groupings",
+    type: "trend",
+    result: once("revenue-by-month-and-week", fixtures.revenueByMonthAndWeek),
+  },
+  {
+    key: "bar-labels",
+    title: "Values written on bars beside a short axis",
+    type: "bar",
+    result: once("revenue-by-category-labels", fixtures.revenueByCategory),
+  },
+  {
+    key: "line-sorted",
+    title: "A line of months whose rows are sorted by revenue",
+    type: "line",
+    result: once("revenue-by-month-sorted", fixtures.revenueByMonthSortedByRevenue),
+  },
+  {
+    key: "bars-single-times",
+    title: "Bars of orders at the times they were placed",
+    type: "bar",
+    settings: { x: "created_at", y: ["total"] },
+    result: once("raw-orders-times", () => fixtures.rawOrders(40)),
+  },
+];
+
 /** A sample by key, among all the gallery's. */
 export function sample(key: string): Sample | undefined {
-  return [...SHOP, ...AWKWARD, ...LARGE].find((entry) => entry.key === key);
+  return [...SHOP, ...AWKWARD, ...EXACT, ...LARGE].find((entry) => entry.key === key);
 }
 
 /**

@@ -7,8 +7,8 @@ import {
   newId,
   type Parameter,
   type ParameterValue,
-  questionRoutes,
   type ResultColumn,
+  routeUrl,
   runRoutes,
 } from "@novi/core";
 import { applyParameters, type Drill, drills, type ParameterWiring } from "@novi/query";
@@ -44,9 +44,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
+import { useKeptWork } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { Page } from "../../app/shell/Page.tsx";
-import { t } from "../../i18n/index.ts";
+import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
@@ -55,6 +56,7 @@ import {
   DialogFooter,
   EmptyState,
   errorMessage,
+  FloatingContainer,
   IconButton,
   isMac,
   Menu,
@@ -63,8 +65,9 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { type ClickAction, DrillMenu } from "../drills/index.ts";
-import { fieldValuesSource, type ValuesSource } from "../filters/index.ts";
-import { encodeDraft, draftOf as questionDraft } from "../questions/draft.ts";
+import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
+import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
+import { downloadRun } from "../runs/index.ts";
 import {
   preloadDrawing,
   useVisualizationRegistry,
@@ -83,13 +86,14 @@ import {
   cardsOn,
   cardTitle,
   currentTab,
+  type DashboardDraft,
   type DraftCard,
   documentOf,
   draftOf,
   type QuestionCard as QuestionCardData,
+  sameDraft,
 } from "./document.ts";
-import { downloadCard } from "./download.ts";
-import { type EditorState, editorReducer, initialEditor, isDirty, rebase } from "./editor.ts";
+import { type EditorState, editorReducer, initialEditor, isDirty } from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
 import { rangeWords, valueWords } from "./filterbar/words.ts";
@@ -107,13 +111,20 @@ import {
 import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
+import { mergeDrafts, type ReplacedThing } from "./merge.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
-import { canExplore, useCardQuestions } from "./questions.ts";
+import { canExplore, fetchCardQuestion, useCardQuestions } from "./questions.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import { clearStashedEdit, peekStashedEdit, stashEdit } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
-import { autoWire, clickFilters, type TargetChoice, targetsFor } from "./wiring.ts";
+import {
+  autoWire,
+  clickFilters,
+  type TargetChoice,
+  targetsFor,
+  wiringForQuestion,
+} from "./wiring.ts";
 
 /** The editor's grid, with its library: loaded when Edit is near (hovered or focused), not for viewing. */
 const loadEditGrid = () => import("./grid/EditGrid.tsx");
@@ -150,22 +161,35 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const search = useSearch({ strict: false }) as DashboardSearch;
 
   // -- The draft, and changes kept while a new question was being built --
-  const [stash] = useState(() => peekStashedEdit(dashboard.id));
+  const keep = useKeptWork();
+  const [stash] = useState(() => peekStashedEdit(keep, dashboard.id));
   const [state, dispatch] = useReducer(editorReducer, dashboard, (read): EditorState => {
     const initial = initialEditor(read);
     if (!stash) return initial;
     const present =
       stash.revision === read.revision
         ? stash.draft
-        : rebase(stash.base, stash.draft, draftOf(read));
+        : mergeDrafts(stash.base, stash.draft, draftOf(read)).draft;
     return { ...initial, present, past: [initial.present] };
   });
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
-    if (stash) clearStashedEdit(dashboard.id);
+    if (stash) clearStashedEdit(keep, dashboard.id);
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
+  const latestState = useRef(state);
+  latestState.current = state;
+
+  // A merge that kept the person's changes over someone else's says which, once.
+  useEffect(() => {
+    if (state.replaced.length === 0) return;
+    toast({
+      title: t("Yours replaced their changes to {things}", {
+        things: replacedWords(state.replaced),
+      }),
+    });
+  }, [state.replaced]);
 
   // Viewing follows the dashboard as the server has it (after a save, a refetch).
   useEffect(() => {
@@ -256,19 +280,24 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
       const route = routeOf(card);
       const saved = savedCards.get(card.id);
-      const wiring = route.kind === "card" && saved?.kind === "question" ? saved.wiring : [];
-      const wired = wiring.flatMap((wire) => {
-        const parameter = parametersById.get(wire.parameterId);
-        return parameter ? [{ id: parameter.id, value: currentValue(parameter, values) }] : [];
+      // A saved card runs as the dashboard saved it, with the filters the server has.
+      const keyed = route.kind === "card" && saved?.kind === "question" ? saved : card;
+      const key = cardKey({
+        route,
+        card: keyed,
+        parameters: dashboard.parameters,
+        values: runValues,
       });
-      planned.push({ id: card.id, route, key: cardKey(route, wired) });
+      planned.push({ id: card.id, route, key });
     }
     return planned;
-  }, [shown, missingFor, routeOf, savedCards, parametersById, values]);
+  }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
   const planKey = JSON.stringify(plan) + JSON.stringify(runValues);
+  // Every card's answer is kept for coming back to its tab; only the planned ones run.
+  const cardIds = draft.cards.map((card) => card.id).join(",");
   useEffect(() => {
-    runner.plan(plan, runValues);
-  }, [planKey]);
+    runner.plan(plan, runValues, cardIds.split(","));
+  }, [planKey, cardIds]);
 
   // -- Refresh, auto-refresh, full screen --
   const refreshMinutes = REFRESH_MINUTES.find((minutes) => minutes === Number(search.refresh)) ?? 0;
@@ -371,6 +400,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       ),
     [draft.cards],
   );
+  // Dates and times in the filters are the report's, the zone its answers are in.
+  const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
     const targets = targetsByCard(type);
@@ -411,42 +442,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setPanel({ kind: "filter", id: parameter.id });
   };
 
-  /** The filters a new question card is wired to: each wired elsewhere to a field this question offers too. */
-  const wiringForNew = (
-    questionId: string,
-  ): { parameterId: string; target: TargetChoice["target"] }[] => {
-    const entry = cardQuestions.byId.get(questionId);
-    if (!entry) return [];
-    const wires: { parameterId: string; target: TargetChoice["target"] }[] = [];
-    for (const parameter of draft.parameters) {
-      const fields = questionCards.flatMap((card) => {
-        const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-        const other = cardQuestions.byId.get(card.questionId);
-        if (!wire || !other) return [];
-        const choice = targetsFor(other.question, other.metadata, parameter.type).find(
-          (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
-        );
-        return choice?.field ? [choice.field] : [];
-      });
-      const mine = targetsFor(entry.question, entry.metadata, parameter.type).find((choice) =>
-        fields.some(
-          (field) =>
-            choice.field?.schema === field.schema &&
-            choice.field?.table === field.table &&
-            choice.field?.column === field.column,
-        ),
-      );
-      if (mine) wires.push({ parameterId: parameter.id, target: mine.target });
-    }
-    return wires;
-  };
-
+  /**
+   * Places a question: added as a new card, or replacing a card's question.
+   * It is fetched with its metadata first, so it is wired to the filters
+   * at once, in the one step Undo takes back.
+   */
   const addQuestion = async (item: Pick<Item, "id">, replacing?: string) => {
-    let question: Awaited<ReturnType<typeof call<typeof questionRoutes.get>>>;
+    let added: Awaited<ReturnType<typeof fetchCardQuestion>>;
     try {
-      question = await queryClient.fetchQuery(
-        apiQuery(questionRoutes.get, { params: { id: item.id } }),
-      );
+      added = await fetchCardQuestion(queryClient, item.id);
     } catch (error) {
       toast({
         title: t("Novi could not add that question"),
@@ -454,6 +458,30 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tone: "error",
       });
       return;
+    }
+    const { question } = added;
+    // The dashboard as it is now: the person may have gone on editing while the question came.
+    const present = latestState.current.present;
+    const wiredCards = present.cards.filter(
+      (card): card is QuestionCardData => card.kind === "question" && card.wiring.length > 0,
+    );
+    const wired = (
+      await Promise.all(
+        wiredCards.map(async (card) => {
+          const entry =
+            cardQuestions.byId.get(card.questionId) ??
+            (await fetchCardQuestion(queryClient, card.questionId).catch(() => undefined));
+          return entry ? [{ entry, wiring: card.wiring }] : [];
+        }),
+      )
+    ).flat();
+    const wiring = wiringForQuestion(added, present.parameters, wired);
+    if (added.failed !== undefined && present.parameters.length > 0) {
+      toast({
+        title: t("Novi could not wire this question to the filters"),
+        description: messageOf(added.failed),
+        tone: "error",
+      });
     }
     const shownQuestion = {
       available: true as const,
@@ -466,7 +494,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       ownedByDashboard: question.dashboardId === dashboard.id,
       canEdit: question.canEdit,
     };
-    const wiring = wiringForNew(question.id);
     if (replacing) {
       dispatch({
         type: "replace-question",
@@ -508,13 +535,23 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setFocusCard(id);
   };
 
+  // The page is left only once the draft is kept somewhere to come back to.
   const newQuestion = () => {
-    stashEdit(dashboard.id, {
+    const kept = stashEdit(keep, dashboard.id, {
       revision: state.revision,
       base: state.saved,
       draft: state.present,
       tabId,
     });
+    if (!kept) {
+      toast({
+        title: t(
+          "This browser could not keep your changes while you build a question. Save them first.",
+        ),
+        tone: "error",
+      });
+      return;
+    }
     void navigate({
       to: "/question/new",
       search: { dashboard: dashboard.id },
@@ -540,18 +577,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
   }, [added]);
 
+  // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: { draft: DashboardDraft; revision: number }) =>
       call(dashboardRoutes.save, {
         params: { id: dashboard.id },
-        body: documentOf(state.present, state.revision),
+        body: documentOf(sent.draft, sent.revision),
       }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, sent) => {
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
-      dispatch({ type: "saved", dashboard: saved });
+      const left = !sameDraft(latestState.current.present, sent.draft);
+      dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
+      setSaveErrors(new Map());
+      if (left) return;
       setEditing(false);
       setPanel(null);
-      setSaveErrors(new Map());
       toast({ title: t("Saved"), tone: "success" });
     },
     onError: (error) => {
@@ -616,7 +656,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       columns,
       wired,
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
-      (from, to) => rangeWords(from, to),
+      // A range is written in the zone of the answer it was brushed on.
+      (from, to) =>
+        rangeWords(
+          from,
+          to,
+          (snapshot && snapshot.status !== "failed" ? snapshot.result?.timeZone : undefined) ??
+            timeZone,
+        ),
     );
     // Brushing a time axis sets the date range at once.
     const brushed =
@@ -664,7 +711,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
     );
     const name = card ? (cardTitle(card) ?? "download") : "download";
-    downloadCard(dashboard.id, cardId, format, runValues, name).catch((error: unknown) =>
+    downloadRun(
+      routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
+      { format, parameters: runValues },
+      name,
+    ).catch((error: unknown) =>
       toast({
         title: t("Novi could not download this question"),
         description: messageOf(error),
@@ -757,7 +808,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       .flatMap((wire) => {
         const parameter = parametersById.get(wire.parameterId);
         if (!parameter) return [];
-        const words = valueWords(parameter, currentValue(parameter, values));
+        const words = valueWords(parameter, currentValue(parameter, values), timeZone);
         return words ? [`${parameter.name}: ${words}`] : [];
       })
       .join(" · ");
@@ -831,14 +882,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
         entries={addEntries}
       />
-      <Button variant="quiet" onClick={discard}>
+      <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
       </Button>
       <Button
         variant="primary"
         loading={save.isPending}
         disabled={!dirty}
-        onClick={() => save.mutate()}
+        onClick={() => save.mutate({ draft: state.present, revision: state.revision })}
       >
         {t("Save")}
       </Button>
@@ -993,92 +1044,97 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   return (
     <Page title={draft.name} width="full">
       <DashboardContext.Provider value={environment}>
-        <div
-          ref={root}
-          className="dash"
-          data-editing={editing ? "" : undefined}
-          data-full-screen={fullScreen.on ? "" : undefined}
-        >
-          <header className="dash__header">
-            {editing ? (
-              <input
-                className="dash__name dash__name--field"
-                aria-label={t("Name")}
-                value={draft.name}
-                maxLength={255}
-                onChange={(event) =>
-                  dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+        {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
+        <FloatingContainer element={fullScreen.on ? root.current : null}>
+          <div
+            ref={root}
+            className="dash"
+            data-editing={editing ? "" : undefined}
+            data-full-screen={fullScreen.on ? "" : undefined}
+          >
+            <header className="dash__header">
+              {editing ? (
+                <input
+                  className="dash__name dash__name--field"
+                  aria-label={t("Name")}
+                  value={draft.name}
+                  maxLength={255}
+                  onChange={(event) =>
+                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+                  }
+                />
+              ) : (
+                <h1 className="dash__name">{draft.name}</h1>
+              )}
+              <div className="dash__actions">{actionsBar}</div>
+            </header>
+            {dashboard.archived ? (
+              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
+            ) : null}
+            <FilterBar
+              parameters={draft.parameters}
+              timeZone={timeZone}
+              values={values}
+              onChange={setValue}
+              onReset={resetFilters}
+              sourceFor={sourceFor}
+              opened={opened}
+              editing={editing}
+              onEdit={(id) => setPanel({ kind: "filter", id })}
+              onAdd={editing ? addFilter : undefined}
+              errors={saveErrors}
+            />
+            <DashboardTabs
+              tabs={draft.tabs}
+              current={tabId}
+              onSelect={selectTab}
+              editing={editing}
+              dispatch={dispatch}
+              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+            />
+            {shared ? (
+              <Notice
+                tone="danger"
+                role="alert"
+                action={
+                  <Button size="compact" onClick={() => runner.retryFailed()}>
+                    {t("Retry")}
+                  </Button>
                 }
-              />
-            ) : (
-              <h1 className="dash__name">{draft.name}</h1>
-            )}
-            <div className="dash__actions">{actionsBar}</div>
-          </header>
-          {dashboard.archived ? (
-            <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-          ) : null}
-          <FilterBar
-            parameters={draft.parameters}
-            values={values}
-            onChange={setValue}
-            onReset={resetFilters}
-            sourceFor={sourceFor}
-            opened={opened}
-            editing={editing}
-            onEdit={(id) => setPanel({ kind: "filter", id })}
-            onAdd={editing ? addFilter : undefined}
-            errors={saveErrors}
-          />
-          <DashboardTabs
-            tabs={draft.tabs}
-            current={tabId}
-            onSelect={selectTab}
-            editing={editing}
-            dispatch={dispatch}
-            cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-          />
-          {shared ? (
-            <Notice
-              tone="danger"
-              role="alert"
-              action={
-                <Button size="compact" onClick={() => runner.retryFailed()}>
-                  {t("Retry")}
-                </Button>
-              }
-            >
-              {errorMessage(shared.error)}
-            </Notice>
-          ) : null}
-          <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-            {grid}
+              >
+                {errorMessage(shared.error)}
+              </Notice>
+            ) : null}
+            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+              {grid}
+            </div>
+            <div className="visually-hidden" role="status" aria-live="polite">
+              {announcement}
+            </div>
           </div>
-          <div className="visually-hidden" role="status" aria-live="polite">
-            {announcement}
-          </div>
-        </div>
-        {panelFilter ? (
-          <FilterSettings
-            parameter={panelFilter}
-            parameters={draft.parameters}
-            saved={savedIds.has(panelFilter.id)}
-            cards={questionCards}
-            targets={targetsByCard(panelFilter.type)}
-            error={saveErrors.get(panelFilter.id)}
-            source={sourceFor(panelFilter)}
-            dispatch={dispatch}
-            onClose={() => setPanel(null)}
-          />
-        ) : null}
-        {panelCard ? (
-          <VisualizationDrawer
-            card={panelCard}
-            runner={runner}
-            dispatch={dispatch}
-            onClose={() => setPanel(null)}
-          />
-        ) : null}
+          {panelFilter ? (
+            <FilterSettings
+              parameter={panelFilter}
+              timeZone={timeZone}
+              parameters={draft.parameters}
+              saved={savedIds.has(panelFilter.id)}
+              cards={questionCards}
+              targets={targetsByCard(panelFilter.type)}
+              error={saveErrors.get(panelFilter.id)}
+              source={sourceFor(panelFilter)}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+          {panelCard ? (
+            <VisualizationDrawer
+              card={panelCard}
+              runner={runner}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+        </FloatingContainer>
       </DashboardContext.Provider>
 
       <QuestionPicker
@@ -1125,7 +1181,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         onClose={() => setMenu(null)}
         onDrill={(query) => {
           setMenu(null);
-          void navigate({ to: "/question/new", search: { q: encodeDraft(questionDraft(query)) } });
+          void navigate({
+            to: "/question/new",
+            search: { q: draftAddress(keep, questionDraft(query)) },
+          });
         }}
       />
       <ConflictDialog
@@ -1271,6 +1330,55 @@ const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
+/** The things a merge replaced, in a few words: “Orders”, the filter “Status”, and the name. */
+function replacedWords(things: readonly ReplacedThing[]): string {
+  const words = things.map((thing): string => {
+    switch (thing.kind) {
+      case "card":
+        return thing.label === null ? t("a card") : t("“{name}”", { name: thing.label });
+      case "filter":
+        return t("the filter “{name}”", { name: thing.label ?? "" });
+      case "tab":
+        return t("the tab “{name}”", { name: thing.label ?? "" });
+      case "name":
+        return t("the name");
+      case "description":
+        return t("the description");
+      default:
+        return thing.of === "tabs" ? t("the order of the tabs") : t("the order of the filters");
+    }
+  });
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(words);
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("Something went wrong. Try again.");
+}
+
+/**
+ * The zone the dashboard's answers are in: that of the first card, in
+ * reading order, with an answer; undefined before any has come.
+ */
+function useAnswerZone(
+  runner: DashboardRunner,
+  cards: readonly { id: string }[],
+): string | undefined {
+  const ids = cards.map((card) => card.id).join(",");
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = ids.split(",").map((id) => runner.subscribe(id, listener));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
+    [runner, ids],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    for (const id of ids.split(",")) {
+      const run = runner.snapshot(id).run;
+      const zone = run && run.status !== "failed" ? run.result?.timeZone : undefined;
+      if (zone) return zone;
+    }
+    return undefined;
+  });
 }

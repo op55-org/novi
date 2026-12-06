@@ -13,10 +13,13 @@ import {
   type ElementRenderer,
   family,
   fit,
+  IssueList,
   isNumber,
   misfit,
+  type Need,
   readCommon,
   resultStats,
+  rowsMeeting,
   SettingsReader,
   shapeOf,
   titleSection,
@@ -24,6 +27,8 @@ import {
   type VisualizationImplementation,
 } from "../src/index.ts";
 import { describeVisualization, GONE, namesOnly } from "./conformance.ts";
+import { crossResults } from "./cross.ts";
+import { describeEveryVisualization } from "./every.ts";
 import { staticContext } from "./helpers.ts";
 
 /**
@@ -40,17 +45,26 @@ interface RankedSettings extends CommonSettings {
 /** Writes text into SVG as text. */
 const escapeText = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 
-/** The rows of the list: each name, its value, and the value's share of the largest. */
+/** What a row needs to be in the list: a number of zero or more, a bar's length. */
+const NEEDS: Need = "zero-or-more";
+
+/**
+ * The rows of the list: each name, its value, and the value's share of the
+ * largest. A row whose value is not what `NEEDS` says is left out here and
+ * counted in `build`.
+ */
 function rows(input: ElementInput<RankedSettings>) {
   const { result, settings } = input;
   const labels = result.data[result.columns.findIndex((c) => c.name === settings.label)];
   const values = result.data[result.columns.findIndex((c) => c.name === settings.value)];
   if (labels === undefined || values === undefined) return [];
-  const out = Array.from({ length: result.rowCount }, (_, row) => ({
-    row,
-    label: String(valueAt(labels, row) ?? ""),
-    value: Number(valueAt(values, row) ?? 0),
-  })).sort((a, b) => b.value - a.value);
+  const out: { row: number; label: string; value: number }[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    const value = valueAt(values, row);
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
+    out.push({ row, label: String(valueAt(labels, row) ?? "(empty)"), value });
+  }
+  out.sort((a, b) => b.value - a.value);
   const largest = Math.max(...out.map((entry) => entry.value), 0);
   return out.map((entry) => ({ ...entry, share: largest > 0 ? entry.value / largest : 0 }));
 }
@@ -111,7 +125,13 @@ const implementation: VisualizationImplementation<RankedSettings> = {
     };
     return { settings, issues: reader.issues };
   },
-  build: ({ result }) => ({ kind: "element", renderer, truncated: result.truncated }),
+  build(input) {
+    // The rows `rows` leaves out, counted: the page says how many and why.
+    const issues = new IssueList(input);
+    const value = input.settings.value;
+    if (value !== null) rowsMeeting(input.table, [{ column: value, need: NEEDS }], issues);
+    return { kind: "element", renderer, truncated: input.result.truncated, issues: issues.issues };
+  },
 };
 
 const ranked: VisualizationDefinition = {
@@ -138,8 +158,12 @@ describeVisualization(ranked, {
   gone: { value: GONE },
 });
 
+const registry = createVisualizationRegistry([...builtinVisualizations(), ranked]);
+
+// Held to what every built-in visualization is held to, with no test of its own.
+describeEveryVisualization(registry, ["ranked-list"]);
+
 describe("a visualization from outside the package", () => {
-  const registry = createVisualizationRegistry([...builtinVisualizations(), ranked]);
   const result = fixtures.revenueByCategory();
   const stats = resultStats(result);
 
@@ -185,6 +209,30 @@ describe("a visualization from outside the package", () => {
     };
     expect(drawsAsImage(pageOnly.drawing)).toBe(false);
     expect(() => drawingToSVG(pageOnly, result, staticContext())).toThrow(/drawn in a page/);
+  });
+
+  it("draws a bar for each number of zero or more, and counts the other rows", async () => {
+    const implementation = await registry.load("ranked-list");
+    const failures: string[] = [];
+    for (const { name, result: each } of crossResults()) {
+      if (!ranked.suitability(each.columns, resultStats(each)).fits) continue;
+      const drawn = drawWith(implementation, "ranked-list", each, {}, staticContext());
+      const column = (drawn.settings as RankedSettings).value;
+      const data = each.data[each.columns.findIndex((entry) => entry.name === column)];
+      let drawable = 0;
+      for (let row = 0; data && row < each.rowCount; row++) {
+        const value = valueAt(data, row);
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0) drawable++;
+      }
+      const left = (drawn.drawing.issues ?? []).reduce((sum, issue) => sum + issue.rows, 0);
+      const widths = [
+        ...drawingToSVG(drawn, each, staticContext()).matchAll(/<rect[^>]* width="(-?[\d.]+)"/g),
+      ];
+      if (widths.length !== drawable || left !== each.rowCount - drawable) {
+        failures.push(`${name}: ${widths.length} bars of ${drawable}, and ${left} counted`);
+      }
+    }
+    expect(failures).toEqual([]);
   });
 
   it("reports clicks as the values its renderer gives, of columns the result has", async () => {

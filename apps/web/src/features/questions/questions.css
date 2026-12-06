@@ -53,28 +53,27 @@
   overflow-wrap: anywhere;
 }
 
-.question-title__input {
+/* The design system's text field, drawn as the title it edits. */
+.question-title .question-title__input {
   width: calc(100% + 12px);
   max-width: calc(100% + 12px);
+  height: auto;
   margin: 0 -6px;
   text-overflow: ellipsis;
   padding: 0 6px;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
+  border-color: transparent;
   color: var(--ink);
   font: inherit;
 }
 
-.question-title__input:hover {
+.question-title .question-title__input:hover {
   border-color: var(--line);
 }
 
-.question-title__input:focus-visible {
+.question-title .question-title__input:focus {
   background: var(--stone-1);
   border-color: var(--line);
-  box-shadow: var(--focus-ring);
-  outline: none;
 }
 
 /* -- The sentence -------------------------------------------------------------- */

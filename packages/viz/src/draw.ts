@@ -1,5 +1,6 @@
-import { NoviError, type ResultSet } from "@novi/core";
+import { type Json, NoviError, type ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
+import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
   SettingIssue,
@@ -8,6 +9,7 @@ import type {
   VizContext,
 } from "./contracts.ts";
 import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
+import type { SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable } from "./table.ts";
@@ -26,7 +28,14 @@ export interface Drawn {
   type: string;
   /** The complete settings, for the panel to show. */
   settings: unknown;
+  /** Every stored setting left out, for the panel to show. */
   issues: SettingIssue[];
+  /**
+   * The issues that change what is drawn from what was stored: every one
+   * but a dropped entry for a column the result no longer has, which draws
+   * nothing. Shown beside the drawing wherever it is drawn.
+   */
+  changed: SettingIssue[];
   stats: ResultStats;
   drawing: Drawing;
 }
@@ -68,6 +77,14 @@ export function drawWith(
   stats: ResultStats = resultStats(result),
 ): Drawn {
   const resolved = implementation.resolve(result.columns, stats, settings);
+  // A chart is never drawn as something it was not saved as: a column chosen
+  // for a part of it that is gone is not filled with another.
+  const stale = staleOf(implementation.panel, resolved.issues, result);
+  if (stale.length > 0) {
+    throw new NoviError("unsupported", staleMessage(stale, context), {
+      details: { stale: stale.map((entry) => ({ ...entry })) },
+    });
+  }
   const columnSettings = columnSettingsOf(resolved.settings);
   const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings, {
     empty: wordsOf(context)("(empty)"),
@@ -80,16 +97,115 @@ export function drawWith(
     settings: resolved.settings,
     context,
   });
+  const all: SettingIssue[] = [
+    ...resolved.issues,
+    ...issues.map((issue) => ({
+      key: "columns",
+      column: issue.column,
+      reason: "invalid" as const,
+      message: issue.message,
+    })),
+  ];
   return {
     type,
     settings: resolved.settings,
-    issues: [
-      ...resolved.issues,
-      ...issues.map((issue) => ({ key: "columns", column: issue.column, message: issue.message })),
-    ],
+    issues: all,
+    changed: all.filter((issue) => issue.reason !== "dropped"),
     stats,
     drawing,
   };
+}
+
+/**
+ * A setting that chose a column for a part of a drawing (an axis, its
+ * slices, a size) which the result no longer has (`gone`), or has but
+ * cannot use there (`unfit`). Such a drawing is not made:
+ * `drawWith` refuses with `unsupported`, naming them in its details.
+ */
+export interface StaleSetting {
+  key: string;
+  /** The setting's label in the panel ("Y axis"), in English. */
+  label: string;
+  /** The column's name as stored. */
+  column: string;
+  /** The column's display name, where the result still has it. */
+  columnLabel?: string | undefined;
+  reason: "gone" | "unfit";
+}
+
+/** The settings of the panel's column pickers left out as gone or unfit. */
+function staleOf(
+  panel: SettingsPanel,
+  issues: readonly SettingIssue[],
+  result: ResultSet,
+): StaleSetting[] {
+  const labels = new Map<string, string>();
+  for (const section of panel.sections) {
+    for (const control of section.controls) {
+      if (control.kind === "column") labels.set(control.key, control.label);
+    }
+  }
+  return issues.flatMap((issue) => {
+    const label = labels.get(issue.key);
+    if (label === undefined || issue.column === undefined) return [];
+    if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
+    const column = columnNamed(result.columns, issue.column);
+    return [
+      {
+        key: issue.key,
+        label,
+        column: issue.column,
+        ...(column ? { columnLabel: column.displayName } : {}),
+        reason: issue.reason,
+      },
+    ];
+  });
+}
+
+/** One line saying which columns are gone, in the context's words. */
+function staleMessage(stale: readonly StaleSetting[], context: VizContext): string {
+  const say = wordsOf(context);
+  return stale
+    .map((entry) =>
+      entry.reason === "gone"
+        ? say("{setting}: “{column}” is no longer in the results.", {
+            setting: say(entry.label),
+            column: entry.column,
+          })
+        : say("{setting}: {column} can no longer be used there.", {
+            setting: say(entry.label),
+            column: entry.columnLabel ?? entry.column,
+          }),
+    )
+    .join(" ");
+}
+
+/**
+ * The stale settings an error from `drawWith` names: a drawing refused
+ * because a column it was saved with is gone, or undefined for any other
+ * error.
+ */
+export function staleSettings(error: unknown): StaleSetting[] | undefined {
+  if (!(error instanceof NoviError) || error.code !== "unsupported") return undefined;
+  const stale: Json | undefined = error.details?.stale;
+  if (!Array.isArray(stale) || stale.length === 0) return undefined;
+  const out: StaleSetting[] = [];
+  for (const entry of stale) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+    const { key, label, column, columnLabel, reason } = entry;
+    if (typeof key !== "string" || typeof label !== "string" || typeof column !== "string") {
+      return undefined;
+    }
+    if (reason !== "gone" && reason !== "unfit") return undefined;
+    out.push({
+      key,
+      label,
+      column,
+      ...(typeof columnLabel === "string" ? { columnLabel } : {}),
+      reason,
+    });
+  }
+  return out;
 }
 
 /** The per-column settings resolved settings carry, if any. */

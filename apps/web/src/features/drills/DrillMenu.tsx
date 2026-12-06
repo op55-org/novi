@@ -5,6 +5,7 @@ import { ChevronRight, Filter, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { t } from "../../i18n/index.ts";
+import { useFloatingContainer } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
 /** An action a page offers for a click before the drills: "Filter this dashboard by Category is Toys". */
@@ -44,6 +45,7 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo }: DrillMenuProps) {
   const open = drills !== null && anchor !== null;
   const own = actions ?? [];
+  const container = useFloatingContainer();
   return (
     <DropdownMenu.Root
       open={open}
@@ -69,7 +71,7 @@ export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo 
           }
         />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content
           className="ui-floating drill-menu"
           align="start"
@@ -109,7 +111,7 @@ export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo 
                     <ChevronRight size={16} aria-hidden />
                   </span>
                 </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal>
+                <DropdownMenu.Portal container={container}>
                   <DropdownMenu.SubContent
                     className="ui-floating drill-menu drill-menu__sub"
                     sideOffset={2}

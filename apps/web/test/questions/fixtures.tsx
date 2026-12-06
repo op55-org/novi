@@ -170,7 +170,7 @@ export function stubFieldValues(lists: Record<string, FilterValues>): string[] {
  * The sentence of a question being edited, as the page holds it: edits go
  * through the page's reducer. `query()` is the question now.
  */
-export function renderSentence(start: StructuredQuery = ordersQuery()) {
+export function renderSentence(start: StructuredQuery = ordersQuery(), timeZone = "UTC") {
   let current = start;
   function Harness() {
     const [state, dispatch] = useReducer(editorReducer, draftOf(start), initialEditor);
@@ -179,6 +179,7 @@ export function renderSentence(start: StructuredQuery = ordersQuery()) {
       <QuestionSentence
         query={state.present.query}
         metadata={metadata}
+        timeZone={timeZone}
         onEdit={(edit: (query: StructuredQuery) => EditResult) => dispatch({ type: "edit", edit })}
       />
     );

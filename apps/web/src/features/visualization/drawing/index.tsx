@@ -3,7 +3,9 @@ import {
   type Drawn,
   drawWith,
   type ResultStats,
+  type StaleSetting,
   type StoredSettings,
+  staleSettings,
   type VisualizationImplementation,
   type VizContext,
 } from "@novi/viz";
@@ -23,6 +25,11 @@ import { TileView } from "./TileView.tsx";
 /** What drawing a result came to. */
 export type DrawOutcome =
   | { status: "drawn"; drawn: Drawn }
+  /**
+   * A column it was saved with for a part of it is gone (or no longer
+   * fits there): it is not drawn as something it was not saved as.
+   */
+  | { status: "stale"; stale: StaleSetting[]; reason: string }
   /** The visualization cannot draw this result (a `NoviError` "unsupported"): why, in words. */
   | { status: "unsupported"; reason: string }
   | { status: "failed"; error: unknown };
@@ -47,6 +54,10 @@ export function draw(
       drawn: drawWith(implementation, type, result, settings, context, stats),
     };
   } catch (error) {
+    const stale = staleSettings(error);
+    if (stale !== undefined && isNoviError(error)) {
+      return { status: "stale", stale, reason: error.message };
+    }
     if (isNoviError(error) && error.code === "unsupported") {
       return { status: "unsupported", reason: error.message };
     }
@@ -64,6 +75,11 @@ export interface DrawingViewProps {
   onRender: (() => void) | undefined;
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
+  /**
+   * The id of the notice beside the drawing, which describes every drawing
+   * but a chart: a chart's own description says what it does not show.
+   */
+  describedBy?: string | undefined;
 }
 
 /** A drawing on screen: a chart, a grid, a pivot, a tile, or an element the visualization draws. */
@@ -75,19 +91,21 @@ export function DrawingView({
   onClick,
   onRender,
   headerSort,
+  describedBy,
 }: DrawingViewProps) {
   const { drawing } = drawn;
   const common = { result, label, onClick, onRender };
+  const described = { describedBy };
   return (
     <DrawBoundary guarding={drawing}>
       {drawing.kind === "chart" ? (
         <ChartView drawing={drawing} {...common} />
       ) : drawing.kind === "grid" ? (
-        <GridView drawing={drawing} headerSort={headerSort} {...common} />
+        <GridView drawing={drawing} headerSort={headerSort} {...common} {...described} />
       ) : drawing.kind === "pivot" ? (
-        <PivotView drawing={drawing} {...common} />
+        <PivotView drawing={drawing} {...common} {...described} />
       ) : drawing.kind === "tile" ? (
-        <TileView drawing={drawing} {...common} />
+        <TileView drawing={drawing} {...common} {...described} />
       ) : (
         <ElementView
           key={drawn.type}
@@ -95,6 +113,7 @@ export function DrawingView({
           settings={drawn.settings}
           size={size}
           {...common}
+          {...described}
         />
       )}
     </DrawBoundary>

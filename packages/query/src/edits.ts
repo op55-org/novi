@@ -29,6 +29,7 @@ import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
+import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
 import { filterText } from "./sentence.ts";
@@ -807,7 +808,61 @@ function settle(
       }),
     };
   }
+  const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
+  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
+  const unsupported = context.supports
+    ? newlyUnsupported(
+        resolvedBefore.diagnostics,
+        resolve(query, context.metadata, context).diagnostics,
+      )
+    : undefined;
+  if (unsupported) return refuse(before, unsupported);
   return { query, dropped };
+}
+
+/**
+ * Why `after` uses a function the data source cannot run more often than
+ * `before` did (`supports` leaves it out); undefined when it does not. A
+ * question that used one already can still be changed in other ways.
+ */
+function newlyUnsupported(
+  before: readonly Diagnostic[],
+  after: readonly Diagnostic[],
+): string | undefined {
+  const counts = new Map<string, number>();
+  for (const diagnostic of before) {
+    if (diagnostic.code !== "unsupported-function") continue;
+    counts.set(diagnostic.message, (counts.get(diagnostic.message) ?? 0) + 1);
+  }
+  for (const diagnostic of after) {
+    if (diagnostic.code !== "unsupported-function") continue;
+    const left = counts.get(diagnostic.message) ?? 0;
+    if (left === 0) return diagnostic.message;
+    counts.set(diagnostic.message, left - 1);
+  }
+  return undefined;
+}
+
+/**
+ * The name of a table `after` reads that `before` did not and that the
+ * metadata says the person may not build on; undefined when there is none.
+ * A query that read such a table already may still be changed: removing a
+ * part, choosing other data, or anything else that brings no new one in.
+ */
+function newlyBlocked(
+  before: StructuredQuery,
+  after: StructuredQuery,
+  metadata: MetadataProvider,
+): string | undefined {
+  const key = (ref: { schema: string | null; table: string }) =>
+    `${ref.schema ?? ""}\u0000${ref.table}`;
+  const read = new Set(requiredMetadata(before, metadata).tables.map(key));
+  for (const ref of requiredMetadata(after, metadata).tables) {
+    if (read.has(key(ref))) continue;
+    const relation = metadata.table(ref);
+    if (relation?.buildable === false) return relation.displayName;
+  }
+  return undefined;
 }
 
 /** What people called a part, for the list of what an edit dropped. */

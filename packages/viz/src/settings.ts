@@ -30,6 +30,7 @@ export class SettingsReader {
   private wrong(key: string, expected: string): void {
     this.issues.push({
       key,
+      reason: "invalid",
       message: `The setting "${key}" should be ${expected}; it was left out.`,
     });
   }
@@ -76,10 +77,16 @@ export class SettingsReader {
     return null;
   }
 
-  private gone(key: string, name: string): void {
+  /**
+   * A stored column the result no longer has: `gone` where it chose what a
+   * part of the drawing shows, `dropped` where it was one of a list that
+   * keeps the rest.
+   */
+  private gone(key: string, name: string, reason: "gone" | "dropped" = "gone"): void {
     this.issues.push({
       key,
       column: name,
+      reason,
       message: `The column "${name}" is no longer in the results, so the chart no longer uses it.`,
     });
   }
@@ -88,7 +95,8 @@ export class SettingsReader {
     this.issues.push({
       key,
       column: name,
-      message: `The column "${name}" cannot be used there, so the chart chose another.`,
+      reason: "unfit",
+      message: `The column "${name}" cannot be used there.`,
     });
   }
 
@@ -119,6 +127,8 @@ export class SettingsReader {
   /**
    * Several columns: those stored that the result has and `accept` takes,
    * in the stored order; `fallback()` when none are left (or fewer than `min`).
+   * A list that may be empty (`min` 0) keeps the rest of its columns when
+   * one is gone; any other names what a part of the drawing shows.
    */
   columnList(
     key: string,
@@ -137,7 +147,7 @@ export class SettingsReader {
     for (const entry of value) {
       if (typeof entry !== "string") continue;
       const column = columnNamed(this.columns, entry);
-      if (column === undefined) this.gone(key, entry);
+      if (column === undefined) this.gone(key, entry, min === 0 ? "dropped" : "gone");
       else if (!accept(column)) this.unfit(key, entry);
       else if (!kept.includes(entry)) kept.push(entry);
     }
@@ -182,7 +192,7 @@ export class SettingsReader {
     });
     const kept: Record<string, ColumnSettings> = {};
     for (const [name, settings] of Object.entries(all)) {
-      if (columnNamed(this.columns, name) === undefined) this.gone(key, name);
+      if (columnNamed(this.columns, name) === undefined) this.gone(key, name, "dropped");
       else kept[name] = settings;
     }
     return kept;

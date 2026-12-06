@@ -80,6 +80,10 @@ describe("the sample data source", () => {
       expect(sources.datasources.map((source) => source.name)).toEqual(["Sample data"]);
       const sample = sources.datasources[0]!;
       expect(sample.engine).toBe("sqlite");
+      // What its engine can run, from its dialect: the builder offers only these.
+      expect(sample.functions).toContain("count");
+      expect(sample.functions).not.toContain("median");
+      expect(sample.functions).not.toContain("approx-distinct");
 
       // The sync it queued reads the real file through the real driver.
       await server.novi.services.jobs.runDue();
