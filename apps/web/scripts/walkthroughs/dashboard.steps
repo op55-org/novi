@@ -180,7 +180,7 @@
   expect=role=region[name="Before revision" s] >> css=.viz-tile
   eval=(() => { window.walkthroughSeen = new Set(); const look = () => { const card = document.querySelector(".dash-card"); if (!card) return; const title = card.querySelector(".dash-card__title")?.textContent ?? ""; const value = card.querySelector(".viz-tile")?.textContent ?? ""; const marked = card.querySelector("[data-stale]") !== null ? true : card.querySelector(".viz[aria-busy=true]") !== null; if (value) window.walkthroughSeen.add(JSON.stringify([title, value, marked])); }; look(); new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); })()
   eval=(async () => { const id = sessionStorage.getItem("walkthrough.revision"); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const stage = { ...read.query.stages[0], filters: [{ type: "call", fn: "=", args: [{ type: "column", name: "status" }, { type: "literal", value: "Completed" }] }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, name: "After revision", query: { ...read.query, stages: [stage] } }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); })()
-  click=role=button[name="Refresh"]
+  click=role=button[name="Refresh" s]
   expect=role=region[name="After revision" s] >> css=.viz-tile
   expect-none=css=.dash-card [data-stale]
   expect-none=css=.dash-card .viz[aria-busy="true"]
