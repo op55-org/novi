@@ -65,7 +65,9 @@ the screen they belong to.
 - Joins, custom columns, and filters written as expressions are read in the
   sentence but cannot yet be changed in it; they can be removed.
 - Stopping a run leaves no answer, or keeps the answer from before the last
-  change; Run again starts it over.
+  change, quieter and not clickable; Run starts it over.
+- An unsaved question is kept in its browser tab only, for the person who
+  made it: to share a question, save it. Signing out forgets it.
 - A run that waits says so: it may queue behind other questions on the same
   data source before it runs in the database.
 
