@@ -82,6 +82,12 @@ export interface Compiled {
    */
   digits?: { precision: number; scale: number } | undefined;
   /**
+   * For a number read from the database whose type it did not report: how
+   * wide it may be is not known, so a dialect that must know to compute
+   * exactly refuses to compute with it rather than assume a width.
+   */
+  widthUnknown?: boolean | undefined;
+  /**
    * For a table's column read as text from a stored type that is not
    * text (`Dialect.storedText`): the column as stored, and how to compare
    * it as stored.

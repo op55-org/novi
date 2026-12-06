@@ -1,4 +1,11 @@
-import type { ColumnInfo, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type {
+  ColumnInfo,
+  NativeQuery,
+  QueryColumn,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+} from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -132,10 +139,55 @@ function relation(engine: EngineId): RelationInfo {
   };
 }
 
-function compileFor(dialect: Dialect, relations: RelationInfo[], query: StructuredQuery) {
-  const resolved = resolve(query, metadataFrom(relations));
+function compileFor(
+  dialect: Dialect,
+  relations: RelationInfo[],
+  query: StructuredQuery,
+  native?: { columns: QueryColumn[]; query: NativeQuery },
+) {
+  const questions: Record<string, { name: string; columns: QueryColumn[] }> =
+    native === undefined ? {} : { [NATIVE]: { name: "Texts", columns: native.columns } };
+  const resolved = resolve(query, metadataFrom(relations, questions));
   expect(resolved.diagnostics).toEqual([]);
-  return compile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 }).request;
+  return compile(resolved, dialect, {
+    reportTimeZone: "UTC",
+    weekStart: 1,
+    ...(native === undefined
+      ? {}
+      : { questions: { [NATIVE]: { type: "native" as const, query: native.query, values: {} } } }),
+  }).request;
+}
+
+/**
+ * How a question reads the test table: as a table, or as a native question
+ * (`SELECT *`) whose columns carry the types its driver reports.
+ */
+type Through = "table" | "native question";
+const NATIVE = "texts";
+
+/** The test table as a native question, its columns with the driver's type names. */
+function nativeOf(engine: EngineId): { columns: QueryColumn[]; query: NativeQuery } {
+  const schema = SCHEMAS[engine];
+  return {
+    columns: relation(engine).columns.map((column) => ({
+      name: column.name,
+      displayName: column.displayName,
+      baseType: column.baseType,
+      kind: "raw",
+      role: "dimension",
+      databaseType:
+        engine === "clickhouse" && column.name !== "id"
+          ? `Nullable(${column.databaseType})`
+          : (column.databaseType ?? undefined),
+    })),
+    query: {
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      text: `select * from ${schema === null ? "" : `"${schema}".`}"${TABLE}"`,
+      tags: [],
+    },
+  };
 }
 
 const tableQuery = (schema: string | null, table: string, stage: Stage): StructuredQuery => ({
@@ -146,22 +198,43 @@ const tableQuery = (schema: string | null, table: string, stage: Stage): Structu
   stages: [stage],
 });
 
-const compiled = (engine: Engine, stage: Stage) =>
-  compileFor(engine.dialect, [relation(engine.id)], tableQuery(SCHEMAS[engine.id], TABLE, stage));
+const compiled = (engine: Engine, stage: Stage, through: Through = "table") =>
+  through === "table"
+    ? compileFor(
+        engine.dialect,
+        [relation(engine.id)],
+        tableQuery(SCHEMAS[engine.id], TABLE, stage),
+      )
+    : compileFor(
+        engine.dialect,
+        [relation(engine.id)],
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "question", questionId: NATIVE },
+          stages: [stage],
+        },
+        nativeOf(engine.id),
+      );
 
 const text = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
 /** The statement's rows, as text. */
-async function rows(engine: Engine, stage: Stage): Promise<(string | null)[][]> {
-  const request = compiled(engine, stage);
+async function rows(
+  engine: Engine,
+  stage: Stage,
+  through: Through = "table",
+): Promise<(string | null)[][]> {
+  const request = compiled(engine, stage, through);
   const result = await engine.raw(request.text, request.params, request.kinds);
   return result.map((row) => row.map(text));
 }
 
 /** The statement's last column, as text. */
-const last = async (engine: Engine, stage: Stage) =>
-  (await rows(engine, stage)).map((row) => row[row.length - 1] ?? null);
+const last = async (engine: Engine, stage: Stage, through: Through = "table") =>
+  (await rows(engine, stage, through)).map((row) => row[row.length - 1] ?? null);
 
 let engines: Engine[] = [];
 beforeAll(async () => {
@@ -192,109 +265,164 @@ const textOrder = (values: readonly (string | null)[]) =>
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 const cases = Object.entries(COLUMNS).flatMap(([engine, columns]) =>
-  (columns ?? []).map((column) => ({ engine: engine as EngineId, column })),
+  (columns ?? []).flatMap((column) =>
+    (["table", "native question"] as const).map((through) => ({
+      engine: engine as EngineId,
+      column,
+      through,
+    })),
+  ),
 );
 
-describe.each(cases)("$column.type on $engine", ({ engine: id, column }) => {
-  const engine = () => engines.find((each) => each.id === id);
-  const name = column.name;
-  const sorted = textOrder(column.values);
-  const present = (keep: (value: string) => boolean) =>
-    column.values.filter((value): value is string => value !== null && keep(value));
-  const filtered = (on: Engine, filter: ReturnType<typeof call>) =>
-    last(on, { filters: [filter], fields: [col("id"), col(name)], orderBy: [byId] });
+describe.each(cases)(
+  "$column.type on $engine, read as a $through",
+  ({ engine: id, column, through }) => {
+    const engine = () => engines.find((each) => each.id === id);
+    const name = column.name;
+    const sorted = textOrder(column.values);
+    const present = (keep: (value: string) => boolean) =>
+      column.values.filter((value): value is string => value !== null && keep(value));
+    const filtered = (on: Engine, filter: ReturnType<typeof call>) =>
+      last(on, { filters: [filter], fields: [col("id"), col(name)], orderBy: [byId] }, through);
 
-  it("sorts as text, missing last", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const order = (direction: "asc" | "desc") =>
-      last(on, { fields: [col(name)], orderBy: [{ by: col(name), direction }] });
-    expect(await order("asc")).toEqual([...sorted, null]);
-    expect(await order("desc")).toEqual([...[...sorted].reverse(), null]);
-  });
-
-  it("takes its smallest and largest as text", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const extreme = (fn: string) =>
-      last(on, { aggregations: [{ name: "v", expr: call(fn, [col(name)]) }] });
-    expect(await extreme("min")).toEqual([sorted[0]]);
-    expect(await extreme("max")).toEqual([sorted[sorted.length - 1]]);
-  });
-
-  it("compares by order as text", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const pivot = sorted[1] as string;
-    expect(await filtered(on, call("<", [col(name), lit(pivot)]))).toEqual(
-      present((value) => value < pivot),
-    );
-    expect(await filtered(on, call(">=", [col(name), lit(pivot)]))).toEqual(
-      present((value) => value >= pivot),
-    );
-  });
-
-  it("finds one value, and none for text the type cannot hold", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const one = column.values[1] as string;
-    expect(await filtered(on, call("=", [col(name), lit(one)]))).toEqual([one]);
-    // A missing value is not the value.
-    expect(await filtered(on, call("!=", [col(name), lit(one)]))).toEqual(
-      column.values.filter((value) => value !== one),
-    );
-    for (const foreign of column.foreign) {
-      expect(await filtered(on, call("=", [col(name), lit(foreign)]))).toEqual([]);
-    }
-    const list = [lit(one), ...column.foreign.map((value) => lit(value))];
-    expect(await filtered(on, call("in", [col(name), ...list]))).toEqual([one]);
-    // Two columns stored alike, compared as stored where the dialect can.
-    expect(await filtered(on, call("=", [col(name), col(name)]))).toEqual(present(() => true));
-  });
-
-  it("compares the stored column for one value where it can", () => {
-    const on = engine();
-    if (on === undefined) return;
-    const request = compiled(on, {
-      filters: [call("=", [col(name), lit("x")])],
-      fields: [col(name)],
+    it("sorts as text, missing last", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const order = (direction: "asc" | "desc") =>
+        last(on, { fields: [col(name)], orderBy: [{ by: col(name), direction }] }, through);
+      expect(await order("asc")).toEqual([...sorted, null]);
+      expect(await order("desc")).toEqual([...[...sorted].reverse(), null]);
     });
-    const where = (request.text.split("WHERE")[1] ?? "").trimStart();
-    const quoted = id === "clickhouse" ? `t0.\`${name}\`` : `t0."${name}"`;
-    expect(where.startsWith(`(${quoted} = `)).toBe(column.stored);
-  });
 
-  it("is text to text functions", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const scalar = (fn: string) =>
-      last(on, {
-        custom: [{ name: "f", expr: call(fn, [col(name)]) }],
-        fields: [col("id"), { type: "custom", name: "f" }],
-        orderBy: [byId],
+    it("takes its smallest and largest as text", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const extreme = (fn: string) =>
+        last(on, { aggregations: [{ name: "v", expr: call(fn, [col(name)]) }] }, through);
+      expect(await extreme("min")).toEqual([sorted[0]]);
+      expect(await extreme("max")).toEqual([sorted[sorted.length - 1]]);
+    });
+
+    it("compares by order as text", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const pivot = sorted[1] as string;
+      expect(await filtered(on, call("<", [col(name), lit(pivot)]))).toEqual(
+        present((value) => value < pivot),
+      );
+      expect(await filtered(on, call(">=", [col(name), lit(pivot)]))).toEqual(
+        present((value) => value >= pivot),
+      );
+    });
+
+    it("finds one value, and none for text the type cannot hold", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const one = column.values[1] as string;
+      expect(await filtered(on, call("=", [col(name), lit(one)]))).toEqual([one]);
+      // A missing value is not the value.
+      expect(await filtered(on, call("!=", [col(name), lit(one)]))).toEqual(
+        column.values.filter((value) => value !== one),
+      );
+      for (const foreign of column.foreign) {
+        expect(await filtered(on, call("=", [col(name), lit(foreign)]))).toEqual([]);
+      }
+      const list = [lit(one), ...column.foreign.map((value) => lit(value))];
+      expect(await filtered(on, call("in", [col(name), ...list]))).toEqual([one]);
+      // Two columns stored alike, compared as stored where the dialect can.
+      expect(await filtered(on, call("=", [col(name), col(name)]))).toEqual(present(() => true));
+    });
+
+    it("finds one value beside custom columns built on each other", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const one = column.values[1] as string;
+      // The filter reads the deepest custom column, so it is applied after the
+      // selects that compute them, which pass the column on.
+      const found = await last(
+        on,
+        {
+          custom: [
+            { name: "upper", expr: call("upper", [col(name)]) },
+            { name: "again", expr: call("lower", [{ type: "custom", name: "upper" }]) },
+          ],
+          filters: [
+            call("and", [
+              call("=", [col(name), lit(one)]),
+              call("not-null", [{ type: "custom", name: "again" }]),
+            ]),
+          ],
+          fields: [col("id"), col(name)],
+          orderBy: [byId],
+        },
+        through,
+      );
+      expect(found).toEqual([one]);
+    });
+
+    it("compares the stored column for one value where it can", () => {
+      const on = engine();
+      if (on === undefined) return;
+      const request = compiled(
+        on,
+        { filters: [call("=", [col(name), lit("x")])], fields: [col(name)] },
+        through,
+      );
+      const where = (request.text.split("WHERE")[1] ?? "").trimStart();
+      // A table's column by its name; a native question's by its position.
+      const position = (COLUMNS[id] ?? []).indexOf(column) + 1;
+      const quoted =
+        through === "native question"
+          ? `t\\d+\\.c${position}`
+          : id === "clickhouse"
+            ? `t0\\.\\\`${name}\\\``
+            : `t0\\."${name}"`;
+      expect({ where, stored: new RegExp(`^\\(${quoted} = `).test(where) }).toEqual({
+        where,
+        stored: column.stored,
       });
-    expect(await scalar("upper")).toEqual(
-      column.values.map((value) => value?.toUpperCase() ?? null),
-    );
-    expect(await scalar("length")).toEqual(
-      column.values.map((value) => (value === null ? null : String([...value].length))),
-    );
-    const needle = (sorted[0] as string).slice(0, 2).toUpperCase();
-    expect(await filtered(on, call("contains", [col(name), lit(needle)]))).toEqual(
-      present((value) => value.toUpperCase().includes(needle)),
-    );
-  });
-
-  it("groups by its text", async () => {
-    const on = engine();
-    if (on === undefined) return;
-    const groups = await rows(on, {
-      breakouts: [{ name: "g", expr: col(name) }],
-      aggregations: [{ name: "n", expr: call("count", []) }],
     });
-    expect(groups.map((row) => row[0] ?? null)).toEqual([...sorted, null]);
-  });
-});
+
+    it("is text to text functions", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const scalar = (fn: string) =>
+        last(
+          on,
+          {
+            custom: [{ name: "f", expr: call(fn, [col(name)]) }],
+            fields: [col("id"), { type: "custom", name: "f" }],
+            orderBy: [byId],
+          },
+          through,
+        );
+      expect(await scalar("upper")).toEqual(
+        column.values.map((value) => value?.toUpperCase() ?? null),
+      );
+      expect(await scalar("length")).toEqual(
+        column.values.map((value) => (value === null ? null : String([...value].length))),
+      );
+      const needle = (sorted[0] as string).slice(0, 2).toUpperCase();
+      expect(await filtered(on, call("contains", [col(name), lit(needle)]))).toEqual(
+        present((value) => value.toUpperCase().includes(needle)),
+      );
+    });
+
+    it("groups by its text", async () => {
+      const on = engine();
+      if (on === undefined) return;
+      const groups = await rows(
+        on,
+        {
+          breakouts: [{ name: "g", expr: col(name) }],
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        },
+        through,
+      );
+      expect(groups.map((row) => row[0] ?? null)).toEqual([...sorted, null]);
+    });
+  },
+);
 
 describe("text on engines with no server here", () => {
   const where = (dialect: Dialect, type: string, operator: "=" | "<") =>

@@ -47,9 +47,21 @@ const DECIMAL_SIZES: Record<string, number> = { "32": 9, "64": 18, "128": 38, "2
  * A whole number the dialect cannot place is taken as one of 20 digits: the
  * dialect tags every wider value it writes, and a column, a constant, and
  * a carried result all say theirs, so what is left (a count, a length, a
- * part of a time) is at most 64 bits.
+ * part of a time) is at most 64 bits. A column whose type the database did
+ * not report says so (`Compiled.widthUnknown`), and is not computed with.
  */
 const UNPLACED_WHOLE: Digits = { precision: 20, scale: 0 };
+
+const WIDTH_UNKNOWN =
+  "The database did not say how large these numbers may be, so Novi does not offer this calculation on them.";
+
+/** An exact operand read from the database without its type, and nothing else that says how wide it is. */
+const unplaceable = (value: Compiled): boolean =>
+  isExact(value) &&
+  value.widthUnknown === true &&
+  value.digits === undefined &&
+  value.literal === undefined &&
+  value.databaseType === undefined;
 
 /** Rows a table may have, as digits a sum may add: 15 holds 10^15 rows. */
 const ROW_DIGITS = 15;
@@ -92,6 +104,7 @@ function literalDigits(value: string | number): Digits | null {
 
 /** What is known of an exact operand's digits; null where it cannot be placed. */
 function digitsOf(value: Compiled): Digits | null {
+  if (unplaceable(value)) return null;
   if (value.digits !== undefined) return value.digits;
   const literal = value.literal?.value;
   if (typeof literal === "number" || typeof literal === "string") {
@@ -105,7 +118,9 @@ function digitsOf(value: Compiled): Digits | null {
   return value.type === "integer" ? UNPLACED_WHOLE : null;
 }
 
-const isExact = (value: Compiled): boolean => value.type === "integer" || value.type === "decimal";
+function isExact(value: Compiled): boolean {
+  return value.type === "integer" || value.type === "decimal";
+}
 
 /** The type to compute a result of `digits` in, as a conversion of an operand of `scale`; null past 76 digits. */
 function holder(digits: Digits, whole: boolean): ((value: Sql, scale: number) => Sql) | null {
@@ -138,6 +153,7 @@ function exactly(
   result: (digits: Digits[]) => Digits,
   write: (operands: Sql[]) => Sql,
 ): Compiled | null {
+  if (context.args.some(unplaceable)) return context.unsupported(WIDTH_UNKNOWN);
   if (!context.args.every(isExact)) return null;
   const digits = context.args.map(digitsOf);
   if (digits.some((each) => each === null)) return null;
@@ -181,6 +197,7 @@ const growing =
   (name: string, fallback: FunctionWriter): FunctionWriter =>
   (context) => {
     const value = context.args[0] as Compiled;
+    if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
     if (!isExact(value)) return fallback(context);
     const digits = digitsOf(value);
     if (digits === null) return fallback(context);
@@ -258,6 +275,7 @@ export function exactWriters(options: {
     ),
     round: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       if (!isExact(value)) return options.roundDouble(context);
       const digits = digitsOf(value);
       if (digits === null) return options.roundDouble(context);
@@ -276,6 +294,7 @@ export function exactWriters(options: {
     ceil: growing("ceil", STANDARD_FUNCTIONS.ceil as FunctionWriter),
     bin: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       const digits = isExact(value) ? digitsOf(value) : null;
       if (digits === null) return (STANDARD_FUNCTIONS.bin as FunctionWriter)(context);
       const binning = context.call.binning;
@@ -309,6 +328,7 @@ export function exactWriters(options: {
     },
     sum: (context) => {
       const value = first(context);
+      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       const digits = isExact(value) ? digitsOf(value) : null;
       if (digits === null) return { sql: options.sum(value.sql), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };

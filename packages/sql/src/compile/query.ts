@@ -69,6 +69,12 @@ export const MAX_TABLE_READS = 256;
 interface SubqueryColumn extends Carried {
   /** Its generated alias in the subquery (`c3`). */
   alias: string;
+  /**
+   * Whether the value is as the database stores it, the dialect's
+   * treatment of its type (`Dialect.storedText`) not yet applied: a native
+   * question's column. A column a stage computed holds what it computed.
+   */
+  stored?: boolean | undefined;
 }
 
 /**
@@ -76,7 +82,7 @@ interface SubqueryColumn extends Carried {
  * the select or stage after: its type, how it reads as a time, and what a
  * dialect knows of its width.
  */
-type Carried = Pick<Compiled, "type" | "time" | "databaseType" | "digits">;
+type Carried = Pick<Compiled, "type" | "time" | "databaseType" | "digits" | "widthUnknown">;
 
 /** The facts of `value` that a column holding it keeps (`Carried`). */
 const carried = (value: Carried): Carried => ({
@@ -84,7 +90,11 @@ const carried = (value: Carried): Carried => ({
   time: value.time,
   databaseType: value.databaseType,
   digits: value.digits,
+  widthUnknown: value.widthUnknown,
 });
+
+/** Whether a value of `type` is a number whose width a dialect may need to know. */
+const exactNumber = (type: Compiled["type"]): boolean => type === "integer" || type === "decimal";
 
 /** Something a stage reads from: a table, a subquery, or a common table expression. */
 interface FromItem {
@@ -349,6 +359,8 @@ export class QueryCompiler {
       nested: true,
     });
     this.ctes.push(sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`);
+    // What the driver said of each column travels with it, so the dialect
+    // treats it as it treats a table's column of that type.
     return {
       sql: sql`${raw(cte)} AS ${raw(alias)}`,
       alias,
@@ -356,6 +368,9 @@ export class QueryCompiler {
         alias: `c${index}`,
         type: column.baseType,
         time: nativeTime(column, this.statement.dialect),
+        databaseType: column.databaseType,
+        widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
+        stored: true,
       })),
     };
   }
@@ -366,11 +381,13 @@ export class QueryCompiler {
     const info = column.read.info;
     const databaseType = info.databaseType ?? undefined;
     if (column.baseType === "string" && databaseType !== undefined) {
-      const text = this.statement.dialect.storedText?.(reference, databaseType);
-      if (text !== undefined) return { sql: text.sql, type: "string", storedText: text };
+      const text = this.storedText(reference, databaseType);
+      if (text !== undefined) return text;
     }
-    if (!isTemporal(column.baseType))
-      return { sql: reference, type: column.baseType, databaseType };
+    if (!isTemporal(column.baseType)) {
+      const widthUnknown = exactNumber(column.baseType) && databaseType === undefined;
+      return { sql: reference, type: column.baseType, databaseType, widthUnknown };
+    }
     const storage =
       info.temporalStorage ??
       (column.baseType === "date" ? "date" : this.statement.dialect.defaultTemporalStorage);
@@ -385,6 +402,30 @@ export class QueryCompiler {
       stored: { storage, column: reference },
       databaseType,
     };
+  }
+
+  /**
+   * A subquery's column: as it holds it, or, for a value as the database
+   * stores it (a native question's), read as the dialect reads a table's
+   * column of that type.
+   */
+  private subqueryColumn(reference: Sql, found: SubqueryColumn): Compiled {
+    if (found.stored && found.type === "string" && found.databaseType !== undefined) {
+      const text = this.storedText(reference, found.databaseType);
+      if (text !== undefined) return text;
+    }
+    return { sql: reference, ...carried(found) };
+  }
+
+  /**
+   * A column stored as `databaseType` read as text (`Dialect.storedText`),
+   * or undefined where the type behaves as text. The type stays with the
+   * value, so a select that passes the stored column on can read it again.
+   */
+  private storedText(reference: Sql, databaseType: string): Compiled | undefined {
+    const text = this.statement.dialect.storedText?.(reference, databaseType);
+    if (text === undefined) return undefined;
+    return { sql: text.sql, type: "string", storedText: text, databaseType };
   }
 
   /** Refuses a step whose aggregates the dialect cannot compute together (`Dialect.aggregateConflict`). */
@@ -440,7 +481,7 @@ export class QueryCompiler {
       if (column.read.type === "table") return this.tableColumn(item.alias, column);
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
-      return { sql: sql`${raw(item.alias)}.${raw(found.alias)}`, ...carried(found) };
+      return this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
     };
 
     const inputReader: ColumnReader = {
@@ -649,7 +690,8 @@ export class QueryCompiler {
       for (const column of columns) {
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
-        select.push(sql`${value.stored?.column ?? value.sql} AS ${raw(alias)}`);
+        const stored = value.storedText?.column ?? value.stored?.column ?? value.sql;
+        select.push(sql`${stored} AS ${raw(alias)}`);
       }
       for (const index of known.keys()) {
         const value = known.get(index) as Compiled;
@@ -686,7 +728,11 @@ export class QueryCompiler {
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
           const reference = sql`${raw(alias)}.${raw(passed)}`;
           if (column.read.type === "table") return this.storedColumn(reference, column);
-          return { sql: reference, ...carried(inputReader.column(column)) };
+          const original = inputReader.column(column);
+          if (original.storedText !== undefined && original.databaseType !== undefined) {
+            return this.storedText(reference, original.databaseType) ?? original;
+          }
+          return { sql: reference, ...carried(original) };
         },
         output: () => ({ sql: raw("NULL"), type: "unknown" }),
       };

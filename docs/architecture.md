@@ -423,6 +423,13 @@ as saved, and once changed says which table and keeps what repairs it.
   and column names do, always quoted, exactly as the database reports them.
 - Every value is a bound parameter, with a cast where the engine needs one.
   A limit is written as a checked integer.
+- What the driver said of a column (its database type) travels with it
+  through every boundary: a stage, a saved question, a native question,
+  the selects that compute custom columns. The dialect treats it there as
+  it treats a table's column of that type (widening, checked arithmetic,
+  text stored as another type). A number whose width the database did not
+  report is not computed with where the dialect must know it (ClickHouse,
+  whose arithmetic wraps); it is never assumed to be 64 bits.
 - A row policy is applied where a table is read: the table is replaced by
   `(SELECT * FROM table WHERE policy)` at every reference (the source, a
   join, a foreign-key join, a nested question), before joins and

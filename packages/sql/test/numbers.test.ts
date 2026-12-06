@@ -516,3 +516,70 @@ describe("DuckDB's widest unsigned whole numbers", () => {
     expect(await ids(call("=", [x, col("y")]))).toEqual(["unsupported-function"]);
   });
 });
+
+describe("a native question's numbers", () => {
+  it("are computed with as the driver typed them, and not at all where their width is unknown", async () => {
+    for (const engine of engines) {
+      const schema = SCHEMAS[engine.id];
+      const native = {
+        type: "native" as const,
+        version: 1 as const,
+        datasourceId: DATASOURCE,
+        text: `select i32 from ${schema === null ? "" : `"${schema}".`}"${TABLE}"`,
+        tags: [],
+      };
+      const sum = async (databaseType: string | undefined) => {
+        const metadata = metadataFrom([relation(engine.id)], {
+          n: {
+            name: "N",
+            columns: [
+              {
+                name: "i32",
+                displayName: "i32",
+                baseType: "integer",
+                kind: "raw",
+                role: "dimension",
+                ...(databaseType === undefined ? {} : { databaseType }),
+              },
+            ],
+          },
+        });
+        const resolved = resolve(
+          {
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "question", questionId: "n" },
+            stages: [
+              {
+                custom: [{ name: "v", expr: call("+", [col("i32"), col("i32")]) }],
+                fields: [{ type: "custom", name: "v" }],
+              },
+            ],
+          },
+          metadata,
+        );
+        const result = tryCompile(resolved, engine.dialect, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+          questions: { n: { type: "native", query: native, values: {} } },
+        });
+        if (!result.ok) return result.diagnostics.map((diagnostic) => diagnostic.message);
+        const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+        return run(engine, result.request, result.decoding, zones);
+      };
+      expect({ engine: engine.id, typed: await sum(TYPES[engine.id].int) }).toEqual({
+        engine: engine.id,
+        typed: [[4294967294]],
+      });
+      // ClickHouse's arithmetic wraps in a type too narrow, so it must know the width.
+      expect({ engine: engine.id, untyped: await sum(undefined) }).toEqual({
+        engine: engine.id,
+        untyped:
+          engine.id === "clickhouse"
+            ? [expect.stringContaining("did not say how large")]
+            : [[4294967294]],
+      });
+    }
+  });
+});
