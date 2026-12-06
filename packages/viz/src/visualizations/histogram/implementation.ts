@@ -130,16 +130,25 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     let mark: ChartMark;
     if (x.binning !== undefined) {
       // Bins the query made: each row is a bin, at its lower edge. Drawn at
-      // the bins' middles so each falls inside its own bin, weighted by its value.
+      // the bins' middles so each falls inside its own bin, weighted by its
+      // value, in bins of the query's width starting at the smallest edge:
+      // Herceg leaves out values below a fixed start, and an edge lies on
+      // the origin's alignment, whichever side of the origin it is.
       const { width, origin } = x.binning;
       const edges = input.table.numbers(x.name);
       const weights = value ? input.table.numbers(value.name) : undefined;
       const centers = new Float64Array(input.table.length);
       const heights = new Float64Array(input.table.length);
+      let lowest = Number.POSITIVE_INFINITY;
       for (let row = 0; row < input.table.length; row++) {
-        centers[row] = (edges[row] ?? Number.NaN) + width / 2;
+        const edge = edges[row] ?? Number.NaN;
+        centers[row] = edge + width / 2;
         heights[row] = weights ? (weights[row] ?? 0) : 1;
+        if (Number.isFinite(edge)) lowest = Math.min(lowest, edge);
       }
+      const start = Number.isFinite(lowest)
+        ? origin + Math.floor((lowest - origin) / width) * width
+        : origin;
       const columns: Record<string, ColumnInput> = {
         [x.name]: centers,
         [value?.name ?? "__rows"]: heights,
@@ -149,7 +158,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         id: "histogram",
         x: x.name,
         weight: value?.name ?? "__rows",
-        bins: { step: width, start: origin },
+        bins: { step: width, start },
         fill: color,
         fillOpacity: 0.9,
       });
