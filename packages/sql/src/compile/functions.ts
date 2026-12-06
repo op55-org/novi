@@ -114,6 +114,8 @@ const notEqual: FunctionWriter = (context) => {
 /**
  * `value IN (…)`, split into several joined by `OR` past the dialect's
  * longest list. The missing constant in the list matches a missing value.
+ * Text read from a stored type compares each value as one value is
+ * compared (`storedEquality`), so the engine can still use the column.
  */
 const inList: FunctionWriter = (context) => {
   const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
@@ -122,6 +124,10 @@ const inList: FunctionWriter = (context) => {
   const parts: Sql[] = [];
   if (subject.time !== undefined) {
     for (const value of values) parts.push(context.time.compare("=", subject, value));
+  } else if (subject.storedText !== undefined) {
+    for (const value of values) {
+      parts.push(storedEquality(subject, value) ?? sql`(${subject.sql} = ${value.sql})`);
+    }
   } else {
     const size = Math.max(1, context.dialect.maxInList);
     for (let start = 0; start < values.length; start += size) {

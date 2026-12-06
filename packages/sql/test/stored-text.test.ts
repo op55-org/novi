@@ -360,15 +360,13 @@ describe.each(cases)(
       expect(found).toEqual([one]);
     });
 
-    it("compares the stored column for one value where it can", () => {
+    it("compares the stored column for one value, or a list of them, where it can", () => {
       const on = engine();
       if (on === undefined) return;
-      const request = compiled(
-        on,
-        { filters: [call("=", [col(name), lit("x")])], fields: [col(name)] },
-        through,
-      );
-      const where = (request.text.split("WHERE")[1] ?? "").trimStart();
+      const whereOf = (filter: ReturnType<typeof call>) => {
+        const request = compiled(on, { filters: [filter], fields: [col(name)] }, through);
+        return (request.text.split("WHERE")[1] ?? "").trimStart();
+      };
       // A table's column by its name; a native question's by its position.
       const position = (COLUMNS[id] ?? []).indexOf(column) + 1;
       const quoted =
@@ -377,8 +375,14 @@ describe.each(cases)(
           : id === "clickhouse"
             ? `t0\\.\\\`${name}\\\``
             : `t0\\."${name}"`;
-      expect({ where, stored: new RegExp(`^\\(${quoted} = `).test(where) }).toEqual({
-        where,
+      const one = whereOf(call("=", [col(name), lit("x")]));
+      expect({ one, stored: new RegExp(`^\\(${quoted} = `).test(one) }).toEqual({
+        one,
+        stored: column.stored,
+      });
+      const list = whereOf(call("in", [col(name), lit("x"), lit("y"), lit(null)]));
+      expect({ list, stored: new RegExp(`^\\(\\(${quoted} = `).test(list) }).toEqual({
+        list,
         stored: column.stored,
       });
     });
@@ -515,5 +519,59 @@ describe("a foreign key stored as a UUID", () => {
       ["1", "Ada"],
       ["2", null],
     ]);
+  });
+});
+
+describe("ClickHouse reads only the granules one value or a list of them needs", () => {
+  it("on a sorted IPv4 column", async (context) => {
+    const all = await openEngines();
+    const on = all.find((engine) => engine.id === "clickhouse");
+    if (on === undefined) {
+      for (const engine of all) await engine.close();
+      context.skip();
+      return;
+    }
+    try {
+      const schema = SCHEMAS.clickhouse as string;
+      await on.raw(
+        `CREATE TABLE \`${schema}\`.\`addresses\` (\`id\` UInt64, \`ip\` IPv4)
+         ENGINE = MergeTree ORDER BY (\`ip\`) SETTINGS index_granularity = 1024`,
+        [],
+      );
+      await on.raw(
+        `INSERT INTO \`${schema}\`.\`addresses\` SELECT number, toIPv4(167772160 + number) FROM numbers(200000)`,
+        [],
+      );
+      const relation: RelationInfo = {
+        schema,
+        name: "addresses",
+        displayName: "addresses",
+        columns: [info("id", "integer", "UInt64"), info("ip", "string", "IPv4")],
+      };
+      const read = async (filter: ReturnType<typeof call>) => {
+        const request = compileFor(
+          on.dialect,
+          [relation],
+          tableQuery(schema, "addresses", { filters: [filter], fields: [col("id")] }),
+        );
+        const rows = await on.raw(request.text, request.params, request.kinds);
+        const plan = (await on.raw(`EXPLAIN indexes = 1 ${request.text}`, request.params))
+          .map((row) => String(row[0]))
+          .join("\n");
+        const granules = /Parts: \d+ \| Granules: (\d+)/.exec(plan)?.[1];
+        return { rows: rows.map((row) => String(row[0])), granules: Number(granules) };
+      };
+      // 10.0.0.2 is 167772162: row 2.
+      expect(await read(call("=", [col("ip"), lit("10.0.0.2")]))).toEqual({
+        rows: ["2"],
+        granules: 1,
+      });
+      expect(await read(call("in", [col("ip"), lit("10.0.0.2"), lit("nope"), lit(null)]))).toEqual({
+        rows: ["2"],
+        granules: 1,
+      });
+    } finally {
+      for (const engine of all) await engine.close();
+    }
   });
 });

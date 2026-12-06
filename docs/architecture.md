@@ -448,8 +448,8 @@ results, and how a condition is made true or false for every row where
 escaping and case-insensitive matching by simple case folding; a `fence`
 that keeps a subquery from being merged; how a column offered as text
 whose stored type is not text reads as text, so it sorts, compares, and
-takes text functions as text, and how a filter for one value still
-compares it as stored (`storedText`, which reads the column's database
+takes text functions as text, and how a filter for one value, or a list
+of them, still compares it as stored (`storedText`, which reads the column's database
 type; shared code never does); the functions it needs registered
 on each connection (`session`, with the settings its SQL's meaning depends
 on); limits on list lengths; and how its errors map to Novi's error codes.
