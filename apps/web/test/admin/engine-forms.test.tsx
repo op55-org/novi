@@ -76,7 +76,8 @@ const NEWCOMER: Engine = {
 };
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const labelled = (label: string) => new RegExp(`^${escapeRegExp(label)}`);
+/** A control's name: its label, and "Optional" when the form says so. */
+const labelled = (label: string) => new RegExp(`^${escapeRegExp(label)}(\\s*Optional)?$`);
 
 /** The choice another control waits for, so filling in the form shows it. */
 function wantedValue(control: FormControl, all: FormControl[]): Json | undefined {
@@ -112,7 +113,12 @@ async function fill(
     case "toggle": {
       const wanted = wantedValue(control, all);
       const on = wanted === undefined ? true : wanted === true;
-      const box = screen.getByRole("switch", { name: labelled(control.label) });
+      // A switch's help is part of its label.
+      const box = screen.getByRole("switch", {
+        name: new RegExp(
+          `^${escapeRegExp([control.label, control.help].filter(Boolean).join(" "))}$`,
+        ),
+      });
       if ((box as HTMLInputElement).checked !== on) await user.click(box);
       return on;
     }

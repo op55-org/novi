@@ -54,8 +54,10 @@ pnpm start               # run the server, which serves the built web app
 pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
 pnpm format              # biome: apply formatting and safe fixes
-pnpm test                # every package's tests
+pnpm test                # the fixtures check, then every package's tests
 pnpm boundaries          # check the import rules above
+pnpm fixtures            # write the web app's engine fixtures from the server's engines
+pnpm fixtures:check      # fail when those fixtures are out of date
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```

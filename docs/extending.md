@@ -403,6 +403,7 @@ and the builder does not offer it there.
 | `packages/connectors/test/<id>.test.ts` | The engine's case for the conformance suite, and its own behaviour. |
 | `packages/sql/test/engines.ts`, `fixtures.ts`, `dialects.ts`, `clock.test.ts`, `extension.test.ts` | An `open` function that starts the engine, its column types for the fixture tables, its dialect in `DIALECTS`, its types for the clock tables, and its id among the writers of the function added from outside. Adding the id to `EngineId` in `fixtures.ts` makes the type checker list every table of types to fill. |
 | `packages/sql/test/<id>.test.ts` | What must hold in its statements as text: parameter types, quoting, declared settings. |
+| `apps/web/test/admin/engines.json` | Written by `pnpm fixtures` from the server's engine list, never by hand: the web app's tests then fill in and test the engine's form. `pnpm test` fails while it is out of date. |
 
 An engine that speaks another's protocol builds on that driver's shared
 module instead of copying it: Redshift's driver is a `WireEngine` (its
