@@ -219,6 +219,21 @@ function tableFor(path: string, taken: Set<string>): string {
   return name;
 }
 
+/**
+ * Binds a statement's values. The client binds a whole JavaScript number as
+ * a 64-bit integer and refuses one past that range, so such a number (a
+ * double, like 1e300) is bound as the double it is.
+ */
+function bindParams(prepared: DuckDBPreparedStatement, params: readonly SqlParam[]): void {
+  params.forEach((value, index) => {
+    if (typeof value === "number" && (value >= 2 ** 63 || value < -(2 ** 63))) {
+      prepared.bindDouble(index + 1, value);
+    } else {
+      prepared.bindValue(index + 1, value);
+    }
+  });
+}
+
 const quoteName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const quoteText = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
@@ -464,7 +479,7 @@ class DuckdbSource implements Connection {
       prepared = await extracted.prepare(0);
       // DuckDB's own parser says what the statement is: only queries run.
       if (prepared.statementType !== StatementType.SELECT) throw notReadOnly();
-      if (params.length > 0 || prepared.parameterCount > 0) prepared.bind([...params]);
+      if (params.length > 0 || prepared.parameterCount > 0) bindParams(prepared, params);
       control.throwIfStopped();
       result = await prepared.stream();
       types = result.columnTypes();

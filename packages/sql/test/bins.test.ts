@@ -1,79 +1,286 @@
-import type { BaseType, ColumnInfo, Expr, RelationInfo, StructuredQuery } from "@novi/core";
-import { binEdge, binEdges, binEnd, binStart, call, col, lit, metadataFrom } from "@novi/core";
-import { resolve } from "@novi/query";
+import type {
+  BaseType,
+  Binning,
+  ClickedValue,
+  ColumnInfo,
+  Expr,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+} from "@novi/core";
+import { binEnd, call, col, lit, metadataFrom } from "@novi/core";
+import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, type SqlParam } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
- * Bins (`bin`) on every engine, by the one definition of `@novi/core`'s
- * bins: each row is in the bin core puts it in, and the filter for a bin
- * (as a filter on the bin and as the range a click stands for) selects
- * exactly the rows that bin counts. Values are generated from a seed: on
- * edges, beside them, and between, of doubles, decimals, and whole numbers.
+ * Bins (`bin`) on every engine, against an oracle in exact arithmetic that
+ * does not use `@novi/core`'s bins. Widths and origins are generated; values
+ * span each number type: doubles from the smallest to the largest, 64-bit
+ * whole numbers to their ends, decimals of 18 digits. For each bin:
+ *
+ * - every row is in the bin the oracle puts it in;
+ * - the bin's filter, the same filter in a later step (which moves into the
+ *   step that made the bin), and the filter a click on the bin writes,
+ *   select exactly the rows the oracle puts in it.
+ *
+ * Doubles are put in bins by their edges, each the double nearest to
+ * `origin + k × width`, within 2^50 bins of the origin; a double whose
+ * neighbours are more than four widths apart is its own bin; between those,
+ * a bin is what the computation in doubles gives, and the oracle checks only
+ * that each engine's filters agree with its grouping.
  */
 
-const BINNINGS = [
-  { width: 0.1, origin: 0 },
-  { width: 0.3, origin: 0.05 },
-  { width: 0.07, origin: -0.3 },
-  { width: 2.5, origin: 0 },
-  { width: 1 / 3, origin: 0 },
-  { width: 5, origin: 3 },
+// ---------------------------------------------------------------------------
+// Exact arithmetic
+// ---------------------------------------------------------------------------
+
+/** An exact rational `n / d`, `d` above zero. */
+interface Ratio {
+  n: bigint;
+  d: bigint;
+}
+
+/** A double's exact value. */
+function ofDouble(value: number): Ratio {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  const bits = view.getBigUint64(0);
+  const negative = bits >> 63n === 1n;
+  const exponent = Number((bits >> 52n) & 0x7ffn);
+  let mantissa = bits & ((1n << 52n) - 1n);
+  if (exponent !== 0) mantissa |= 1n << 52n;
+  const power = (exponent === 0 ? 1 : exponent) - 1075;
+  const n = negative ? -mantissa : mantissa;
+  return power >= 0 ? { n: n << BigInt(power), d: 1n } : { n, d: 1n << BigInt(-power) };
+}
+
+/** A decimal's exact value, from its text (`-12.50`, `1e-7`). */
+function ofDecimal(text: string): Ratio {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim());
+  if (match === null) throw new Error(`Not a decimal: ${text}`);
+  const [, sign = "", whole = "", fraction = "", power = "0"] = match;
+  const units = BigInt(`${whole}${fraction}` || "0") * (sign === "-" ? -1n : 1n);
+  const scale = fraction.length - Number(power);
+  return scale >= 0
+    ? { n: units, d: 10n ** BigInt(scale) }
+    : { n: units * 10n ** BigInt(-scale), d: 1n };
+}
+
+const floorDiv = (a: bigint, b: bigint): bigint => {
+  const q = a / b;
+  return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
+};
+
+/** The places of a number's shortest decimal. */
+function placesOf(value: number): number {
+  const [mantissa = "", exponent = "0"] = String(Math.abs(value)).split("e");
+  return Math.max(0, (mantissa.split(".")[1] ?? "").length - Number(exponent));
+}
+
+/** Text a decimal of `scale` places writes for `units`. */
+function decimalText(units: bigint, scale: number): string {
+  const negative = units < 0n;
+  const digits = (negative ? -units : units).toString().padStart(scale + 1, "0");
+  const text = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return negative ? `-${text}` : text;
+}
+
+/** Decimal text in one form: no leading zeros, no trailing zeros after the point. */
+function canonical(text: string): string {
+  const { n, d } = ofDecimal(text);
+  let scale = d.toString().length - 1;
+  let units = n;
+  while (scale > 0 && units % 10n === 0n) {
+    units /= 10n;
+    scale -= 1;
+  }
+  return decimalText(units, scale);
+}
+
+// ---------------------------------------------------------------------------
+// The oracle
+// ---------------------------------------------------------------------------
+
+/**
+ * The bin a double is in: `origin + k × width` for the largest `k` whose
+ * edge is not above it, each edge the double nearest to it (computed from
+ * whole numbers `k × a + b` over a power of ten where the width and origin
+ * have a short decimal), or the double itself past `HUGE`; undefined in
+ * between, where only agreement is checked.
+ */
+function doubleLabel(value: number, binning: Binning): number | undefined {
+  const { width, origin } = binning;
+  if (Math.abs(value) >= 2 ** 55 * width) return value;
+  const places = Math.max(placesOf(width), placesOf(origin));
+  const p = 10 ** places;
+  const a = Math.round(width * p);
+  const b = Math.round(origin * p);
+  const scaled =
+    places <= 15 &&
+    Math.abs(a) <= 2 ** 53 &&
+    Math.abs(b) <= 2 ** 53 &&
+    a / p === width &&
+    b / p === origin;
+  // Edge k, as the definition computes it.
+  const edge = (k: bigint): number =>
+    scaled ? (Number(k) * a + b) / p : Number(k) * width + origin;
+  // The exact quotient's floor, then the edges either side decide.
+  const v = ofDouble(value);
+  const w = scaled ? { n: BigInt(a), d: BigInt(p) } : ofDouble(width);
+  const o = scaled ? { n: BigInt(b), d: BigInt(p) } : ofDouble(origin);
+  // (v - o) / w = ((v.n o.d - o.n v.d) w.d) / (v.d o.d w.n)
+  let k = floorDiv((v.n * o.d - o.n * v.d) * w.d, v.d * o.d * w.n);
+  if (k > 2n ** 50n || k < -(2n ** 50n)) return undefined;
+  if (scaled && Math.abs(Number(k) * a) + Math.abs(b) > 2 ** 52) return undefined;
+  for (let step = 0; step < 3 && edge(k + 1n) <= value; step++) k += 1n;
+  for (let step = 0; step < 3 && edge(k) > value; step++) k -= 1n;
+  if (!(edge(k) <= value && value < edge(k + 1n))) return undefined;
+  return edge(k);
+}
+
+/** The bin an exact number is in, in bins of a whole width from a whole origin: as decimal text. */
+function exactLabel(text: string, binning: Binning, scale: number): string {
+  const { n, d } = ofDecimal(text);
+  const at = 10n ** BigInt(scale);
+  const x = (n * at) / d;
+  const w = BigInt(binning.width) * at;
+  const o = BigInt(binning.origin) * at;
+  const past = (((x - o) % w) + w) % w;
+  return canonical(decimalText(x - past, scale));
+}
+
+// ---------------------------------------------------------------------------
+// The data
+// ---------------------------------------------------------------------------
+
+type Name = "x" | "i" | "d";
+const BASE: Record<Name, BaseType> = { x: "float", i: "integer", d: "decimal" };
+const TYPES: Record<EngineId, Record<Name | "id", string>> = {
+  postgres: { id: "integer", x: "double precision", i: "bigint", d: "numeric(18,2)" },
+  duckdb: { id: "INTEGER", x: "DOUBLE", i: "BIGINT", d: "DECIMAL(18,2)" },
+  sqlite: { id: "INTEGER", x: "REAL", i: "INTEGER", d: "REAL" },
+  clickhouse: { id: "Int32", x: "Float64", i: "Int64", d: "Decimal(18, 2)" },
+  redshift: { id: "integer", x: "double precision", i: "bigint", d: "numeric(18,2)" },
+};
+/** SQLite has no exact decimals: a decimal is a double there, as its own values are. */
+const SKIP: Partial<Record<EngineId, Name[]>> = { sqlite: ["d"] };
+
+const random = mulberry32(20261206);
+
+/** A decimal with `places` places and about `magnitude` in size, as a number. */
+function decimalNumber(magnitude: number, places: number): number {
+  const units = Math.max(1, Math.round(random() * magnitude * 10 ** places));
+  return units / 10 ** places;
+}
+
+/** Widths and origins for doubles: short decimals of many sizes, whole numbers, and two with no short decimal. */
+const DOUBLE_BINNINGS: Binning[] = [
+  ...Array.from({ length: 6 }, () => ({
+    width: decimalNumber(10 ** between(random, -3, 4), between(random, 0, 4)),
+    origin:
+      random() < 0.4
+        ? 0
+        : (random() < 0.5 ? -1 : 1) *
+          decimalNumber(10 ** between(random, -2, 3), between(random, 0, 3)),
+  })),
+  { width: 1, origin: 0 },
+  { width: 1 / 3, origin: 0.1 },
 ];
 
-const TYPES: Record<EngineId, Record<"x" | "d" | "i", string>> = {
-  postgres: { x: "double precision", d: "numeric(18,6)", i: "bigint" },
-  duckdb: { x: "DOUBLE", d: "DECIMAL(18,6)", i: "BIGINT" },
-  sqlite: { x: "REAL", d: "REAL", i: "INTEGER" },
-  clickhouse: { x: "Float64", d: "Decimal(18, 6)", i: "Int64" },
-  redshift: { x: "double precision", d: "numeric(18,6)", i: "bigint" },
-};
-const BASE: Record<"x" | "d" | "i", BaseType> = { x: "float", d: "decimal", i: "integer" };
+/** Whole widths and origins for exact numbers, of many sizes. */
+const EXACT_BINNINGS: Binning[] = Array.from({ length: 5 }, () => ({
+  width: between(random, 1, 10 ** between(random, 0, 9)),
+  origin: (random() < 0.5 ? -1 : 1) * between(random, 0, 10 ** between(random, 0, 9)),
+}));
 
-/** The next double up or down. */
-function nextDouble(value: number, direction: 1 | -1): number {
+const nextUp = (value: number, direction: 1 | -1): number => {
   if (value === 0) return direction * Number.MIN_VALUE;
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, value);
-  const bits = view.getBigInt64(0);
-  view.setBigInt64(0, bits + BigInt(value > 0 ? direction : -direction));
+  view.setBigInt64(0, view.getBigInt64(0) + BigInt(value > 0 ? direction : -direction));
   return view.getFloat64(0);
-}
+};
 
-/** Rows of a double, a decimal of six places, and a whole number. */
-const ROWS: { x: number; d: string; i: number }[] = (() => {
-  const random = mulberry32(20261206);
-  const rows: { x: number; d: string; i: number }[] = [];
-  const decimal = (value: number) => value.toFixed(6);
-  for (const binning of BINNINGS) {
-    const edges = binEdges(binning);
-    for (const k of [-7, -1, 0, 1, 3, 6, 10, 29]) {
-      const edge = binEdge(k, edges);
-      for (const [x, d] of [
-        [edge, decimal(edge)],
-        [nextDouble(edge, 1), decimal(edge + 0.000001)],
-        [nextDouble(edge, -1), decimal(edge - 0.000001)],
-      ] as const) {
-        rows.push({ x, d, i: Math.round(edge) + between(random, -1, 1) });
-      }
+/** Doubles: anywhere from the smallest to the largest, on and beside edges, and past where bins count by ones. */
+const DOUBLES: number[] = (() => {
+  const values = [
+    0,
+    1e16,
+    2 ** 53,
+    2 ** 53 + 2,
+    Number.MAX_VALUE,
+    -Number.MAX_VALUE,
+    Number.MIN_VALUE,
+    2.2250738585072014e-308,
+  ];
+  for (let index = 0; index < 40; index++) {
+    const sign = random() < 0.5 ? -1 : 1;
+    values.push(sign * (1 + random()) * 10 ** between(random, -300, 307));
+  }
+  for (const binning of DOUBLE_BINNINGS) {
+    for (const k of [-3, 0, 1, 7, 2 ** 40, 2 ** 51, 2 ** 56]) {
+      const edge = binning.origin + k * binning.width;
+      values.push(edge, nextUp(edge, 1), nextUp(edge, -1));
     }
   }
-  for (let index = 0; index < 60; index++) {
-    const x = (random() - 0.5) * 20;
-    rows.push({ x, d: decimal(x), i: between(random, -40, 40) });
-  }
-  return rows;
+  return values;
 })();
 
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+
+/** 64-bit whole numbers: small, near either end, and anywhere, as digits. */
+const WHOLES: string[] = (() => {
+  const values: bigint[] = [0n, 1n, -1n, INT64_MAX, INT64_MAX - 1n, INT64_MIN + 10n ** 9n];
+  for (let index = 0; index < 60; index++) {
+    const kind = random();
+    if (kind < 0.3) values.push(BigInt(between(random, -1000, 1000)));
+    else if (kind < 0.6) values.push(INT64_MAX - BigInt(between(random, 0, 10 ** 6)));
+    else {
+      const high = BigInt(Math.floor(random() * 2 ** 31)) << 32n;
+      const value = high | BigInt(Math.floor(random() * 2 ** 32));
+      values.push(random() < 0.5 ? -value : value);
+    }
+  }
+  return values.map(String);
+})();
+
+/** Decimals of 18 digits, 2 after the point: 16 whole digits and fewer. */
+const DECIMALS: string[] = (() => {
+  const values = ["0.00", "9999999999999999.99", "-9999999999999999.99", "1234567890123456.75"];
+  for (let index = 0; index < 60; index++) {
+    const digits = between(random, 1, 18);
+    let text = "";
+    for (let digit = 0; digit < digits; digit++) text += String(between(random, 0, 9));
+    const units = BigInt(text);
+    values.push(decimalText(random() < 0.5 ? -units : units, 2));
+  }
+  return values;
+})();
+
+const ROWS = Math.max(DOUBLES.length, WHOLES.length, DECIMALS.length);
+/** The value of a row in a column: rows past a column's own values repeat its first. */
+const stored = (name: Name, row: number): number | string =>
+  name === "x"
+    ? (DOUBLES[row] ?? 0)
+    : name === "i"
+      ? (WHOLES[row] ?? "0")
+      : (DECIMALS[row] ?? "0.00");
+
+// ---------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------
+
 function relation(engine: EngineId): RelationInfo {
-  const column = (name: "id" | "x" | "d" | "i"): ColumnInfo => ({
+  const column = (name: Name | "id"): ColumnInfo => ({
     name,
     displayName: name,
     baseType: name === "id" ? "integer" : BASE[name],
-    databaseType: name === "id" ? "integer" : TYPES[engine][name],
+    databaseType: TYPES[engine][name],
     semanticType: null,
     temporalStorage: null,
     primaryKey: name === "id",
@@ -86,9 +293,11 @@ function relation(engine: EngineId): RelationInfo {
     schema: SCHEMAS[engine],
     name: "binned",
     displayName: "Binned",
-    columns: [column("id"), column("x"), column("d"), column("i")],
+    columns: [column("id"), column("x"), column("i"), column("d")],
   };
 }
+
+const metadataOf = (engine: EngineId) => metadataFrom([relation(engine)]);
 
 let engines: Engine[] = [];
 beforeAll(async () => {
@@ -98,16 +307,16 @@ beforeAll(async () => {
     await engine.create(
       "binned",
       [
-        ["id", engine.id === "clickhouse" ? "Int32" : "integer"],
+        ["id", types.id],
         ["x", types.x],
-        ["d", types.d],
         ["i", types.i],
+        ["d", types.d],
       ],
-      ROWS.map((row, index) => [
-        index + 1,
-        row.x,
-        engine.id === "sqlite" ? Number(row.d) : row.d,
-        row.i,
+      Array.from({ length: ROWS }, (_, row): SqlParam[] => [
+        row + 1,
+        String(stored("x", row)),
+        stored("i", row),
+        stored("d", row),
       ]),
     );
   }
@@ -116,87 +325,195 @@ afterAll(async () => {
   for (const engine of engines) await engine.close();
 });
 
-async function rowsOf(
-  engine: Engine,
-  stage: StructuredQuery["stages"][number],
-): Promise<Value[][]> {
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine.id], table: "binned" },
-    stages: [stage],
-  };
-  const resolved = resolve(query, metadataFrom([relation(engine.id)]));
+const query = (engine: EngineId, ...stages: Stage[]): StructuredQuery => ({
+  type: "structured",
+  version: 1,
+  datasourceId: DATASOURCE,
+  source: { type: "table", schema: SCHEMAS[engine], table: "binned" },
+  stages,
+});
+
+async function rowsOf(engine: Engine, asked: StructuredQuery): Promise<Value[][]> {
+  const resolved = resolve(asked, metadataOf(engine.id));
   expect(resolved.diagnostics).toEqual([]);
   const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
   const compiled = compile(resolved, engine.dialect, settings);
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
-const value = (row: { x: number; d: string; i: number }, name: "x" | "d" | "i"): number =>
-  name === "d" ? Number(row.d) : row[name];
+const byId = { orderBy: [{ by: col("id"), direction: "asc" as const }] };
+
+/** A bin's name as a constant: a double, or digits a double would change. */
+const constant = (label: number | string): Expr =>
+  typeof label === "number"
+    ? lit(label)
+    : Number.isSafeInteger(Number(label)) && canonical(String(Number(label))) === label
+      ? lit(Number(label))
+      : lit(label, "number");
+
+/**
+ * Each row's bin, as the engine names it: decimal text for numbers binned
+ * exactly (`exact`), a double for numbers binned in doubles.
+ */
+async function labelsOn(
+  engine: Engine,
+  name: Name,
+  binning: Binning,
+  exact: boolean,
+): Promise<(number | string | null)[]> {
+  const bin = call("bin", [col(name)], { ...binning });
+  const rows = await rowsOf(
+    engine,
+    query(engine.id, {
+      custom: [
+        { name: "b", expr: bin },
+        { name: "t", expr: call("to-text", [bin]) },
+      ],
+      fields: [col("id"), { type: "custom", name: "b" }, { type: "custom", name: "t" }],
+      ...byId,
+    }),
+  );
+  return rows.map((row) =>
+    row[1] === null ? null : exact ? canonical(String(row[2])) : Number(row[1]),
+  );
+}
 
 describe("bins on every engine", () => {
-  it("put each row in the bin core puts it in, and a bin's filter selects its rows", async () => {
+  // Doubles in every binning; whole numbers and decimals in whole bins,
+  // exactly; decimals in fractional bins, which are found in doubles.
+  const cases: { name: Name; binning: Binning; exact: boolean }[] = [
+    ...DOUBLE_BINNINGS.map((binning) => ({ name: "x" as const, binning, exact: false })),
+    ...DOUBLE_BINNINGS.filter((binning) => !Number.isInteger(binning.width))
+      .slice(0, 3)
+      .map((binning) => ({ name: "d" as const, binning, exact: false })),
+    ...EXACT_BINNINGS.flatMap((binning) => [
+      { name: "i" as const, binning, exact: true },
+      { name: "d" as const, binning, exact: true },
+    ]),
+  ];
+  /** How many rows the oracle put in a bin, and how many it left to agreement alone. */
+  const seen = { decided: 0, between: 0 };
+
+  it("keep 1e16 in bins of one, and the largest whole number in bins of ten from -10", async () => {
+    const x = call("bin", [col("x")], { width: 1, origin: 0 });
+    const i = call("bin", [col("i")], { width: 10, origin: -10 });
+    const tens = DOUBLES.filter((value) => value === 1e16).length;
     for (const engine of engines) {
-      for (const binning of BINNINGS) {
-        for (const name of ["x", "d", "i"] as const) {
-          const bin = call("bin", [col(name)], binning);
-          const context = { engine: engine.id, ...binning, column: name };
-          // The bin of every row, as the engine groups it.
-          const labels = (
+      // The bin of 1e16 is 1e16, and its filter a step later selects it.
+      const later = await rowsOf(
+        engine,
+        query(
+          engine.id,
+          {
+            breakouts: [{ name: "b", expr: x }],
+            aggregations: [{ name: "count", expr: call("count", []) }],
+          },
+          { filters: [call("=", [col("b"), lit(1e16)])] },
+        ),
+      );
+      expect({ engine: engine.id, later }).toEqual({ engine: engine.id, later: [[1e16, tens]] });
+      // 9223372036854775807 is in the bin from 9223372036854775800, which the type holds.
+      const whole = await rowsOf(
+        engine,
+        query(engine.id, {
+          custom: [{ name: "t", expr: call("to-text", [i]) }],
+          filters: [call("=", [col("i"), lit(String(INT64_MAX), "number")])],
+          fields: [{ type: "custom", name: "t" }],
+        }),
+      );
+      expect({ engine: engine.id, whole }).toEqual({
+        engine: engine.id,
+        whole: [["9223372036854775800"]],
+      });
+    }
+  });
+
+  it("put each row in the bin the exact oracle does, and each bin's filters select its rows", async () => {
+    const pickFrom = mulberry32(7);
+    for (const engine of engines) {
+      for (const { name, binning, exact } of cases) {
+        if (SKIP[engine.id]?.includes(name)) continue;
+        const context = { engine: engine.id, column: name, ...binning };
+        const labels = await labelsOn(engine, name, binning, exact);
+        // The oracle's bin of each row, where it has one.
+        const oracle = Array.from({ length: ROWS }, (_, row) => {
+          const value = stored(name, row);
+          if (exact) return exactLabel(String(value), binning, name === "d" ? 2 : 0);
+          // A decimal is binned as the engine makes it a double: the nearest
+          // one only while its digits fit one (ClickHouse divides its digits,
+          // as a double, by a power of ten).
+          if (name === "d" && Math.abs(Number(ofDecimal(String(value)).n)) > 2 ** 53)
+            return undefined;
+          return doubleLabel(Number(value), binning);
+        });
+        for (const expected of oracle) seen[expected === undefined ? "between" : "decided"] += 1;
+        const differ = oracle.flatMap((expected, row) =>
+          expected !== undefined && expected !== labels[row]
+            ? [{ value: stored(name, row), expected, got: labels[row] }]
+            : [],
+        );
+        expect({ ...context, differ }).toEqual({ ...context, differ: [] });
+        // Bins to filter by: some the oracle knows, and some only the engine does.
+        const named = [...new Set(labels.filter((label) => label !== null))];
+        const chosen = new Set<number | string>();
+        for (let index = 0; index < 6 && named.length > 0; index++)
+          chosen.add(pick(pickFrom, named));
+        for (const label of chosen) {
+          const counted = labels.flatMap((other, row) => (other === label ? [[row + 1]] : []));
+          const each = { ...context, label };
+          const bin = call("bin", [col(name)], { ...binning });
+          const ids = async (stage: Stage) =>
+            (
+              await rowsOf(engine, query(engine.id, { ...stage, fields: [col("id")], ...byId }))
+            ).map((row) => [Number(row[0])]);
+          // The bin's own filter.
+          const filtered = await ids({ filters: [call("=", [bin, constant(label)])] });
+          expect({ ...each, filtered }).toEqual({ ...each, filtered: counted });
+          // The same filter a step later, on the bin as the step before grouped it.
+          const later = await rowsOf(
+            engine,
+            query(
+              engine.id,
+              {
+                breakouts: [{ name: "b", expr: bin }],
+                aggregations: [{ name: "count", expr: call("count", []) }],
+              },
+              { filters: [call("=", [col("b"), constant(label)])] },
+            ),
+          );
+          expect({ ...each, later: later.map((row) => Number(row[1])) }).toEqual({
+            ...each,
+            later: [counted.length],
+          });
+          // A click on the bin's bar, as the chart reports it: the bin's name
+          // as the engine gave it (exact digits stay digits), and its end.
+          const summary = query(engine.id, {
+            breakouts: [{ name: "b", expr: bin }],
+            aggregations: [{ name: "count", expr: call("count", []) }],
+          });
+          const clicked: ClickedValue = {
+            column: "b",
+            from: label,
+            to: binEnd(Number(label), binning),
+          };
+          const behind = drills(summary, [clicked], metadataOf(engine.id)).find(
+            (drill) => drill.kind === "underlying",
+          )?.query;
+          expect({ ...each, behind: behind !== undefined }).toEqual({ ...each, behind: true });
+          if (behind === undefined) continue;
+          const [stage] = behind.stages;
+          const drilled = (
             await rowsOf(engine, {
-              custom: [{ name: "b", expr: bin }],
-              fields: [col("id"), { type: "custom", name: "b" }],
-              orderBy: [{ by: col("id"), direction: "asc" }],
+              ...behind,
+              stages: [{ ...stage, fields: [col("id")], ...byId }],
             })
-          ).map((row) => Number(row[1]));
-          const expected = ROWS.map((row) => binStart(value(row, name), binning));
-          expect({ ...context, labels }).toEqual({ ...context, labels: expected });
-          // The filter of the bins rows on and beside an edge are in.
-          const starts = [...new Set(expected.slice(0, 3 * 8 * BINNINGS.length))];
-          for (const start of starts) {
-            const counted = ROWS.flatMap((_, index) =>
-              labels[index] === start ? [index + 1] : [],
-            );
-            const ids = async (filter: Expr) =>
-              (
-                await rowsOf(engine, {
-                  filters: [filter],
-                  fields: [col("id")],
-                  orderBy: [{ by: col("id"), direction: "asc" }],
-                })
-              ).map((row) => Number(row[0]));
-            const end = binEnd(start, binning);
-            const each = { ...context, start };
-            expect({ ...each, rows: await ids(call("=", [bin, lit(start)])) }).toEqual({
-              ...each,
-              rows: counted,
-            });
-            // As a drill from a click on the bin writes it (`@novi/query`): the range of
-            // the column from the bin's start to its end, as the chart gives them (`binEnd`).
-            const clicked = call("and", [
-              call(">=", [col(name), lit(start)]),
-              call("<", [col(name), lit(end)]),
-            ]);
-            expect({ ...each, clicked: await ids(clicked) }).toEqual({ ...each, clicked: counted });
-          }
+          ).map((row) => [Number(row[0])]);
+          expect({ ...each, drilled }).toEqual({ ...each, drilled: counted });
         }
       }
     }
-  }, 300_000);
-
-  it("count every row once, grouped", async () => {
-    const random = mulberry32(7);
-    for (const engine of engines) {
-      const binning = pick(random, BINNINGS);
-      const rows = await rowsOf(engine, {
-        breakouts: [{ name: "b", expr: call("bin", [col("x")], binning) }],
-        aggregations: [{ name: "count", expr: call("count", []) }],
-      });
-      const total = rows.reduce((sum, row) => sum + Number(row[1]), 0);
-      expect({ engine: engine.id, total }).toEqual({ engine: engine.id, total: ROWS.length });
-    }
-  });
+    // The oracle decided most rows, and some were left to agreement alone.
+    expect(seen.decided).toBeGreaterThan(10 * seen.between);
+    expect(seen.between).toBeGreaterThan(0);
+  }, 600_000);
 });

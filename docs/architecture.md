@@ -252,15 +252,23 @@ exception: they ask for no order (`unordered`), so the engine can stop at
 the limit.
 
 **Bins.** `bin` puts a number in the bin whose lower edge is the largest
-edge not above it, and names the bin by that edge. Edge `k` is
-`(k × a + b) / p` in doubles, where `p` is a power of ten and `a` and `b`
-are the width and the origin times `p` (`binEdges` in `@novi/core`), so 0.6
-is the edge of the sixth bin of 0.1, not a number just short of it. Whole
-numbers and decimals in bins of a whole width from a whole origin are
-binned exactly; others in doubles, the number compared with the edges as it
-is stored. The grouping, the filter for a bin, and the range a click on it
-stands for (`binEnd`) all use these edges, so the rows a bin counts are the
-rows its filter selects.
+edge not above it, and names the bin by that edge (`@novi/core`'s
+`bins.ts`).
+
+| Numbers | Bins | Filter on a bin, click on it |
+| --- | --- | --- |
+| Whole numbers and decimals, in bins of a whole width from a whole origin | Exact: the number less how far past its bin's start it lies, from remainders that never leave the column's type (`(x % w + (2w − o mod w)) % w`), so 9223372036854775807 in bins of 10 from −10 is 9223372036854775800 | A range of the column with exact edges (`exactBin`), as digits where a double would change them; the bin itself where an edge is past what the type holds |
+| Doubles within 2^50 bins of the origin | Edge `k` is `(k × a + b) / p` in doubles, where `p` is a power of ten and `a` and `b` are the width and the origin times `p` (`binEdges`), so 0.6 is the edge of the sixth bin of 0.1 | A range of the column (`binIsRange`) |
+| Doubles 2^55 widths or more from zero | Each is its own bin: the doubles there are more than four widths apart | A range from the double to the next; the largest double's bin is compared itself |
+| Doubles between those, and other numbers in fractional bins | What the computation in doubles gives, the same on every engine, but not ranges: neighbouring edges round together (1e16's edges in bins of one are 1e16 and 1e16 + 2) | The bin itself, compared as computed |
+
+The grouping, a filter on a bin, a filter on it a step later (moved into
+the step that made it), and the click on it (`binRange`) agree, so the rows
+a bin counts are the rows its filter and its drill select. A filter that is
+a range touches the column as stored; one on the bin itself reads every
+row. A decimal in a fractional bin is binned as the engine makes it a
+double, which is the nearest double only while its digits fit one:
+ClickHouse divides the digits, as a double, by a power of ten.
 
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
@@ -589,7 +597,7 @@ an edge no change of the clock sends readings back across
 (`bucketEdgeIsExact`); otherwise it compares the bucket as computed, by its
 first reading, which is exact and not a range. A comparison of a number
 after binning (the drill from a histogram bar) is a range of the column
-too. Tests assert the range form in the SQL of every dialect, and check it
+too, where the bin is one ([Bins](#structured-queries)). Tests assert the range form in the SQL of every dialect, and check it
 in DuckDB's query plan and in ClickHouse's account of the parts and
 granules it reads.
 

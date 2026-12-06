@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { binEdge, binEdges, binEnd, binIndex, binStart } from "../src/index.ts";
+import {
+  binEdge,
+  binEdges,
+  binEnd,
+  binIndex,
+  binIsRange,
+  binRange,
+  binStart,
+  exactBin,
+} from "../src/index.ts";
 
 /** A generator of numbers from 0 to 1, the same sequence for the same seed. */
 function mulberry32(seed: number): () => number {
@@ -70,5 +79,49 @@ describe("bins", () => {
       expect(binStart(start, binning)).toBe(start);
       expect(binIndex(binEnd(start, binning), binning)).toBe(index + 1);
     }
+  });
+
+  it("are ranges only where their edges are exact and apart", () => {
+    const ones = { width: 1, origin: 0 };
+    expect(binIsRange(5, ones)).toBe(true);
+    expect(binIsRange(5.5, ones)).toBe(false);
+    // Past 2^50 bins edges round together: 1e16's edges are 1e16 and 1e16 + 2.
+    expect(binIsRange(1e16, ones)).toBe(false);
+    // Past 2^55 widths a double is its own bin, from itself to the next double.
+    expect(binStart(1e300, ones)).toBe(1e300);
+    expect(binIsRange(1e300, ones)).toBe(true);
+    expect(binEnd(1e300, ones)).toBeGreaterThan(1e300);
+    // The largest double's bin has no end to write.
+    expect(binIsRange(Number.MAX_VALUE, ones)).toBe(false);
+    // A huge double's quotient by a small width would pass the largest double.
+    expect(binStart(1e308, { width: 0.1, origin: 0 })).toBe(1e308);
+  });
+
+  it("of exact numbers have exact edges, as decimal text", () => {
+    const tens = { width: 10, origin: -10 };
+    expect(exactBin("9223372036854775807", tens)).toEqual({
+      start: "9223372036854775800",
+      end: "9223372036854775810",
+    });
+    expect(exactBin("-9223372036854775808", tens)).toEqual({
+      start: "-9223372036854775810",
+      end: "-9223372036854775800",
+    });
+    expect(exactBin("12.34", { width: 5, origin: 3 })).toEqual({ start: "8.00", end: "13.00" });
+    expect(exactBin("not a number", tens)).toBeNull();
+    // The range of a whole number's bin, where the type holds both ends.
+    expect(binRange("9223372036854775790", tens, "integer")).toEqual({
+      from: "9223372036854775790",
+      to: "9223372036854775800",
+    });
+    // Its end is past 64 bits: the bin is compared itself.
+    expect(binRange("9223372036854775800", tens, "integer")).toBeNull();
+    expect(binRange("20", tens, "integer")).toEqual({ from: 20, to: 30 });
+    // Not a bin's name.
+    expect(binRange("25", tens, "integer")).toBeNull();
+    expect(binRange("8.00", { width: 5, origin: 3 }, "decimal")).toEqual({ from: 8, to: 13 });
+    // Fractional bins of exact numbers are found in doubles: no range.
+    expect(binRange("0.5", { width: 0.5, origin: 0 }, "decimal")).toBeNull();
+    expect(binRange(0.5, { width: 0.5, origin: 0 }, "float")).toEqual({ from: 0.5, to: 1 });
   });
 });

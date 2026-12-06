@@ -9,7 +9,7 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { bucketIsSpan, call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
+import { binRange, bucketIsSpan, call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
@@ -293,6 +293,21 @@ function condition(query: StructuredQuery, click: Click, timeZone: string): Expr
     const from = constant(entry.from, "datetime");
     const to = constant(entry.to, "datetime");
     return from && to ? call("time-range", [inner, from, to]) : undefined;
+  }
+  // A bin is the range of its numbers where that range holds exactly them
+  // in the column's type (`binRange`); otherwise the bin itself.
+  const binning = click.column.binning;
+  if (expr.type === "call" && expr.fn === "bin" && binning !== undefined) {
+    const range = binRange(entry.from, binning, type);
+    if (range === null) {
+      const start = constant(entry.from, type);
+      return start ? call("=", [expr, start]) : undefined;
+    }
+    const from = constant(range.from, type);
+    const to = constant(range.to, type);
+    return from && to
+      ? call("and", [call(">=", [inner, from]), call("<", [inner, to])])
+      : undefined;
   }
   return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
 }

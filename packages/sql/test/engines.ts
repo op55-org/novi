@@ -156,7 +156,17 @@ async function openDuckdb(): Promise<Engine> {
       }
     },
     async raw(text, params) {
-      const reader = await connection.runAndReadAll(text, params as never);
+      // As the driver binds: a whole double past 64 bits as the double it is.
+      const prepared = await connection.prepare(text);
+      params.forEach((value, index) => {
+        if (typeof value === "number" && (value >= 2 ** 63 || value < -(2 ** 63))) {
+          prepared.bindDouble(index + 1, value);
+        } else {
+          prepared.bindValue(index + 1, value);
+        }
+      });
+      const reader = await prepared.runAndReadAll();
+      prepared.destroySync();
       const kinds = reader.columnTypes().map((type) => String(type));
       return reader.getRowsJS().map((row) =>
         row.map((value, index) => {

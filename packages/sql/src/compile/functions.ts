@@ -1,4 +1,4 @@
-import { type BaseType, type Binning, binEdges } from "@novi/core";
+import { type BaseType, type Binning, binEdges, HUGE_BINS } from "@novi/core";
 import type {
   CallContext,
   Comparison,
@@ -7,7 +7,7 @@ import type {
   FunctionWriter,
   TextMatch,
 } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
@@ -53,8 +53,12 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
   if (left.time !== undefined && right.time !== undefined) {
     return bool(context.time.compare(operator, left, right));
   }
-  const constant = (value: Compiled) =>
-    typeof value.literal?.value === "number" ? value.literal.value : undefined;
+  // A number constant: a double, or exact digits (`as: "number"`).
+  const constant = (value: Compiled): number | string | undefined =>
+    typeof value.literal?.value === "number" ||
+    (typeof value.literal?.value === "string" && value.literal.as === "number")
+      ? value.literal.value
+      : undefined;
   const leftNumber = constant(left);
   const rightNumber = constant(right);
   if (left.binned && rightNumber !== undefined) {
@@ -277,32 +281,43 @@ export function widenedArithmetic(
  * `bin`: the lower edge of the bin a number is in, by the one definition of
  * `@novi/core`'s bins. A whole or exact number in bins of a whole-number
  * width from a whole-number origin is binned exactly: the value less how
- * far it lies past the start of its bin (a remainder made positive), so no
- * division through a double loses digits. `minus` writes a subtraction as
- * the dialect computes it exactly; `value` is the number as the dialect
- * wants it computed with; `exact` the kinds of number the engine's `%`
- * keeps exact. Other bins are found in doubles (`binnedDouble`).
+ * far it lies past the start of its bin. That remainder is found from the
+ * value's own remainder, which is less than the width, and the origin's,
+ * worked out here: `((x % w) + (2w - o mod w)) % w`. So nothing computed on
+ * the way is larger than the value or three widths, and a bin whose start
+ * the type holds is found even beside the type's ends (9223372036854775807
+ * in bins of 10 from -10 is 9223372036854775800), and no division through a
+ * double loses digits. `minus` writes a subtraction as the dialect computes
+ * it exactly; `value` is the number as the dialect wants it computed with;
+ * `exact` whether the engine's `%` keeps a number of that kind exact; and
+ * `remainderOf` the value's remainder by the width, truncated toward zero.
+ * Other bins are found in doubles (`binnedDouble`).
  */
 export function binWriter(
   minus: (left: Sql, right: Sql, context: CallContext) => Sql = (left, right) =>
     sql`(${left} - ${right})`,
   value: (number: Compiled, context: CallContext) => Sql = (number) => number.sql,
-  exact: readonly BaseType[] = ["integer", "decimal"],
+  exact: (number: Compiled) => boolean = (number) =>
+    number.type === "integer" || number.type === "decimal",
+  remainderOf: (x: Sql, width: Sql, number: Compiled) => Sql = (x, width) => sql`(${x} % ${width})`,
 ): FunctionWriter {
   return (context) => {
     const [number] = context.args as [Compiled];
     const binning = context.call.binning;
     if (!binning) return context.unsupported("A bin needs a width.");
     const whole =
-      exact.includes(number.type) &&
+      exact(number) &&
       Number.isSafeInteger(binning.width) &&
+      binning.width > 0 &&
       Number.isSafeInteger(binning.origin);
     const binned = { width: binning.width, origin: binning.origin, of: number, exact: whole };
     if (whole) {
       const x = value(number, context);
+      const w = BigInt(binning.width);
+      const past = ((BigInt(binning.origin) % w) + w) % w;
       const width = param(binning.width, "integer");
-      const past = minus(x, param(binning.origin, "integer"), context);
-      const remainder = sql`(((${past} % ${width}) + ${width}) % ${width})`;
+      const lift = numberParam(Number(2n * w - past));
+      const remainder = sql`((${remainderOf(x, width, number)} + ${lift}) % ${width})`;
       return { sql: minus(x, remainder, context), type: context.call.type, binned };
     }
     return {
@@ -323,6 +338,9 @@ export function binWriter(
  */
 export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): Sql {
   const edges = binEdges(binning);
+  // A number this far from zero is its own bin's start (`HUGE_BINS`), and
+  // its quotient by the width could pass the largest double.
+  const huge = param(HUGE_BINS * Math.abs(binning.width), "number");
   const constant = (value: number) =>
     param(value, Number.isSafeInteger(value) ? "integer" : "number");
   const edge = (index: Sql) => {
@@ -335,7 +353,11 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
   );
   const guess = sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
-  return edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
+  const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
+  // The number itself as a double, as the dialect's quotients are (a
+  // division by one is exact), so both branches have one type.
+  const itself = dialect.divide(number, constant(1));
+  return sql`(CASE WHEN ABS(${number}) >= ${huge} THEN ${itself} ELSE ${start} END)`;
 }
 
 /**

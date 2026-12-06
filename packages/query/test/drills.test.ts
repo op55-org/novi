@@ -1,4 +1,4 @@
-import { call, col, lit } from "@novi/core";
+import { call, col, lit, type StructuredQuery } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
@@ -176,6 +176,46 @@ describe("drills", () => {
     expect(words && filterText(words)).toBe("Created at: Hour is April 4, 2026 at 12:15");
     // Read in the filter editor, it is a filter of its own expression, kept whole.
     expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
+  });
+
+  it("filter a clicked bin by its range where that range is exactly its numbers, and by itself where not", () => {
+    const behind = (query: StructuredQuery, from: number | string) =>
+      drills(query, [{ column: "b", from, to: 0 }], metadata).find(
+        (drill) => drill.kind === "underlying",
+      )?.query;
+    const count = { name: "count", expr: call("count", []) };
+    // Whole numbers: exact edges, as digits where a double would change them.
+    const tens = call("bin", [col("quantity")], { width: 10, origin: -10 });
+    const quantities = ordersQuery({
+      breakouts: [{ name: "b", expr: tens }],
+      aggregations: [count],
+    });
+    const near = behind(quantities, "9223372036854775790");
+    expect(near?.stages[0]?.filters).toEqual([
+      call("and", [
+        call(">=", [col("quantity"), lit("9223372036854775790", "number")]),
+        call("<", [col("quantity"), lit("9223372036854775800", "number")]),
+      ]),
+    ]);
+    valid(near);
+    // The last bin ends past 64 bits: the bin itself.
+    const last = behind(quantities, "9223372036854775800");
+    expect(last?.stages[0]?.filters).toEqual([
+      call("=", [tens, lit("9223372036854775800", "number")]),
+    ]);
+    valid(last);
+    // Doubles: a range where edges are exact, the bin where they round together.
+    const ones = call("bin", [col("price")], { width: 1, origin: 0 });
+    const prices: StructuredQuery = {
+      ...ordersQuery({ breakouts: [{ name: "b", expr: ones }], aggregations: [count] }),
+      source: { type: "table", schema: "public", table: "products" },
+    };
+    expect(behind(prices, 5)?.stages[0]?.filters).toEqual([
+      call("and", [call(">=", [col("price"), lit(5)]), call("<", [col("price"), lit(6)])]),
+    ]);
+    const far = behind(prices, 1e16);
+    expect(far?.stages[0]?.filters).toEqual([call("=", [ones, lit(1e16)])]);
+    valid(far);
   });
 
   it("break a summary down by other columns, filtered to the click", () => {

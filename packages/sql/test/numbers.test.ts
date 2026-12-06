@@ -302,9 +302,12 @@ describe("whole-number arithmetic", () => {
   it("fails past the widest whole number the engine holds, with one message", async () => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(call("+", [col("i64"), lit(1)])));
-      if (engine.id === "clickhouse") {
-        // ClickHouse computes it in a wider type that holds it.
-        expect(outcome).toEqual({ rows: [[2 ** 63, false, true]] });
+      if (engine.id === "clickhouse" || engine.id === "duckdb") {
+        // ClickHouse and DuckDB compute it in a wider type that holds it (Int128, HUGEINT).
+        expect({ engine: engine.id, outcome }).toEqual({
+          engine: engine.id,
+          outcome: { rows: [[2 ** 63, false, true]] },
+        });
         continue;
       }
       expect({ engine: engine.id, failed: "failed" in outcome }).toEqual({

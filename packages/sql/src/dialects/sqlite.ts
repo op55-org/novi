@@ -96,7 +96,11 @@ const functions: Record<string, FunctionWriter> = {
     return { sql: negated, type: context.call.type };
   },
   // SQLite's `%` makes a fractional number whole first, so only whole numbers are binned by it.
-  bin: binWriter((left, right) => minus(left, right), undefined, ["integer"]),
+  bin: binWriter(
+    (left, right) => minus(left, right),
+    undefined,
+    (number) => number.type === "integer",
+  ),
   concat: (context) => ({
     sql: sql`(${join(
       context.args.map((arg) => sql`COALESCE(${arg.sql}, '')`),

@@ -144,6 +144,34 @@ describe("clickedValues", () => {
     ]);
   });
 
+  it("reads a bin of exact numbers as its exact range, or as the bin where no range is", async () => {
+    const result = fixtures.makeResult(
+      [
+        {
+          name: "quantity_bins",
+          baseType: "integer",
+          encoding: "string",
+          binning: { width: 10, origin: -10 },
+        },
+        { name: "count", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        ["9223372036854775790", 3],
+        ["9223372036854775800", 1],
+        ["20", 4],
+      ],
+    );
+    const { drawing } = await draw("table", result);
+    const cell = (row: number) =>
+      clickedValues({ kind: "cell", row, column: "quantity_bins" }, { result, drawing });
+    expect(cell(0)).toEqual([
+      { column: "quantity_bins", from: "9223372036854775790", to: "9223372036854775800" },
+    ]);
+    // The last bin's end is past 64 bits: the bin's own digits, for a drill to compare the bin.
+    expect(cell(1)).toMatchObject([{ column: "quantity_bins", from: "9223372036854775800" }]);
+    expect(cell(2)).toEqual([{ column: "quantity_bins", from: 20, to: 30 }]);
+  });
+
   it("reads a cell of a summary table as the cell's value and its row's groupings", async () => {
     const result = fixtures.revenueByMonthAndCategory(BERLIN);
     const { drawing } = await draw("table", result);

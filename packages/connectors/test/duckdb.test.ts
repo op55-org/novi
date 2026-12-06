@@ -197,6 +197,28 @@ describe("DuckDB's reading of a row of large values", { timeout: 30_000 }, () =>
   });
 });
 
+describe("DuckDB's binding of values", { timeout: 30_000 }, () => {
+  it("binds a whole double past 64 bits as the double it is", async () => {
+    const connection = await duckdbDriver().connect({ dataFiles: csv }, context);
+    try {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT CAST($1 AS DOUBLE) = 1e300, CAST($2 AS DOUBLE) = -1e300, $3 + 1",
+          params: [1e300, -1e300, 2 ** 40],
+          kinds: ["number", "number", "integer"],
+        },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+      );
+      const rows: unknown[][] = [];
+      for await (const batch of handle.batches) rows.push(...batch);
+      expect(rows).toEqual([[true, true, 2n ** 40n + 1n]]);
+    } finally {
+      await connection.close();
+    }
+  });
+});
+
 describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
   let connection: Connection;
   const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
