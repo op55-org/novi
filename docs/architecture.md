@@ -905,7 +905,11 @@ A result a limit cut carries `truncated`.
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is, and written from the
-driver as they are read.
+driver as they are read. In the web app a dashboard's card and the
+question page offer the same "Download up to 1,000,000 rows" menu (CSV,
+JSON lines), and a table cut short offers all its rows: the question
+page downloads a saved question by its route, and a draft as the query
+it is.
 
 - `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
   display names) or `jsonl` (one object per row, keyed by column names).

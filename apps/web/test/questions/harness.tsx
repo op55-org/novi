@@ -71,6 +71,8 @@ export class FakeQuestionApi {
     resultOf([], []);
   /** Closed: runs answer once it is released. */
   runsGate = new Gate();
+  /** What a run says at once, before its answer: a heartbeat waiting for a place, say. */
+  heartbeats: RunEvent[] = [];
   runs: QuestionRunCall[] = [];
   updates: Record<string, unknown>[] = [];
   downloads: { path: string; body: Record<string, unknown> | undefined }[] = [];
@@ -117,6 +119,7 @@ export class FakeQuestionApi {
       };
       return stream(events, this.runsGate, signal, [
         { type: "started", runId: `run-${this.runs.length}` },
+        ...this.heartbeats,
       ]);
     }
     if (/^POST \/api\/v1\/(questions\/[^/]+|queries)\/download$/.test(route)) {

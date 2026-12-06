@@ -1,4 +1,9 @@
-import type { ResultSet, Visualization as StoredVisualization, StructuredQuery } from "@novi/core";
+import type {
+  DownloadFormat,
+  ResultSet,
+  Visualization as StoredVisualization,
+  StructuredQuery,
+} from "@novi/core";
 import { isNoviError } from "@novi/core";
 import {
   type Drill,
@@ -10,7 +15,7 @@ import {
   sortByColumns,
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
-import { ChartColumnBig, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
+import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -19,11 +24,12 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
+  Menu,
   NoAccess,
   SegmentedControl,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
-import { formatDuration, RunStatus } from "../../runs/index.ts";
+import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
@@ -60,6 +66,8 @@ export interface ResultAreaProps {
   onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
   /** Opens the question a drill leads to. */
   onDrill?: ((query: StructuredQuery) => void) | undefined;
+  /** Downloads every row, as a dashboard's card does; absent when the question cannot run. */
+  onDownload?: ((format: DownloadFormat) => void) | undefined;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
 }
@@ -87,6 +95,7 @@ export function ResultArea({
   label,
   onEdit,
   onDrill,
+  onDownload,
   notice,
 }: ResultAreaProps) {
   const registry = useVisualizationRegistry();
@@ -96,8 +105,24 @@ export function ResultArea({
   const result = snapshot.result;
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
-  const latest = useRef({ query, metadata, onEdit, onDrill, onVisualizationChange, visualization });
-  latest.current = { query, metadata, onEdit, onDrill, onVisualizationChange, visualization };
+  const latest = useRef({
+    query,
+    metadata,
+    onEdit,
+    onDrill,
+    onDownload,
+    onVisualizationChange,
+    visualization,
+  });
+  latest.current = {
+    query,
+    metadata,
+    onEdit,
+    onDrill,
+    onDownload,
+    onVisualizationChange,
+    visualization,
+  };
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
   const current = answersRequest(snapshot, request);
@@ -116,6 +141,7 @@ export function ResultArea({
     setMenu({ drills: found, anchor: event.anchor, returnTo });
   }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);
+  const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
     change?.({ type, settings: current.settings });
@@ -193,6 +219,7 @@ export function ResultArea({
         label={label}
         onClick={onDrill && current ? onClick : undefined}
         onRetry={onRetry}
+        onDownload={onDownload && current ? downloadCsv : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
@@ -242,6 +269,29 @@ export function ResultArea({
               {t("Settings")}
             </Button>
           </>
+        ) : null}
+        {onDownload ? (
+          <Menu
+            align="end"
+            trigger={
+              <Button size="compact" variant="quiet" icon={<Download />}>
+                {t("Download")}
+              </Button>
+            }
+            entries={[
+              { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },
+              {
+                label: t("CSV"),
+                icon: <Download aria-hidden />,
+                onSelect: () => onDownload("csv"),
+              },
+              {
+                label: t("JSON lines"),
+                icon: <Download aria-hidden />,
+                onSelect: () => onDownload("jsonl"),
+              },
+            ]}
+          />
         ) : null}
         <div className="question-result__status">
           {snapshot.busy && snapshot.startedAt !== null ? (

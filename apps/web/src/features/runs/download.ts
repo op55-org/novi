@@ -1,26 +1,22 @@
-import {
-  type DownloadFormat,
-  errorBodySchema,
-  NoviError,
-  type ParameterValues,
-  routeUrl,
-  runRoutes,
-} from "@novi/core";
+import { type DownloadFormat, errorBodySchema, NoviError } from "@novi/core";
 import { t } from "../../i18n/index.ts";
 
+/** The most rows a download holds (the server's download limit). */
+export const DOWNLOAD_ROWS = 1_000_000;
+
 /**
- * Downloads every row of a dashboard card, with the dashboard's filters,
- * as a file the browser saves: the card download route's answer, read
- * whole, then handed to the browser under the name the server gives it.
+ * Downloads every row of a run as a file the browser saves: a download
+ * route's answer (`runRoutes.downloadQuestion`, `downloadCard`,
+ * `downloadAdHoc`), read whole, then handed to the browser under the name
+ * the server gives it. Rejects with what went wrong, in words for the
+ * person.
  */
-export async function downloadCard(
-  dashboardId: string,
-  cardId: string,
-  format: DownloadFormat,
-  parameters: ParameterValues,
+export async function downloadRun(
+  url: string,
+  body: Record<string, unknown> & { format: DownloadFormat },
   fallbackName: string,
 ): Promise<void> {
-  const url = routeUrl(runRoutes.downloadCard.path, { id: dashboardId, cardId });
+  const { format } = body;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -32,7 +28,7 @@ export async function downloadCard(
         // The server refuses a state-changing request without it, as the API client sends it.
         "X-Novi-Request": "1",
       },
-      body: JSON.stringify({ format, parameters }),
+      body: JSON.stringify(body),
     });
   } catch (cause) {
     throw new NoviError(

@@ -1,8 +1,11 @@
 import {
   type Collection,
   collectionRoutes,
+  type DownloadFormat,
   type Question,
   questionRoutes,
+  routeUrl,
+  runRoutes,
   type Visualization as StoredVisualization,
   type StructuredQuery,
 } from "@novi/core";
@@ -35,6 +38,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  errorMessage,
   IconButton,
   isMac,
   Link,
@@ -49,6 +53,7 @@ import {
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { collectionName, collectionParam } from "../collections/items.tsx";
 import { useReportZone } from "../filters/index.ts";
+import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
 import {
@@ -255,6 +260,32 @@ export function QuestionEditor({
   );
   const suggestedName = sentenceText(parts);
   const name = question?.name ?? (suggestedName || t("New question"));
+  // Every row of what the page runs: the saved question by its route, a draft as a query.
+  const onDownload = useCallback(
+    (format: DownloadFormat) => {
+      if (!request) return;
+      const download =
+        request.kind === "question"
+          ? downloadRun(
+              routeUrl(runRoutes.downloadQuestion.path, { id: request.questionId }),
+              { format },
+              name,
+            )
+          : downloadRun(
+              routeUrl(runRoutes.downloadAdHoc.path),
+              { format, query: request.query },
+              name,
+            );
+      download.catch((error: unknown) =>
+        toast({
+          title: t("Novi could not download this question"),
+          description: errorMessage(error),
+          tone: "error",
+        }),
+      );
+    },
+    [request, name, toast],
+  );
   const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
   const saveChanges = useSaveChanges(question, (next) => {
     const draft = savedDraft(next);
@@ -494,6 +525,7 @@ export function QuestionEditor({
             label={name}
             onEdit={canQuery ? onEdit : undefined}
             onDrill={canQuery ? onDrill : undefined}
+            onDownload={request && !stageNotice ? onDownload : undefined}
             notice={stageNotice}
           />
         ) : null}

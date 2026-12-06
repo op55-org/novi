@@ -8,6 +8,7 @@ import {
   type Parameter,
   type ParameterValue,
   type ResultColumn,
+  routeUrl,
   runRoutes,
 } from "@novi/core";
 import { applyParameters, type Drill, drills, type ParameterWiring } from "@novi/query";
@@ -65,6 +66,7 @@ import {
 import { type ClickAction, DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
+import { downloadRun } from "../runs/index.ts";
 import {
   preloadDrawing,
   useVisualizationRegistry,
@@ -90,7 +92,6 @@ import {
   type QuestionCard as QuestionCardData,
   sameDraft,
 } from "./document.ts";
-import { downloadCard } from "./download.ts";
 import { type EditorState, editorReducer, initialEditor, isDirty } from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
 import { FilterSettings } from "./filterbar/FilterSettings.tsx";
@@ -709,7 +710,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
     );
     const name = card ? (cardTitle(card) ?? "download") : "download";
-    downloadCard(dashboard.id, cardId, format, runValues, name).catch((error: unknown) =>
+    downloadRun(
+      routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
+      { format, parameters: runValues },
+      name,
+    ).catch((error: unknown) =>
       toast({
         title: t("Novi could not download this question"),
         description: messageOf(error),

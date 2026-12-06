@@ -17,7 +17,7 @@ import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } fro
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
-import { RunStatus } from "../../runs/index.ts";
+import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
 import {
   useVisualizationRegistry,
   Visualization,
@@ -30,9 +30,6 @@ import { type Box, MIN_SIZES } from "../layout.ts";
 import { expectedType } from "../shape.ts";
 import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
-
-/** The most rows a card's download holds (the server's download limit). */
-export const DOWNLOAD_ROWS = 1_000_000;
 
 export interface QuestionCardProps {
   card: QuestionCardData;
