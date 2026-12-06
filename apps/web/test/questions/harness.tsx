@@ -20,7 +20,7 @@ import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { registry } from "../visualization/harness.tsx";
-import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -256,7 +256,13 @@ export class FakeQuestionApi {
       });
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
-    if (route === "GET /api/v1/search") return ok({ items: [], nextCursor: null });
+    if (route === "GET /api/v1/search") {
+      // Nothing to find here, in parts as the server gives them: a cursor it never gave is refused.
+      const part = partOf([], call.query);
+      return part
+        ? ok(part)
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {

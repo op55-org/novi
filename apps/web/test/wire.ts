@@ -148,16 +148,21 @@ export class Wire {
  * named by the list's `order` when it comes in more than one, as the
  * server's is; one it could not have given (another order's, a limit the
  * server refuses) is null, for the fake to refuse as the server does.
+ *
+ * With `emptyFirst`, the first part holds nothing and more is to come, as
+ * when the server judged a batch the person may see none of.
  */
 export function partOf<T>(
   all: readonly T[],
   query: URLSearchParams | undefined,
   order?: string,
+  options: { emptyFirst?: boolean } = {},
 ): { items: T[]; nextCursor: string | null } | null {
   const cursor = query?.get("cursor") ?? null;
   const limit = Number(query?.get("limit") ?? 50);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return null;
   const prefix = order === undefined ? "at-" : `${order}@at-`;
+  if (cursor === null && options.emptyFirst) return { items: [], nextCursor: `${prefix}0` };
   const offset = cursor?.startsWith(prefix) ? cursor.slice(prefix.length) : null;
   if (cursor !== null && (offset === null || !/^\d+$/.test(offset))) return null;
   const start = offset === null ? 0 : Number(offset);

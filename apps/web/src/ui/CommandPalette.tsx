@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { Kbd } from "./Kbd.tsx";
-import { matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+import { matches, useListNavigation } from "./listbox.ts";
 import { useReturnFocus } from "./returnFocus.ts";
 import { Spinner } from "./Spinner.tsx";
 import { errorMessage } from "./States.tsx";
@@ -133,12 +133,8 @@ export function CommandPalette({
     onOpenChange(false);
     command.run();
   };
-  const nav = useListNavigation({ items: shown, onChoose: run });
   const optionId = (index: number) => `${listId}-${index}`;
-
-  useEffect(() => {
-    if (open) scrollOptionIntoView(optionId(nav.active));
-  });
+  const nav = useListNavigation({ items: shown, onChoose: run, optionId });
 
   // Groups in the order they first appear; the results come first.
   const groups: { name: string; items: { command: Command; index: number }[] }[] = [];

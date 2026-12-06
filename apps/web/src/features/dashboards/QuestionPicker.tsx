@@ -4,13 +4,7 @@ import { ChartColumnBig, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { apiQuery, useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import {
-  Dialog,
-  LoadMore,
-  SkeletonText,
-  scrollOptionIntoView,
-  useListNavigation,
-} from "../../ui/index.ts";
+import { Dialog, LoadMore, SkeletonText, useListNavigation } from "../../ui/index.ts";
 import { VisualizationIcon } from "../visualization/icons.tsx";
 import { useVisualizationRegistry } from "../visualization/index.ts";
 
@@ -66,10 +60,8 @@ export function QuestionPicker({
     const seen = new Set(first.map((item) => item.id));
     return [...first, ...listed.filter((item) => !seen.has(item.id))];
   }, [found.items, recents.data, search, exclude]);
-  const nav = useListNavigation({ items, onChoose });
-  useEffect(() => {
-    scrollOptionIntoView(`${listId}-${nav.active}`);
-  });
+  // The list scrolls only when the keyboard moves the choice: a part arriving leaves it be.
+  const nav = useListNavigation({ items, onChoose, optionId: (index) => `${listId}-${index}` });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={title} size="medium">

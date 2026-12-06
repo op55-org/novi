@@ -23,6 +23,7 @@ import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
 import { registry } from "../visualization/harness.tsx";
+import { partOf } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
 
 /**
@@ -265,6 +266,8 @@ export class FakeDashboardApi {
   savesGate = new Gate();
   /** Closed: reads of the dashboard answer once it is released. */
   readsGate = new Gate();
+  /** Set to make a search's first part hold nothing, with more to come. */
+  searchEmptyFirst = false;
   runs: RunCall[] = [];
   questionRuns: string[] = [];
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
@@ -376,6 +379,8 @@ export class FakeDashboardApi {
         .filter((each) =>
           recent ? this.opened.has(each.id) : each.name.toLowerCase().includes(search),
         )
+        // The most recently changed first, as the server lists them; ties by id.
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
         .map((each) => ({
           type: "question",
           id: each.id,
@@ -389,7 +394,13 @@ export class FakeDashboardApi {
           revision: each.revision,
           actions: each.actions,
         }));
-      return ok(recent ? { items } : { items, nextCursor: null });
+      if (recent) return ok({ items });
+      const part = partOf(items, url.searchParams, undefined, {
+        emptyFirst: this.searchEmptyFirst,
+      });
+      return part
+        ? ok(part)
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {

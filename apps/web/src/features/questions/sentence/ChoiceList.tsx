@@ -1,7 +1,7 @@
 import { Check, Search } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { cx, matches, scrollOptionIntoView, useListNavigation } from "../../../ui/index.ts";
+import { cx, matches, useListNavigation } from "../../../ui/index.ts";
 
 /** One choice in a part's popover: a column, a summary, a table, a unit of time. */
 export interface Choice {
@@ -63,20 +63,16 @@ export function ChoiceList({
     return grouped(found).flatMap((group) => group.choices);
   }, [choices, search]);
 
-  const nav = useListNavigation({ items: visible, onChoose });
   const optionId = (index: number) => `${listId}-${index}`;
+  const nav = useListNavigation({ items: visible, onChoose, optionId });
 
   // Start on the given or selected choice, once.
   const startId = initialId ?? choices.find((choice) => choice.selected)?.id;
   useEffect(() => {
     const index = visible.findIndex((choice) => choice.id === startId);
-    if (index > 0) nav.setActive(index);
+    if (index > 0) nav.show(index);
     input.current?.focus();
   }, []);
-
-  useEffect(() => {
-    scrollOptionIntoView(optionId(nav.active));
-  });
 
   let index = -1;
   return (
