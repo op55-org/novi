@@ -1,4 +1,5 @@
 import type {
+  BaseType,
   ColumnInfo,
   Expr,
   Join,
@@ -58,6 +59,13 @@ export interface StatementOptions {
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
+  /**
+   * Leave the rows that leave the statement in the engine's order: no sort
+   * is written for the last step, its own or a complete order, so a limit
+   * can stop the engine early. For lists of a column's values, sorted
+   * afterwards when complete, where which come first does not matter.
+   */
+  unordered?: boolean | undefined;
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -176,6 +184,18 @@ const fromKey = (column: ScopeColumn): string =>
     : column.from.kind === "join"
       ? `join:${column.from.alias}`
       : `via:${column.from.path.join("\u0000")}`;
+
+/** Base types every engine sorts, which a complete order may sort by. */
+const ORDERABLE: ReadonlySet<BaseType> = new Set<BaseType>([
+  "string",
+  "integer",
+  "float",
+  "decimal",
+  "boolean",
+  "date",
+  "datetime",
+  "time",
+]);
 
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
@@ -538,6 +558,17 @@ export class QueryCompiler {
       }
       return { expr: filter, level };
     });
+    // The rows of one table, joined only through foreign keys, are told apart
+    // by its primary key, which completes their order (`completeOrder`).
+    const tableKey =
+      !stage.grouped && stage.input.type === "table" && stage.joins.length === 0
+        ? stage.inputColumns.filter(
+            (column) =>
+              column.from.kind === "source" &&
+              column.read.type === "table" &&
+              column.read.info.primaryKey,
+          )
+        : [];
     // Where the order the input keeps is read: the input, or the last of the layers.
     let carrier = input.alias;
     if (layered) {
@@ -546,6 +577,7 @@ export class QueryCompiler {
         from,
         filters: remaining,
         carry: how.inherited.map((key) => key.alias),
+        columns: tableKey,
         input: input.alias,
       });
       from = layers.from;
@@ -583,33 +615,34 @@ export class QueryCompiler {
     // Each key, with the output it is when it sorts as that output does, or
     // whether it is computed from outputs alone (`derived`).
     type Key = { value: Sql; direction: "asc" | "desc"; output?: number; derived?: boolean };
+    const outputKey = (index: number, direction: "asc" | "desc"): Key => {
+      const written = compiled[index] as Compiled;
+      const sorted = this.statement.time.sortable(written);
+      if (sorted === written) {
+        return { value: raw(outputAliases[index] as string), direction, output: index };
+      }
+      // Times sort in time order, which readings near a skipped hour are not in;
+      // an output sorted another way is sorted by its expression, not its alias.
+      // Of a grouping, that expression is the same for the whole group, and is
+      // taken as an aggregate (`MIN`), which every engine accepts after grouping.
+      const grouping = stage.grouped && index < stage.breakouts.length;
+      return {
+        value: grouping ? sql`MIN(${sorted.sql})` : sorted.sql,
+        direction,
+        derived: true,
+      };
+    };
     const keys: Key[] =
       stage.grouped || stage.orderBy.length > 0
-        ? stage.orderBy.map((order): Key => {
-            const direction = order.direction;
-            const output = order.expr.kind === "output" ? order.expr.index : undefined;
-            const written = output === undefined ? undefined : compiled[output];
-            // Times sort in time order, which readings near a skipped hour are not in;
-            // an output sorted another way is sorted by its expression, not its alias.
-            // Of a grouping, that expression is the same for the whole group, and is
-            // taken as an aggregate (`MIN`), which every engine accepts after grouping.
-            if (output !== undefined && written !== undefined) {
-              const sorted = this.statement.time.sortable(written);
-              if (sorted === written) {
-                return { value: compiler.compile(order.expr).sql, direction, output };
-              }
-              const grouping = stage.grouped && output < stage.breakouts.length;
-              return {
-                value: grouping ? sql`MIN(${sorted.sql})` : sorted.sql,
-                direction,
-                derived: true,
-              };
-            }
-            return {
-              value: this.statement.time.sortable(compiler.compile(order.expr)).sql,
-              direction,
-            };
-          })
+        ? stage.orderBy.map(
+            (order): Key =>
+              order.expr.kind === "output" && compiled[order.expr.index] !== undefined
+                ? outputKey(order.expr.index, order.direction)
+                : {
+                    value: this.statement.time.sortable(compiler.compile(order.expr)).sql,
+                    direction: order.direction,
+                  },
+          )
         : how.inherited.map((key) => ({
             value: sql`${raw(carrier)}.${raw(key.alias)}`,
             direction: key.direction,
@@ -641,9 +674,31 @@ export class QueryCompiler {
 
     const limit =
       final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
-    // Order matters only where rows leave the statement or a limit picks them.
-    if (final || limit !== undefined) {
-      const sorted = keys.map((key) => dialect.orderKey(key.value, key.direction));
+    // Order matters only where rows leave the statement or a limit picks them,
+    // and there it is complete: rows that tie on what the person sorted by
+    // are told apart by the groupings, the table's key, or every column.
+    const unordered = final && this.options.unordered === true;
+    if (!unordered && (final || limit !== undefined)) {
+      const covered = new Set(
+        keys.flatMap((key) => (key.output === undefined ? [] : [key.output])),
+      );
+      const complete = [...keys];
+      if (stage.grouped) {
+        stage.breakouts.forEach((_, index) => {
+          if (!covered.has(index)) complete.push(outputKey(index, "asc"));
+        });
+      } else if (tableKey.length > 0) {
+        for (const column of tableKey) {
+          complete.push({ value: reader.column(column).sql, direction: "asc" });
+        }
+      } else {
+        stage.outputs.forEach((output, index) => {
+          if (!covered.has(index) && ORDERABLE.has(output.column.baseType)) {
+            complete.push(outputKey(index, "asc"));
+          }
+        });
+      }
+      const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
       if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
     }
     if (limit !== undefined) {
@@ -684,11 +739,14 @@ export class QueryCompiler {
       from: Sql;
       filters: { expr: ResolvedExpr; level: number }[];
       carry: readonly string[];
+      /** Columns the stage reads beyond its expressions (the table's key). */
+      columns: readonly ScopeColumn[];
       input: string;
     },
   ): { from: Sql; reader: ColumnReader; alias: string } {
     const { reader: inputReader, filters, carry } = start;
     const used = new Map<string, ScopeColumn>();
+    for (const column of start.columns) used.set(columnKey(column), column);
     const exprs: ResolvedExpr[] = [
       ...stage.custom.map((named) => named.expr),
       ...stage.filters,

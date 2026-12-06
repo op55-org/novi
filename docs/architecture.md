@@ -231,6 +231,20 @@ order of the stage before it, written on the outermost statement; one that
 groups or sorts replaces it. Missing values sort last in both directions on
 every engine. `/` is true division and gives null on division by zero.
 
+**A complete order.** Where a limit cuts rows (a step's own, or the most a
+result holds) and where rows leave the statement, the order is complete, so
+the same question picks and shows the same rows every time and on every
+engine. After what the person sorted by come, in this order of preference:
+the groupings, in their order; for rows of one table joined only through
+foreign keys, its primary key; otherwise every column that can be sorted
+(not JSON, bytes, or values of unknown type), in their order. Each is
+ascending, missing values last. Rows that differ only in a column that
+cannot be sorted, or in text a case-insensitive collation calls equal, still
+tie. A table without a key is sorted by every column to take its first
+rows, which an engine does by reading all of them. Value lists are the one
+exception: they ask for no order (`unordered`), so the engine can stop at
+the limit.
+
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
 [Time](#time).
