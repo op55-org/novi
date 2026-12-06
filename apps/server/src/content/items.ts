@@ -1,4 +1,4 @@
-import type { Item, Query } from "@novi/core";
+import { type Item, querySchema } from "@novi/core";
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -16,6 +16,7 @@ import {
 import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import { noteLeftOut } from "./unreadable.ts";
 
 /**
  * Items: collections, dashboards, and questions as listings show them, with
@@ -60,7 +61,8 @@ export interface ListedQuestionRow {
   description: string | null;
   /** Its visualization's type. */
   display: string;
-  query: Query;
+  /** Its query as stored: checked before it is judged. */
+  query: unknown;
   revision: number;
   archivedAt: Date | null;
   updatedAt: Date;
@@ -94,7 +96,8 @@ export const listedColumns = {
     name: questions.name,
     description: questions.description,
     display: sql<string>`${questions.visualization}->>'type'`,
-    query: questions.query,
+    // Read as it is stored and checked per row, so one this version cannot read is left out alone.
+    query: sql<unknown>`${questions.query}`,
     revision: questions.revision,
     archivedAt: questions.archivedAt,
     updatedAt: questions.updatedAt,
@@ -120,7 +123,7 @@ export type ListedRow =
  * Order is kept.
  */
 export async function visibleItems(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: ListedRows,
 ): Promise<Item[]> {
@@ -129,7 +132,7 @@ export async function visibleItems(
 
 /** Each visible item with the facts its actions were decided on. */
 async function visibleEntries(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: ListedRows,
 ): Promise<{ item: Item; facts: ContentFacts }[]> {
@@ -192,7 +195,12 @@ async function visibleEntries(
     const owner = row.dashboardId ? owners.get(row.dashboardId) : null;
     const facts = await questionFacts(checker, row, owner);
     if (!contentAllows(facts.level, "view")) continue;
-    if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
+    const query = querySchema.safeParse(row.query);
+    if (!query.success) {
+      noteLeftOut(services.logger, "question", row.id);
+      continue;
+    }
+    if (!canSeeData(await queryAccess(services, checker, query.data))) continue;
     items.push({
       facts,
       item: {
@@ -218,7 +226,7 @@ async function visibleEntries(
  * may see it and `keep` lets it through, else null.
  */
 export async function judgeRows(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: readonly ListedRow[],
   keep: (entry: { item: Item; facts: ContentFacts }) => boolean = () => true,
@@ -304,7 +312,7 @@ export async function recordView(
 
 /** What a person opened recently that they may still see, newest first. */
 export async function recentItems(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   userId: string,
 ): Promise<Item[]> {
@@ -355,7 +363,7 @@ export async function recentItems(
  * tells them apart).
  */
 export async function trashItems(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<Part<Item>> {

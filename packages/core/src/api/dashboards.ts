@@ -191,6 +191,27 @@ export const dashboardSchema = z.strictObject({
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
 /**
+ * A dashboard as a change of its place answers it when its document cannot
+ * be read by this version of Novi (it was saved by a newer one): where it
+ * is, its revision, and what the person may do.
+ */
+export const dashboardOutlineSchema = z.strictObject({
+  /** Says this is the outline, not the dashboard. */
+  outline: z.literal(true),
+  id: idSchema,
+  name: z.string(),
+  collectionId: idSchema,
+  revision: z.number().int().min(1),
+  archived: z.boolean(),
+  actions: contentActionsSchema,
+});
+export type DashboardOutline = z.infer<typeof dashboardOutlineSchema>;
+
+/** What moving a dashboard, or putting it in the trash or taking it out, answers. */
+export const changedDashboardSchema = z.union([dashboardSchema, dashboardOutlineSchema]);
+export type ChangedDashboard = z.infer<typeof changedDashboardSchema>;
+
+/**
  * The whole dashboard as the client saves it. Tabs and cards missing from
  * it are removed. A card whose question the person may not see keeps its
  * question, overrides, and wiring whatever the client sends; only its place
@@ -270,7 +291,7 @@ export const dashboardRoutes = {
     path: "/api/v1/dashboards/:id/move",
     params: idParamsSchema,
     body: z.strictObject({ revision: z.number().int().min(1), collectionId: idSchema }),
-    response: dashboardSchema,
+    response: changedDashboardSchema,
     summary: "Moves a dashboard, with the questions that belong to it, to another collection.",
   }),
   trash: defineRoute({
@@ -278,7 +299,7 @@ export const dashboardRoutes = {
     path: "/api/v1/dashboards/:id/trash",
     params: idParamsSchema,
     body: z.strictObject({ revision: z.number().int().min(1) }),
-    response: dashboardSchema,
+    response: changedDashboardSchema,
     summary: "Moves a dashboard, with the questions that belong to it, to the trash.",
   }),
   restore: defineRoute({
@@ -286,7 +307,7 @@ export const dashboardRoutes = {
     path: "/api/v1/dashboards/:id/restore",
     params: idParamsSchema,
     body: z.strictObject({ revision: z.number().int().min(1) }),
-    response: dashboardSchema,
+    response: changedDashboardSchema,
     summary: "Takes a dashboard out of the trash. Refused while its collection is in the trash.",
   }),
 };

@@ -23,6 +23,7 @@ import {
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -31,7 +32,8 @@ import type { Actor, Services } from "../services.ts";
 import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { ownerDashboards, questionFacts } from "./placement.ts";
-import { writeQuestionRevision } from "./revisions.ts";
+import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
+import { newerVersion } from "./unreadable.ts";
 
 /**
  * Questions: saved queries with their visualization and result columns. A
@@ -57,13 +59,49 @@ async function people(
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-async function loadQuestion(executor: Executor, id: string): Promise<QuestionRow> {
-  const [row] = await executor.select().from(questions).where(eq(questions.id, id));
-  if (!row) throw unseen("question");
-  return row;
+/**
+ * A question, whole. One whose documents this version cannot read answers,
+ * to someone who may see where it is, that it was saved by a newer
+ * version; to anyone else, as one that does not exist.
+ */
+async function loadQuestion(
+  executor: Executor,
+  checker: AccessChecker,
+  id: string,
+): Promise<QuestionRow> {
+  try {
+    const [row] = await executor.select().from(questions).where(eq(questions.id, id));
+    if (!row) throw unseen("question");
+    return row;
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    const [place] = await executor.select(placeColumns).from(questions).where(eq(questions.id, id));
+    if (!place || !contentAllows(await checker.questionContentLevel(place), "view")) {
+      throw unseen("question");
+    }
+    throw newerVersion("question");
+  }
 }
 
-/** A question as the API returns it, with what the subject may do. */
+/** What a change of a question's place reads of it: where it is, its name and revision. */
+const placeColumns = {
+  id: questions.id,
+  name: questions.name,
+  collectionId: questions.collectionId,
+  dashboardId: questions.dashboardId,
+  archivedAt: questions.archivedAt,
+  revision: questions.revision,
+};
+
+/** A question as a change of its place reads it. */
+type PlacedQuestion = Pick<
+  QuestionRow,
+  "id" | "name" | "collectionId" | "dashboardId" | "archivedAt" | "revision"
+>;
+
+/** The actions that change only where a question is, which read nothing else of it. */
+const PLACE_ACTIONS: ReadonlySet<ContentAction> = new Set(["move", "trash", "restore"]);
+
 /**
  * How many questions not put in the trash are built directly on each of
  * these, by id. A question is built only on questions of its own data
@@ -93,6 +131,7 @@ export async function countDependents(
   return counts;
 }
 
+/** A question as the API returns it, with what the subject may do. */
 export async function describeQuestion(
   services: Pick<Services, "db">,
   checker: AccessChecker,
@@ -139,6 +178,15 @@ export async function answerChange(
   if (await canSeeQuestion(services, checker, row)) {
     return describeQuestion(services, checker, row);
   }
+  return outlineOf(services, checker, row);
+}
+
+/** A question's outline: where it is, its revision, and what the subject may do. */
+async function outlineOf(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  row: PlacedQuestion,
+): Promise<ChangedQuestion> {
   const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
   const facts = await questionFacts(checker, row, owner);
   return {
@@ -282,7 +330,7 @@ export async function getQuestion(
   subject: UserSubject,
   id: string,
 ): Promise<Question> {
-  const row = await loadQuestion(services.db, id);
+  const row = await loadQuestion(services.db, checker, id);
   const level = await checker.questionContentLevel(row);
   if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
   if (!canSeeData(await queryAccess(services, checker, row.query))) {
@@ -321,10 +369,10 @@ async function changeQuestion(
   change: (
     tx: Executor,
     decide: AccessChecker,
-    current: QuestionRow,
+    current: PlacedQuestion,
   ) => Promise<Partial<typeof questions.$inferInsert>>,
 ): Promise<ChangedQuestion> {
-  const row = await transaction(services.db, async (tx) => {
+  const placed = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
     // dashboard a question belongs to never changes, so it is read before either is locked.
@@ -334,7 +382,11 @@ async function changeQuestion(
       .where(eq(questions.id, id));
     if (!placed) throw unseen("question");
     const owners = await ownerDashboards(tx, [placed], true);
-    const [current] = await tx.select().from(questions).where(eq(questions.id, id)).for("update");
+    const [current] = await tx
+      .select(placeColumns)
+      .from(questions)
+      .where(eq(questions.id, id))
+      .for("update");
     if (!current) throw unseen("question");
     const decide = accessFor({ db: tx }, checker.subject);
     const owner = owners.get(current.dashboardId ?? "");
@@ -353,11 +405,26 @@ async function changeQuestion(
         updatedAt: services.clock.now(),
       })
       .where(eq(questions.id, id))
-      .returning();
-    await writeQuestionRevision(services, tx, updated!, actor.subject.userId);
+      .returning(placeColumns);
+    const userId = actor.subject.userId;
+    if (PLACE_ACTIONS.has(action)) {
+      // The last snapshot with the new place: nothing else of the question is read, so one whose
+      // documents this version cannot read can still be put away.
+      await writePlacedRevision(services, tx, "question", updated!, userId);
+    } else {
+      const [whole] = await tx.select().from(questions).where(eq(questions.id, id));
+      await writeQuestionRevision(services, tx, whole!, userId);
+    }
     return updated!;
   });
-  return answerChange(services, accessFor(services, actor.subject), row);
+  const checkerAfter = accessFor(services, actor.subject);
+  try {
+    const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
+    return answerChange(services, checkerAfter, row!);
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    return outlineOf(services, checkerAfter, placed);
+  }
 }
 
 export async function updateQuestion(
@@ -379,7 +446,7 @@ export async function updateQuestion(
     fields.query !== undefined || fields.visualization !== undefined ? "edit" : "rename";
   // Access first: nothing of the question is read for, compared with, or told to someone
   // who may not see it or change it. It is decided again in the change's transaction.
-  const before = await loadQuestion(services.db, id);
+  const before = await loadQuestion(services.db, checker, id);
   const owner = (await ownerDashboards(services.db, [before])).get(before.dashboardId ?? "");
   const facts = await questionFacts(checker, before, owner);
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
@@ -411,12 +478,14 @@ export async function updateQuestion(
     id,
     revision,
     action,
-    async (tx, _decide, current) => {
+    async (tx, _decide, placed) => {
       // What is compared is the row locked here. A query that differs from it is written only
       // when this request authorized it: one sent as it was, over a query saved meanwhile, is not.
+      const [current] = await tx.select().from(questions).where(eq(questions.id, id));
+      if (!current) throw unseen("question");
       const writes = sent !== undefined && !sameJson(sent, current.query);
       if (writes && !authorized) {
-        throw current.revision !== before.revision
+        throw placed.revision !== before.revision
           ? new NoviError("conflict", STALE)
           : new NoviError("forbidden", "You may not change this question's query.");
       }

@@ -274,7 +274,7 @@ export async function collectionTops(
  * name, a part at a time; nothing for one in the trash.
  */
 export async function collectionChildren(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   id: string,
   page: { cursor?: string | undefined; limit?: number | undefined },

@@ -10,7 +10,7 @@ import {
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import {
@@ -610,6 +610,34 @@ describe("a question in the trash", () => {
     const unseen = await runError(world.clients.dataOnly, runRoutes.adHoc, { body: composed });
     expect(unseen.code).toBe("not-found");
     expect(JSON.stringify(unseen)).not.toContain("Trashed orders");
+  });
+
+  it("runs, saved by a newer version, for no one, and says so only to who may see it", async () => {
+    const id = (
+      await world.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "From the future",
+          collectionId: world.ids.shared,
+          query: world.table("orders"),
+        },
+      })
+    ).id;
+    await world.server.services.db.execute(
+      sql`update questions set query = jsonb_set(query, '{version}', '2') where id = ${id}::uuid`,
+    );
+    const seen = await runError(world.clients.viewer, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(seen).toMatchObject({
+      code: "unsupported",
+      message: "This question was saved by a newer version of Novi. Update Novi to open it.",
+    });
+    const unseen = await runError(world.clients.dataOnly, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(unseen.code).toBe("not-found");
   });
 
   it("counts a question whose collection is in the trash as in the trash", async () => {

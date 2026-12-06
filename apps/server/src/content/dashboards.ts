@@ -3,6 +3,7 @@ import {
   type CardInput,
   type CardQuestion,
   type CardWiring,
+  type ChangedDashboard,
   type Dashboard,
   type DashboardDocument,
   MAX_DASHBOARD_BYTES,
@@ -25,6 +26,7 @@ import {
 import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -41,7 +43,8 @@ import {
   countDependents,
   kilobytes,
 } from "./questions.ts";
-import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
+import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
+import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 
 /**
  * Dashboards, read and saved as one document: tabs, cards on a 24-column
@@ -60,11 +63,57 @@ const STALE =
 type DashboardRow = typeof dashboards.$inferSelect;
 type CardRow = typeof dashboardCards.$inferSelect;
 
-async function loadDashboard(executor: Executor, id: string): Promise<DashboardRow> {
-  const [row] = await executor.select().from(dashboards).where(eq(dashboards.id, id));
-  if (!row) throw unseen("dashboard");
-  return row;
+/**
+ * A dashboard's row, whole. One whose documents this version cannot read
+ * answers, to someone who may see where it is, that it was saved by a newer
+ * version; to anyone else, as one that does not exist.
+ */
+async function loadDashboard(
+  executor: Executor,
+  checker: AccessChecker,
+  id: string,
+): Promise<DashboardRow> {
+  try {
+    const [row] = await executor.select().from(dashboards).where(eq(dashboards.id, id));
+    if (!row) throw unseen("dashboard");
+    return row;
+  } catch (error) {
+    throw await unreadableDashboard(executor, checker, id, error);
+  }
 }
+
+/** What reading a dashboard whose documents this version cannot read answers. */
+async function unreadableDashboard(
+  executor: Executor,
+  checker: AccessChecker,
+  id: string,
+  error: unknown,
+): Promise<unknown> {
+  if (!isUnreadableDocument(error)) return error;
+  const [place] = await executor
+    .select({ collectionId: dashboards.collectionId })
+    .from(dashboards)
+    .where(eq(dashboards.id, id));
+  if (!place || !contentAllows(await checker.collectionLevel(place.collectionId), "view")) {
+    return unseen("dashboard");
+  }
+  return newerVersion("dashboard");
+}
+
+/** What a change of a dashboard's place reads of it: where it is, its name and revision. */
+const placeColumns = {
+  id: dashboards.id,
+  name: dashboards.name,
+  collectionId: dashboards.collectionId,
+  archivedAt: dashboards.archivedAt,
+  revision: dashboards.revision,
+};
+
+/** A dashboard as a change of its place reads it. */
+type PlacedDashboard = Pick<
+  DashboardRow,
+  "id" | "name" | "collectionId" | "archivedAt" | "revision"
+>;
 
 async function person(executor: Executor, id: string | null): Promise<PersonSummary | null> {
   if (id === null) return null;
@@ -102,10 +151,30 @@ async function cardQuestions(
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
   if (ids.length === 0) return { visible, unavailable };
-  const rows = await services.db
-    .select()
-    .from(questions)
-    .where(inIds(questions.id, [...new Set(ids)]));
+  const wanted = [...new Set(ids)];
+  let rows: QuestionRow[];
+  try {
+    rows = await services.db.select().from(questions).where(inIds(questions.id, wanted));
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    // One this version cannot read is not shown; it says why to someone who may see where it is.
+    rows = [];
+    for (const id of wanted) {
+      try {
+        const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
+        if (row) rows.push(row);
+      } catch (each) {
+        if (!isUnreadableDocument(each)) throw each;
+        const [place] = await services.db
+          .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
+          .from(questions)
+          .where(eq(questions.id, id));
+        if (place && contentAllows(await checker.questionContentLevel(place), "view")) {
+          unavailable.set(id, NEWER_QUESTION);
+        }
+      }
+    }
+  }
   const owners = await ownerDashboards(services.db, rows);
   for (const row of rows) {
     if (!(await canSeeQuestion(services, checker, row))) continue;
@@ -258,10 +327,16 @@ export async function getDashboard(
   subject: UserSubject,
   id: string,
 ): Promise<Dashboard> {
-  const row = await loadDashboard(services.db, id);
+  const row = await loadDashboard(services.db, checker, id);
   await requireLevel(checker, row, "view");
   await recordView(services, services.db, subject.userId, "dashboard", id);
-  return describeDashboard(services, checker, row);
+  try {
+    return await describeDashboard(services, checker, row);
+  } catch (error) {
+    // A card's own documents this version cannot read: the dashboard cannot be shown whole.
+    if (isUnreadableDocument(error)) throw newerVersion("dashboard");
+    throw error;
+  }
 }
 
 export async function createDashboard(
@@ -543,7 +618,7 @@ export async function saveDashboard(
   id: string,
   document: DashboardDocument,
 ): Promise<Dashboard> {
-  const current = await loadDashboard(services.db, id);
+  const current = await loadDashboard(services.db, checker, id);
   await requireCurrent(checker, current, document.revision, "edit");
   checkDocument(document);
 
@@ -852,7 +927,7 @@ async function writeOwned(
  */
 async function requireCurrent(
   checker: AccessChecker,
-  row: DashboardRow,
+  row: Pick<DashboardRow, "collectionId" | "archivedAt" | "revision">,
   revision: number,
   action: ContentAction,
 ): Promise<void> {
@@ -885,12 +960,18 @@ async function changeDashboard(
   change: (
     tx: Executor,
     decide: AccessChecker,
-    current: DashboardRow,
+    current: PlacedDashboard,
   ) => Promise<Partial<typeof dashboards.$inferInsert>>,
-): Promise<Dashboard> {
-  const row = await transaction(services.db, async (tx) => {
+): Promise<ChangedDashboard> {
+  const placed = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
-    const current = await lockDashboard(tx, id);
+    // Only where it is: one whose documents this version cannot read can still be put away.
+    const [current] = await tx
+      .select(placeColumns)
+      .from(dashboards)
+      .where(eq(dashboards.id, id))
+      .for("update");
+    if (!current) throw unseen("dashboard");
     const decide = accessFor({ db: tx }, checker.subject);
     await requireCurrent(decide, current, revision, action);
     const set = await change(tx, decide, current);
@@ -903,11 +984,27 @@ async function changeDashboard(
         updatedAt: services.clock.now(),
       })
       .where(eq(dashboards.id, id))
-      .returning();
-    await writeDashboardRevision(services, tx, id, updated!.revision, actor.subject.userId);
+      .returning(placeColumns);
+    await writePlacedRevision(services, tx, "dashboard", updated!, actor.subject.userId);
     return updated!;
   });
-  return describeDashboard(services, accessFor(services, actor.subject), row);
+  const after = accessFor(services, actor.subject);
+  try {
+    const [row] = await services.db.select().from(dashboards).where(eq(dashboards.id, id));
+    return await describeDashboard(services, after, row!);
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    const facts = await dashboardFacts(after, placed);
+    return {
+      outline: true,
+      id: placed.id,
+      name: placed.name,
+      collectionId: placed.collectionId,
+      revision: placed.revision,
+      archived: isTrashed(facts.trash),
+      actions: actionsOf(facts),
+    };
+  }
 }
 
 export function moveDashboard(
@@ -916,7 +1013,7 @@ export function moveDashboard(
   actor: Actor & { subject: UserSubject },
   id: string,
   input: { revision: number; collectionId: string },
-): Promise<Dashboard> {
+): Promise<ChangedDashboard> {
   const { collectionId } = input;
   return changeDashboard(
     services,
@@ -945,7 +1042,7 @@ export function setDashboardTrashed(
   id: string,
   revision: number,
   trashed: boolean,
-): Promise<Dashboard> {
+): Promise<ChangedDashboard> {
   return changeDashboard(
     services,
     checker,

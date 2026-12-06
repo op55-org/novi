@@ -48,7 +48,7 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
 }
 
 export async function search(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   input: {
     q?: string | undefined;

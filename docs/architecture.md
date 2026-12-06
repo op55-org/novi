@@ -179,6 +179,19 @@ The application database holds:
   whatever the grants) until that sharing is removed. A collection's
   `personalOwnerId` is kept with it, so whose tree it is in is read
   without walking up.
+- Stored documents (a question's query, chart, and columns; a dashboard's
+  filters and cards; settings; snapshots) are checked by their schemas
+  when read, and one of a version this release does not know is refused,
+  never guessed at. The refusal fails only what reads that one thing
+  (`content/unreadable.ts`): listings leave it out and log its kind and
+  id once; opening it, running it, or a card showing it says "This
+  question was saved by a newer version of Novi. Update Novi to open it."
+  to whoever may see where it is, and answers as a thing that does not
+  exist to anyone else; moving it, trashing it, and restoring it read
+  only where it is (the snapshot of such a change is the one before it
+  with the new place), so an administrator can still put it away, and
+  answer its outline. Instance settings a release cannot read fall back
+  to the defaults.
 - Content changes take their locks in one order (`db/transactions.ts`):
   the collection tree's lock, then a dashboard's row, then its questions'
   rows, then collections' own rows. A transaction the database gives up

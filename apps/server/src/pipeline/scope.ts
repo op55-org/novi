@@ -4,7 +4,9 @@ import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { ownerDashboards, questionTrash } from "../content/placement.ts";
+import { newerVersion } from "../content/unreadable.ts";
 import type { Executor } from "../db/database.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -59,14 +61,34 @@ export class QueryScope {
         .select()
         .from(questions)
         .where(eq(questions.id, id))
-        .then(async ([row]) => {
-          if (!row) return undefined;
-          const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
-          return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
-        });
+        .then(
+          async ([row]) => {
+            if (!row) return undefined;
+            const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
+            return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
+          },
+          (error: unknown) => this.#unreadable(id, error),
+        );
       this.#questions.set(id, stored);
     }
     return stored;
+  }
+
+  /**
+   * A question whose documents this version cannot read: to someone who may
+   * see where it is, refused saying so; to anyone else, as one that does not
+   * exist.
+   */
+  async #unreadable(id: string, error: unknown): Promise<undefined> {
+    if (!isUnreadableDocument(error)) throw error;
+    const [place] = await this.db
+      .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
+      .from(questions)
+      .where(eq(questions.id, id));
+    if (place && contentAllows(await this.checker.questionContentLevel(place), "view")) {
+      throw newerVersion("question");
+    }
+    return undefined;
   }
 
   /**

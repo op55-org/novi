@@ -9,10 +9,10 @@ import {
   type QuestionSnapshot,
   questionSnapshotSchema,
 } from "@novi/core";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
-import type { Executor } from "../db/database.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import type { QuestionRow } from "./items.ts";
@@ -132,6 +132,43 @@ export async function writeDashboardRevision(
   userId: string,
 ): Promise<void> {
   await insert(services, tx, "dashboard", id, revision, await dashboardSnapshot(tx, id), userId);
+}
+
+/**
+ * Writes the snapshot of a change of place (a move, the trash, a restore)
+ * at the revision `placed` holds: the snapshot before it, with where the
+ * thing is now. Nothing else of it is read, so one whose documents this
+ * version cannot read can still be put away. Without a snapshot before it,
+ * the snapshot is made whole.
+ */
+export async function writePlacedRevision(
+  services: Pick<Services, "clock">,
+  tx: Executor,
+  entityType: "question" | "dashboard",
+  placed: { id: string; revision: number; collectionId: string | null; archivedAt: Date | null },
+  userId: string,
+): Promise<void> {
+  const now = services.clock.now();
+  const result = await tx.execute(sql`
+    insert into revisions (id, entity_type, entity_id, revision, snapshot, created_by, created_at)
+    select ${newId(now.getTime())}::uuid, r.entity_type, r.entity_id, ${placed.revision}::int,
+      r.snapshot || jsonb_build_object(
+        'collectionId', ${placed.collectionId}::uuid,
+        'archived', ${placed.archivedAt !== null}::boolean
+      ),
+      ${userId}::uuid, ${now}
+    from revisions r
+    where r.entity_type = ${entityType} and r.entity_id = ${placed.id}::uuid
+      and r.revision = ${placed.revision - 1}::int
+    returning id`);
+  if (rowsOf(result).length > 0) return;
+  if (entityType === "dashboard") {
+    await writeDashboardRevision(services, tx, placed.id, placed.revision, userId);
+    return;
+  }
+  const [row] = await tx.select().from(questions).where(eq(questions.id, placed.id));
+  if (!row) throw unseen("question");
+  await writeQuestionRevision(services, tx, row, userId);
 }
 
 async function insert(
