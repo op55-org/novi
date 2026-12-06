@@ -9,6 +9,7 @@ export {
   datasourceQuery,
   datasourcesQuery,
   invalidateDatasources,
+  isFollowing,
   isForbidden,
   isNotFound,
   isSyncing,
@@ -16,4 +17,4 @@ export {
   useSyncEnd,
 } from "./data.ts";
 export { NewDatasourcePage } from "./NewDatasourcePage.tsx";
-export { SyncSummary, syncWords } from "./SyncStatus.tsx";
+export { SyncSummary, syncWords, tableWords } from "./SyncStatus.tsx";

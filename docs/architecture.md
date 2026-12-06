@@ -700,7 +700,12 @@ After a source is added, and on a schedule, Novi:
      not read stays as it was. One that could not read anything is
      `failed`.
    - An administrator may limit a source to chosen schemas (`schemas`, for
-     engines whose tables live in schemas). Changing them starts a sync.
+     engines whose tables live in schemas), by name in the connection
+     form's Advanced options. Changing them starts a sync. Where a source's
+     tables are counted, a limited source says so.
+   - The admin screens follow a sync through every pass the server will
+     continue, saying how many tables and schemas it has read, until it
+     ends; one that stopped and will not go on says why and what to do.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a

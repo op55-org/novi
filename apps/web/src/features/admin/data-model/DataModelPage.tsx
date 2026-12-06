@@ -20,9 +20,9 @@ import {
   DataNoAccess,
   datasourceQuery,
   datasourcesQuery,
+  isFollowing,
   isForbidden,
   isNotFound,
-  isSyncing,
   SyncSummary,
   tablesQuery,
   useSyncEnd,
@@ -219,9 +219,9 @@ export function DataModelPage() {
       {header}
       {list.length === 0 ? (
         <EmptyState
-          title={isSyncing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
+          title={isFollowing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
-            isSyncing(detail.sync)
+            isFollowing(detail.sync)
               ? undefined
               : detail.sync.status === "failed"
                 ? t("The last sync failed: {reason}", {
@@ -239,6 +239,7 @@ export function DataModelPage() {
         <div className="dm-layout" data-has-table={tableId === undefined ? undefined : ""}>
           <TableList
             datasourceId={datasourceId}
+            schemas={detail.schemas}
             tables={list}
             grouped={grouped}
             selectedId={tableId}

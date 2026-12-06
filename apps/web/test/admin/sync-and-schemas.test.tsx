@@ -1,0 +1,130 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { engine } from "./engines.ts";
+import { FakeNovi, openApp, savedSource } from "./harness.tsx";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const NOW = "2026-12-05T10:00:00.000Z";
+
+describe("a sync the server will continue", () => {
+  it("is followed until it ends, saying how far it has got", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      tableCount: 1200,
+      sync: {
+        status: "incomplete",
+        startedAt: NOW,
+        lastSyncedAt: null,
+        lastError: "This data source has more tables than Novi reads in one pass.",
+        progress: {
+          tables: 1200,
+          schemas: 2,
+          through: { schema: "sales", name: "orders_2019" },
+          stoppedBy: "time-limit",
+        },
+      },
+    });
+    api.seed(source);
+    api.syncSteps = [
+      {
+        status: "running",
+        startedAt: NOW,
+        lastSyncedAt: null,
+        lastError: null,
+        progress: {
+          tables: 2400,
+          schemas: 3,
+          through: { schema: "sales", name: "returns" },
+          stoppedBy: "time-limit",
+        },
+      },
+      "ok",
+    ];
+    openApp(`/admin/datasources/${source.id}`, api);
+
+    const header = await screen.findByRole("heading", { name: "Warehouse", level: 1 });
+    const facts = header.closest("header") ?? document.body;
+    expect(await within(facts as HTMLElement).findByText("Syncing")).toBeTruthy();
+    expect(
+      within(facts as HTMLElement).getByText("1,200 tables and 2 schemas read so far"),
+    ).toBeTruthy();
+    expect(
+      await within(facts as HTMLElement).findByText(
+        "2,400 tables and 3 schemas read so far",
+        {},
+        { timeout: 8000 },
+      ),
+    ).toBeTruthy();
+    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByText("Sync incomplete")).toBeNull();
+  }, 20_000);
+
+  it("says why one that will not continue stopped, and what to do", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      sync: {
+        status: "incomplete",
+        startedAt: NOW,
+        lastSyncedAt: NOW,
+        lastError:
+          "The database closed the connection. The tables it had not read yet are kept as they were.",
+        progress: { tables: 40, schemas: 0, through: null, stoppedBy: "error" },
+      },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText("Sync stopped")).toBeTruthy();
+    expect(screen.getByText(/The database closed the connection\./)).toBeTruthy();
+    expect(screen.getByText(/test the connection, then sync again/)).toBeTruthy();
+    const reads = api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length).toBe(reads);
+  }, 10_000);
+});
+
+describe("the schemas a source syncs", () => {
+  it("are all of them unless some are chosen, under Advanced options, and say so where tables are counted", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), {
+      tableCount: 12,
+      settings: {
+        host: "db.internal",
+        port: 5432,
+        database: "shop",
+        user: "reader",
+        tls: "require",
+      },
+      secrets: { password: { set: true }, caCertificate: { set: false } },
+    });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+
+    await screen.findByRole("heading", { name: "Warehouse", level: 1 });
+    expect(screen.queryByRole("textbox", { name: "Schemas" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Advanced options" }));
+    const schemas = screen.getByRole("textbox", { name: "Schemas" });
+    expect((schemas as HTMLInputElement).placeholder).toBe("All schemas");
+    await user.type(schemas, "sales, finance");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.sources.get(source.id)?.schemas).toEqual(["sales", "finance"]));
+    expect(api.callsTo("PATCH", /datasources\//).at(-1)?.body).toEqual({
+      schemas: ["sales", "finance"],
+    });
+    expect(await screen.findByText(/from 2 chosen schemas/, {}, { timeout: 8000 })).toBeTruthy();
+  }, 15_000);
+
+  it("are not offered for an engine without schemas", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine("sqlite"), { settings: { path: "/data/shop.db" } });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    expect(screen.queryByRole("textbox", { name: "Schemas" })).toBeNull();
+  });
+});

@@ -125,8 +125,11 @@ export class FakeNovi {
   readonly fetch = this.wire.fetch;
   /** Answers a connection test; a passing one by default. */
   test: (body: Record<string, unknown>) => Answer = () => ok({ version: "Engine 1.0" });
-  /** Statuses a new source's sync goes through, one per time it is read. */
-  syncSteps: DatasourceDetail["sync"]["status"][] = ["ok"];
+  /**
+   * What a source's sync goes through while it is followed, one step per
+   * time it is read: a status, or the whole state (to say what it has read).
+   */
+  syncSteps: (DatasourceDetail["sync"]["status"] | DatasourceDetail["sync"])[] = ["ok"];
   /** Answers the next change to a field instead of the fake, once each. */
   fieldFailures: Answer[] = [];
 
@@ -238,7 +241,7 @@ export class FakeNovi {
       syncIntervalMinutes:
         typeof body.syncIntervalMinutes === "number" ? body.syncIntervalMinutes : 60,
       profiling: body.profiling !== false,
-      schemas: null,
+      schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       capabilities: engine.capabilities,
       createdAt: NOW,
       updatedAt: NOW,
@@ -248,20 +251,31 @@ export class FakeNovi {
     return ok(detail);
   }
 
-  /** A source as read now: its sync moves one step each time it is read. */
+  /**
+   * A source as read now: while its sync is waiting, running, or will be
+   * continued by the server, it moves one step each time it is read.
+   */
   private advanceSync(detail: DatasourceDetail): DatasourceDetail {
-    if (detail.sync.status !== "pending" && detail.sync.status !== "running") return detail;
-    const status = this.syncSteps.shift() ?? "ok";
+    const { status, progress } = detail.sync;
+    const continues =
+      status === "incomplete" &&
+      (progress?.stoppedBy === "time-limit" || progress?.stoppedBy === "stopped");
+    if (status !== "pending" && status !== "running" && !continues) return detail;
+    const step = this.syncSteps.shift() ?? "ok";
+    const sync: DatasourceDetail["sync"] =
+      typeof step === "string"
+        ? {
+            status: step,
+            startedAt: NOW,
+            lastSyncedAt: step === "ok" ? NOW : detail.sync.lastSyncedAt,
+            lastError: step === "failed" ? "The database refused the connection." : null,
+            progress: step === "ok" || step === "failed" ? null : detail.sync.progress,
+          }
+        : step;
     const next: DatasourceDetail = {
       ...detail,
-      sync: {
-        status,
-        startedAt: NOW,
-        lastSyncedAt: status === "ok" ? NOW : detail.sync.lastSyncedAt,
-        lastError: status === "failed" ? "The database refused the connection." : null,
-        progress: null,
-      },
-      tableCount: status === "ok" ? 2 : detail.tableCount,
+      sync,
+      tableCount: sync.status === "ok" ? Math.max(2, detail.tableCount ?? 0) : detail.tableCount,
     };
     this.sources.set(detail.id, next);
     return { ...detail, sync: detail.sync };
@@ -297,6 +311,16 @@ export class FakeNovi {
         );
       }
     }
+    const schemasChanged =
+      body.schemas !== undefined && JSON.stringify(body.schemas) !== JSON.stringify(detail.schemas);
+    if (schemasChanged && body.schemas !== null && !engine.capabilities.schemas) {
+      return refuse(
+        400,
+        "invalid-request",
+        `${engine.displayName} has no schemas to choose from: Novi reads all of its tables.`,
+        { field: "schemas" },
+      );
+    }
     const secrets = { ...detail.secrets };
     let stored = detail.settings;
     if (settings) {
@@ -320,6 +344,10 @@ export class FakeNovi {
       settings: stored,
       secrets,
       settingsVersion: changesConnection ? detail.settingsVersion + 1 : detail.settingsVersion,
+      // A new connection or other schemas start a sync.
+      ...(changesConnection || schemasChanged
+        ? { sync: { ...detail.sync, status: "pending" as const, progress: null } }
+        : {}),
       updatedAt: NOW,
     };
     this.sources.set(detail.id, next);

@@ -79,6 +79,17 @@ interface Draft {
   profiling: boolean;
   timeZone: string | null;
   syncIntervalMinutes: number;
+  /** The schemas to read, as typed: names separated by commas; empty for all of them. */
+  schemas: string;
+}
+
+/** The schemas typed, as the API takes them: null for every schema. */
+function schemasOf(text: string): string[] | null {
+  const names = text
+    .split(/[,\n]/)
+    .map((name) => name.trim())
+    .filter((name) => name !== "");
+  return names.length === 0 ? null : names;
 }
 
 /** The draft and the read it was started from (none when adding). */
@@ -98,6 +109,7 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
+    schemas: saved?.schemas?.join(", ") ?? "",
   };
 }
 
@@ -117,6 +129,8 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
     out.syncIntervalMinutes = draft.syncIntervalMinutes;
   }
   if (draft.profiling !== base.profiling) out.profiling = draft.profiling;
+  const schemas = schemasOf(draft.schemas);
+  if (engine.capabilities.schemas && !same(schemas, base.schemas)) out.schemas = schemas;
   const settings = formValueToSubmit(engine.form, draft.settings);
   if (!same(settings, formValueToSubmit(engine.form, startDraft(engine, base).settings))) {
     out.settings = settings;
@@ -150,6 +164,7 @@ function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
     profiling: pick("profiling"),
     timeZone: pick("timeZone"),
     syncIntervalMinutes: pick("syncIntervalMinutes"),
+    schemas: pick("schemas"),
   };
 }
 
@@ -183,6 +198,7 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
     labels.push(t("Sync tables and fields"));
   }
   if (before.profiling !== after.profiling) labels.push(t("Sample tables after each sync"));
+  if (!same(before.schemas, after.schemas)) labels.push(t("Schemas"));
   return labels;
 }
 
@@ -193,7 +209,8 @@ function crossedWithoutRevision(base: DatasourceDetail, fresh: DatasourceDetail,
     (changes.description !== undefined && fresh.description !== base.description) ||
     (changes.syncIntervalMinutes !== undefined &&
       fresh.syncIntervalMinutes !== base.syncIntervalMinutes) ||
-    (changes.profiling !== undefined && fresh.profiling !== base.profiling)
+    (changes.profiling !== undefined && fresh.profiling !== base.profiling) ||
+    (changes.schemas !== undefined && !same(fresh.schemas, base.schemas))
   );
 }
 
@@ -481,6 +498,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
                   syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
                   profiling: snapshot.draft.profiling,
                   access: snapshot.draft.access,
+                  // Every schema unless some are chosen.
+                  ...(engine.capabilities.schemas && schemasOf(snapshot.draft.schemas)
+                    ? { schemas: schemasOf(snapshot.draft.schemas) }
+                    : {}),
                 },
               });
       } catch (error) {
@@ -567,7 +588,12 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         secrets={secrets}
         errors={settingErrors}
         disabled={busy === "saving"}
-        advanced={<AdvancedSettings draft={draft} change={change} />}
+        advanced={
+          <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
+        }
+        advancedInvalid={
+          server.fields.schemas !== undefined || server.fields.timeZone !== undefined
+        }
       >
         {adding ? (
           <RadioGroup
@@ -641,13 +667,20 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   );
 }
 
-/** What most people never change: sampling, the time zone, and how often to sync. */
+/**
+ * What most people never change: sampling, the time zone, how often to
+ * sync, and, where the engine has schemas, which ones to read.
+ */
 function AdvancedSettings({
+  engine,
   draft,
   change,
+  errors,
 }: {
+  engine: Engine;
   draft: Draft;
   change: (patch: Partial<Draft>) => void;
+  errors: Record<string, string>;
 }) {
   const zones = useMemo(
     () => [
@@ -663,7 +696,7 @@ function AdvancedSettings({
       <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
         {t("Sample tables after each sync")}
       </Switch>
-      <Field label={t("Database time zone")}>
+      <Field label={t("Database time zone")} error={errors.timeZone}>
         <Combobox
           value={draft.timeZone ?? ""}
           onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
@@ -672,13 +705,24 @@ function AdvancedSettings({
           emptyText={t("No time zone matches.")}
         />
       </Field>
-      <Field label={t("Sync tables and fields")}>
+      <Field label={t("Sync tables and fields")} error={errors.syncIntervalMinutes}>
         <Select
           value={String(draft.syncIntervalMinutes)}
           onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
           options={syncIntervalChoices(draft.syncIntervalMinutes)}
         />
       </Field>
+      {engine.capabilities.schemas ? (
+        <Field label={t("Schemas")} help={t("Separate names with commas.")} error={errors.schemas}>
+          <TextField
+            value={draft.schemas}
+            onChange={(event) => change({ schemas: event.target.value })}
+            placeholder={t("All schemas")}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </Field>
+      ) : null}
     </>
   );
 }

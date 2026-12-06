@@ -27,6 +27,8 @@ export interface FormProps {
   children?: ReactNode;
   /** The host's own advanced controls, in the one "Advanced options" with the spec's. */
   advanced?: ReactNode;
+  /** Whether one of the host's advanced controls has an error, which opens "Advanced options". */
+  advancedInvalid?: boolean;
 }
 
 /** A choice's options as the strings selects and radio buttons hold. */
@@ -57,6 +59,7 @@ export function Form({
   disabled,
   children,
   advanced,
+  advancedInvalid = false,
 }: FormProps) {
   const set = (key: string, next: Json | undefined) => {
     const copy: Record<string, Json> = { ...value };
@@ -102,7 +105,9 @@ export function Form({
       })}
       {children}
       {hidden.length > 0 || advanced ? (
-        <Advanced hasError={hidden.some((control) => errors[control.key] !== undefined)}>
+        <Advanced
+          hasError={advancedInvalid || hidden.some((control) => errors[control.key] !== undefined)}
+        >
           {hidden.map(render)}
           {advanced}
         </Advanced>

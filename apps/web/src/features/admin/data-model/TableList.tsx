@@ -4,6 +4,7 @@ import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { IconButton, Link, TextField } from "../../../ui/index.ts";
+import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
 import { databaseName, rowEstimateText } from "./words.ts";
 
@@ -38,13 +39,15 @@ function matches(table: TableMetadata, words: string[]): boolean {
 
 export interface TableListProps {
   datasourceId: string;
+  /** The only schemas the source reads; null for all of them. */
+  schemas: readonly string[] | null;
   tables: TableMetadata[];
   /** Whether to list tables under their schemas. */
   grouped: boolean;
   selectedId: string | undefined;
 }
 
-export function TableList({ datasourceId, tables, grouped, selectedId }: TableListProps) {
+export function TableList({ datasourceId, schemas, tables, grouped, selectedId }: TableListProps) {
   const navigate = useNavigate();
   const pending = usePendingSaves();
   const unsaved = useMemo(
@@ -173,7 +176,7 @@ export function TableList({ datasourceId, tables, grouped, selectedId }: TableLi
 
   const countText =
     words.length === 0
-      ? t("{count} tables", { count: tables.length })
+      ? tableWords(tables.length, schemas)
       : t("{count} of {total} tables match", { count: shown.length, total: tables.length });
 
   return (
