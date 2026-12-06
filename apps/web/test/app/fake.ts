@@ -273,7 +273,11 @@ export class FakeBrowserNovi {
       path: path
         .slice(1)
         .reverse()
-        .map((step) => ({ id: step.id, name: step.name })),
+        // A collection above that the person may not see is in the path without its name.
+        .map((step) => ({
+          id: step.id,
+          name: this.level(personId, step.id) === "none" ? null : step.name,
+        })),
       archived: path.some((step) => step.archived),
       revision: node.revision,
       actions: this.collectionActions(personId, node),

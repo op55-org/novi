@@ -54,7 +54,7 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
-import { collectionName, collectionParam } from "../collections/items.tsx";
+import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
 import { returnQuestion } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -750,14 +750,7 @@ function useCrumbs(
   if (question === null) return [t("New question")];
   if (!question.collectionId || !collection) return [name];
   const crumbs: ReactNode[] = collection.path.map((crumb) => (
-    <Link
-      key={crumb.id}
-      to="/collection/$id"
-      params={{ id: collectionParam(crumb.id) }}
-      data-quiet=""
-    >
-      {crumb.name}
-    </Link>
+    <CollectionCrumbLink key={crumb.id} step={crumb} personalOwnerId={collection.personalOwnerId} />
   ));
   crumbs.push(
     <Link

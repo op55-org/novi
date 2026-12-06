@@ -109,10 +109,16 @@ export async function describeCollection(
     description: row?.description ?? null,
     parentId: node.parentId,
     personalOwnerId: path.at(-1)?.ownerId ?? null,
-    path: path
-      .slice(1)
-      .reverse()
-      .map((step) => ({ id: step.id, name: step.name })),
+    // A collection above that the person may not see is in the path without its name.
+    path: await Promise.all(
+      path
+        .slice(1)
+        .reverse()
+        .map(async (step) => ({
+          id: step.id,
+          name: contentAllows(await checker.collectionLevel(step.id), "view") ? step.name : null,
+        })),
+    ),
     archived: isTrashed(facts.trash),
     revision: row?.revision ?? 1,
     actions: actionsOf(facts),

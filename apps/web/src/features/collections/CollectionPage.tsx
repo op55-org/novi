@@ -24,7 +24,6 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Link,
   Loading,
   LoadMore,
   Menu,
@@ -46,6 +45,7 @@ import {
   withWhoCanChange,
 } from "./dialogs.tsx";
 import {
+  CollectionCrumbLink,
   childrenByParent,
   collectionIdFromParam,
   collectionName,
@@ -117,14 +117,7 @@ export function CollectionPage() {
   const name = collectionName(data, me);
   const crumbs: ReactNode[] = [
     ...data.path.map((step) => (
-      <Link
-        key={step.id}
-        to="/collection/$id"
-        params={{ id: collectionParam(step.id) }}
-        data-quiet=""
-      >
-        {collectionName({ ...step, personalOwnerId: data.personalOwnerId }, me)}
-      </Link>
+      <CollectionCrumbLink key={step.id} step={step} personalOwnerId={data.personalOwnerId} />
     )),
     name,
   ];

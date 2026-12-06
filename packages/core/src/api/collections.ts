@@ -49,7 +49,12 @@ export type ContentActions = z.infer<typeof contentActionsSchema>;
 const revisionBody = { revision: z.number().int().min(1) };
 
 /** One step of a collection's path, for breadcrumbs. */
-export const collectionCrumbSchema = z.strictObject({ id: idSchema, name: z.string() });
+export const collectionCrumbSchema = z.strictObject({
+  id: idSchema,
+  /** Null for a collection the person may not see: a restricted collection, shown without its name. */
+  name: z.string().nullable(),
+});
+export type CollectionCrumb = z.infer<typeof collectionCrumbSchema>;
 
 export const collectionSchema = z.strictObject({
   id: idSchema,

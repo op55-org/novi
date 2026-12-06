@@ -519,3 +519,16 @@ describe("lists that come a part at a time", () => {
     ).toBe("at-50");
   });
 });
+
+describe("a path through a collection the person may not see", () => {
+  it("shows it as restricted, without its name or a link", async () => {
+    const { api, ana, finance } = office();
+    api.grant(ana.id, finance, "none");
+    const open = api.addCollection("Open books", finance);
+    api.grant(ana.id, open, "view");
+    const tab = openTab(api, `/collection/${open}`);
+    expect(await tab.page().findByText("Restricted collection")).toBeTruthy();
+    expect(tab.page().queryByText("Finance")).toBeNull();
+    expect(tab.page().queryByRole("link", { name: "Restricted collection" })).toBeNull();
+  });
+});

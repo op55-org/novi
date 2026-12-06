@@ -1,4 +1,9 @@
-import { collectionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
+import {
+  collectionRoutes,
+  EVERYONE_GROUP_ID,
+  permissionRoutes,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MAX_COLLECTION_DEPTH } from "../src/content/collections.ts";
@@ -177,5 +182,43 @@ describe("how deep collections nest", () => {
       params: { id: pair.id },
       body: { revision: await rev("collection", pair.id), parentId: chain.at(-3)! },
     });
+  });
+});
+
+describe("a path through a collection the person may not see", () => {
+  let world: World;
+  let open: string;
+
+  beforeAll(async () => {
+    world = await buildWorld();
+    // Inside Finance, which only Analysts may see, a collection everyone may.
+    const made = await world.admin.ok(collectionRoutes.create, {
+      body: { name: "Open books", parentId: world.ids.finance },
+    });
+    open = made.id;
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          { groupId: EVERYONE_GROUP_ID, collectionId: open, level: "view" },
+        ],
+      },
+    });
+  });
+  afterAll(() => world.server.stop());
+
+  const cases: { who: "admin" | "analyst" | "viewer"; path: (string | null)[] }[] = [
+    { who: "admin", path: ["Our analytics", "Finance"] },
+    { who: "analyst", path: ["Our analytics", "Finance"] },
+    { who: "viewer", path: ["Our analytics", null] },
+  ];
+
+  it.each(cases)("names to $who only what they may see", async ({ who, path }) => {
+    const read = await world[who].ok(collectionRoutes.get, { params: { id: open } });
+    expect(read.path.map((step) => step.name)).toEqual(path);
+    expect(read.path[1]?.id).toBe(world.ids.finance);
+    expect(JSON.stringify(read).includes("Finance")).toBe(who !== "viewer");
   });
 });

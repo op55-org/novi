@@ -1,7 +1,8 @@
-import type { CollectionNode, Item, Me } from "@novi/core";
+import type { CollectionCrumb, CollectionNode, Item, Me } from "@novi/core";
 import { ROOT_COLLECTION_ID } from "@novi/core";
-import { ChartColumnBig, Folder, LayoutDashboard } from "lucide-react";
+import { ChartColumnBig, Folder, LayoutDashboard, Lock } from "lucide-react";
 import type { ReactNode } from "react";
+import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Link } from "../../ui/index.ts";
 
@@ -45,6 +46,33 @@ export function collectionName(
   if (collection.personalOwnerId === me.user.id && collection.id === me.user.personalCollectionId)
     return t("My items");
   return collection.name;
+}
+
+/**
+ * A step of a collection's path in breadcrumbs: a link to it, or, for one
+ * the person may not see, a restricted collection, without its name.
+ */
+export function CollectionCrumbLink({
+  step,
+  personalOwnerId,
+}: {
+  step: CollectionCrumb;
+  personalOwnerId: string | null;
+}) {
+  const me = useMe();
+  if (step.name === null) {
+    return (
+      <span className="app-crumb-restricted">
+        <Lock aria-hidden />
+        {t("Restricted collection")}
+      </span>
+    );
+  }
+  return (
+    <Link to="/collection/$id" params={{ id: collectionParam(step.id) }} data-quiet="">
+      {collectionName({ id: step.id, name: step.name, personalOwnerId }, me)}
+    </Link>
+  );
 }
 
 /** The URL id of a collection: `root` for the root, so links to it read well. */

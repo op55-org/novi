@@ -152,7 +152,9 @@ The application database holds:
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
   cannot leave a cycle. A collection whose path does not reach the root or
-  a personal collection is refused to everyone.
+  a personal collection is refused to everyone. A collection above one the
+  person may see, but that they may not see themselves, is in its path
+  without its name: the web app shows it as a restricted collection.
 
 ## Queries
 
