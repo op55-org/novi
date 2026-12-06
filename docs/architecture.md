@@ -1699,7 +1699,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
-  that prepares the server where one is needed.
+  that prepares the server where one is needed. `pnpm walkthroughs`
+  builds the app, starts the server on an empty data directory, and runs
+  them all with `--strict` on that one new installation, in the order that
+  lets each build on the last.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 

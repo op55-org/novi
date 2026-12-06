@@ -17,7 +17,8 @@
     "vendor:herceg": "node scripts/vendor-herceg.mjs",
     "boundaries": "node scripts/check-boundaries.mjs",
     "fixtures": "node scripts/engine-fixtures.mjs",
-    "fixtures:check": "node scripts/engine-fixtures.mjs --check"
+    "fixtures:check": "node scripts/engine-fixtures.mjs --check",
+    "walkthroughs": "node scripts/walkthroughs.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

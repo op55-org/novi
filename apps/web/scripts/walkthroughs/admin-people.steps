@@ -1,6 +1,7 @@
 # People, groups, permissions, and settings, walked through against a running
-# server on a new installation. Prepare it first with admin-people-prepare.mjs
-# (which creates the first administrator from the setup token), then:
+# server. Prepare it first with admin-people-prepare.mjs (which creates the
+# first administrator from the setup token on a new installation, and
+# prints the variables these steps read), then:
 #
 #   node scripts/screenshot.mjs --base <url> --sizes desktop,phone --strict \
 #     --out <dir> --script scripts/walkthroughs/admin-people.steps
@@ -43,7 +44,7 @@
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=person-menu
   |click=role=menuitem[name="What can they do?"]|expect=role=table|shot=person-access
 # Oneself: no switch to stop being an administrator, and no Deactivate.
-/admin/people|click=role=link[name="Ana Novak"]|expect=role=heading[name="Ana Novak"]
+/admin/people|click=role=link[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]|expect=role=heading[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
 
 # Groups: the list, one group's members, adding people, and what removing it takes.

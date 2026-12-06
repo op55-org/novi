@@ -10,8 +10,10 @@
 //   [NOVI_SCREENSHOT_SETUP_TOKEN=...] \
 //     node scripts/walkthroughs/admin-people-prepare.mjs --base <url>
 //
-// It prints the environment variables the steps file reads. Running it again
-// keeps what an earlier run added and sets the grants again.
+// It prints the environment variables the steps file reads (the
+// administrator's name among them, which holds a blank: quote it in a
+// shell). Running it again keeps what an earlier run added and sets the
+// grants again.
 
 const PASSWORD = "walkthrough-member";
 const EVERYONE = "00000000-0000-7000-8000-000000000001";
@@ -109,12 +111,11 @@ async function main() {
   }
 
   // People, their groups, and their attributes.
-  const users = new Map(
-    must(await admin("GET", "/api/v1/users"), "Listing people").users.map((user) => [
-      user.email,
-      user.id,
-    ]),
-  );
+  const listed = must(await admin("GET", "/api/v1/users"), "Listing people").users;
+  const users = new Map(listed.map((user) => [user.email, user.id]));
+  // The administrator's name as it is now: another walkthrough may have changed it.
+  const adminName = listed.find((user) => user.email === email)?.name;
+  if (!adminName) throw new Error(`${email} is not among the people.`);
   for (const person of PEOPLE) {
     if (users.has(person.email)) continue;
     const created = must(
@@ -209,6 +210,7 @@ async function main() {
   console.log(`export NOVI_WALKTHROUGH_MEMBER_PASSWORD=${PASSWORD}`);
   console.log(`export NOVI_WALKTHROUGH_LENA=${users.get("lena@example.com")}`);
   console.log(`export NOVI_WALKTHROUGH_SOURCE=${source.id}`);
+  console.log(`export NOVI_WALKTHROUGH_ADMIN_NAME=${adminName}`);
 }
 
 main().catch((error) => {

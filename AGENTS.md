@@ -58,6 +58,7 @@ pnpm test                # the fixtures check, then every package's tests
 pnpm boundaries          # check the import rules above
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
+pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```
@@ -162,9 +163,12 @@ These hold on every screen; each was a real defect found in review.
   skip without it. Say plainly in your report what was not exercised
   against a live server, and which tests were skipped.
 - The web app is checked as it is served, not only in the dev server, which
-  sends no content security policy and serves unbuilt code: `pnpm build`,
-  `pnpm start` on a scratch data directory, and the walkthroughs in
-  `apps/web/scripts/walkthroughs/` with `--strict`, on a new installation.
+  sends no content security policy and serves unbuilt code:
+  `pnpm walkthroughs` builds it, starts the server on an empty data
+  directory, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
+  with `--strict` on that new installation (`--themes light,dark` for
+  both; `--only <names>` for some). A walkthrough added there is added to
+  the list in `scripts/walkthroughs.mjs`.
 
 ## Documentation
 
@@ -200,7 +204,8 @@ checkout (`docs/README.md` indexes it), by default at `../Herceg`.
   (a contract in `core`, a shared setting), make the smallest one that
   works, and call it out in your report.
 - Before you finish: `pnpm typecheck`, `pnpm lint`, and your package's
-  tests pass, and `pnpm boundaries` passes.
+  tests pass, and `pnpm boundaries` passes; for a change to the web app,
+  `pnpm walkthroughs` passes too.
 - Report what you built, what you verified and how, what you did not
   verify, and what you would do next. Do not claim a behavior you did not
   run.
