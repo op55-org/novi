@@ -86,7 +86,92 @@
   },
   {
     "id": "mysql",
-    "displayName": "MySQL / MariaDB (experimental)",
+    "displayName": "MySQL (experimental)",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host",
+              "placeholder": "db.example.com",
+              "required": true
+            },
+            {
+              "key": "port",
+              "kind": "number",
+              "label": "Port",
+              "min": 1,
+              "max": 65535,
+              "integer": true,
+              "default": 3306
+            },
+            { "key": "database", "kind": "text", "label": "Database name", "required": true },
+            {
+              "key": "user",
+              "kind": "text",
+              "label": "User name",
+              "placeholder": "novi_reader",
+              "required": true
+            },
+            { "key": "password", "kind": "secret", "label": "Password" }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "tls",
+              "kind": "choice",
+              "label": "Encryption (TLS)",
+              "options": [
+                { "value": "verify", "label": "Encrypted and verified" },
+                { "value": "require", "label": "Encrypted, certificate not checked" },
+                { "value": "disable", "label": "Off (trusted networks only)" }
+              ],
+              "default": "verify"
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "visibleWhen": { "key": "tls", "in": ["verify"] },
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": true,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "transaction",
+      "binds": true,
+      "limits": { "time": true, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false
+    }
+  },
+  {
+    "id": "mariadb",
+    "displayName": "MariaDB",
     "form": {
       "sections": [
         {
