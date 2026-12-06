@@ -29,6 +29,9 @@ export interface InlineTextFieldProps {
   placeholder?: string;
   maxLength?: number;
   readOnly?: boolean;
+  disabled?: boolean;
+  /** The size of a one-line field. */
+  size?: "default" | "compact";
   spellCheck?: boolean;
   autoComplete?: string;
   onFocus?: (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
@@ -48,6 +51,7 @@ export function InlineTextField({
   onDrop,
   multiline = false,
   rows = 2,
+  size,
   onFocus,
   ...rest
 }: InlineTextFieldProps) {
@@ -91,6 +95,10 @@ export function InlineTextField({
   return multiline ? (
     <TextArea {...shared} rows={rows} onChange={(event) => onChange(event.target.value)} />
   ) : (
-    <TextField {...shared} onChange={(event) => onChange(event.target.value)} />
+    <TextField
+      {...shared}
+      {...(size === undefined ? {} : { size })}
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }

@@ -246,3 +246,50 @@ describe("a change that failed to save", () => {
     expect(screen.queryByText("Saved")).toBeNull();
   });
 });
+
+describe("the currency code of a field", () => {
+  function priced() {
+    const api = new FakeNovi();
+    const source = savedSource(engine("postgres"), { name: "Shop" });
+    const orders = table(
+      source.id,
+      "orders",
+      [
+        field("total", {
+          displayName: "Total",
+          baseType: "decimal",
+          databaseType: "numeric",
+          display: { format: { style: "currency", currency: "USD" } },
+        }),
+      ],
+      { schema: "public", displayName: "Orders" },
+    );
+    api.seed(source, [orders]);
+    return { api, source, orders };
+  }
+
+  it("is dropped by Escape, and saved by leaving the field", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = priced();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Total" }));
+    const code = () => screen.getByRole("textbox", { name: "Currency code" });
+
+    await user.clear(code());
+    await user.type(code(), "EUR");
+    await user.keyboard("{Escape}");
+    expect(code()).toHaveProperty("value", "USD");
+    await user.click(screen.getByRole("button", { name: "Less about Total" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fieldPatches(api)).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "More about Total" }));
+    await user.clear(code());
+    await user.type(code(), "eur");
+    await user.tab();
+    await waitFor(() => expect(fieldPatches(api)).toHaveLength(1));
+    expect(fieldPatches(api)[0]?.body).toEqual({
+      display: { format: { style: "currency", currency: "EUR" } },
+    });
+  });
+});

@@ -1,8 +1,8 @@
 import type { Field, FieldDisplay, Json } from "@novi/core";
 import { typeFamily } from "@novi/core";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { NumberField, Select, TextField } from "../../../ui/index.ts";
+import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
 
 /**
  * How a field's values are written wherever they appear: a Herceg field
@@ -174,25 +174,51 @@ export function FieldDisplayEditor({
           <label className="dm-label" htmlFor={`${id}-currency`}>
             {t("Currency code")}
           </label>
-          <TextField
-            key={typeof options.currency === "string" ? options.currency : "USD"}
+          <CurrencyCode
             id={`${id}-currency`}
-            size="compact"
-            maxLength={3}
-            defaultValue={typeof options.currency === "string" ? options.currency : "USD"}
+            code={typeof options.currency === "string" ? options.currency : "USD"}
             disabled={disabled}
-            spellCheck={false}
-            placeholder="USD"
-            onBlur={(event) => {
-              const code = event.target.value.trim().toUpperCase();
-              // Only a complete code is a currency `Intl` knows.
-              if (/^[A-Z]{3}$/.test(code) && code !== options.currency) {
-                setFormat({ ...options, currency: code });
-              }
-            }}
+            onSave={(code) => setFormat({ ...options, currency: code })}
           />
         </>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A currency's code, edited where it is: Enter or leaving it saves a
+ * complete code, Escape puts back the saved one and saves nothing.
+ */
+function CurrencyCode({
+  id,
+  code,
+  disabled,
+  onSave,
+}: {
+  id: string;
+  code: string;
+  disabled: boolean | undefined;
+  onSave: (code: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <InlineTextField
+      id={id}
+      size="compact"
+      maxLength={3}
+      value={draft ?? code}
+      {...(disabled === undefined ? {} : { disabled })}
+      spellCheck={false}
+      placeholder="USD"
+      onChange={setDraft}
+      onSave={(typed) => {
+        setDraft(null);
+        const next = typed.trim().toUpperCase();
+        // Only a complete code is a currency `Intl` knows.
+        if (/^[A-Z]{3}$/.test(next) && next !== code) onSave(next);
+      }}
+      onDrop={() => setDraft(null)}
+    />
   );
 }
