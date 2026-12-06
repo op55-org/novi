@@ -14,7 +14,7 @@ import {
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { metadata, ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion } from "./harness.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
  * An unsaved question in the address: within the budget it travels in
@@ -107,5 +107,43 @@ describe("a question too large for its address", () => {
       await screen.findByRole("heading", { level: 1, name: "This unsaved question is not here." }),
     ).toBeDefined();
     expect(screen.getByRole("link", { name: "Start a new question" })).toBeDefined();
+  });
+});
+
+describe("back and forward through edits", () => {
+  useBoxes(1200, 800);
+
+  it("brings back each step of a saved question's draft, and the question as saved", async () => {
+    const api = new FakeQuestionApi();
+    api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
+    const id = "0193b000-0000-7000-8000-00000000b401";
+    api.questions.set(id, savedQuestion(id, "Orders", ordersQuery()));
+    const app = openQuestion(api, `/question/${id}`);
+    const user = userEvent.setup();
+    const limitTo = async (rows: string) => {
+      await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
+      const editor = await screen.findByRole("dialog", { name: "Row limit" });
+      await user.click(within(editor).getByRole("button", { name: `First ${rows} rows` }));
+    };
+    const limit = () => screen.queryByRole("button", { name: /^Row limit/ })?.textContent ?? null;
+    const q = () => (app.router.state.location.search as { q?: string }).q;
+
+    await limitTo("10");
+    await waitFor(() => expect(limit()).toContain("10"));
+    await limitTo("100");
+    await waitFor(() => expect(limit()).toContain("100"));
+
+    app.router.history.back();
+    await waitFor(() => expect(limit()).toMatch(/10(?!0)/));
+    app.router.history.back();
+    await waitFor(() => expect(limit()).toBeNull());
+    expect(q()).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+
+    app.router.history.forward();
+    await waitFor(() => expect(limit()).toMatch(/10(?!0)/));
+    app.router.history.forward();
+    await waitFor(() => expect(limit()).toContain("100"));
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
   });
 });
