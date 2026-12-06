@@ -384,3 +384,100 @@ describe("actions on what a collection holds", () => {
     ).toBeTruthy();
   });
 });
+
+describe("what the server says may be done", () => {
+  const NONE = { rename: false, edit: false, move: false, trash: false, restore: false };
+
+  it("is what the rows, the header, and the New button offer, and nothing else", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const team = api.addCollection("Team", sales);
+    const chart = api.addThing("question", "Weekly totals", sales);
+    // Ana may edit everything here; the server says otherwise, and the page follows it.
+    api.answeredActions.set(team, { ...NONE, move: true });
+    api.answeredActions.set(chart, { ...NONE, trash: true });
+    api.answeredActions.set(sales, { ...NONE, rename: true });
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+
+    await user.click(tab.page().getByRole("button", { name: "Actions for Team" }));
+    let menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Move"]);
+    await user.keyboard("{Escape}");
+    await user.click(tab.page().getByRole("button", { name: "Actions for Weekly totals" }));
+    menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Move to trash"]);
+    await user.keyboard("{Escape}");
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Rename"]);
+    await user.keyboard("{Escape}");
+    // Nothing new may be put here: the page offers no New of its own.
+    expect(within(tab.page().getByRole("main")).queryByRole("button", { name: "New" })).toBeNull();
+  });
+
+  it("sends the revision listed, and Undo the one the trash answered with", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const chart = api.addThing("question", "Weekly totals", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.click(tab.page().getByRole("button", { name: "Actions for Weekly totals" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
+    await user.click(await screen.findByRole("button", { name: "Move to trash" }));
+    expect(await screen.findByText("Moved “Weekly totals” to the trash")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.things.get(chart)?.archived).toBe(false));
+    expect(api.callsTo("POST", /\/(trash|restore)$/).map((call) => call.body)).toEqual([
+      { revision: 1 },
+      { revision: 2 },
+    ]);
+  });
+});
+
+describe("the trash", () => {
+  it("restores what may come back now, and says what to restore first for the rest", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const team = api.addCollection("Team", sales);
+    const chart = api.addThing("question", "Weekly totals", team);
+    const thing = api.things.get(chart);
+    const folder = api.collections.get(team);
+    if (!thing || !folder) throw new Error("Not made.");
+    // The question went to the trash first, then the collection it is in.
+    thing.archived = true;
+    thing.revision = 2;
+    folder.archived = true;
+    folder.revision = 2;
+    const tab = openTab(api, "/trash");
+    const table = await tab.page().findByRole("table", { name: "In the trash" });
+    const row = (name: string) =>
+      within(table)
+        .getAllByRole("row")
+        .find((each) => each.textContent?.includes(name)) as HTMLElement;
+    await waitFor(() => expect(row("Weekly totals")).toBeTruthy());
+    expect(within(row("Weekly totals")).queryByRole("button", { name: /Restore/ })).toBeNull();
+    expect(within(row("Weekly totals")).getByText("Restore its collection first")).toBeTruthy();
+
+    await user.click(within(row("Team")).getByRole("button", { name: "Restore Team" }));
+    await waitFor(() => expect(folder.archived).toBe(false));
+    expect(api.callsTo("POST", /\/restore$/).at(-1)?.body).toEqual({ revision: 2 });
+    const restore = await within(row("Weekly totals")).findByRole("button", {
+      name: "Restore Weekly totals",
+    });
+    await user.click(restore);
+    await waitFor(() => expect(thing.archived).toBe(false));
+  });
+});

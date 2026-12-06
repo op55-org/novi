@@ -1,6 +1,7 @@
 import {
   type Collection,
   type CollectionNode,
+  type ContentActions,
   type Dashboard,
   type Item,
   type Me,
@@ -57,7 +58,16 @@ interface StoredThing {
   name: string;
   collectionId: string;
   archived: boolean;
+  revision: number;
 }
+
+const NONE: ContentActions = {
+  rename: false,
+  edit: false,
+  move: false,
+  trash: false,
+  restore: false,
+};
 
 export class FakeBrowserNovi {
   people = new Map<string, Person>();
@@ -131,7 +141,7 @@ export class FakeBrowserNovi {
   /** Adds a question or dashboard to a collection. */
   addThing(type: "question" | "dashboard", name: string, collectionId: string): string {
     const id = newId();
-    this.things.set(id, { type, id, name, collectionId, archived: false });
+    this.things.set(id, { type, id, name, collectionId, archived: false, revision: 1 });
     return id;
   }
 
@@ -181,6 +191,41 @@ export class FakeBrowserNovi {
     return node.id === ROOT_COLLECTION_ID || node.parentId === null;
   }
 
+  /**
+   * Actions the server answers with whatever the rules above say, by id: a
+   * test that the screens offer what the answers say, not what they would
+   * work out themselves.
+   */
+  answeredActions = new Map<string, ContentActions>();
+
+  /** What a person may do to a collection, as the server decides it. */
+  collectionActions(personId: string, row: StoredCollection): ContentActions {
+    const answered = this.answeredActions.get(row.id);
+    if (answered) return answered;
+    if (this.level(personId, row.id) !== "edit") return NONE;
+    const above = row.parentId !== null && this.inTrash(row.parentId);
+    const parentEdit = row.parentId !== null && this.level(personId, row.parentId) === "edit";
+    const fixed = this.isTop(row);
+    const live = !row.archived && !above;
+    return {
+      rename: live && row.ownerId === null,
+      edit: live,
+      move: live && !fixed && parentEdit,
+      trash: live && !fixed && parentEdit,
+      restore: row.archived && !above && !fixed && parentEdit,
+    };
+  }
+
+  /** What a person may do to a question or dashboard, as the server decides it. */
+  thingActions(personId: string, row: StoredThing): ContentActions {
+    const answered = this.answeredActions.get(row.id);
+    if (answered) return answered;
+    if (this.level(personId, row.collectionId) !== "edit") return NONE;
+    const above = this.inTrash(row.collectionId);
+    const live = !row.archived && !above;
+    return { rename: live, edit: live, move: live, trash: live, restore: row.archived && !above };
+  }
+
   private refusal(have: Level, what: string): Answer {
     return have === "none"
       ? refuse(403, "forbidden", `You do not have access to this ${what}.`)
@@ -219,8 +264,6 @@ export class FakeBrowserNovi {
     const path = this.path(id);
     const node = path[0];
     if (!node) throw new Error(`No collection ${id}`);
-    const level = this.level(personId, id);
-    const parentLevel = node.parentId ? this.level(personId, node.parentId) : "none";
     return {
       id,
       name: node.name,
@@ -233,8 +276,7 @@ export class FakeBrowserNovi {
         .map((step) => ({ id: step.id, name: step.name })),
       archived: path.some((step) => step.archived),
       revision: node.revision,
-      canEdit: level === "edit",
-      canManage: !this.isTop(node) && level === "edit" && parentLevel === "edit",
+      actions: this.collectionActions(personId, node),
     };
   }
 
@@ -260,7 +302,7 @@ export class FakeBrowserNovi {
       archived: this.inTrash(row.id),
       updatedAt: row.updatedAt,
       revision: row.revision,
-      canEdit: this.level(personId, row.id) === "edit",
+      actions: this.collectionActions(personId, row),
     };
   }
 
@@ -275,8 +317,8 @@ export class FakeBrowserNovi {
       display: row.type === "question" ? "table" : null,
       archived: row.archived || this.inTrash(row.collectionId),
       updatedAt: NOW,
-      revision: 1,
-      canEdit: this.level(personId, row.collectionId) === "edit",
+      revision: row.revision,
+      actions: this.thingActions(personId, row),
     };
   }
 
@@ -289,13 +331,13 @@ export class FakeBrowserNovi {
       parameters: [],
       tabs: [],
       cards: [],
-      revision: 1,
+      revision: row.revision,
       archived: row.archived,
       createdBy: null,
       updatedBy: null,
       createdAt: NOW,
       updatedAt: NOW,
-      canEdit: this.level(personId, row.collectionId) === "edit",
+      actions: this.thingActions(personId, row),
     };
   }
 
@@ -310,13 +352,13 @@ export class FakeBrowserNovi {
       query: { type: "native", version: 1, datasourceId: SOURCE_ID, text: "select 1", tags: [] },
       visualization: { type: "table", settings: {} },
       resultColumns: [],
-      revision: 1,
+      revision: row.revision,
       archived: row.archived,
       createdBy: null,
       updatedBy: null,
       createdAt: NOW,
       updatedAt: NOW,
-      canEdit: this.level(personId, row.collectionId) === "edit",
+      actions: this.thingActions(personId, row),
       canEditQuery: false,
     };
   }
@@ -500,8 +542,28 @@ export class FakeBrowserNovi {
       row.revision++;
       return ok(this.describe(who, id));
     }
+    if (body.revision !== row.revision) {
+      return refuse(409, "conflict", "Someone changed this collection since you opened it.");
+    }
     const refused = this.manageable(who, row);
     if (refused) return refused;
+    const may = this.collectionActions(who, row);
+    if (action === "restore" && !may.restore) {
+      return refuse(
+        409,
+        "conflict",
+        row.archived
+          ? "The collection this collection is in is in the trash too. Restore that collection first."
+          : "This collection is not in the trash.",
+      );
+    }
+    if ((action === "move" || action === "trash") && !may[action]) {
+      return refuse(
+        409,
+        "conflict",
+        "This collection is in the trash. Restore it before changing it.",
+      );
+    }
     if (action === "move") {
       const to = String(body.parentId);
       const toLevel = this.level(who, to);
@@ -516,7 +578,7 @@ export class FakeBrowserNovi {
     if (action === "trash") {
       row.archived = true;
       row.revision++;
-      return ok({ ok: true });
+      return ok(this.describe(who, id));
     }
     if (action === "restore") {
       row.archived = false;
@@ -536,6 +598,21 @@ export class FakeBrowserNovi {
     if (!row) return refuse(404, "not-found", "There is no such item.");
     const level = this.level(who, row.collectionId);
     if (level !== "edit") return this.refusal(level, row.type);
+    if (body.revision !== row.revision) {
+      return refuse(409, "conflict", `Someone changed this ${row.type} since you opened it.`);
+    }
+    const may = this.thingActions(who, row);
+    if ((action === "move" || action === "trash" || action === "restore") && !may[action]) {
+      return refuse(
+        409,
+        "conflict",
+        action === "restore" && row.archived
+          ? `The collection this ${row.type} is in is in the trash too. Restore that collection first.`
+          : action === "restore"
+            ? `This ${row.type} is not in the trash.`
+            : `This ${row.type} is in the trash. Restore it before changing it.`,
+      );
+    }
     if (action === "move") {
       const to = String(body.collectionId);
       const toLevel = this.level(who, to);
@@ -543,10 +620,10 @@ export class FakeBrowserNovi {
       row.collectionId = to;
     } else if (action === "trash") {
       row.archived = true;
-      return ok({ ok: true });
     } else if (action === "restore") {
       row.archived = false;
     }
+    row.revision++;
     return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
   }
 }

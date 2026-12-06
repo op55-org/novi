@@ -94,7 +94,7 @@ export function question(
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    canEdit: true,
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
   };
 }
@@ -167,7 +167,7 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
     visualization: saved.visualization,
     resultColumns: saved.resultColumns,
     ownedByDashboard: false,
-    canEdit: saved.canEdit,
+    canEdit: saved.actions.edit,
   };
 }
 
@@ -345,7 +345,8 @@ export class FakeDashboardApi {
           display: each.visualization.type,
           archived: false,
           updatedAt: NOW,
-          canEdit: true,
+          revision: each.revision,
+          actions: each.actions,
         }));
       return ok({ items });
     }

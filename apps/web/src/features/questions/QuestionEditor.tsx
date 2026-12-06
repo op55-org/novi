@@ -143,7 +143,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   // they may not run (a question opened with less access, or access that changed): they repair
   // it by removing parts, choosing other data, or Undo. What is offered is what they may run.
   const mayBuild = metadata?.datasource?.access.canQuery ?? canQuery;
-  const canChangeChart = canQuery || question?.canEdit === true;
+  const canChangeChart = canQuery || question?.actions.edit === true;
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
   // A draft and its revision travel together: each entry of the history names both.
@@ -331,7 +331,10 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   const trash = useMutation({
     mutationFn: () => {
       if (!question) throw new Error("There is no saved question.");
-      return call(questionRoutes.trash, { params: { id: question.id } });
+      return call(questionRoutes.trash, {
+        params: { id: question.id },
+        body: { revision: question.revision },
+      });
     },
     onSuccess: async () => {
       await invalidateContent(queryClient);
@@ -345,7 +348,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   });
 
   const queryChanged = question !== null && !asSaved;
-  const mayEditSaved = question?.canEdit === true && (!queryChanged || question.canEditQuery);
+  const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
   const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
 
   const moreEntries: MenuEntry[] = [];
@@ -356,17 +359,23 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
       onSelect: () => setDialog("sql"),
     });
   }
-  if (question?.canEdit && question.collectionId) {
+  if (question?.actions.move || question?.actions.trash) {
     if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
-    moreEntries.push(
-      { label: t("Move"), icon: <FolderInput aria-hidden />, onSelect: () => setDialog("move") },
-      {
+    if (question.actions.move) {
+      moreEntries.push({
+        label: t("Move"),
+        icon: <FolderInput aria-hidden />,
+        onSelect: () => setDialog("move"),
+      });
+    }
+    if (question.actions.trash) {
+      moreEntries.push({
         label: t("Move to trash"),
         icon: <Trash2 aria-hidden />,
         danger: true,
         onSelect: () => setDialog("trash"),
-      },
-    );
+      });
+    }
   }
 
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
@@ -521,7 +530,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
           <>
             <header className="question-page__header">
               <div className="question-page__titles">
-                {question.canEdit ? (
+                {question.actions.rename ? (
                   <TitleField question={question} onRenamed={onRenamed} />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
@@ -617,6 +626,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
             id: question.id,
             name: question.name,
             collectionId: question.collectionId,
+            revision: question.revision,
           }}
           onMoved={() => {
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });

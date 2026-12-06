@@ -4,16 +4,17 @@ import {
   type Item,
   NoviError,
   newId,
-  ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
+import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
+import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { collections, dashboards, questions } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { recordView, visibleItems } from "./items.ts";
+import { collectionFacts } from "./placement.ts";
 
 /**
  * Collections: one shared tree under the root, and a personal tree per
@@ -22,13 +23,18 @@ import { recordView, visibleItems } from "./items.ts";
  * are. A checker caches the paths it walked, so answers after a change use
  * a fresh one.
  *
- * Changes to the tree's shape are decided and written under one lock (see
- * `lockCollectionTree`), reading the tree inside their own transaction, so
- * two moves made at once cannot each pass the other's check and leave a
- * cycle.
+ * Every change is decided inside its own transaction, as that transaction
+ * sees the tree: under one lock on the tree (exclusive for a change to
+ * where a collection is or whether it is in the trash, shared for one that
+ * depends on it), on the collection's row locked against the revision the
+ * client read. Two moves made at once cannot each pass the other's check
+ * and leave a cycle, and nothing is decided on a place that has since
+ * changed.
  */
 
 const NOT_FOUND = "There is no such collection.";
+const STALE =
+  "Someone changed this collection since you opened it. Look at their changes, then make yours again.";
 
 /**
  * How deep collections may nest below the top of their tree (the root, or
@@ -45,9 +51,10 @@ const COLLECTION_TREE_LOCK = 7_366_840_131;
 
 /**
  * Takes the collection tree's lock for the rest of a transaction:
- * `exclusive` for a change to where a collection is, `shared` for a change
- * that only depends on it (adding a collection under one). PGlite serves one
- * process and runs one transaction at a time, so the same code is safe there.
+ * `exclusive` for a change to where a collection is or whether it is in
+ * the trash, `shared` for a change that depends on those (anything put in,
+ * changed in, or moved between collections). PGlite serves one process and
+ * runs one transaction at a time, so the same code is safe there.
  */
 export async function lockCollectionTree(
   tx: Executor,
@@ -81,10 +88,6 @@ async function heightBelow(tx: Executor, id: string): Promise<number> {
   return Number(rowsOf(result)[0]?.height ?? 0);
 }
 
-/** The root, or a person's personal collection: fixed in place. */
-const isTop = (node: { id: string; parentId: string | null }) =>
-  node.id === ROOT_COLLECTION_ID || node.parentId === null;
-
 /** A collection as the API returns it. */
 export async function describeCollection(
   services: Pick<Services, "db">,
@@ -98,9 +101,7 @@ export async function describeCollection(
     .select({ description: collections.description, revision: collections.revision })
     .from(collections)
     .where(eq(collections.id, id));
-  const levels = await checker.collectionLevels(path.map((step) => step.id));
-  const level = levels.get(id) ?? "none";
-  const parentLevel = node.parentId ? (levels.get(node.parentId) ?? "none") : "none";
+  const facts = await collectionFacts(checker, id);
   return {
     id,
     name: node.name,
@@ -111,10 +112,9 @@ export async function describeCollection(
       .slice(1)
       .reverse()
       .map((step) => ({ id: step.id, name: step.name })),
-    archived: path.some((step) => step.archivedAt !== null),
+    archived: isTrashed(facts.trash),
     revision: row?.revision ?? 1,
-    canEdit: level === "edit",
-    canManage: !isTop(node) && level === "edit" && parentLevel === "edit",
+    actions: actionsOf(facts),
   };
 }
 
@@ -206,15 +206,13 @@ export async function collectionItems(
   );
 }
 
-/** Refuses to put things in a collection that is in the trash. */
-async function requireLive(checker: AccessChecker, id: string): Promise<void> {
-  const path = await checker.collectionPath(id);
-  if (path.some((node) => node.archivedAt !== null)) {
-    throw new NoviError(
-      "conflict",
-      "That collection is in the trash. Restore it, or choose another collection.",
-    );
-  }
+/**
+ * Refuses unless the subject may put things in a collection: it exists, it
+ * is not in the trash, and they have `edit` on it. Call it with a checker
+ * bound to the transaction that puts them there.
+ */
+export async function requireWritableCollection(checker: AccessChecker, id: string): Promise<void> {
+  requireAction(await collectionFacts(checker, id), "edit");
 }
 
 export async function createCollection(
@@ -223,15 +221,12 @@ export async function createCollection(
   actor: Actor & { subject: UserSubject },
   input: { name: string; description?: string | null; parentId: string },
 ): Promise<Collection> {
-  await require(checker, input.parentId, "edit");
-  await requireLive(checker, input.parentId);
   const now = services.clock.now();
   const id = newId(now.getTime());
   await services.db.transaction(async (tx) => {
     await lockCollectionTree(tx, "shared");
     const decide = accessFor({ db: tx }, checker.subject);
-    await require(decide, input.parentId, "edit");
-    await requireLive(decide, input.parentId);
+    await requireWritableCollection(decide, input.parentId);
     // The parent's path holds the top (depth 0) and the parent: its length is the new depth.
     if ((await decide.collectionPath(input.parentId)).length > MAX_COLLECTION_DEPTH) {
       throw tooDeep();
@@ -256,28 +251,55 @@ export async function createCollection(
   return describeCollection(services, accessFor(services, checker.subject), id);
 }
 
-const STALE =
-  "Someone changed this collection since you opened it. Look at their changes, then make yours again.";
-
 /**
  * Reads a collection's row under a lock for the rest of the transaction and
  * refuses when it changed since `revision`.
  */
 async function lockCurrent(tx: Executor, id: string, revision: number) {
   const [row] = await tx
-    .select({ revision: collections.revision })
+    .select({ revision: collections.revision, parentId: collections.parentId })
     .from(collections)
     .where(eq(collections.id, id))
     .for("update");
   if (!row) throw new NoviError("not-found", NOT_FOUND);
   if (row.revision !== revision) throw new NoviError("conflict", STALE);
+  return row;
+}
+
+/**
+ * Runs one change to a collection in its own transaction: the tree's lock,
+ * the collection's row locked against `revision`, and a checker that reads
+ * as the transaction does. The change raises the revision.
+ */
+async function changeCollection(
+  services: Services,
+  checker: AccessChecker,
+  id: string,
+  revision: number,
+  tree: "shared" | "exclusive",
+  change: (
+    tx: Executor,
+    decide: AccessChecker,
+    current: { parentId: string | null },
+  ) => Promise<Record<string, unknown>>,
+): Promise<Collection> {
+  await services.db.transaction(async (tx) => {
+    await lockCollectionTree(tx, tree);
+    const current = await lockCurrent(tx, id, revision);
+    const set = await change(tx, accessFor({ db: tx }, checker.subject), current);
+    await tx
+      .update(collections)
+      .set({ ...set, revision: sql`${collections.revision} + 1` })
+      .where(eq(collections.id, id));
+  });
+  return describeCollection(services, accessFor(services, checker.subject), id);
 }
 
 /**
  * Renames a collection or changes its description: only what is sent is
  * written, over the revision the client read.
  */
-export async function updateCollection(
+export function updateCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor,
@@ -285,152 +307,89 @@ export async function updateCollection(
   changes: { revision: number; name?: string | undefined; description?: string | null | undefined },
 ): Promise<Collection> {
   const { revision, ...fields } = changes;
-  await services.db.transaction(async (tx) => {
-    await lockCurrent(tx, id, revision);
-    const [node] = await require(accessFor({ db: tx }, checker.subject), id, "edit");
-    if (node && node.ownerId !== null && fields.name !== undefined) {
-      throw new NoviError("forbidden", "A personal collection is named after its owner.");
-    }
-    await tx
-      .update(collections)
-      .set({
-        ...(fields.name !== undefined ? { name: fields.name } : {}),
-        ...(fields.description !== undefined ? { description: fields.description } : {}),
-        revision: sql`${collections.revision} + 1`,
-        updatedAt: services.clock.now(),
-      })
-      .where(eq(collections.id, id));
+  return changeCollection(services, checker, id, revision, "shared", async (tx, decide) => {
+    requireAction(await collectionFacts(decide, id), "rename");
     await audit(services, tx, actor, {
       action: "collection.update",
       entityType: "collection",
       entityId: id,
       details: { changed: Object.keys(fields) },
     });
+    return {
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.description !== undefined ? { description: fields.description } : {}),
+      updatedAt: services.clock.now(),
+    };
   });
-  return describeCollection(services, accessFor(services, checker.subject), id);
 }
 
-/** Refuses to manage the root or a personal collection, or one the subject may not manage. */
-async function requireManageable(checker: AccessChecker, id: string) {
-  const path = await require(checker, id, "edit");
-  const node = path[0]!;
-  if (isTop(node)) {
-    throw new NoviError(
-      "forbidden",
-      node.id === ROOT_COLLECTION_ID
-        ? "The root collection cannot be moved or put in the trash."
-        : "A personal collection cannot be moved or put in the trash.",
-    );
-  }
-  const parentLevel = await checker.collectionLevel(node.parentId!);
-  if (parentLevel !== "edit") throw refusal(parentLevel, "edit", "collection it is in");
-  return node;
-}
-
-export async function moveCollection(
+export function moveCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor,
   id: string,
-  parentId: string,
+  input: { revision: number; parentId: string },
 ): Promise<Collection> {
-  await services.db.transaction(async (tx) => {
-    // Decided on the tree as this transaction sees it, under the tree's lock.
-    await lockCollectionTree(tx, "exclusive");
-    const decide = accessFor({ db: tx }, checker.subject);
-    const node = await requireManageable(decide, id);
-    await require(decide, parentId, "edit");
-    await requireLive(decide, parentId);
-    const destination = await decide.collectionPath(parentId);
-    if (destination.some((step) => step.id === id)) {
-      throw new NoviError("invalid-request", "A collection cannot go inside itself.");
-    }
-    if (destination.length + (await heightBelow(tx, id)) > MAX_COLLECTION_DEPTH) {
-      throw tooDeep();
-    }
-    await tx
-      .update(collections)
-      .set({
-        parentId,
-        revision: sql`${collections.revision} + 1`,
-        updatedAt: services.clock.now(),
-      })
-      .where(eq(collections.id, id));
-    await audit(services, tx, actor, {
-      action: "collection.move",
-      entityType: "collection",
-      entityId: id,
-      details: { from: node.parentId, to: parentId },
-    });
-  });
-  return describeCollection(services, accessFor(services, checker.subject), id);
+  const { parentId } = input;
+  return changeCollection(
+    services,
+    checker,
+    id,
+    input.revision,
+    "exclusive",
+    async (tx, decide, current) => {
+      requireAction(await collectionFacts(decide, id), "move");
+      await requireWritableCollection(decide, parentId);
+      const destination = await decide.collectionPath(parentId);
+      if (destination.some((step) => step.id === id)) {
+        throw new NoviError("invalid-request", "A collection cannot go inside itself.");
+      }
+      if (destination.length + (await heightBelow(tx, id)) > MAX_COLLECTION_DEPTH) {
+        throw tooDeep();
+      }
+      await audit(services, tx, actor, {
+        action: "collection.move",
+        entityType: "collection",
+        entityId: id,
+        details: { from: current.parentId, to: parentId },
+      });
+      return { parentId, updatedAt: services.clock.now() };
+    },
+  );
 }
 
-export async function trashCollection(
+export function trashCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-): Promise<void> {
-  const node = await requireManageable(checker, id);
-  if (node.archivedAt !== null) return;
-  await services.db.transaction(async (tx) => {
-    await tx
-      .update(collections)
-      .set({
-        archivedAt: services.clock.now(),
-        archivedBy: actor.subject.userId,
-        revision: sql`${collections.revision} + 1`,
-      })
-      .where(eq(collections.id, id));
+  revision: number,
+): Promise<Collection> {
+  return changeCollection(services, checker, id, revision, "exclusive", async (tx, decide) => {
+    requireAction(await collectionFacts(decide, id), "trash");
     await audit(services, tx, actor, {
       action: "collection.trash",
       entityType: "collection",
       entityId: id,
     });
+    return { archivedAt: services.clock.now(), archivedBy: actor.subject.userId };
   });
 }
 
-export async function restoreCollection(
+export function restoreCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor,
   id: string,
+  revision: number,
 ): Promise<Collection> {
-  const node = await requireManageable(checker, id);
-  if (
-    node.parentId !== null &&
-    (await checker.collectionPath(node.parentId)).some((step) => step.archivedAt !== null)
-  ) {
-    throw new NoviError(
-      "conflict",
-      "The collection this one is in is in the trash too. Restore that one first.",
-    );
-  }
-  await services.db.transaction(async (tx) => {
-    await tx
-      .update(collections)
-      .set({
-        archivedAt: null,
-        archivedBy: null,
-        revision: sql`${collections.revision} + 1`,
-        updatedAt: services.clock.now(),
-      })
-      .where(eq(collections.id, id));
+  return changeCollection(services, checker, id, revision, "exclusive", async (tx, decide) => {
+    requireAction(await collectionFacts(decide, id), "restore");
     await audit(services, tx, actor, {
       action: "collection.restore",
       entityType: "collection",
       entityId: id,
     });
+    return { archivedAt: null, archivedBy: null, updatedAt: services.clock.now() };
   });
-  return describeCollection(services, accessFor(services, checker.subject), id);
-}
-
-/**
- * Refuses unless the subject may put things in a collection: it exists, it
- * is not in the trash, and they have `edit` on it.
- */
-export async function requireWritableCollection(checker: AccessChecker, id: string): Promise<void> {
-  await require(checker, id, "edit");
-  await requireLive(checker, id);
 }

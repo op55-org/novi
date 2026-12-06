@@ -150,7 +150,7 @@ const question = (query: Question["query"]): Question => ({
   updatedBy: null,
   createdAt: "2026-12-05T10:00:00.000Z",
   updatedAt: "2026-12-05T10:00:00.000Z",
-  canEdit: true,
+  actions: { rename: true, edit: true, move: true, trash: true, restore: false },
   canEditQuery: true,
 });
 

@@ -1,13 +1,7 @@
-import {
-  collectionRoutes,
-  dashboardRoutes,
-  type Item,
-  questionRoutes,
-  trashRoutes,
-} from "@novi/core";
+import { type Item, trashRoutes } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore } from "lucide-react";
-import { apiQuery, call } from "../../api/index.ts";
+import { apiQuery } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -21,7 +15,7 @@ import {
   Table,
   useToast,
 } from "../../ui/index.ts";
-import { invalidateContent } from "./dialogs.tsx";
+import { invalidateContent, restoreItem } from "./dialogs.tsx";
 import { itemIcon, itemKind } from "./items.tsx";
 
 /** What was moved to the trash, and the way back. */
@@ -91,17 +85,15 @@ export function TrashPage() {
   );
 }
 
+/**
+ * Restore, where the server says it may be done now. Something whose
+ * collection or dashboard is in the trash too says to restore that first.
+ */
 function RestoreButton({ item }: { item: Item }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const restore = useMutation({
-    mutationFn: async () => {
-      if (item.type === "collection")
-        await call(collectionRoutes.restore, { params: { id: item.id } });
-      else if (item.type === "dashboard")
-        await call(dashboardRoutes.restore, { params: { id: item.id } });
-      else await call(questionRoutes.restore, { params: { id: item.id } });
-    },
+    mutationFn: () => restoreItem(item),
     onSuccess: async () => {
       await invalidateContent(queryClient);
       toast({ tone: "success", title: t("Restored “{name}”", { name: item.name }) });
@@ -113,12 +105,20 @@ function RestoreButton({ item }: { item: Item }) {
         description: error.message,
       }),
   });
+  if (!item.actions.restore) {
+    return (
+      <span className="app-item-meta">
+        {item.type === "question" && item.dashboardId !== null
+          ? t("Restore its dashboard first")
+          : t("Restore its collection first")}
+      </span>
+    );
+  }
   return (
     <Button
       size="compact"
       icon={<ArchiveRestore />}
       loading={restore.isPending}
-      disabled={!item.canEdit}
       onClick={() => restore.mutate()}
       aria-label={t("Restore {name}", { name: item.name })}
     >

@@ -4,7 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MAX_COLLECTION_DEPTH } from "../src/content/collections.ts";
 import { collections } from "../src/db/schema.ts";
 import { openGatedDatabase } from "./support/gate.ts";
-import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import {
+  createTestServer,
+  revisionOf,
+  type TestClient,
+  type TestServer,
+} from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -19,6 +24,7 @@ describe("moves made at once", () => {
     const server = await createTestServer({ database });
     try {
       const admin = await server.setupAdmin();
+      const rev = (kind: "collection", id: string) => revisionOf(server, kind, id);
       const a = await admin.ok(collectionRoutes.create, {
         body: { name: "A", parentId: ROOT_COLLECTION_ID },
       });
@@ -29,10 +35,13 @@ describe("moves made at once", () => {
       const held = gate.hold({ transaction: true });
       const first = admin.call(collectionRoutes.move, {
         params: { id: a.id },
-        body: { parentId: b.id },
+        body: { revision: await rev("collection", a.id), parentId: b.id },
       });
       await held.reached;
-      await admin.ok(collectionRoutes.move, { params: { id: b.id }, body: { parentId: a.id } });
+      await admin.ok(collectionRoutes.move, {
+        params: { id: b.id },
+        body: { revision: await rev("collection", b.id), parentId: a.id },
+      });
       held.release();
       const answer = await first;
       expect(answer.status).toBe(400);
@@ -104,12 +113,13 @@ describe("a path that does not reach the top", () => {
       { body: { name: "More", parentId: id } },
       "forbidden",
     );
+    const revision = await revisionOf(world.server, "collection", id);
     await client.fails(
       collectionRoutes.move,
-      { params: { id }, body: { parentId: world.ids.shared } },
+      { params: { id }, body: { revision, parentId: world.ids.shared } },
       "forbidden",
     );
-    await client.fails(collectionRoutes.trash, { params: { id } }, "forbidden");
+    await client.fails(collectionRoutes.trash, { params: { id }, body: { revision } }, "forbidden");
   });
 
   it("leaves the loop out of the tree", async () => {
@@ -124,6 +134,8 @@ describe("a path that does not reach the top", () => {
 describe("how deep collections nest", () => {
   let server: TestServer;
   let admin: TestClient;
+
+  const rev = (kind: "collection", id: string) => revisionOf(server, kind, id);
 
   beforeAll(async () => {
     server = await createTestServer();
@@ -155,12 +167,15 @@ describe("how deep collections nest", () => {
     await admin.ok(collectionRoutes.create, { body: { name: "Pair's child", parentId: pair.id } });
     await admin.fails(
       collectionRoutes.move,
-      { params: { id: pair.id }, body: { parentId: chain.at(-2)! } },
+      {
+        params: { id: pair.id },
+        body: { revision: await rev("collection", pair.id), parentId: chain.at(-2)! },
+      },
       "invalid-request",
     );
     await admin.ok(collectionRoutes.move, {
       params: { id: pair.id },
-      body: { parentId: chain.at(-3)! },
+      body: { revision: await rev("collection", pair.id), parentId: chain.at(-3)! },
     });
   });
 });

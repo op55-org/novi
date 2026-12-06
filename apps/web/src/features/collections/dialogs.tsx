@@ -43,6 +43,27 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
   ).then(() => undefined);
 }
 
+/** What a change to a listed thing needs of it: its kind, id, and the revision read. */
+type Changed = Pick<Item, "type" | "id" | "revision">;
+
+/** Puts a collection, dashboard, or question in the trash; answers with its new revision. */
+export async function trashItem(item: Changed): Promise<{ revision: number }> {
+  const params = { id: item.id };
+  const body = { revision: item.revision };
+  if (item.type === "collection") return call(collectionRoutes.trash, { params, body });
+  if (item.type === "dashboard") return call(dashboardRoutes.trash, { params, body });
+  return call(questionRoutes.trash, { params, body });
+}
+
+/** Takes a collection, dashboard, or question out of the trash; answers with its new revision. */
+export async function restoreItem(item: Changed): Promise<{ revision: number }> {
+  const params = { id: item.id };
+  const body = { revision: item.revision };
+  if (item.type === "collection") return call(collectionRoutes.restore, { params, body });
+  if (item.type === "dashboard") return call(dashboardRoutes.restore, { params, body });
+  return call(questionRoutes.restore, { params, body });
+}
+
 /**
  * An error as a person should read it: a refusal the page could not
  * foresee also says who can change what they may do.
@@ -374,7 +395,7 @@ export function RenameCollectionDialog({
 export interface MoveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  item: Pick<Item, "type" | "id" | "name" | "collectionId">;
+  item: Pick<Item, "type" | "id" | "name" | "collectionId" | "revision">;
   /** For a collection: its own id and every collection inside it, which it cannot move into. */
   exclude?: ReadonlySet<string>;
   onMoved?: (to: string) => void;
@@ -405,13 +426,16 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
     onOpenChange(false);
   };
 
+  // Sent over the revision the item was read at: a change since is refused, never undone.
   const send = async (to: string) => {
+    const params = { id: item.id };
+    const revision = item.revision;
     if (item.type === "collection") {
-      await call(collectionRoutes.move, { params: { id: item.id }, body: { parentId: to } });
+      await call(collectionRoutes.move, { params, body: { revision, parentId: to } });
     } else if (item.type === "dashboard") {
-      await call(dashboardRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+      await call(dashboardRoutes.move, { params, body: { revision, collectionId: to } });
     } else {
-      await call(questionRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+      await call(questionRoutes.move, { params, body: { revision, collectionId: to } });
     }
     return to;
   };

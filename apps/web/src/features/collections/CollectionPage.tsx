@@ -1,11 +1,4 @@
-import {
-  type Collection,
-  collectionRoutes,
-  dashboardRoutes,
-  type Item,
-  isNoviError,
-  questionRoutes,
-} from "@novi/core";
+import { type Collection, collectionRoutes, type Item, isNoviError } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import {
@@ -47,6 +40,8 @@ import {
   invalidateContent,
   MoveDialog,
   RenameCollectionDialog,
+  restoreItem,
+  trashItem,
   withWhoCanChange,
 } from "./dialogs.tsx";
 import {
@@ -147,7 +142,7 @@ export function CollectionPage() {
       ) : items.data.items.length === 0 ? (
         <EmptyCollection collection={data} />
       ) : (
-        <ItemsTable items={items.data.items} parent={data} />
+        <ItemsTable items={items.data.items} />
       )}
     </Page>
   );
@@ -193,8 +188,10 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
     return found;
   }, [tree.data, collection.id]);
 
+  // Undo restores over the revision the trash answered with.
   const restore = useMutation({
-    mutationFn: () => call(collectionRoutes.restore, { params: { id: collection.id } }),
+    mutationFn: (revision: number) =>
+      call(collectionRoutes.restore, { params: { id: collection.id }, body: { revision } }),
     onSuccess: () => invalidateContent(queryClient),
     onError: (error) =>
       toast({
@@ -205,19 +202,18 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   });
   const mounted = useMounted();
 
-  // Offered only where what the API says shows it will work: a name needs
-  // edit here (a personal collection is named after its owner); moving and
-  // the trash also need edit where it is.
-  const live = !collection.archived;
-  const personalTop = collection.personalOwnerId !== null && collection.parentId === null;
+  // Offered exactly as the server says the person may.
+  const can = collection.actions;
   const manage: MenuEntry[] = [
-    ...(live && collection.canEdit && !personalTop
+    ...(can.rename
       ? [{ label: t("Rename"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) }]
       : []),
-    ...(live && collection.canManage
+    ...(can.move
+      ? [{ label: t("Move"), icon: <FolderInput aria-hidden />, onSelect: () => setMoving(true) }]
+      : []),
+    ...(can.trash
       ? [
-          { label: t("Move"), icon: <FolderInput aria-hidden />, onSelect: () => setMoving(true) },
-          { kind: "separator" as const },
+          ...(can.rename || can.move ? [{ kind: "separator" as const }] : []),
           {
             label: t("Move to trash"),
             icon: <Trash2 aria-hidden />,
@@ -228,7 +224,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
       : []),
   ];
 
-  const canAdd = collection.canEdit && !collection.archived;
+  const canAdd = can.edit;
   return (
     <>
       <PageHeader
@@ -289,7 +285,13 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
       <MoveDialog
         open={moving}
         onOpenChange={setMoving}
-        item={{ type: "collection", id: collection.id, name, collectionId: collection.parentId }}
+        item={{
+          type: "collection",
+          id: collection.id,
+          name,
+          collectionId: collection.parentId,
+          revision: collection.revision,
+        }}
         exclude={inside}
         onMoved={() => toast({ tone: "success", title: t("Moved “{name}”", { name }) })}
       />
@@ -303,8 +305,12 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
         )}
         confirmLabel={t("Move to trash")}
         onConfirm={async () => {
+          let trashed: Collection;
           try {
-            await call(collectionRoutes.trash, { params: { id: collection.id } });
+            trashed = await call(collectionRoutes.trash, {
+              params: { id: collection.id },
+              body: { revision: collection.revision },
+            });
           } catch (error) {
             throw withWhoCanChange(error);
           }
@@ -321,7 +327,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
           toast({
             tone: "success",
             title: t("Moved “{name}” to the trash", { name }),
-            action: { label: t("Undo"), onAction: () => restore.mutate() },
+            action: { label: t("Undo"), onAction: () => restore.mutate(trashed.revision) },
           });
         }}
       />
@@ -333,7 +339,11 @@ function ArchivedNotice({ collection }: { collection: Collection }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const restore = useMutation({
-    mutationFn: () => call(collectionRoutes.restore, { params: { id: collection.id } }),
+    mutationFn: () =>
+      call(collectionRoutes.restore, {
+        params: { id: collection.id },
+        body: { revision: collection.revision },
+      }),
     onSuccess: async () => {
       await invalidateContent(queryClient);
       toast({ tone: "success", title: t("Restored “{name}”", { name: collection.name }) });
@@ -346,7 +356,7 @@ function ArchivedNotice({ collection }: { collection: Collection }) {
       className="app-notice"
       role="status"
       action={
-        collection.canManage ? (
+        collection.actions.restore ? (
           <Button size="compact" loading={restore.isPending} onClick={() => restore.mutate()}>
             {t("Restore")}
           </Button>
@@ -360,7 +370,7 @@ function ArchivedNotice({ collection }: { collection: Collection }) {
 
 function EmptyCollection({ collection }: { collection: Collection }) {
   const shell = useShell();
-  const canAdd = collection.canEdit && !collection.archived;
+  const canAdd = collection.actions.edit;
   return (
     <EmptyState
       title={t("Nothing here yet")}
@@ -404,21 +414,7 @@ function errorText(error: unknown): string | undefined {
   return error instanceof Error ? error.message : undefined;
 }
 
-/**
- * What a person may do to a thing a collection holds, from what the API
- * says: the thing's own edit, and, to move or trash a collection, edit on
- * the collection it is in. A question that belongs to a dashboard moves
- * with it.
- */
-function actionsFor(item: Item, parentCanEdit: boolean) {
-  if (!item.canEdit) return { rename: false, move: false, trash: false };
-  if (item.type === "collection") {
-    return { rename: true, move: parentCanEdit, trash: parentCanEdit };
-  }
-  return { rename: false, move: item.dashboardId === null, trash: true };
-}
-
-function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collection }) {
+function ItemsTable({ items }: { items: readonly Item[] }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [sort, setSort] = useState<TableSort>({ key: "name", direction: "ascending" });
@@ -429,18 +425,8 @@ function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collect
 
   const rows = useMemo(() => sortItems(items, sort), [items, sort]);
 
-  const trash = (item: Item) => {
-    if (item.type === "collection")
-      return call(collectionRoutes.trash, { params: { id: item.id } });
-    if (item.type === "dashboard") return call(dashboardRoutes.trash, { params: { id: item.id } });
-    return call(questionRoutes.trash, { params: { id: item.id } });
-  };
-  const restore = async (item: Item) => {
-    if (item.type === "collection")
-      await call(collectionRoutes.restore, { params: { id: item.id } });
-    else if (item.type === "dashboard")
-      await call(dashboardRoutes.restore, { params: { id: item.id } });
-    else await call(questionRoutes.restore, { params: { id: item.id } });
+  const restore = async (item: Pick<Item, "type" | "id" | "revision">) => {
+    await restoreItem(item);
     await invalidateContent(queryClient);
   };
 
@@ -505,9 +491,10 @@ function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collect
         sort={sort}
         onSortChange={setSort}
         rowActions={(item) => {
-          const can = actionsFor(item, parent.canEdit && !parent.archived);
+          const can = item.actions;
           const entries: MenuEntry[] = [];
-          if (can.rename) {
+          // A question or dashboard is renamed on its own page.
+          if (can.rename && item.type === "collection") {
             entries.push({
               label: t("Rename"),
               icon: <Pencil aria-hidden />,
@@ -574,8 +561,9 @@ function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collect
           confirmLabel={t("Move to trash")}
           onConfirm={async () => {
             const item = trashing;
+            let trashed: { revision: number };
             try {
-              await trash(item);
+              trashed = await trashItem(item);
             } catch (error) {
               throw withWhoCanChange(error);
             }
@@ -586,7 +574,7 @@ function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collect
               action: {
                 label: t("Undo"),
                 onAction: () => {
-                  restore(item).catch((error: unknown) =>
+                  restore({ ...item, revision: trashed.revision }).catch((error: unknown) =>
                     toast({
                       tone: "error",
                       title: t("Novi could not restore it"),

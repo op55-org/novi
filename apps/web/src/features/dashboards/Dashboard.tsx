@@ -492,7 +492,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       visualization: question.visualization,
       resultColumns: question.resultColumns,
       ownedByDashboard: question.dashboardId === dashboard.id,
-      canEdit: question.canEdit,
+      canEdit: question.actions.edit,
     };
     if (replacing) {
       dispatch({
@@ -941,7 +941,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         icon={fullScreen.on ? <Minimize /> : <Maximize />}
         onClick={fullScreen.toggle}
       />
-      {dashboard.canEdit && !phone ? (
+      {dashboard.actions.edit && !phone ? (
         <Button
           icon={<Pencil aria-hidden />}
           onClick={startEditing}
@@ -1001,7 +1001,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         title={t("Nothing here yet.")}
         headingLevel={2}
         action={
-          dashboard.canEdit && !phone ? (
+          dashboard.actions.edit && !phone ? (
             <Button
               variant="primary"
               icon={<Plus aria-hidden />}

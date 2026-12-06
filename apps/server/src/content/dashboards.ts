@@ -10,6 +10,7 @@ import {
   type PersonSummary,
 } from "@novi/core";
 import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeWire } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
@@ -25,8 +26,9 @@ import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { requireWritableCollection } from "./collections.ts";
-import { inTrash, type QuestionRow, recordView } from "./items.ts";
+import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
+import { type QuestionRow, recordView } from "./items.ts";
+import { dashboardFacts } from "./placement.ts";
 import { canSeeQuestion } from "./questions.ts";
 
 /**
@@ -140,7 +142,7 @@ export async function describeDashboard(
   checker: AccessChecker,
   row: DashboardRow,
 ): Promise<Dashboard> {
-  const level = await checker.collectionLevel(row.collectionId);
+  const facts = await dashboardFacts(checker, row);
   const [tabs, cards] = await Promise.all([
     services.db
       .select({ id: dashboardTabs.id, name: dashboardTabs.name })
@@ -167,12 +169,12 @@ export async function describeDashboard(
     tabs,
     cards: cards.map((card) => describeCard(card, row.id, visible)),
     revision: row.revision,
-    archived: row.archivedAt !== null || (await inTrash(checker, row.collectionId)),
+    archived: isTrashed(facts.trash),
     createdBy: await person(services.db, row.createdBy),
     updatedBy: await person(services.db, row.updatedBy),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    canEdit: level === "edit",
+    actions: actionsOf(facts),
   };
 }
 
@@ -203,6 +205,8 @@ export async function createDashboard(
   const now = services.clock.now();
   const id = newId(now.getTime());
   const row = await services.db.transaction(async (tx) => {
+    await lockCollectionTree(tx, "shared");
+    await requireWritableCollection(accessFor({ db: tx }, checker.subject), input.collectionId);
     const [inserted] = await tx
       .insert(dashboards)
       .values({
@@ -363,14 +367,7 @@ export async function saveDashboard(
   document: DashboardDocument,
 ): Promise<Dashboard> {
   const current = await loadDashboard(services.db, id);
-  await requireLevel(checker, current, "edit");
-  if (current.archivedAt !== null) {
-    throw new NoviError(
-      "conflict",
-      "This dashboard is in the trash. Restore it before changing it.",
-    );
-  }
-  if (current.revision !== document.revision) throw new NoviError("conflict", STALE);
+  await requireCurrent(checker, current, document.revision, "edit");
   checkDocument(document);
 
   const storedCards = await services.db
@@ -453,6 +450,14 @@ export async function saveDashboard(
   await checkWiring(services, checker, current, document, rows, visible, storedById);
 
   const row = await services.db.transaction(async (tx) => {
+    // Decided again on the dashboard's place as this transaction sees it.
+    await lockCollectionTree(tx, "shared");
+    await requireCurrent(
+      accessFor({ db: tx }, checker.subject),
+      await lockDashboard(tx, id),
+      document.revision,
+      "edit",
+    );
     const [updated] = await tx
       .update(dashboards)
       .set({
@@ -542,57 +547,122 @@ export async function saveDashboard(
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
-export async function moveDashboard(
+/**
+ * Refuses unless the dashboard is at `revision` and the subject may take
+ * `action` on it. Someone who may not change it is told so before anything
+ * of its state.
+ */
+async function requireCurrent(
+  checker: AccessChecker,
+  row: DashboardRow,
+  revision: number,
+  action: ContentAction,
+): Promise<void> {
+  const facts = await dashboardFacts(checker, row);
+  if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+  if (row.revision !== revision) throw new NoviError("conflict", STALE);
+  requireAction(facts, action);
+}
+
+/** A dashboard's row, locked for the rest of the transaction. */
+async function lockDashboard(tx: Executor, id: string): Promise<DashboardRow> {
+  const [row] = await tx.select().from(dashboards).where(eq(dashboards.id, id)).for("update");
+  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  return row;
+}
+
+/**
+ * Runs one change to a dashboard's place or trash state in its own
+ * transaction: the collection tree's shared lock, the dashboard's row
+ * locked against the revision the client read, and the action decided as
+ * the transaction sees it. The change raises the revision.
+ */
+async function changeDashboard(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  collectionId: string,
+  revision: number,
+  action: ContentAction,
+  change: (
+    tx: Executor,
+    decide: AccessChecker,
+    current: DashboardRow,
+  ) => Promise<Partial<typeof dashboards.$inferInsert>>,
 ): Promise<Dashboard> {
-  const current = await loadDashboard(services.db, id);
-  await requireLevel(checker, current, "edit");
-  await requireWritableCollection(checker, collectionId);
   const row = await services.db.transaction(async (tx) => {
+    await lockCollectionTree(tx, "shared");
+    const current = await lockDashboard(tx, id);
+    const decide = accessFor({ db: tx }, checker.subject);
+    await requireCurrent(decide, current, revision, action);
+    const set = await change(tx, decide, current);
     const [updated] = await tx
       .update(dashboards)
-      .set({ collectionId, updatedAt: services.clock.now(), updatedBy: actor.subject.userId })
+      .set({
+        ...set,
+        revision: sql`${dashboards.revision} + 1`,
+        updatedBy: actor.subject.userId,
+        updatedAt: services.clock.now(),
+      })
       .where(eq(dashboards.id, id))
       .returning();
-    await audit(services, tx, actor, {
-      action: "dashboard.move",
-      entityType: "dashboard",
-      entityId: id,
-      details: { from: current.collectionId, to: collectionId },
-    });
     return updated!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
-export async function setDashboardTrashed(
+export function moveDashboard(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
+  input: { revision: number; collectionId: string },
+): Promise<Dashboard> {
+  const { collectionId } = input;
+  return changeDashboard(
+    services,
+    checker,
+    actor,
+    id,
+    input.revision,
+    "move",
+    async (tx, decide, current) => {
+      await requireWritableCollection(decide, collectionId);
+      await audit(services, tx, actor, {
+        action: "dashboard.move",
+        entityType: "dashboard",
+        entityId: id,
+        details: { from: current.collectionId, to: collectionId },
+      });
+      return { collectionId };
+    },
+  );
+}
+
+export function setDashboardTrashed(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  revision: number,
   trashed: boolean,
-): Promise<DashboardRow> {
-  const current = await loadDashboard(services.db, id);
-  await requireLevel(checker, current, "edit");
-  return services.db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(dashboards)
-      .set(
-        trashed
-          ? { archivedAt: services.clock.now(), archivedBy: actor.subject.userId }
-          : { archivedAt: null, archivedBy: null, updatedAt: services.clock.now() },
-      )
-      .where(eq(dashboards.id, id))
-      .returning();
-    await audit(services, tx, actor, {
-      action: trashed ? "dashboard.trash" : "dashboard.restore",
-      entityType: "dashboard",
-      entityId: id,
-    });
-    return updated!;
-  });
+): Promise<Dashboard> {
+  return changeDashboard(
+    services,
+    checker,
+    actor,
+    id,
+    revision,
+    trashed ? "trash" : "restore",
+    async (tx) => {
+      await audit(services, tx, actor, {
+        action: trashed ? "dashboard.trash" : "dashboard.restore",
+        entityType: "dashboard",
+        entityId: id,
+      });
+      return trashed
+        ? { archivedAt: services.clock.now(), archivedBy: actor.subject.userId }
+        : { archivedAt: null, archivedBy: null };
+    },
+  );
 }

@@ -4,12 +4,12 @@ import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { jsonSchema } from "../types.ts";
+import { contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
   idParamsSchema,
   instantSchema,
-  okSchema,
   personSummarySchema,
 } from "./common.ts";
 
@@ -18,8 +18,9 @@ import {
  * A question is in a collection or belongs to one dashboard (then it is
  * shared with that dashboard and judged by its collection).
  *
- * Saving sends the `revision` the client read; a save over a newer one is
- * refused with `conflict`, and the client reloads.
+ * Every change (a save, a move, the trash, a restore) sends the `revision`
+ * the client read and raises it; a change over a newer one is refused with
+ * `conflict`, and the client reloads.
  */
 
 /**
@@ -56,12 +57,37 @@ export const questionSchema = z.strictObject({
   updatedBy: personSummarySchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
-  /** May change its name, description, and chart, move it, and trash it. */
-  canEdit: z.boolean(),
-  /** May also change its query: `edit` here and `query` on its data (and `native` for SQL). */
+  /** What the person may do to it. */
+  actions: contentActionsSchema,
+  /** May also change its query: `actions.edit`, and `query` on its data (and `native` for SQL). */
   canEditQuery: z.boolean(),
 });
 export type Question = z.infer<typeof questionSchema>;
+
+/**
+ * A question as a change answers it to someone who may change it but not
+ * see it (they may edit its collection, not read its data): where it is
+ * and what they may do, and nothing of its query or chart.
+ */
+export const questionOutlineSchema = z.strictObject({
+  /** Says this is the outline, not the question. */
+  outline: z.literal(true),
+  id: idSchema,
+  name: z.string(),
+  collectionId: idSchema.nullable(),
+  dashboardId: idSchema.nullable(),
+  revision: z.number().int().min(1),
+  archived: z.boolean(),
+  actions: contentActionsSchema,
+});
+export type QuestionOutline = z.infer<typeof questionOutlineSchema>;
+
+/** What a change to a question answers: the question, or its outline to someone who may not see it. */
+export const changedQuestionSchema = z.union([questionSchema, questionOutlineSchema]);
+export type ChangedQuestion = z.infer<typeof changedQuestionSchema>;
+
+/** The revision a change was read at; a change since is refused with `conflict`. */
+const revisionBody = { revision: z.number().int().min(1) };
 
 export const questionRoutes = {
   create: defineRoute({
@@ -105,16 +131,16 @@ export const questionRoutes = {
       visualization: visualizationSchema.optional(),
       resultColumns: resultColumnsSchema.optional(),
     }),
-    response: questionSchema,
+    response: changedQuestionSchema,
     summary:
-      "Saves changes and writes a revision. Refused with `conflict` when someone saved since `revision`.",
+      "Saves changes and writes a revision. Refused with `conflict` when it changed since `revision`.",
   }),
   move: defineRoute({
     method: "POST",
     path: "/api/v1/questions/:id/move",
     params: idParamsSchema,
-    body: z.strictObject({ collectionId: idSchema }),
-    response: questionSchema,
+    body: z.strictObject({ ...revisionBody, collectionId: idSchema }),
+    response: changedQuestionSchema,
     summary:
       "Moves a question to another collection. Needs `edit` on both; a dashboard's question moves with its dashboard.",
   }),
@@ -122,14 +148,17 @@ export const questionRoutes = {
     method: "POST",
     path: "/api/v1/questions/:id/trash",
     params: idParamsSchema,
-    response: okSchema,
+    body: z.strictObject(revisionBody),
+    response: changedQuestionSchema,
     summary: "Moves a question to the trash.",
   }),
   restore: defineRoute({
     method: "POST",
     path: "/api/v1/questions/:id/restore",
     params: idParamsSchema,
-    response: questionSchema,
-    summary: "Takes a question out of the trash.",
+    body: z.strictObject(revisionBody),
+    response: changedQuestionSchema,
+    summary:
+      "Takes a question out of the trash. Refused while its collection or its dashboard is in the trash.",
   }),
 };

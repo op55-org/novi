@@ -135,6 +135,20 @@ The application database holds:
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
+  Something is in the trash when it was put there, or when a collection it
+  is in, or the dashboard it belongs to, is; listings, search, recent
+  items, pages, and runs all decide it in one place
+  (`content/placement.ts`). Something in the trash is not changed, moved,
+  or put there again; it comes back only when what holds it is not in the
+  trash, and the refusal says to restore that first.
+- Every change to a collection, question, or dashboard (a save, a rename,
+  a move, the trash, a restore) sends the revision it read, raises it, and
+  answers with the thing. It is decided inside its own transaction, on the
+  thing's row locked against that revision and on its place as the
+  transaction sees it, so a save authorized for a place it has since left
+  is refused. A change to a question answers with the question only to
+  someone who may see it; someone who may change it but not read its data
+  gets its outline (where it is, its revision, what they may do).
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
   cannot leave a cycle. A collection whose path does not reach the root or
@@ -1504,7 +1518,10 @@ and by the admin screens to explain):
 
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
-(`canEdit`, `canQuery`) so the web app never recomputes it.
+(`actions` on every collection, dashboard, question, and listed item:
+rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
+the same function the routes refuse with (`access/actions.ts`), so the web
+app offers exactly those and never recomputes them.
 
 ## Agents
 

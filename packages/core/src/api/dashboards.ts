@@ -3,12 +3,12 @@ import { idSchema } from "../ids.ts";
 import { parameterSchema, parameterTargetSchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
+import { contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
   idParamsSchema,
   instantSchema,
-  okSchema,
   personSummarySchema,
   safeUrlSchema,
 } from "./common.ts";
@@ -17,8 +17,9 @@ import { visualizationSchema } from "./questions.ts";
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
  * filter bar) wired to question cards. A dashboard is read and saved as one
- * document; saving sends the revision it was read at, and a save over a
- * newer one is refused with `conflict`.
+ * document; every change (a save, a move, the trash, a restore) sends the
+ * revision it was read at and raises it, and a change over a newer one is
+ * refused with `conflict`.
  */
 
 /** Columns of the dashboard grid. */
@@ -143,8 +144,8 @@ export const dashboardSchema = z.strictObject({
   updatedBy: personSummarySchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
-  /** May save the document, move it, and trash it. */
-  canEdit: z.boolean(),
+  /** What the person may do to it; `edit` and `rename` are saving the document. */
+  actions: contentActionsSchema,
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
@@ -197,7 +198,7 @@ export const dashboardRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/move",
     params: idParamsSchema,
-    body: z.strictObject({ collectionId: idSchema }),
+    body: z.strictObject({ revision: z.number().int().min(1), collectionId: idSchema }),
     response: dashboardSchema,
     summary: "Moves a dashboard, with the questions that belong to it, to another collection.",
   }),
@@ -205,14 +206,16 @@ export const dashboardRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/trash",
     params: idParamsSchema,
-    response: okSchema,
-    summary: "Moves a dashboard to the trash.",
+    body: z.strictObject({ revision: z.number().int().min(1) }),
+    response: dashboardSchema,
+    summary: "Moves a dashboard, with the questions that belong to it, to the trash.",
   }),
   restore: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards/:id/restore",
     params: idParamsSchema,
+    body: z.strictObject({ revision: z.number().int().min(1) }),
     response: dashboardSchema,
-    summary: "Takes a dashboard out of the trash.",
+    summary: "Takes a dashboard out of the trash. Refused while its collection is in the trash.",
   }),
 };

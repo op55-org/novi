@@ -1,13 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
-import {
-  descriptionSchema,
-  entityNameSchema,
-  idParamsSchema,
-  instantSchema,
-  okSchema,
-} from "./common.ts";
+import { descriptionSchema, entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
 
 /**
  * Collections: folders of questions and dashboards, nested under one root.
@@ -21,6 +15,31 @@ import {
  * nearer.
  */
 export const ROOT_COLLECTION_ID = "00000000-0000-7000-8000-000000000010";
+
+/**
+ * What a person may do to a collection, a dashboard, or a question, decided
+ * by the server as the routes that do each decide it. Screens offer exactly
+ * these.
+ */
+export const contentActionsSchema = z.strictObject({
+  /** Change its name or description: a collection's or question's update, a dashboard's save. */
+  rename: z.boolean(),
+  /**
+   * Change what it holds: put new things in a collection; save a question's
+   * chart (its query also needs `canEditQuery`); save a dashboard's cards,
+   * tabs, and filters.
+   */
+  edit: z.boolean(),
+  /** Move it to another collection (which needs `edit` there too). */
+  move: z.boolean(),
+  trash: z.boolean(),
+  /** Take it out of the trash: it was put there itself, and what holds it is not in the trash. */
+  restore: z.boolean(),
+});
+export type ContentActions = z.infer<typeof contentActionsSchema>;
+
+/** The revision a change from a list or a page was read at; a change since is refused with `conflict`. */
+const revisionBody = { revision: z.number().int().min(1) };
 
 /** One step of a collection's path, for breadcrumbs. */
 export const collectionCrumbSchema = z.strictObject({ id: idSchema, name: z.string() });
@@ -37,12 +56,10 @@ export const collectionSchema = z.strictObject({
   path: z.array(collectionCrumbSchema),
   /** Whether it, or a collection it is in, is in the trash. */
   archived: z.boolean(),
-  /** Raised by every change to it; a rename sends the one it read. */
+  /** Raised by every change to it; a change sends the one it read. */
   revision: z.number().int().min(1),
-  /** May add, rename, move, and trash what it holds. */
-  canEdit: z.boolean(),
-  /** May rename, move, or trash the collection itself (not the root or a personal collection). */
-  canManage: z.boolean(),
+  /** What the person may do to it; `edit` is putting new things in it. */
+  actions: contentActionsSchema,
 });
 export type Collection = z.infer<typeof collectionSchema>;
 
@@ -75,7 +92,7 @@ export const itemSchema = z.strictObject({
   updatedAt: instantSchema,
   /** Raised by every change to it; a change made from a list sends the one listed. */
   revision: z.number().int().min(1),
-  canEdit: z.boolean(),
+  actions: contentActionsSchema,
 });
 export type Item = z.infer<typeof itemSchema>;
 
@@ -131,7 +148,7 @@ export const collectionRoutes = {
     method: "POST",
     path: "/api/v1/collections/:id/move",
     params: idParamsSchema,
-    body: z.strictObject({ parentId: idSchema }),
+    body: z.strictObject({ ...revisionBody, parentId: idSchema }),
     response: collectionSchema,
     summary:
       "Moves a collection into another. Needs `edit` where it is and where it goes; never into itself.",
@@ -140,15 +157,18 @@ export const collectionRoutes = {
     method: "POST",
     path: "/api/v1/collections/:id/trash",
     params: idParamsSchema,
-    response: okSchema,
+    body: z.strictObject(revisionBody),
+    response: collectionSchema,
     summary: "Moves a collection, and so everything in it, to the trash.",
   }),
   restore: defineRoute({
     method: "POST",
     path: "/api/v1/collections/:id/restore",
     params: idParamsSchema,
+    body: z.strictObject(revisionBody),
     response: collectionSchema,
-    summary: "Takes a collection out of the trash.",
+    summary:
+      "Takes a collection out of the trash. Refused while the collection it is in is in the trash.",
   }),
 };
 
@@ -158,6 +178,6 @@ export const trashRoutes = {
     path: "/api/v1/trash",
     response: z.strictObject({ items: z.array(itemSchema) }),
     summary:
-      "What was put in the trash directly (not what is in a trashed collection) that the person may edit.",
+      "What was put in the trash directly (not what is in a trashed collection) that the person may edit; `actions.restore` says which can come back now.",
   }),
 };

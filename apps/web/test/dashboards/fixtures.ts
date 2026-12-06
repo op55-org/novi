@@ -97,7 +97,7 @@ export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    canEdit: true,
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     ...overrides,
   };
 }

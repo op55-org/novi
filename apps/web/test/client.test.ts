@@ -19,8 +19,8 @@ const collection = {
   personalOwnerId: null,
   path: [{ id: ROOT_COLLECTION_ID, name: "Our analytics" }],
   archived: false,
-  canEdit: true,
-  canManage: true,
+  revision: 1,
+  actions: { rename: true, edit: true, move: true, trash: true, restore: false },
 };
 
 const me = {

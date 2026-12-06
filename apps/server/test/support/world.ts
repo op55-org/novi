@@ -23,6 +23,7 @@ import {
   makeGroup,
   type TestClient,
   type TestServer,
+  type TestServerOptions,
 } from "./server.ts";
 
 /**
@@ -118,8 +119,8 @@ const TABLES: FakeTable[] = [
   },
 ];
 
-export async function buildWorld(): Promise<World> {
-  const server = await createTestServer();
+export async function buildWorld(options: TestServerOptions = {}): Promise<World> {
+  const server = await createTestServer(options);
   const admin = await server.setupAdmin();
   const analysts = await makeGroup(admin, "Analysts");
   const sales = await makeGroup(admin, "Sales");

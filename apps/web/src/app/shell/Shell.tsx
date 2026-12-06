@@ -57,7 +57,7 @@ export function Shell() {
       const collection = queryClient.getQueryData(
         apiQuery(collectionRoutes.get, { params: { id } }).queryKey,
       );
-      if (collection?.canEdit) return id;
+      if (collection?.actions.edit) return id;
     }
     return me.user.personalCollectionId;
   }, [viewing, queryClient, me]);

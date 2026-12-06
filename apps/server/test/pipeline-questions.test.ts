@@ -102,7 +102,7 @@ describe("a question built on SQL", () => {
         ],
       },
     });
-    expect(updated.resultColumns).toEqual([]);
+    expect("outline" in updated ? null : updated.resultColumns).toEqual([]);
   });
 });
 

@@ -57,7 +57,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    canEdit: true,
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
   };
 }
@@ -278,7 +278,14 @@ export class FakeQuestionApi {
     if (move?.[1]) {
       const found = this.questions.get(move[1]);
       if (!found) return refuse(404, "not-found", "There is no such question.");
-      const next = { ...found, collectionId: String(body.collectionId) };
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      const next = {
+        ...found,
+        collectionId: String(body.collectionId),
+        revision: found.revision + 1,
+      };
       this.questions.set(next.id, next);
       return ok(next);
     }
@@ -286,8 +293,17 @@ export class FakeQuestionApi {
     if (trash?.[1]) {
       const found = this.questions.get(trash[1]);
       if (!found) return refuse(404, "not-found", "There is no such question.");
-      this.questions.set(found.id, { ...found, archived: true });
-      return ok({ ok: true });
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      const next: Question = {
+        ...found,
+        archived: true,
+        revision: found.revision + 1,
+        actions: { rename: false, edit: false, move: false, trash: false, restore: true },
+      };
+      this.questions.set(found.id, next);
+      return ok(next);
     }
     const collection = /^GET \/api\/v1\/collections\/([^/]+)$/.exec(route);
     if (collection?.[1]) {
@@ -301,8 +317,14 @@ export class FakeQuestionApi {
         personalOwnerId: node.personalOwnerId,
         path: [],
         archived: false,
-        canEdit: node.canEdit,
-        canManage: node.personalOwnerId === null,
+        revision: 1,
+        actions: {
+          rename: node.canEdit && node.personalOwnerId === null,
+          edit: node.canEdit,
+          move: node.canEdit && node.personalOwnerId === null,
+          trash: node.canEdit && node.personalOwnerId === null,
+          restore: false,
+        },
       });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);

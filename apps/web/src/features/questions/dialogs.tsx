@@ -9,7 +9,7 @@ import { describe as describeQuery } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { apiKey, call, useMe } from "../../api/index.ts";
+import { call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
+import { takeChangedQuestion } from "./changes.ts";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
@@ -203,10 +204,10 @@ export function useSaveChanges(
         },
       });
     },
-    onSuccess: async (saved, sent) => {
-      queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
+    onSuccess: async (answer, sent) => {
+      const saved = takeChangedQuestion(queryClient, answer);
       await invalidateContent(queryClient);
-      onSaved(saved, sent);
+      if (saved) onSaved(saved, sent);
     },
   });
 }

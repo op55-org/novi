@@ -5,6 +5,7 @@ import { apiKey, call } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { InlineTextField, useToast } from "../../ui/index.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
+import { takeChangedQuestion } from "./changes.ts";
 
 /**
  * A saved question's name, renamed in place by someone who may edit it:
@@ -40,9 +41,9 @@ export function TitleField({
         params: { id: question.id },
         body: { revision: next.revision, name: next.name },
       }),
-    onSuccess: async (saved, sent) => {
-      onRenamed?.(saved, sent.revision);
-      queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
+    onSuccess: async (answer, sent) => {
+      const saved = takeChangedQuestion(queryClient, answer);
+      if (saved) onRenamed?.(saved, sent.revision);
       await invalidateContent(queryClient);
       toast({ title: t("Renamed"), tone: "success" });
     },

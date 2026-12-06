@@ -1,10 +1,12 @@
 import type { Item } from "@novi/core";
 import { desc, eq, inArray, isNotNull } from "drizzle-orm";
-import { type AccessChecker, type CollectionNode, contentAllows } from "../access/checker.ts";
+import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
+import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
 import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 
 /**
  * Items: collections, dashboards, and questions as listings show them, with
@@ -37,112 +39,107 @@ export interface DashboardRow {
 
 export type QuestionRow = typeof questions.$inferSelect;
 
-/** Whether a collection or one above it is in the trash. */
-export async function inTrash(checker: AccessChecker, collectionId: string): Promise<boolean> {
-  const path: CollectionNode[] = await checker.collectionPath(collectionId);
-  return path.some((node) => node.archivedAt !== null);
+/** The rows a listing judges, by kind. */
+export interface ListedRows {
+  collections?: CollectionRow[];
+  dashboards?: DashboardRow[];
+  questions?: QuestionRow[];
 }
 
 /**
- * The items among these rows that the subject may see, each with whether
- * they may edit it. Questions need data access too: `view` on what they
- * read. Order is kept.
+ * The items among these rows that the subject may see, each with what they
+ * may do to it. Questions need data access too: `view` on what they read.
+ * Order is kept.
  */
 export async function visibleItems(
   services: Pick<Services, "db">,
   checker: AccessChecker,
-  rows: {
-    collections?: CollectionRow[];
-    dashboards?: DashboardRow[];
-    questions?: QuestionRow[];
-  },
+  rows: ListedRows,
 ): Promise<Item[]> {
+  return (await visibleEntries(services, checker, rows)).map((entry) => entry.item);
+}
+
+/** Each visible item with the facts its actions were decided on. */
+async function visibleEntries(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  rows: ListedRows,
+): Promise<{ item: Item; facts: ContentFacts }[]> {
   const collectionRows = rows.collections ?? [];
   const dashboardRows = rows.dashboards ?? [];
   const questionRows = rows.questions ?? [];
 
-  const dashboardOfQuestion = new Map<string, string>();
-  const ownerDashboards = [
-    ...new Set(questionRows.flatMap((row) => (row.dashboardId ? [row.dashboardId] : []))),
-  ];
-  if (ownerDashboards.length > 0) {
-    const owners = await services.db
-      .select({ id: dashboards.id, collectionId: dashboards.collectionId })
-      .from(dashboards)
-      .where(inArray(dashboards.id, ownerDashboards));
-    for (const owner of owners) dashboardOfQuestion.set(owner.id, owner.collectionId);
-  }
+  const owners = await ownerDashboards(services.db, questionRows);
   const placeOf = (row: QuestionRow) =>
-    row.collectionId ?? (row.dashboardId ? dashboardOfQuestion.get(row.dashboardId) : undefined);
-
-  const ids = [
+    row.collectionId ?? (row.dashboardId ? owners.get(row.dashboardId)?.collectionId : undefined);
+  // One read of every path and grant these need; each item's facts are then read from memory.
+  await checker.collectionLevels([
     ...collectionRows.map((row) => row.id),
     ...dashboardRows.map((row) => row.collectionId),
     ...questionRows.flatMap((row) => placeOf(row) ?? []),
-  ];
-  const levels = await checker.collectionLevels(ids);
-  const archivedPaths = new Map<string, boolean>();
-  const archivedAbove = async (id: string) => {
-    let archived = archivedPaths.get(id);
-    if (archived === undefined) {
-      archived = await inTrash(checker, id);
-      archivedPaths.set(id, archived);
-    }
-    return archived;
-  };
+  ]);
 
-  const items: Item[] = [];
+  const items: { item: Item; facts: ContentFacts }[] = [];
   for (const row of collectionRows) {
-    const level = levels.get(row.id) ?? "none";
-    if (!contentAllows(level, "view")) continue;
+    const facts = await collectionFacts(checker, row.id);
+    if (!contentAllows(facts.level, "view")) continue;
     items.push({
-      type: "collection",
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      collectionId: row.parentId,
-      dashboardId: null,
-      display: null,
-      archived: await archivedAbove(row.id),
-      updatedAt: row.updatedAt.toISOString(),
-      revision: row.revision,
-      canEdit: level === "edit",
+      facts,
+      item: {
+        type: "collection",
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        collectionId: row.parentId,
+        dashboardId: null,
+        display: null,
+        archived: isTrashed(facts.trash),
+        updatedAt: row.updatedAt.toISOString(),
+        revision: row.revision,
+        actions: actionsOf(facts),
+      },
     });
   }
   for (const row of dashboardRows) {
-    const level = levels.get(row.collectionId) ?? "none";
-    if (!contentAllows(level, "view")) continue;
+    const facts = await dashboardFacts(checker, row);
+    if (!contentAllows(facts.level, "view")) continue;
     items.push({
-      type: "dashboard",
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      collectionId: row.collectionId,
-      dashboardId: null,
-      display: null,
-      archived: row.archivedAt !== null || (await archivedAbove(row.collectionId)),
-      updatedAt: row.updatedAt.toISOString(),
-      revision: row.revision,
-      canEdit: level === "edit",
+      facts,
+      item: {
+        type: "dashboard",
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        collectionId: row.collectionId,
+        dashboardId: null,
+        display: null,
+        archived: isTrashed(facts.trash),
+        updatedAt: row.updatedAt.toISOString(),
+        revision: row.revision,
+        actions: actionsOf(facts),
+      },
     });
   }
   for (const row of questionRows) {
-    const place = placeOf(row);
-    const level = place === undefined ? "none" : (levels.get(place) ?? "none");
-    if (!contentAllows(level, "view")) continue;
+    const owner = row.dashboardId ? owners.get(row.dashboardId) : null;
+    const facts = await questionFacts(checker, row, owner);
+    if (!contentAllows(facts.level, "view")) continue;
     if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
     items.push({
-      type: "question",
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      collectionId: row.collectionId,
-      dashboardId: row.dashboardId,
-      display: row.visualization.type,
-      archived: row.archivedAt !== null || (place !== undefined && (await archivedAbove(place))),
-      updatedAt: row.updatedAt.toISOString(),
-      revision: row.revision,
-      canEdit: level === "edit",
+      facts,
+      item: {
+        type: "question",
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        collectionId: row.collectionId,
+        dashboardId: row.dashboardId,
+        display: row.visualization.type,
+        archived: isTrashed(facts.trash),
+        updatedAt: row.updatedAt.toISOString(),
+        revision: row.revision,
+        actions: actionsOf(facts),
+      },
     });
   }
   return items;
@@ -212,7 +209,11 @@ export async function recentItems(
     .slice(0, 20);
 }
 
-/** Items put in the trash directly that the person may edit (and so restore). */
+/**
+ * Items put in the trash directly that the person may edit: those they may
+ * restore now, and those they may once what holds them is restored
+ * (`actions.restore` tells them apart).
+ */
 export async function trashItems(
   services: Pick<Services, "db">,
   checker: AccessChecker,
@@ -222,10 +223,11 @@ export async function trashItems(
     services.db.select().from(dashboards).where(isNotNull(dashboards.archivedAt)),
     services.db.select().from(questions).where(isNotNull(questions.archivedAt)),
   ]);
-  const items = await visibleItems(services, checker, {
+  const entries = await visibleEntries(services, checker, {
     collections: collectionRows,
     dashboards: dashboardRows,
     questions: questionRows,
   });
-  return items.filter((item) => item.canEdit);
+  // What the person may restore now, and what they may once what holds it is restored.
+  return entries.filter((entry) => entry.facts.level === "edit").map((entry) => entry.item);
 }

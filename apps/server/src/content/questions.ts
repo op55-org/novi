@@ -1,5 +1,6 @@
 import {
   AUTO_VISUALIZATION,
+  type ChangedQuestion,
   type Json,
   NoviError,
   newId,
@@ -9,7 +10,8 @@ import {
   type Question,
   type Visualization,
 } from "@novi/core";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
+import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
@@ -17,8 +19,9 @@ import { dashboards, dataSources, questions, revisions, users } from "../db/sche
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { requireWritableCollection } from "./collections.ts";
-import { inTrash, type QuestionRow, recordView } from "./items.ts";
+import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
+import { type QuestionRow, recordView } from "./items.ts";
+import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 
 /**
  * Questions: saved queries with their visualization and result columns. A
@@ -58,11 +61,11 @@ export async function describeQuestion(
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<Question> {
-  const level = await checker.questionContentLevel(row);
+  const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
+  const facts = await questionFacts(checker, row, owner);
   const access = await queryAccess(services, checker, row.query);
   const names = await people(services.db, [row.createdBy, row.updatedBy]);
-  const place = await checker.questionCollection(row);
-  const canEdit = level === "edit";
+  const actions = actionsOf(facts);
   return {
     id: row.id,
     name: row.name,
@@ -74,13 +77,41 @@ export async function describeQuestion(
     visualization: row.visualization,
     resultColumns: row.resultColumns,
     revision: row.revision,
-    archived: row.archivedAt !== null || (place !== null && (await inTrash(checker, place))),
+    archived: isTrashed(facts.trash),
     createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
     updatedBy: row.updatedBy ? (names.get(row.updatedBy) ?? null) : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    canEdit,
-    canEditQuery: canEdit && canChangeQuery(access),
+    actions,
+    canEditQuery: actions.edit && canChangeQuery(access),
+  };
+}
+
+/**
+ * What a change to a question answers: the question, when the subject may
+ * see it; otherwise its outline (where it is, its revision, and what they
+ * may do), since changing a question's place or name needs only its
+ * collection, and seeing its query needs its data too.
+ */
+export async function answerChange(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  row: QuestionRow,
+): Promise<ChangedQuestion> {
+  if (await canSeeQuestion(services, checker, row)) {
+    return describeQuestion(services, checker, row);
+  }
+  const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
+  const facts = await questionFacts(checker, row, owner);
+  return {
+    outline: true,
+    id: row.id,
+    name: row.name,
+    collectionId: row.collectionId,
+    dashboardId: row.dashboardId,
+    revision: row.revision,
+    archived: isTrashed(facts.trash),
+    actions: actionsOf(facts),
   };
 }
 
@@ -144,7 +175,7 @@ async function writeRevision(
 
 /** The collection a question goes in, or the live dashboard it will belong to, checked for `edit`. */
 async function requirePlacement(
-  services: Pick<Services, "db">,
+  executor: Executor,
   checker: AccessChecker,
   place: { collectionId?: string | undefined; dashboardId?: string | undefined },
 ): Promise<void> {
@@ -152,15 +183,13 @@ async function requirePlacement(
     await requireWritableCollection(checker, place.collectionId);
     return;
   }
-  const [dashboard] = await services.db
+  const [dashboard] = await executor
     .select({ collectionId: dashboards.collectionId, archivedAt: dashboards.archivedAt })
     .from(dashboards)
-    .where(eq(dashboards.id, place.dashboardId ?? ""));
+    .where(eq(dashboards.id, place.dashboardId ?? ""))
+    .for("share");
   if (!dashboard) throw new NoviError("not-found", "There is no such dashboard.");
-  if (dashboard.archivedAt !== null) {
-    throw new NoviError("conflict", "That dashboard is in the trash. Restore it first.");
-  }
-  await requireWritableCollection(checker, dashboard.collectionId);
+  requireAction(await dashboardFacts(checker, dashboard), "edit");
 }
 
 export async function createQuestion(
@@ -177,13 +206,15 @@ export async function createQuestion(
     resultColumns?: QueryColumn[];
   },
 ): Promise<Question> {
-  await requirePlacement(services, checker, input);
+  await requirePlacement(services.db, checker, input);
   // A structured question stores the columns `describe()` gives; a native one
   // none until a run of it stores them (never the client's).
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
   const row = await services.db.transaction(async (tx) => {
+    await lockCollectionTree(tx, "shared");
+    await requirePlacement(tx, accessFor({ db: tx }, checker.subject), input);
     const [inserted] = await tx
       .insert(questions)
       .values({
@@ -238,7 +269,55 @@ export async function getQuestion(
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const STALE =
-  "Someone saved this question since you opened it. Reload it to see their changes, then make yours again.";
+  "Someone changed this question since you opened it. Reload it to see their changes, then make yours again.";
+
+/**
+ * Runs one change to a question in its own transaction: the collection
+ * tree's shared lock, the question's row (and its dashboard's) locked, the
+ * revision the client read checked, and the action decided on its place as
+ * the transaction sees it. `change` returns what to write; the change
+ * raises the revision and writes a snapshot of it.
+ */
+async function changeQuestion(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  revision: number,
+  action: ContentAction,
+  change: (
+    tx: Executor,
+    decide: AccessChecker,
+    current: QuestionRow,
+  ) => Promise<Partial<typeof questions.$inferInsert>>,
+): Promise<ChangedQuestion> {
+  const row = await services.db.transaction(async (tx) => {
+    await lockCollectionTree(tx, "shared");
+    const [current] = await tx.select().from(questions).where(eq(questions.id, id)).for("update");
+    if (!current) throw new NoviError("not-found", NOT_FOUND);
+    const decide = accessFor({ db: tx }, checker.subject);
+    const owner = (await ownerDashboards(tx, [current], true)).get(current.dashboardId ?? "");
+    const facts = await questionFacts(decide, current, owner);
+    // Someone who may not change it is told so before anything of its state.
+    if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+    if (current.revision !== revision) throw new NoviError("conflict", STALE);
+    requireAction(facts, action);
+    const set = await change(tx, decide, current);
+    const [updated] = await tx
+      .update(questions)
+      .set({
+        ...set,
+        revision: sql`${questions.revision} + 1`,
+        updatedBy: actor.subject.userId,
+        updatedAt: services.clock.now(),
+      })
+      .where(eq(questions.id, id))
+      .returning();
+    await writeRevision(services, tx, updated!, actor.subject.userId);
+    return updated!;
+  });
+  return answerChange(services, accessFor(services, actor.subject), row);
+}
 
 export async function updateQuestion(
   services: Services,
@@ -253,25 +332,37 @@ export async function updateQuestion(
     visualization?: Visualization;
     resultColumns?: QueryColumn[];
   },
-): Promise<Question> {
-  const current = await loadQuestion(services.db, id);
-  const level = await checker.questionContentLevel(current);
-  if (level !== "edit") throw refusal(level, "edit", "question");
-  if (current.revision !== changes.revision) throw new NoviError("conflict", STALE);
-  const queryChanged = changes.query !== undefined && !sameJson(changes.query, current.query);
+): Promise<ChangedQuestion> {
+  const { revision, resultColumns: _ignored, ...fields } = changes;
+  const before = await loadQuestion(services.db, id);
+  const queryChanged = fields.query !== undefined && !sameJson(fields.query, before.query);
+  // Data access is decided as a run of the new query would be, before the change's transaction.
   const described =
-    queryChanged && changes.query
-      ? (await authorizeQueryChange(services, checker, changes.query, id)).resultColumns
+    queryChanged && fields.query
+      ? (await authorizeQueryChange(services, checker, fields.query, id)).resultColumns
       : null;
-  const { revision: expected, ...fields } = changes;
-  // Columns are never the client's. A structured question's are described
-  // from its query; a native question's belong to one revision of its query,
-  // so changing the query clears them until a run of it stores them again.
-  const resultColumns = queryChanged ? (described ?? []) : undefined;
-  const row = await services.db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(questions)
-      .set({
+  const action =
+    fields.query !== undefined || fields.visualization !== undefined ? "edit" : "rename";
+  return changeQuestion(
+    services,
+    checker,
+    actor,
+    id,
+    revision,
+    action,
+    async (tx, _decide, current) => {
+      // The query authorized is the one written: a query saved meanwhile is a newer revision.
+      // Columns are never the client's. A structured question's are described
+      // from its query; a native question's belong to one revision of its query,
+      // so changing the query clears them until a run of it stores them again.
+      const resultColumns = queryChanged ? (described ?? []) : undefined;
+      await audit(services, tx, actor, {
+        action: "question.update",
+        entityType: "question",
+        entityId: id,
+        details: { changed: Object.keys(fields), revision: current.revision + 1 },
+      });
+      return {
         ...(fields.name !== undefined ? { name: fields.name } : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
         ...(fields.query !== undefined
@@ -283,96 +374,63 @@ export async function updateQuestion(
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
         ...(resultColumns !== undefined ? { resultColumns } : {}),
-        revision: sql`${questions.revision} + 1`,
-        updatedBy: actor.subject.userId,
-        updatedAt: services.clock.now(),
-      })
-      .where(and(eq(questions.id, id), eq(questions.revision, expected)))
-      .returning();
-    if (!updated) throw new NoviError("conflict", STALE);
-    await writeRevision(services, tx, updated, actor.subject.userId);
-    await audit(services, tx, actor, {
-      action: "question.update",
-      entityType: "question",
-      entityId: id,
-      details: { changed: Object.keys(fields), revision: updated.revision },
-    });
-    return updated;
-  });
-  return describeQuestion(services, accessFor(services, actor.subject), row);
+      };
+    },
+  );
 }
 
-export async function moveQuestion(
+export function moveQuestion(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  collectionId: string,
-): Promise<Question> {
-  const current = await loadQuestion(services.db, id);
-  if (current.dashboardId !== null) {
-    throw new NoviError(
-      "invalid-request",
-      "This question belongs to a dashboard and moves with it. Move the dashboard instead.",
-    );
-  }
-  const level = await checker.questionContentLevel(current);
-  if (level !== "edit") throw refusal(level, "edit", "question");
-  await requireWritableCollection(checker, collectionId);
-  const row = await services.db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(questions)
-      .set({ collectionId, updatedAt: services.clock.now(), updatedBy: actor.subject.userId })
-      .where(eq(questions.id, id))
-      .returning();
-    await audit(services, tx, actor, {
-      action: "question.move",
-      entityType: "question",
-      entityId: id,
-      details: { from: current.collectionId, to: collectionId },
-    });
-    return updated!;
-  });
-  return describeQuestion(services, accessFor(services, actor.subject), row);
+  input: { revision: number; collectionId: string },
+): Promise<ChangedQuestion> {
+  const { collectionId } = input;
+  return changeQuestion(
+    services,
+    checker,
+    actor,
+    id,
+    input.revision,
+    "move",
+    async (tx, decide, current) => {
+      await requireWritableCollection(decide, collectionId);
+      await audit(services, tx, actor, {
+        action: "question.move",
+        entityType: "question",
+        entityId: id,
+        details: { from: current.collectionId, to: collectionId },
+      });
+      return { collectionId };
+    },
+  );
 }
 
-export async function setQuestionTrashed(
+export function setQuestionTrashed(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
+  revision: number,
   trashed: boolean,
-): Promise<QuestionRow> {
-  const current = await loadQuestion(services.db, id);
-  const level = await checker.questionContentLevel(current);
-  if (level !== "edit") throw refusal(level, "edit", "question");
-  if (!trashed && current.dashboardId !== null) {
-    const [dashboard] = await services.db
-      .select({ archivedAt: dashboards.archivedAt })
-      .from(dashboards)
-      .where(eq(dashboards.id, current.dashboardId));
-    if (dashboard?.archivedAt) {
-      throw new NoviError(
-        "conflict",
-        "The dashboard this question belongs to is in the trash. Restore it first.",
-      );
-    }
-  }
-  return services.db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(questions)
-      .set(
-        trashed
-          ? { archivedAt: services.clock.now(), archivedBy: actor.subject.userId }
-          : { archivedAt: null, archivedBy: null, updatedAt: services.clock.now() },
-      )
-      .where(eq(questions.id, id))
-      .returning();
-    await audit(services, tx, actor, {
-      action: trashed ? "question.trash" : "question.restore",
-      entityType: "question",
-      entityId: id,
-    });
-    return updated!;
-  });
+): Promise<ChangedQuestion> {
+  return changeQuestion(
+    services,
+    checker,
+    actor,
+    id,
+    revision,
+    trashed ? "trash" : "restore",
+    async (tx) => {
+      await audit(services, tx, actor, {
+        action: trashed ? "question.trash" : "question.restore",
+        entityType: "question",
+        entityId: id,
+      });
+      return trashed
+        ? { archivedAt: services.clock.now(), archivedBy: actor.subject.userId }
+        : { archivedAt: null, archivedBy: null };
+    },
+  );
 }
