@@ -85,9 +85,11 @@ describe("saves of one field", () => {
       { visibility: "hidden" },
     ]);
     held.end();
-    // Each save says so once it is done.
-    await waitFor(() => expect(screen.getAllByText("Saved")).toHaveLength(2));
-    expect(fieldOf(api, source.id, "status")?.visibility).toBe("hidden");
+    // Both are saved, and one confirmation shows: the later one took the earlier one's place.
+    await waitFor(() => expect(fieldOf(api, source.id, "status")?.visibility).toBe("hidden"));
+    expect(fieldOf(api, source.id, "status")?.semanticType).toBe("email");
+    await waitFor(() => expect(screen.queryByText("Saving")).toBeNull());
+    expect(screen.getAllByText("Saved")).toHaveLength(1);
     expect(meaning().textContent).toContain("Email address");
     expect(shown().textContent).toContain("Hidden");
   });

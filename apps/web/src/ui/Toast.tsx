@@ -29,12 +29,21 @@ interface ToastItem extends ToastOptions {
   scope: number;
 }
 
+/** How many failures show at once; an older one gives way to a newer. */
+const FAILURES_SHOWN = 3;
+
 /**
  * Where an app's toasts are kept. Every toast belongs to the scope it was
  * shown in, and what owns the app moves to a new scope when what the toasts
  * spoke of no longer holds (the person signed out): the earlier scope's
  * toasts go at once, a toast shown from it later is never shown, and its
  * action does nothing.
+ *
+ * One confirmation shows at a time: a newer one takes the place of the one
+ * before it, so several quick changes never stack up over the page (at
+ * 200% zoom two cover what was changed). Its action goes with it; the
+ * latest change is the one that can be undone from a toast. Failures stay
+ * beside it until dismissed or timed out, since each must be read.
  */
 export interface Toaster {
   /** The scope toasts are shown in now. */
@@ -70,7 +79,19 @@ export function createToaster(): Toaster {
     show(options, from) {
       if (from !== scope) return;
       made++;
-      set([...items.slice(-3), { ...options, id: made, open: true, scope: from }]);
+      const failure = (item: ToastOptions) => item.tone === "error";
+      const failures = items.filter(failure);
+      // What gives way: to a failure, the oldest failures past the number shown; to a
+      // confirmation, the confirmation before it.
+      const gone = new Set(
+        failure(options)
+          ? failures.slice(0, Math.max(0, failures.length - (FAILURES_SHOWN - 1)))
+          : items.filter((item) => !failure(item)),
+      );
+      set([
+        ...items.filter((item) => !gone.has(item)),
+        { ...options, id: made, open: true, scope: from },
+      ]);
     },
     items: () => items,
     subscribe(listener) {

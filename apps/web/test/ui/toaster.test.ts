@@ -7,6 +7,35 @@ import { createToaster } from "../../src/ui/index.ts";
  * holds (Undo on a toast drawn a moment ago) does nothing.
  */
 describe("a toaster", () => {
+  it("shows one confirmation at a time, and keeps failures beside it", () => {
+    const toaster = createToaster();
+    const titles = () => toaster.items().map((item) => item.title);
+    const first = vi.fn();
+    const second = vi.fn();
+    toaster.show({ title: "Saved", description: "Total", tone: "success" }, 0);
+    toaster.show(
+      { title: "Saved", description: "Name", action: { label: "Undo", onAction: first } },
+      0,
+    );
+    // The newer confirmation took the earlier one's place: they do not stack over the page.
+    expect(toaster.items().map((item) => item.description)).toEqual(["Name"]);
+
+    toaster.show({ title: "Could not save", tone: "error" }, 0);
+    expect(titles()).toEqual(["Saved", "Could not save"]);
+    // A confirmation gives way to the next one, and a failure stays to be read.
+    toaster.show({ title: "Undone", action: { label: "Undo", onAction: second } }, 0);
+    expect(titles()).toEqual(["Could not save", "Undone"]);
+    const shown = toaster.items().find((item) => item.title === "Undone");
+    if (!shown) throw new Error("No toast was shown.");
+    toaster.act(shown);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+
+    // Failures past three give way, oldest first; the confirmation stays.
+    for (const title of ["Second", "Third", "Fourth"]) toaster.show({ title, tone: "error" }, 0);
+    expect(titles()).toEqual(["Undone", "Second", "Third", "Fourth"]);
+  });
+
   it("does not run the action of a toast whose session has ended", () => {
     const toaster = createToaster();
     const undo = vi.fn();

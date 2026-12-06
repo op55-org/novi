@@ -179,6 +179,10 @@ stairs, and Novi turns a cell of a table into a point.
 - **Notices** (what needs attention now: a failed sync, something in the
   trash, what a test found) are a tint with no hairline and no icon, a line
   of words, and at most one action.
+- **Toasts** confirm an action in its own words ("Saved", "Moved to the
+  trash") with at most one action, such as Undo. One confirmation shows at
+  a time: a newer one takes the place of the one before it. A failure
+  stays beside it until it is dismissed or its time is up.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
   table rows 32 px.
 - **Motion** answers an action: a popover opening, a card settling after a
