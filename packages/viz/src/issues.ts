@@ -156,6 +156,19 @@ export function keptRows(
   if (count === source.length) return source;
   const rows: number[] = [];
   for (let row = 0; row < source.length; row++) if (kept[row]) rows.push(row);
+  return rowsOf(source, rows, fields);
+}
+
+/**
+ * Some rows of a table, in the order given, as a table of `fields` derived
+ * from it. Categories keep their dictionary's order, the empty group's
+ * key among them, less the values none of the rows hold.
+ */
+export function rowsOf(
+  source: HercegTable,
+  rows: readonly number[],
+  fields: readonly string[],
+): HercegTable {
   const columns: Record<string, ColumnInput> = {};
   for (const name of new Set(fields)) {
     const kind = source.kind(name);
