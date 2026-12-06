@@ -1557,8 +1557,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
-  `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, and
-  `--strict` fails on console errors and warnings. With `--script` it
+  `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
+  light and dark, at desktop and phone widths and in a window zoomed to
+  200% (`--sizes zoomed`), and `--strict` fails on console errors and
+  warnings. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
