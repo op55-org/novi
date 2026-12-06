@@ -15,7 +15,9 @@ import type { ClaimedWrite } from "./claims.ts";
  *   tables or fields, and kept in the database, so every server sees it:
  *   a cached `SELECT *` is not served after its table changed);
  * - the statement's text and its bound values, which include each row
- *   policy as applied (user attributes become bound values);
+ *   policy as applied (user attributes become bound values), with what
+ *   each value stands for (a date and text of the same characters bind
+ *   differently);
  * - the policies as applied, again, so the key says what it covers even
  *   for a statement that would read them some other way;
  * - the report and source time zones and the week start;
@@ -38,6 +40,8 @@ export interface CacheKeyParts {
   metadataGeneration: number;
   text: string;
   params: readonly unknown[];
+  /** What each value stands for, which decides how the source binds it. */
+  kinds: readonly string[];
   /** Each table's row policy as applied, by table. */
   policies: Readonly<Record<string, unknown>>;
   reportTimeZone: string;

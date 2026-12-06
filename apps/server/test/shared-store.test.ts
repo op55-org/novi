@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { datasourceRoutes } from "@novi/core";
+import { datasourceRoutes, runRoutes } from "@novi/core";
+import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
@@ -341,5 +342,47 @@ describe("the shared result store", () => {
     expect(TIDY_EVERY_MS).toBeGreaterThan(200);
     await store.stop();
     expect(await count(on)).toBe(3);
+  });
+
+  it("keeps apart results of values bound differently, though their text is the same", {
+    timeout: 60_000,
+  }, async () => {
+    // An engine whose driver types each parameter from its kind: the text says nothing of it.
+    const typedByDriver: Dialect = {
+      ...postgres,
+      bind: (index, value) => ({ text: `$${index}`, value }),
+    };
+    cluster = await startCluster({
+      servers: 1,
+      statementLimit: 5,
+      cacheTtlSeconds: 600,
+      dialect: typedByDriver,
+    });
+    const on = cluster;
+    const client = on.client(0, "analyst");
+    const ask = async (type: "text" | "date") => {
+      const response = await client.call(runRoutes.adHoc, {
+        body: {
+          query: {
+            type: "native",
+            version: 1,
+            datasourceId: on.datasourceId,
+            text: "select {{day}} as day",
+            tags: [{ name: "day", kind: "value", type }],
+          },
+          parameters: { day: "2026-01-02" },
+        },
+      });
+      expect(response.status).toBe(200);
+      return String(response.body);
+    };
+    // The same text and the same value: a date the second time, not text.
+    expect(await ask("text")).toContain('"cachedAt":null');
+    expect(await ask("date")).toContain('"cachedAt":null');
+    expect(on.source.received).toHaveLength(2);
+    expect(on.source.received[0]?.text).toBe(on.source.received[1]?.text);
+    expect(on.source.received[0]?.params).toEqual(on.source.received[1]?.params);
+    expect(await ask("date")).not.toContain('"cachedAt":null');
+    expect(on.source.received).toHaveLength(2);
   });
 });

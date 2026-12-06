@@ -1014,8 +1014,10 @@ completes, and ends with `done`. A card the person may not see answers
 **Shared executions.** A statement whose cache key equals one already
 executing joins it, whichever request started it and on whichever server:
 twenty identical runs make one execution, and so do two hundred on three
-servers. The key separates people whose rows differ, and every run is
-authorized before it joins. Joining takes no place at the data source
+servers. The key (the statement's text, its values and what each stands
+for, the policies applied, the time zones, and the limits it is read
+with) separates people whose rows differ, and every run is authorized
+before it joins. Joining takes no place at the data source
 (places count executions), and at most 1,000 runs of one server wait on
 one. Each waiter leaves on its own (its client goes, or its own time is
 up). The statement is cancelled when no run waits on it on any server

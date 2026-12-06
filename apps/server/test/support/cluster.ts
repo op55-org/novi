@@ -13,7 +13,7 @@ import {
   type StructuredQuery,
   userRoutes,
 } from "@novi/core";
-import { postgres } from "@novi/sql";
+import { type Dialect, postgres } from "@novi/sql";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import { createApp, type NoviApp } from "../../src/app.ts";
@@ -369,6 +369,8 @@ export interface ClusterOptions {
   signals?: "bus" | "none";
   /** Seconds the source caches results; none when absent. */
   cacheTtlSeconds?: number;
+  /** How the source's statements are written: PostgreSQL's dialect unless given. */
+  dialect?: Dialect;
 }
 
 /** Signals delivered in this process to every server, as PostgreSQL's would be. */
@@ -430,7 +432,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       config,
       db: database.db,
       ready: database.ready,
-      engines: [{ driver: createCountingDriver(source), dialect: postgres }],
+      engines: [{ driver: createCountingDriver(source), dialect: options.dialect ?? postgres }],
       connectContext: permissiveContext,
       logger: logs,
       secrets: createSecretBox([TEST_KEY]),

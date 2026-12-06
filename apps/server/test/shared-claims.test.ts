@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 describe("a run refused for a reason of its own", () => {
-  it("is refused alone; the runs sharing its statement are answered (the reviewer's probe)", {
+  it("is refused alone; the runs sharing its statement are answered", {
     timeout: 60_000,
   }, async () => {
     cluster = await startCluster({
@@ -58,7 +58,7 @@ describe("a run refused for a reason of its own", () => {
 });
 
 describe("a refresh in the background", () => {
-  it("fails nobody who joined it when another server computes the statement (the reviewer's probe)", {
+  it("fails nobody who joined it when another server computes the statement", {
     timeout: 60_000,
   }, async () => {
     cluster = await startCluster({
@@ -148,7 +148,7 @@ describe("a refresh in the background", () => {
 });
 
 describe("a claim won after a lookup that missed", () => {
-  it("serves what another server kept meanwhile instead of running again (the reviewer's probe)", {
+  it("serves what another server kept meanwhile instead of running again", {
     timeout: 30_000,
   }, async () => {
     cluster = await startCluster({
@@ -260,5 +260,43 @@ describe("a claim's deadline", () => {
       .where(eq(sharedExecutions.serverId, on.servers[0]?.novi.services.membership?.id as string));
     expect(row?.live).toBe(true);
     await claim.abandon();
+  });
+});
+
+describe("a server that loses the application database while it runs a claimed statement", () => {
+  it("logs what failed by its operation and code alone", { timeout: 60_000 }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 20,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    const gate = opening();
+    on.source.hold = () => gate.promise;
+    const answer = run(on, 0, "emea", on.byRegion()).catch(() => null);
+    await waitFor(() => on.source.running === 1);
+    // Every statement server 0 sends from now fails, as on a connection that is gone.
+    await on.kill(0);
+    gate.open();
+    await answer;
+    const named = ["Ending a claimed statement failed.", "Recording a query run failed."];
+    const lines = on.servers[0]?.logs.lines ?? [];
+    await waitFor(() => named.every((msg) => lines.some((line) => line.msg === msg)));
+    const statement = on.source.received[0];
+    for (const line of lines.filter((entry) => named.includes(String(entry.msg)))) {
+      const error = line.error as Record<string, unknown>;
+      expect(Object.keys(error).every((key) => ["name", "code", "operation"].includes(key))).toBe(
+        true,
+      );
+      expect(typeof error.operation).toBe("string");
+    }
+    // Nothing a server logged tells the statement or its values.
+    const logged = JSON.stringify(lines);
+    expect(statement).toBeDefined();
+    expect(logged).not.toContain(statement?.text);
+    // The row policy's value, bound for this person.
+    expect(statement?.params).toEqual(["EMEA"]);
+    expect(logged).not.toContain("EMEA");
   });
 });

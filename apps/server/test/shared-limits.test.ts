@@ -1,4 +1,3 @@
-import { appendFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -67,7 +66,7 @@ async function shares(on: Cluster) {
 }
 
 describe("a server giving back a place", () => {
-  it("starts nothing on it while the return is on its way (the reviewer's probe)", {
+  it("starts nothing on it while the return is on its way", {
     timeout: 60_000,
   }, async () => {
     const LIMIT = 2;
@@ -223,7 +222,7 @@ describe("the source's lock", () => {
 });
 
 describe("a server's heartbeat", () => {
-  it("goes on while a rebalance waits (the reviewer's probe)", { timeout: 60_000 }, async () => {
+  it("goes on while a rebalance waits", { timeout: 60_000 }, async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -459,7 +458,7 @@ for (const { kind, title, skip } of ON) {
   });
 
   /**
-   * The reviewer's cases at the timings Novi ships with: three servers, each
+   * Places moving at the timings Novi ships with: three servers, each
    * with people asking one 20 ms question after another. The bound held to,
    * stated in the architecture: no run refused, and no run waiting more than
    * one heartbeat (2 seconds) and a margin for a busy test machine.
@@ -494,10 +493,6 @@ for (const { kind, title, skip } of ON) {
             const answer = await run(on, server, "analyst", on.native(`select ${next++} as n`));
             answers.push(answer);
             waits.push(Date.now() - started);
-            if (process.env.DEBUG_SHARES && Date.now() - started > 1000)
-              process.stderr.write(
-                `LONG server ${server} from ${started % 100000} to ${Date.now() % 100000}\n`,
-              );
           }
         };
         await Promise.all(Array.from({ length: 3 * people }, (_, index) => worker(index % 3)));
@@ -506,7 +501,6 @@ for (const { kind, title, skip } of ON) {
         const capacity = (SECONDS * 1_000 * limit) / 20;
         const line = `Limit ${limit}, three servers, ${people} asking on each, shipped timings: ${on.source.completed} statements in ${SECONDS} s (the source could run ${capacity}); a run took a median of ${waits[Math.floor(waits.length / 2)]} ms, at most ${waits.at(-1)} ms; ${refused.length} refused.`;
         console.info(line);
-        if (process.env.NOVI_TEST_REPORT) appendFileSync(process.env.NOVI_TEST_REPORT, `${line}\n`);
         expect(refused).toEqual([]);
         expect(on.source.peak).toBeLessThanOrEqual(limit);
         expect(waits.at(-1)).toBeLessThan(DEFAULT_CLUSTER_TIMING.heartbeatMs + 1_000);

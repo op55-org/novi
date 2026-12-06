@@ -850,6 +850,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
     metadataGeneration: source.metadataGeneration,
     text: statement.request.text,
     params: statement.request.params,
+    kinds: statement.request.kinds,
     policies: Object.fromEntries(
       [...prepared.policies].map(([key, policy]) => [key, policy ?? null]),
     ),
