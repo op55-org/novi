@@ -1,6 +1,13 @@
 import { formatLocal, NoviError } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter, TextMatch } from "../dialect.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredText,
+  TextMatch,
+} from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
 import { exactWriters } from "./clickhouse-exact.ts";
@@ -190,6 +197,62 @@ const orNull =
       time: keepTime ? value.time : undefined,
     };
   };
+
+/** A type without the `Nullable` and `LowCardinality` around it. */
+function bare(type: string): string {
+  let inner = type.trim();
+  for (;;) {
+    const wrapped = /^(?:Nullable|LowCardinality)\((.*)\)$/s.exec(inner);
+    if (wrapped === null) return inner;
+    inner = (wrapped[1] as string).trim();
+  }
+}
+
+/** A UUID's text, as `toString` writes it. */
+const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+const OCTET = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+/** An IPv4 address's text, as `toString` writes it. */
+const IPV4_TEXT = `'^(${OCTET}[.]){3}${OCTET}$'`;
+
+/**
+ * ClickHouse's types offered as text that do not behave as text, read as
+ * text: an enum sorts by its numbers, a UUID and an address by their bits,
+ * a `FixedString` keeps the zero bytes it is padded with, and text
+ * functions refuse all but the last. Equality compares the stored column
+ * where the text converts to it exactly; a conversion that would fail on
+ * other text is guarded, so the comparison is false instead.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  const type = bare(databaseType);
+  const text = sql`toString(${column})`;
+  // Text that names no value of the enum equals none, without an error.
+  if (/^Enum(?:8|16)?\(/.test(type)) {
+    return { sql: text, column, key: type, equals: (value) => sql`(${column} = ${value})` };
+  }
+  if (type === "UUID") {
+    const equals = (value: Sql) =>
+      sql`(${column} = toUUIDOrNull(if(match(${value}, ${raw(UUID_TEXT)}), ${value}, '')))`;
+    return { sql: text, column, key: type, equals };
+  }
+  if (type === "IPv4") {
+    const equals = (value: Sql) =>
+      sql`(${column} = toIPv4OrNull(if(match(${value}, ${raw(IPV4_TEXT)}), ${value}, '')))`;
+    return { sql: text, column, key: type, equals };
+  }
+  if (type === "IPv6") return { sql: text, column, key: type };
+  const fixed = /^FixedString\((\d+)\)$/.exec(type);
+  if (fixed !== null) {
+    const size = raw(String(Number(fixed[1])));
+    return {
+      sql: sql`replaceRegexpOne(${text}, concat(char(0), '+$'), '')`,
+      column,
+      key: type,
+      equals: (value) =>
+        sql`(${column} = toFixedString(substring(${value}, 1, ${size}), ${size}) AND length(${value}) <= ${size})`,
+    };
+  }
+  return undefined;
+}
 
 /** The sample variance, stable far from zero; missing for fewer than two values. */
 const variance =
@@ -407,6 +470,7 @@ export const clickhouse: Dialect = {
     output: (value, time) => (time === "date" ? value : sql`toString(${value}, 'UTC')`),
   },
   orderKey: nullsLast,
+  storedText,
   divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,

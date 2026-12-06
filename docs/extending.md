@@ -482,6 +482,17 @@ covers. What most often needs care:
   sends them with every statement or sets them on every connection, so a
   user's profile cannot change what an answer means. The driver knows the
   names it can set and refuses any other, in `test` and in `run`.
+- **Text stored as something else** (`storedText`): a type the driver
+  offers as text whose values do not behave as text (an enum sorts by its
+  declaration, a UUID or an address by its bits, padded text keeps its
+  padding, and text functions may refuse it). Read it as text, so sorting,
+  smallest and largest, comparison, and text functions mean what they
+  mean for text. Keep equality on the stored column where text converts
+  to it exactly, guarded so text the type cannot hold is unequal rather
+  than an error; say which columns stored alike compare as stored (`key`)
+  so joins on them stay on the stored columns. Add the engine's types to
+  `packages/sql/test/stored-text.test.ts`, which works out every answer
+  from the values' text.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -522,6 +533,7 @@ with ClickHouse's answer and what Novi does about it.
 | Does `NULL` match in `IN`? | Depends on `transform_null_in` | Set to 0 |
 | Which case mappings? | `upperUTF8` differs from Unicode's simple mappings on some letters | `translateUTF8` with a table built from Unicode's simple mappings |
 | Is length in bytes or characters? | `length` counts bytes | `lengthUTF8`, `substringUTF8` |
+| Is every type offered as text text? | An enum sorts by its numbers, a UUID and an address by their bits, a `FixedString` keeps its zero bytes, and text functions refuse all but the last; an enum compared with text it does not name gives no rows, a UUID or address fails | Read as text (`storedText`); one value compared as stored: an enum directly, a UUID or IPv4 address through its `-OrNull` conversion after its text is checked, a `FixedString` padded to its size |
 | Which text parses as a number? | `toFloat64OrNull` takes forms other engines refuse | The grammar checked with `match` first |
 | Is variance numerically stable? | `varSamp` is not | `varSampStable`, missing below two values |
 | Is an exact distinct count exact? | `count(DISTINCT)` follows `count_distinct_implementation` | `uniqExact` for exact, `uniq` for approximate |

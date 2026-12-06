@@ -1,6 +1,6 @@
 import { formatLocal } from "@novi/core";
 import { roundDigits, STANDARD_FUNCTIONS, without } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import type { ClockPart, Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
@@ -126,6 +126,19 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/**
+ * An `ENUM` or `SET` read as text: an `ENUM` sorts by its index and a
+ * `SET` by its bits. Equality compares a stored `ENUM`; text that names no
+ * value equals none.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  const kind = /^(enum|set)\(/i.exec(databaseType)?.[1]?.toLowerCase();
+  if (kind === undefined) return undefined;
+  const text = sql`CAST(${column} AS CHAR)`;
+  if (kind === "set") return { sql: text, column };
+  return { sql: text, column, key: databaseType, equals: (value) => sql`(${column} = ${value})` };
+}
+
 export const mysql: Dialect = {
   id: "mysql",
   displayName: "MySQL",
@@ -231,6 +244,7 @@ export const mysql: Dialect = {
   },
   orderKey: (value, direction) =>
     sql`(${value} IS NULL), ${value} ${raw(direction === "asc" ? "ASC" : "DESC")}`,
+  storedText,
   // Exact operands would divide with a limited scale (`div_precision_increment`).
   divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
   intDivide: (a, b) => sql`(${a} DIV ${b})`,

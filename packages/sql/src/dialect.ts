@@ -33,6 +33,30 @@ import type { ParamKind, RenderTarget, Sql } from "./sql.ts";
  */
 export type TimeRep = "instant" | "source-local" | "report-local" | "date";
 
+/**
+ * A table's column read as text from a stored type that is not text
+ * (`Dialect.storedText`), with what lets a comparison for one value still
+ * compare the column as stored, so the engine can use its indexes and
+ * order.
+ */
+export interface StoredText {
+  /** The column as text; every operation but equality reads this. */
+  sql: Sql;
+  /** The column as it is stored. */
+  column: Sql;
+  /**
+   * The stored column equal to text: true exactly when the column's text
+   * equals it, and false, never an error, for text the stored type cannot
+   * hold. Undefined where that cannot be written.
+   */
+  equals?: ((text: Sql) => Sql) | undefined;
+  /**
+   * Stored columns with the same key are equal exactly when their text is,
+   * so a join or comparison of two of them compares them as stored.
+   */
+  key?: string | undefined;
+}
+
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
   sql: Sql;
@@ -57,6 +81,12 @@ export interface Compiled {
    * in a type that holds every result. Only the dialect reads it.
    */
   digits?: { precision: number; scale: number } | undefined;
+  /**
+   * For a table's column read as text from a stored type that is not
+   * text (`Dialect.storedText`): the column as stored, and how to compare
+   * it as stored.
+   */
+  storedText?: StoredText | undefined;
   /** For a constant: its value, so writers can work on it before binding (a `LIKE` pattern). */
   literal?:
     | {
@@ -222,6 +252,16 @@ export interface Dialect extends RenderTarget {
   time: TimeDialect;
   /** A sort key with missing values last, in either direction. */
   orderKey(value: Sql, direction: "asc" | "desc"): Sql;
+  /**
+   * A table's column offered as text whose stored type does not behave as
+   * text in every operation (an enum sorts by its declaration, an address
+   * by its bits, and the engine's text functions may refuse either), read
+   * as text: sorting, smallest and largest, comparison, and every text
+   * function then mean what they mean for text. Undefined where the stored
+   * type behaves as text. `databaseType` is the column's, as the driver
+   * reported it; only the dialect reads it.
+   */
+  storedText?: ((column: Sql, databaseType: string) => StoredText | undefined) | undefined;
   /** True division: a fraction even for whole numbers, and missing when dividing by zero. */
   divide(dividend: Sql, divisor: Sql): Sql;
   /** Whole-number division of whole numbers, rounding toward zero. */

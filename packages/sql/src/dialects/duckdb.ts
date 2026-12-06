@@ -5,7 +5,14 @@ import {
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
-import type { CallContext, ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import type {
+  CallContext,
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredText,
+} from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   engineError,
@@ -168,6 +175,29 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** A UUID's text, as DuckDB writes it. */
+const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+
+/**
+ * DuckDB's types offered as text that do not behave as text, read as
+ * text: an `ENUM` sorts by its declaration, and a `UUID` neither compares
+ * with text nor is taken by text functions. Equality compares the stored
+ * column: text that names no value of an `ENUM` equals none, and text
+ * that is not a UUID's is not converted.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  const text = sql`CAST(${column} AS VARCHAR)`;
+  if (/^ENUM\(/i.test(databaseType)) {
+    return { sql: text, column, key: databaseType, equals: (value) => sql`(${column} = ${value})` };
+  }
+  if (databaseType.toUpperCase() === "UUID") {
+    const equals = (value: Sql) =>
+      sql`(${column} = TRY_CAST(CASE WHEN regexp_full_match(${value}, ${raw(UUID_TEXT)}) THEN ${value} END AS UUID))`;
+    return { sql: text, column, key: "UUID", equals };
+  }
+  return undefined;
+}
+
 export const duckdb: Dialect = {
   id: "duckdb",
   displayName: "DuckDB",
@@ -250,6 +280,7 @@ export const duckdb: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
+  storedText,
   divide: (a, b) => sql`(CAST(${a} AS DOUBLE) / NULLIF(CAST(${b} AS DOUBLE), 0))`,
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,

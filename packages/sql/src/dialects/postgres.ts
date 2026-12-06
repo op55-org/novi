@@ -4,7 +4,7 @@ import {
   STANDARD_FUNCTIONS,
   widenedArithmetic,
 } from "../compile/functions.ts";
-import type { Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import type { Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   dateTrunc,
@@ -98,6 +98,40 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** PostgreSQL's text types, as `format_type` names them. */
+const TEXT_TYPE = /^(?:text|character varying|"char"|name)(?:\(|$)/;
+/** Types whose values are equal exactly when their text is. */
+const SAME_AS_TEXT = /^(?:uuid|inet|cidr|macaddr|macaddr8)$/;
+/** A UUID's text, as PostgreSQL writes it. */
+const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+
+/**
+ * PostgreSQL's types offered as text that are not text, read as `text`:
+ * an enum sorts by its declaration, an address by its bits, `citext`
+ * ignores case, and text functions and comparison with text refuse most
+ * of them. `character(n)` is read without the spaces it is padded with,
+ * as PostgreSQL compares it. Equality compares the stored column where
+ * the text converts to it exactly (a UUID, guarded so other text is
+ * unequal rather than an error, and `character(n)`).
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  if (TEXT_TYPE.test(databaseType)) return undefined;
+  // `inet`'s cast to text always writes the netmask; its value as read leaves out `/32`.
+  const text = databaseType === "inet" ? sql`abbrev(${column})` : sql`CAST(${column} AS text)`;
+  if (databaseType === "uuid") {
+    const equals = (value: Sql) =>
+      sql`(${column} = CAST(CASE WHEN ${value} ~ ${raw(UUID_TEXT)} THEN ${value} END AS uuid))`;
+    return { sql: text, column, key: databaseType, equals };
+  }
+  if (/^character(?:\(|$)/.test(databaseType)) {
+    // Text ending in a space is no column's text, though it equals one padded.
+    const equals = (value: Sql) =>
+      sql`(${column} = CAST(${value} AS bpchar) AND RIGHT(${value}, 1) <> ' ')`;
+    return { sql: text, column, key: "bpchar", equals };
+  }
+  return { sql: text, column, key: SAME_AS_TEXT.test(databaseType) ? databaseType : undefined };
+}
+
 export const postgres: Dialect = {
   id: "postgres",
   displayName: "PostgreSQL",
@@ -182,6 +216,7 @@ export const postgres: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
+  storedText,
   divide: doubleDivide,
   intDivide: (a, b) => sql`DIV(${a}, ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,

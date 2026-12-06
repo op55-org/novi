@@ -352,6 +352,10 @@ export class QueryCompiler {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
     const info = column.read.info;
     const databaseType = info.databaseType ?? undefined;
+    if (column.baseType === "string" && databaseType !== undefined) {
+      const text = this.statement.dialect.storedText?.(reference, databaseType);
+      if (text !== undefined) return { sql: text.sql, type: "string", storedText: text };
+    }
     if (!isTemporal(column.baseType))
       return { sql: reference, type: column.baseType, databaseType };
     const storage =
@@ -415,7 +419,7 @@ export class QueryCompiler {
       const item = this.table(via.table, via.relation, `stages[${stage.index}]`);
       items.set(`via:${via.path.join("\u0000")}`, item);
       const key = read(via.key);
-      const keyColumn = key.stored?.column ?? key.sql;
+      const keyColumn = key.stored?.column ?? key.storedText?.column ?? key.sql;
       joins.push(
         sql`LEFT JOIN ${item.sql} ON ${keyColumn} = ${raw(item.alias)}.${ident(via.target.name)}`,
       );

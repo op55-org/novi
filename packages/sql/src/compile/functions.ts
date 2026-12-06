@@ -65,7 +65,28 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
     const range = compareBinned(FLIPPED[operator], right, leftNumber);
     if (range) return bool(range);
   }
+  if (operator === "=") {
+    const stored = storedEquality(left, right) ?? storedEquality(right, left);
+    if (stored !== undefined) return bool(stored);
+  }
   return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
+}
+
+/**
+ * Text read from a stored type, equal to a constant or to a column stored
+ * alike, compared as stored (`StoredText`), so the engine can use the
+ * column's indexes. Undefined where it must be compared as text.
+ */
+function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
+  const text = value.storedText;
+  if (text === undefined) return undefined;
+  const same = other.storedText;
+  if (same !== undefined) {
+    return text.key !== undefined && text.key === same.key
+      ? sql`(${text.column} = ${same.column})`
+      : undefined;
+  }
+  return other.literal !== undefined ? text.equals?.(other.sql) : undefined;
 }
 
 const FLIPPED: Record<Comparison, Comparison> = {
