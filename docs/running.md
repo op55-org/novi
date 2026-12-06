@@ -312,7 +312,7 @@ Redshift's PostgreSQL protocol.
 | User name, Password | | A user that can only read (below). |
 | Encryption (TLS) | Encrypted and verified | Redshift's certificates come from AWS Certificate Manager, under Amazon's root authorities, which Novi trusts. |
 | CA certificate (PEM) (advanced) | | Only for a connection through a proxy that presents its own certificate. |
-| Connections at most (advanced) | 4 | How many statements Novi runs on Redshift at once. Each takes a slot in a WLM queue; the default queue has five. |
+| Connections at most (advanced) | 4 | How many statements Novi runs on Redshift at once. Each takes a slot in a WLM queue. With manual workload management the default queue has five slots, so four leave one to others; automatic workload management decides how many run at once itself. |
 
 Signing in with AWS IAM instead of a password is planned.
 
@@ -330,8 +330,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA sales GRANT SELECT ON TABLES TO novi_reader;
 
 - A late-binding view (`WITH NO SCHEMA BINDING`) is read with its owner's
   rights to the tables it names; its owner needs `SELECT` on them.
-- Spectrum's external tables: `GRANT USAGE ON SCHEMA <external schema> TO
-  novi_reader;`. Spectrum bills by the data a query scans, unlike the rest
+- Spectrum's external tables, those of the database Novi connects to:
+  `GRANT USAGE ON SCHEMA <external schema> TO novi_reader;`. Spectrum bills by the data a query scans, unlike the rest
   of Redshift, and Novi's profiling reads every table it may.
 - Materialized views are shown as such to a user that owns them; to
   others, Redshift's `SVV_MV_INFO` does not list them, and they are shown
@@ -384,6 +384,31 @@ pnpm --filter @novi/connectors test   # the driver's conformance suite
 
 Each run works in a schema of its own (`novi_test_<process id>`,
 `novi_conformance_<process id>`) and drops it at the end.
+
+Amazon's documentation confirms what the connection relies on for
+read-only runs (`BEGIN READ ONLY` with `SET LOCAL`), for time limits
+(`statement_timeout` counts time in the queue), for times
+(`CONVERT_TIMEZONE`, `DATEADD`, `DATEDIFF`, `DATE_TRUNC`), for keys
+(declared, never enforced), for materialized views (listed only to their
+owners), and for certificates (Amazon's root authorities). Only a run on
+a cluster shows:
+
+- wall-clock times read as instants at clock changes, against Node's zone
+  data;
+- whether filters written as ranges of a stored column skip blocks by
+  their zone maps;
+- how custom columns are planned without a fence;
+- cancelling over the protocol;
+- the type OIDs of Redshift's own types;
+- the catalog on a serverless workgroup;
+- whether reading through the protocol's portals makes the leader node
+  hold the whole result, as Amazon says a `DECLARE` cursor does;
+- text matched under one collation on both sides, in a database created
+  `CASE_INSENSITIVE`;
+- exact numbers of 19 digits past 64 bits bound as `DECIMAL(20, …)`;
+- a median refused beside an approximate distinct count, as beside an
+  exact one;
+- external tables of the current database only.
 
 ## Behind a proxy
 

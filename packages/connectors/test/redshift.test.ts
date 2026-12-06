@@ -6,8 +6,12 @@ import { WirePool } from "../src/drivers/postgres/wire.ts";
 import {
   assembleExternal,
   assembleLocal,
+  type CatalogSession,
+  LATE_BINDING_COLUMNS,
+  MATERIALIZED_VIEWS,
   PAGE_SIZE,
   parseSmallInts,
+  readCatalog,
   readLocalPage,
 } from "../src/drivers/redshift/catalog.ts";
 import {
@@ -484,6 +488,89 @@ describe("Redshift's catalog", () => {
     expect(queries[1]?.values).toHaveLength(PAGE_SIZE);
     expect(parseSmallInts("{1,3}")).toEqual([1, 3]);
   });
+
+  /**
+   * A catalog with a table, a late-binding view, a materialized view, and
+   * an external table, behind a pool of one session that refuses a second
+   * while one is held. `failing` names a lookup that fails.
+   */
+  function poolOfOne(failing?: string) {
+    const asked: string[] = [];
+    let held = false;
+    const answer = (text: string): Record<string, unknown>[] => {
+      if (text === failing) throw new Error("permission denied");
+      if (text === LATE_BINDING_COLUMNS) {
+        return [
+          { view_schema: "s", view_name: "late", col_name: "x", col_type: "integer", col_num: 1 },
+        ];
+      }
+      if (text === MATERIALIZED_VIEWS) return [{ schema: "s", name: "daily" }];
+      if (/FROM pg_catalog\.pg_class c\n/.test(text)) {
+        return [
+          { oid: 1, schema: "s", name: "daily", kind: "v" },
+          { oid: 2, schema: "s", name: "late", kind: "v" },
+          { oid: 3, schema: "s", name: "orders", kind: "r" },
+        ];
+      }
+      if (/FROM pg_catalog\.pg_attribute a\nWHERE/.test(text)) {
+        return [1, 3].map((rel) => ({ rel, num: 1, name: "x", type: "integer", type_oid: 23 }));
+      }
+      if (/FROM svv_external_tables/.test(text)) return [{ schema: "spectrum", name: "events" }];
+      if (/FROM svv_external_columns/.test(text)) {
+        return [{ schema: "spectrum", name: "events", column_name: "x", type: "int", position: 1 }];
+      }
+      return [];
+    };
+    const client = {
+      query: async (text: string) => {
+        asked.push(text);
+        if (!held) throw new Error("A query ran outside the session it was given.");
+        return { rows: answer(text) };
+      },
+    } as unknown as pg.PoolClient;
+    const session: CatalogSession = async (work) => {
+      if (held) throw new Error("A second session was asked for while one was held.");
+      held = true;
+      try {
+        return await work(client);
+      } finally {
+        held = false;
+      }
+    };
+    return { session, asked };
+  }
+
+  it("reads a page and everything it needs on one session", async () => {
+    const { session, asked } = poolOfOne();
+    const tables = [];
+    for await (const page of readCatalog(session, null)) tables.push(...page);
+    expect(tables.map((table) => [table.schema, table.name, table.kind])).toEqual([
+      ["s", "daily", "materialized-view"],
+      ["s", "late", "view"],
+      ["s", "orders", "table"],
+      ["spectrum", "events", "external"],
+    ]);
+    expect(tables[1]?.columns.map((column) => column.name)).toEqual(["x"]);
+    // Asked once per read of the catalog, not once per page.
+    expect(asked.filter((text) => text === MATERIALIZED_VIEWS)).toHaveLength(1);
+    // Only the current database's external tables.
+    for (const text of asked.filter((each) => /svv_external/.test(each))) {
+      expect(text).toContain("redshift_database_name = current_database()");
+    }
+  });
+
+  it.each([
+    ["materialized views", MATERIALIZED_VIEWS],
+    ["late-binding views' columns", LATE_BINDING_COLUMNS],
+  ])("fails rather than describe tables wrongly when reading %s fails", async (_, failing) => {
+    const { session } = poolOfOne(failing);
+    const read = async () => {
+      for await (const _page of readCatalog(session, null)) {
+        // Every page is read.
+      }
+    };
+    await expect(read()).rejects.toThrow("permission denied");
+  });
 });
 
 describe("what a Redshift statement read", () => {
@@ -639,6 +726,17 @@ if (CLUSTER === undefined) {
 }
 
 /**
+ * The whole numbers from 1 to `count`, as `g`, made from the fixture's
+ * `digits` table: Redshift runs `GENERATE_SERIES` on the leader node only.
+ */
+function numbers(count: number): string {
+  const places = Math.max(1, Math.ceil(Math.log10(count + 1)));
+  const tables = Array.from({ length: places }, (_, place) => `digits p${place}`).join(", ");
+  const value = Array.from({ length: places }, (_, place) => `p${place}.d * ${10 ** place}`);
+  return `(SELECT ${value.join(" + ")} + 1 AS g FROM ${tables}) AS numbers WHERE g <= ${count}`;
+}
+
+/**
  * The conformance fixture on a cluster, in a schema of this process's own:
  * keys are declared (Redshift does not enforce them) and `customers` is
  * sorted by `id`.
@@ -703,11 +801,10 @@ INSERT INTO types_demo VALUES
     engineLimit:
       "SELECT CAST(setting AS integer) AS ms FROM pg_settings WHERE name = 'statement_timeout'",
     manyRows: (count) =>
-      `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
+      `SELECT g AS x, 'row ' || CAST(g AS VARCHAR(20)) AS label FROM ${numbers(count)} ORDER BY g`,
     wideRows: (count, width) =>
-      `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
-    denseRows: (count) =>
-      `SELECT CAST(g % 2 AS DECIMAL(38, 0)) AS x FROM generate_series(1, ${count}) AS g`,
+      `SELECT g AS x, REPEAT('x', ${width}) AS label FROM ${numbers(count)} ORDER BY g`,
+    denseRows: (count) => `SELECT CAST(g % 2 AS DECIMAL(38, 0)) AS x FROM ${numbers(count)}`,
     schema,
     comments: true,
     wideDecimals: true,

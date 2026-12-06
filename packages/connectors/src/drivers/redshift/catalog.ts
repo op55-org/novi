@@ -1,3 +1,4 @@
+import { NoviError } from "@novi/core";
 import type pg from "pg";
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
 import { redshiftBaseType, redshiftTemporalStorage, redshiftTypeFromName } from "./types.ts";
@@ -95,7 +96,8 @@ function externalTablesQuery(schemas: readonly string[] | null): string {
   return `
 SELECT TRIM(schemaname) AS schema, TRIM(tablename) AS name, parameters
 FROM svv_external_tables
-WHERE (schemaname > $1 OR (schemaname = $1 AND tablename > $2))
+WHERE redshift_database_name = current_database()
+  AND (schemaname > $1 OR (schemaname = $1 AND tablename > $2))
   ${only}
 ORDER BY schemaname, tablename
 LIMIT ${PAGE_SIZE}`;
@@ -105,7 +107,7 @@ const externalColumnsQuery = (count: number) => `
 SELECT TRIM(schemaname) AS schema, TRIM(tablename) AS name, TRIM(columnname) AS column_name,
        external_type AS type, columnnum AS position, part_key, is_nullable
 FROM svv_external_columns
-WHERE ${Array.from({ length: count }, (_, index) => `(schemaname = $${index * 2 + 1} AND tablename = $${index * 2 + 2})`).join(" OR ")}
+WHERE redshift_database_name = current_database() AND (${Array.from({ length: count }, (_, index) => `(schemaname = $${index * 2 + 1} AND tablename = $${index * 2 + 2})`).join(" OR ")})
 ORDER BY schemaname, tablename, columnnum`;
 
 /** A page of the catalog: its tables, and where the next page starts (null after the last). */
@@ -114,12 +116,64 @@ export interface CatalogPage {
   next: [string, string] | null;
 }
 
-/** What one read of the catalog needs once, whatever the page. */
+/**
+ * What one read of the catalog needs once, whatever the page, read on the
+ * session of the page that first needs it.
+ */
 export interface CatalogContext {
   /** Late-binding views' columns, read the first time a page has such a view. */
-  lateBinding(): Promise<Row[]>;
+  lateBinding(client: pg.PoolClient): Promise<Row[]>;
   /** The materialized views the user may see, as `schema\0name`. */
-  materialized(): Promise<ReadonlySet<string>>;
+  materialized(client: pg.PoolClient): Promise<ReadonlySet<string>>;
+}
+
+/** Runs `work` on a session of the source's pool, given back when `work` settles. */
+export type CatalogSession = <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
+
+/**
+ * The catalog a page at a time: local tables and views, then external
+ * tables. A page and everything it needs are read on one session, so a
+ * read never waits for a second connection of a pool it holds one of; a
+ * failure fails the read rather than leave a table described wrongly.
+ */
+export async function* readCatalog(
+  session: CatalogSession,
+  schemas: readonly string[] | null,
+  signal?: AbortSignal,
+): AsyncIterable<IntrospectedTable[]> {
+  let late: Row[] | null = null;
+  let materialized: ReadonlySet<string> | null = null;
+  const context: CatalogContext = {
+    lateBinding: async (client) => {
+      late ??= (await client.query<Row>(LATE_BINDING_COLUMNS)).rows;
+      return late;
+    },
+    // A user who owns no materialized view, and may not see others' in
+    // SVV_MV_INFO, sees them as views.
+    materialized: async (client) => {
+      if (materialized === null) {
+        const rows = (await client.query<Row>(MATERIALIZED_VIEWS)).rows;
+        materialized = new Set(rows.map((row) => `${String(row.schema)}\u0000${String(row.name)}`));
+      }
+      return materialized;
+    },
+  };
+  const phases: ((client: pg.PoolClient, after: [string, string]) => Promise<CatalogPage>)[] = [
+    (client, after) => readLocalPage(client, schemas, after, context),
+    (client, after) => readExternalPage(client, schemas, after),
+  ];
+  for (const readPage of phases) {
+    let after: [string, string] | null = ["", ""];
+    while (after !== null) {
+      if (signal?.aborted) {
+        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
+      }
+      const from: [string, string] = after;
+      const page: CatalogPage = await session((client) => readPage(client, from));
+      if (page.tables.length > 0) yield page.tables;
+      after = page.next;
+    }
+  }
 }
 
 /** The array PostgreSQL writes as `{1,2}`, as numbers. */
@@ -153,8 +207,8 @@ export async function readLocalPage(
     (row) =>
       row.kind === "v" && !columns.rows.some((column) => Number(column.rel) === Number(row.oid)),
   );
-  const late = viewsWithoutColumns ? await context.lateBinding() : [];
-  const materialized = await context.materialized();
+  const late = viewsWithoutColumns ? await context.lateBinding(client) : [];
+  const materialized = await context.materialized(client);
   const last = relations[relations.length - 1] as Row;
   return {
     tables: assembleLocal({
