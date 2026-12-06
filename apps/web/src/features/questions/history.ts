@@ -131,8 +131,15 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
   }
 }
 
-/** A draft started from what was sent, on what was saved: its changes since, at the saved revision. */
-function carry(sent: QuestionDraft, held: QuestionDraft, saved: QuestionDraft): QuestionDraft {
+/**
+ * A draft held when a save was answered, on what was saved: what it
+ * changed since `sent` was sent, the rest as saved, at the saved revision.
+ */
+export function carry(
+  sent: QuestionDraft,
+  held: QuestionDraft,
+  saved: QuestionDraft,
+): QuestionDraft {
   const content = (draft: QuestionDraft) => ({
     query: draft.query,
     visualization: draft.visualization,

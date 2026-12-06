@@ -1577,7 +1577,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   them again just before saving and compares. Each takes a save's answer
   through one helper (`app/drafts.ts`), as the question page and the
   dashboard's editor do: what changed since the save was sent, a field
-  put back included, stays a change. A save sends only what changed. A test and the save after it act on what
+  put back included, stays a change. A save sends only what changed. On
+  the question page, a change sent from a dialog (save, save as, add to
+  a dashboard, move, the trash) cannot be taken back, so while it is on
+  its way the dialog stays, Cancel and Escape do nothing, and the page
+  beneath takes no edits; leaving the page first disowns its answer, and
+  a line says what was made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data

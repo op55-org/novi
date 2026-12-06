@@ -31,6 +31,7 @@ import {
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
+import { useLeaveSignal } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -65,7 +66,7 @@ import {
   sameDraft,
   savedDraft,
 } from "./draft.ts";
-import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
@@ -211,8 +212,11 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
   );
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
+  // While a dialog is open (one whose save is on its way included), the page beneath takes no edits.
+  const covered = useRef(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (covered.current) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
@@ -305,6 +309,8 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
     [request, name, toast],
   );
   const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
+  covered.current = dialog !== null || blocker.status === "blocked";
+  const leaving = useLeaveSignal();
   // A save's answer acts on what was sent: what changed since stays a change, on the new revision.
   const saveChanges = useSaveChanges(question, (next, sent) => {
     const draft = savedDraft(next);
@@ -568,7 +574,7 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
           collectionId={question?.collectionId ?? null}
           dashboardId={question === null ? forDashboard : undefined}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
-          onSaved={(created) => {
+          onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
             if (created.dashboardId && question === null) {
               void navigate({
@@ -579,10 +585,19 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
               });
               return;
             }
+            // The answer acts on what was sent: what changed since, by any path, stays a change of
+            // the new question.
+            const savedAs = savedDraft(created);
+            const kept = savedAs ? carry(sent, latestPresent.current, savedAs) : null;
             void navigate({
               to: "/question/$id",
               params: { id: created.id },
-              search: { q: undefined },
+              search: {
+                q:
+                  kept && savedAs && !sameContent(kept, savedAs)
+                    ? draftAddress(keep, kept)
+                    : undefined,
+              },
               replace: question === null,
               ignoreBlocker: true,
             });
@@ -619,8 +634,11 @@ export function QuestionEditor({ initial, question, forDashboard }: QuestionEdit
           confirmLabel={t("Move to trash")}
           tone="danger"
           onConfirm={async () => {
+            const left = leaving();
             await trash.mutateAsync();
             toast({ title: t("Moved to the trash"), tone: "success" });
+            // Left while it was on its way: nothing moves the person now.
+            if (left.aborted) return;
             if (question.collectionId) {
               void navigate({
                 to: "/collection/$id",
