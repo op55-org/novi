@@ -219,4 +219,30 @@ describe("a change that failed to save", () => {
     expect(app.router.state.location.pathname).toBe(`/admin/data-model/${source.id}/${orders.id}`);
     expect(screen.getByText("Novi's server is restarting. Try again.")).toBeTruthy();
   });
+
+  it("sends nothing more, and says nothing, once the person has left with saves on their way", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
+    const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("button", { name: "Meaning of Status" });
+    // One change is on its way and another waits behind it.
+    await chooseMeaning(user, "Email address");
+    await chooseShown(user, "Hidden");
+    await waitFor(() => expect(held.count()).toBe(1));
+
+    act(() => {
+      void app.router.navigate({ to: "/admin/datasources" });
+    });
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    await user.click(within(dialog).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/datasources"));
+
+    // The first answer comes after the person confirmed leaving: the second is never sent.
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fieldPatches(api)).toHaveLength(1);
+    expect(fieldOf(api, source.id, "status")?.visibility).not.toBe("hidden");
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
 });

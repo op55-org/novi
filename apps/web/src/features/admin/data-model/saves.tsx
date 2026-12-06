@@ -12,6 +12,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -35,6 +36,9 @@ import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } 
  *   each is an edit), so an older answer cannot put back a stale value of
  *   another property, a table's fields included.
  * - A failed change keeps its value and error; Retry sends it again.
+ * - Leaving the source's data model ends them (`end`): a change that waits
+ *   is not sent, one on its way is stopped and its answer disowned, and
+ *   nothing is said afterwards.
  */
 
 /** A change of one property of a table or field, until it is saved. */
@@ -104,6 +108,8 @@ export class ModelSaves {
   readonly #queryClient: QueryClient;
   readonly #key: readonly unknown[];
   #notices: SaveNotices;
+  /** Stops the requests on their way when the screen that holds the saves goes away. */
+  #leaving = new AbortController();
 
   constructor(queryClient: QueryClient, datasourceId: string, notices: SaveNotices) {
     this.#queryClient = queryClient;
@@ -114,6 +120,26 @@ export class ModelSaves {
   /** Says what saves do through `notices` from now on. */
   setNotices(notices: SaveNotices): void {
     this.#notices = notices;
+  }
+
+  /** Starts taking saves; a provider calls it when it is shown. */
+  begin(): void {
+    if (this.#leaving.signal.aborted) this.#leaving = new AbortController();
+  }
+
+  /**
+   * Ends every save: a provider calls it when it goes away. What waited is
+   * dropped, what was on its way is stopped, and the tables are read again
+   * when next shown, since a change that was on its way may have been made.
+   */
+  end(): void {
+    const pending = this.#saves.length > 0;
+    this.#leaving.abort(new DOMException("The data model was left.", "AbortError"));
+    this.#set([]);
+    // Marked, not asked for: the screen that shows them next reads them.
+    if (pending) {
+      void this.#queryClient.invalidateQueries({ queryKey: this.#key, refetchType: "none" });
+    }
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -252,17 +278,22 @@ export class ModelSaves {
 
     const { target } = sending;
     const before = target.kind === "table" ? this.#table(target.id) : this.#field(target.id);
+    const { signal } = this.#leaving;
     try {
       const answer =
         target.kind === "table"
-          ? await call(metadataRoutes.updateTable, {
-              params: { id: target.id },
-              body: sending.change as TableChange,
-            })
-          : await call(metadataRoutes.updateField, {
-              params: { id: target.id },
-              body: sending.change as FieldChange,
-            });
+          ? await call(
+              metadataRoutes.updateTable,
+              { params: { id: target.id }, body: sending.change as TableChange },
+              { signal },
+            )
+          : await call(
+              metadataRoutes.updateField,
+              { params: { id: target.id }, body: sending.change as FieldChange },
+              { signal },
+            );
+      // The screen went away while it was on its way: its answer is no one's, and nothing follows it.
+      if (signal.aborted) return;
       this.#apply(sending, answer);
       // Gone in the same flush as the cache's news, so the old value never shows between;
       // the next change of the thing goes after.
@@ -289,6 +320,7 @@ export class ModelSaves {
         );
       }
     } catch (error) {
+      if (signal.aborted) return;
       const newer = this.#saves.some(
         (save) =>
           save !== sending && save.thing === sending.thing && save.property === sending.property,
@@ -353,6 +385,11 @@ export function ModelSavesProvider({
   };
   const [saves] = useState(() => new ModelSaves(queryClient, datasourceId, notices));
   saves.setNotices(notices);
+  // Leaving the source's data model ends its saves: nothing is sent or said from another screen.
+  useEffect(() => {
+    saves.begin();
+    return () => saves.end();
+  }, [saves]);
   const pending = useSyncExternalStore(saves.subscribe, saves.saves);
   const inside = useCallback(
     (pathname: string) =>
