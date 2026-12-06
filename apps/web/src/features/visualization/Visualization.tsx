@@ -19,7 +19,16 @@ import {
   useState,
 } from "react";
 import { locale, t } from "../../i18n/index.ts";
-import { Button, cx, EmptyState, ErrorState, LinkButton } from "../../ui/index.ts";
+import {
+  Button,
+  cx,
+  EmptyState,
+  ErrorState,
+  LinkButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../ui/index.ts";
 import type {
   HeaderSort,
   VisualizationClickEvent,
@@ -310,10 +319,13 @@ export const Visualization = memo(function Visualization({
       <div className="viz__body" ref={body}>
         {content}
       </div>
-      {issues.length > 0 || changed.length > 0 ? (
-        <RowsNotShown id={noticeId} issues={issues} changed={changed} />
-      ) : null}
-      {truncated && result !== null ? <Truncated result={result} onDownload={onDownload} /> : null}
+      <Notices
+        id={noticeId}
+        truncated={truncated ? result : null}
+        onDownload={onDownload}
+        issues={issues}
+        changed={changed}
+      />
     </div>
   );
 });
@@ -327,46 +339,95 @@ function tableSettings(settings: StoredSettings): StoredSettings {
   return columns === undefined ? {} : { columns };
 }
 
-/** "Showing the first 2,000 rows", and a way to download them all where the page has one. */
-function Truncated({
-  result,
-  onDownload,
-}: {
-  result: ResultSet;
-  onDownload: (() => void) | undefined;
-}) {
-  return (
-    <p className="viz__footer" role="note">
-      <span>{t("Showing the first {count} rows", { count: result.rowCount })}</span>
-      {onDownload ? <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton> : null}
-    </p>
-  );
+/** One thing said beside a drawing, and what can be done about it. */
+interface NoticeLine {
+  key: string;
+  text: string;
+  action?: ReactNode;
 }
 
 /**
- * What the drawing does not show of the result, and why, in the drawing's
- * words ("3 rows have no Created at and are not shown."), and the stored
- * settings it could not draw as they were set. A chart never leaves part
- * of an answer out, or draws otherwise than it was set, without saying so.
+ * What the drawing does not show of the result, and why: rows cut short
+ * ("Showing the first 2,000 rows", with a way to download them all where
+ * the page has one), rows not drawn and rows drawn otherwise, in the
+ * drawing's words ("3 rows have no Created at and are not shown."), then
+ * the stored settings it could not draw as they were set. A chart never
+ * leaves part of an answer out, or draws otherwise than it was set,
+ * without saying so.
+ *
+ * Beside the drawing it is one line, so a small card keeps its room: the
+ * first notice, by what changes the reading most, and where there are
+ * more, a count that opens them all. Every drawing but a chart is
+ * described by all of them (`id`); a chart's own description says them.
  */
-function RowsNotShown({
+function Notices({
   id,
+  truncated,
+  onDownload,
   issues,
   changed,
 }: {
   id: string;
+  truncated: ResultSet | null;
+  onDownload: (() => void) | undefined;
   issues: readonly DrawingIssue[];
   changed: readonly SettingIssue[];
 }) {
+  const download = onDownload ? (
+    <LinkButton onClick={onDownload}>{t("Download all rows")}</LinkButton>
+  ) : undefined;
+  const lines: NoticeLine[] = [
+    ...(truncated
+      ? [
+          {
+            key: "truncated",
+            text: t("Showing the first {count} rows", { count: truncated.rowCount }),
+            action: download,
+          },
+        ]
+      : []),
+    ...issues.map((issue) => ({ key: `${issue.reason}-${issue.column}`, text: issue.message })),
+    ...changed.map((issue, index) => ({
+      key: `setting-${issue.key}-${issue.column ?? ""}-${index}`,
+      text: t(issue.message),
+    })),
+  ];
+  const [first, ...rest] = lines;
+  if (first === undefined) return null;
+  const described = [...issues.map((issue) => issue.message), ...changed.map((i) => t(i.message))];
   return (
-    <p className="viz__footer" role="note" id={id}>
-      {changed.map((issue, index) => (
-        <span key={`setting-${issue.key}-${issue.column ?? ""}-${index}`}>{t(issue.message)}</span>
-      ))}
-      {issues.map((issue) => (
-        <span key={`${issue.reason}-${issue.column}`}>{issue.message}</span>
-      ))}
-    </p>
+    <>
+      <div className="viz__footer" role="note">
+        <span className="viz__notice" title={first.text}>
+          {first.text}
+        </span>
+        {first.action}
+        {rest.length > 0 ? (
+          <Popover>
+            <PopoverTrigger asChild>
+              <LinkButton className="viz__more">
+                {t("{count} more", { count: rest.length })}
+              </LinkButton>
+            </PopoverTrigger>
+            <PopoverContent aria-label={t("What the drawing does not show")}>
+              <ul className="viz__notices">
+                {lines.map((line) => (
+                  <li key={line.key}>
+                    {line.text}
+                    {line.action}
+                  </li>
+                ))}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        ) : null}
+      </div>
+      {described.length > 0 ? (
+        <span id={id} hidden>
+          {described.join(" ")}
+        </span>
+      ) : null}
+    </>
   );
 }
 

@@ -1,7 +1,8 @@
 import type { ResultSet } from "@novi/core";
-import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
+import { builtinVisualizations, createVisualizationRegistry, type StoredSettings } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { rankedList } from "../../src/features/dev/rankedList.ts";
 import {
@@ -20,11 +21,17 @@ import { useBoxes } from "./harness.tsx";
 
 const registry = createVisualizationRegistry([...builtinVisualizations(), rankedList]);
 
-function shown(result: ResultSet, type: string) {
+function shown(result: ResultSet, type: string, settings: StoredSettings = {}) {
   return render(
     <VisualizationRegistryProvider registry={registry}>
       <TooltipProvider>
-        <Visualization run={{ status: "done", result }} type={type} settings={{}} label="Sample" />
+        <Visualization
+          run={{ status: "done", result }}
+          type={type}
+          settings={settings}
+          label="Sample"
+          onDownload={() => {}}
+        />
       </TooltipProvider>
     </VisualizationRegistryProvider>,
   );
@@ -82,5 +89,51 @@ describe("what a drawing does not show", () => {
     const own = description(figure);
     expect(own).toContain(note.textContent);
     expect(own.split(note.textContent ?? "").length).toBe(2);
+  });
+});
+
+describe("the notices beside a drawing", () => {
+  useBoxes();
+
+  /** Counts by month, cut short: a row with no month, one past a set end, and two settings not used. */
+  function fiveNotices() {
+    const [jan, , mar, apr] = fixtures.periods({ year: 2026, month: 1 }, 4, "month");
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "count", displayName: "Count", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [jan ?? null, 10],
+        [null, 12],
+        [mar ?? null, -3],
+        [apr ?? null, 100],
+      ],
+      { truncated: true },
+    );
+    return shown(result, "line", { yScale: "log", yMax: 50, legend: "sideways" });
+  }
+
+  it("are one line: the first, by what changes the reading most, and a count of the rest", async () => {
+    fiveNotices();
+    const note = await screen.findByRole("note");
+    expect(note.querySelector(".viz__notice")?.textContent).toBe("Showing the first 4 rows");
+    expect(within(note).getByRole("button", { name: "Download all rows" })).toBeTruthy();
+    const more = within(note).getByRole("button", { name: "4 more" });
+    await userEvent.click(more);
+    const all = await screen.findByRole("dialog", { name: "What the drawing does not show" });
+    expect(within(all).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Showing the first 4 rowsDownload all rows",
+      "1 row has no Month and is not shown.",
+      "1 row goes past the ends set for the axis and is cut off.",
+      "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      'The setting "legend" should be one of "top", "bottom", "right", "none"; it was left out.',
+    ]);
+  });
+
+  it("says no count where there is one notice", async () => {
+    shown(fixtures.revenueByCategory(), "number");
+    const note = await screen.findByRole("note");
+    expect(within(note).queryByRole("button")).toBeNull();
   });
 });

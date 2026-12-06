@@ -51,6 +51,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "Only the first of {count} rows is shown.",
     other: "Only the first of {count} rows is shown.",
   },
+  "{count} earlier periods are not shown.": {
+    one: "{count} earlier period is not shown.",
+    other: "{count} earlier periods are not shown.",
+  },
   "{count} cells have no {column} and show 0.": {
     one: "{count} cell has no {column} and shows 0.",
     other: "{count} cells have no {column} and show 0.",

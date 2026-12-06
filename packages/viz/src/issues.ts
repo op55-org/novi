@@ -55,6 +55,9 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   shared: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
 };
 
+/** Reasons whose rows are drawn, only not as they are: cut off at a set end, or drawn as zero. */
+const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set(["cut-off", "shown-as-zero"]);
+
 /**
  * The issues of one drawing, as they are found: rows counted by reason and
  * column, written in the context's words with the columns' labels.
@@ -82,15 +85,22 @@ export class IssueList {
   /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
   get left(): number {
     return this.#found.reduce(
-      (sum, entry) =>
-        sum + (entry.reason === "shown-as-zero" || entry.reason === "cut-off" ? 0 : entry.rows),
+      (sum, entry) => sum + (DRAWN_OTHERWISE.has(entry.reason) ? 0 : entry.rows),
       0,
     );
   }
 
-  /** The issues, each with its message. */
+  /**
+   * The issues, each with its message, in the order they change the
+   * reading most: rows not drawn, then rows drawn otherwise (cut off at a
+   * set end, drawn as zero), each as found.
+   */
   get issues(): DrawingIssue[] {
-    return this.#found.map(({ reason, column, rows }) => {
+    const ordered = [
+      ...this.#found.filter((entry) => !DRAWN_OTHERWISE.has(entry.reason)),
+      ...this.#found.filter((entry) => DRAWN_OTHERWISE.has(entry.reason)),
+    ];
+    return ordered.map(({ reason, column, rows }) => {
       const found = columnNamed(this.#columns, column);
       const label = found ? labelOf(this.#fields, found) : column;
       // A tile's count is of every row; the others count the rows meant.

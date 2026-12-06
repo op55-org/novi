@@ -30,15 +30,46 @@
   transition-delay: 200ms;
 }
 
+/* One line beside the drawing: the first notice, cut short where it must, then its action and a count of the rest. */
 .viz__footer {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-3);
+  min-width: 0;
   min-height: 28px;
   padding-top: var(--space-1);
   color: var(--ink-2);
   font: var(--text-small);
+}
+
+.viz__notice {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz__footer > :not(.viz__notice) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.viz__notices {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 22rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.viz__notices > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
 
 .viz-chart,
