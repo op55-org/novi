@@ -143,6 +143,13 @@
   overflow-wrap: anywhere;
 }
 
+/* A grant that gives what the wider one gives, for now: said in a word after its sentence. */
+.perm-exception__same {
+  margin-left: var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 .perm-add__panel {
   width: min(360px, calc(100vw - 32px));
 }

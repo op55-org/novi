@@ -315,9 +315,11 @@ sampled yet is sampled after the next sync, if sampling is on.
 ## Permissions
 
 - Each group has one sentence per data source ("Analysts **can build
-  questions** on Sales") and one for the top collection. A schema, table,
-  or collection that differs is listed under it as an exception; one that
-  gives the same as the wider grant is not shown.
+  questions** on Sales") and one for the top collection. Each grant on a
+  schema, table, or collection is listed under it as an exception. One
+  that gives the same as the wider grant is marked *Redundant*: it keeps
+  its level when the wider grant changes, so remove it if that is not
+  wanted. Novi never removes one on its own.
 - **Data levels.** *Cannot see anything*. *Can see saved questions*: the
   results of saved questions and dashboards that use the data. *Can build
   questions*: new questions, previews, drilling through, and the values of

@@ -142,10 +142,32 @@ export interface TableAccess {
 
 const SPECIFICITY = { table: 2, schema: 1, source: 0 } as const;
 
-function appliesTo(scope: DataScope, table: { tableId: string; schema: string | null }): boolean {
+/** A table, or a schema as a place without a table of its own (`tableId` null). */
+interface Place {
+  tableId: string | null;
+  schema: string | null;
+}
+
+function appliesTo(scope: DataScope, place: Place): boolean {
   if (scope.kind === "source") return true;
-  if (scope.kind === "schema") return table.schema !== null && scope.schema === table.schema;
-  return scope.tableId === table.tableId;
+  if (scope.kind === "schema") return place.schema !== null && scope.schema === place.schema;
+  return scope.tableId === place.tableId;
+}
+
+/** The grant that decides a group's access to a place: the most specific that covers it. */
+function decidingGrant(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  place: Place,
+): DataGrant | undefined {
+  let best: DataGrant | undefined;
+  for (const grant of grants) {
+    if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
+    if (!appliesTo(grant.scope, place)) continue;
+    if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
+  }
+  return best;
 }
 
 /**
@@ -170,12 +192,7 @@ export function resolveTableAccess(
   let unrestricted = false;
   const policies: Expr[] = [];
   for (const groupId of groupIds) {
-    let best: DataGrant | undefined;
-    for (const grant of grants) {
-      if (grant.groupId !== groupId || grant.datasourceId !== datasourceId) continue;
-      if (!appliesTo(grant.scope, table)) continue;
-      if (!best || SPECIFICITY[grant.scope.kind] > SPECIFICITY[best.scope.kind]) best = grant;
-    }
+    const best = decidingGrant(grants, groupId, datasourceId, table);
     if (!best || best.level === "none") continue;
     level = dataLevels.max(level, best.level);
     if (best.rowPolicy === undefined) unrestricted = true;
@@ -183,6 +200,45 @@ export function resolveTableAccess(
   }
   if (level === "none") return { level, rows: [] };
   return { level, rows: unrestricted ? "all" : policies };
+}
+
+/**
+ * The level a group's wider grants give a schema or a table: what it would
+ * have there without its own grant. A table follows its schema's grant,
+ * else the source's; a schema follows the source's. `none` without either.
+ */
+export function widerLevel(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  scope: Exclude<DataScope, { kind: "source" }>,
+  /** The table's schema, for a table. */
+  schema: string | null,
+): DataLevel {
+  const place: Place =
+    scope.kind === "table"
+      ? { tableId: scope.tableId, schema }
+      : { tableId: null, schema: scope.schema };
+  const wider = grants.filter(
+    (grant) => grant.scope.kind !== scope.kind || !appliesTo(grant.scope, place),
+  );
+  return decidingGrant(wider, groupId, datasourceId, place)?.level ?? "none";
+}
+
+/**
+ * Whether a group's grant on a schema or a table changes nothing now: it
+ * has no row policy, and the group's wider grants give the same level
+ * without it. It still matters later, since it keeps its level when a
+ * wider grant changes; the admin screens mark it, and never drop it.
+ */
+export function grantChangesNothing(
+  grants: readonly DataGrant[],
+  grant: DataGrant,
+  /** The table's schema, for a table grant. */
+  schema: string | null,
+): boolean {
+  if (grant.scope.kind === "source" || grant.rowPolicy !== undefined) return false;
+  return grant.level === widerLevel(grants, grant.groupId, grant.datasourceId, grant.scope, schema);
 }
 
 /** A person's access to one table, and which of their groups make it so. */

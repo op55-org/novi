@@ -8,6 +8,7 @@ import {
   type GroupSummary,
   permissionRoutes,
   ROOT_COLLECTION_ID,
+  resolveContentLevel,
 } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
@@ -33,13 +34,7 @@ import {
 import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
-import {
-  contentKey,
-  type GrantChange,
-  type GrantMap,
-  inheritedContentLevel,
-  withContentLevel,
-} from "./draft.ts";
+import { contentKey, type GrantChange, type GrantMap, withContentLevel } from "./draft.ts";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import { contentChoices, contentLevelWords } from "./words.ts";
@@ -122,7 +117,6 @@ function ContentGrantsEditor({
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
-  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const placeById = useMemo(() => places(collections), [collections]);
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
@@ -162,8 +156,6 @@ function ContentGrantsEditor({
             placeById={placeById}
             rootName={rootName}
             placeName={placeName}
-            added={added}
-            onAdd={(key) => setAdded((current) => new Set(current).add(key))}
             onChange={update}
           />
         ))}
@@ -186,18 +178,13 @@ function ContentGrantsEditor({
         subject={t("the permissions on collections")}
         onSave={async () => {
           await draft.save();
-          setAdded(new Set());
           toast({ tone: "success", title: t("Saved") });
         }}
         onDiscard={() => {
           const undo = draft.discard();
-          setAdded(new Set());
           toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
         }}
-        onTakeTheirs={async () => {
-          await draft.takeTheirs();
-          setAdded(new Set());
-        }}
+        onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}
       />
     </>
@@ -225,15 +212,18 @@ function describeChange(
   });
 }
 
-/** A group's sentence on the top collection, and under it each collection where it differs. */
+/**
+ * A group's sentence on the top collection, and under it each of its
+ * grants on a collection below. Every stored grant is listed: one that
+ * gives what the collection would inherit is marked so, and is the
+ * administrator's to remove.
+ */
 function GroupContent({
   group,
   grants,
   placeById,
   rootName,
   placeName,
-  added,
-  onAdd,
   onChange,
 }: {
   group: GroupSummary;
@@ -241,22 +231,20 @@ function GroupContent({
   placeById: ReadonlyMap<string, Place>;
   rootName: string;
   placeName: (id: string) => string;
-  added: ReadonlySet<string>;
-  onAdd: (key: string) => void;
   onChange: (next: Map<string, ContentGrant>, said: string) => void;
 }) {
   const level =
     grants.get(contentKey({ groupId: group.id, collectionId: ROOT_COLLECTION_ID }))?.level ??
     "none";
+  // What the group has from the collections above, as the server resolves it.
   const inherited = (id: string) =>
-    inheritedContentLevel(grants, group.id, placeById.get(id)?.ancestors ?? [ROOT_COLLECTION_ID]);
+    resolveContentLevel(
+      [...grants.values()],
+      new Set([group.id]),
+      placeById.get(id)?.ancestors ?? [ROOT_COLLECTION_ID],
+    );
   const exceptions = [...grants.values()]
-    .filter(
-      (grant) =>
-        grant.groupId === group.id &&
-        grant.collectionId !== ROOT_COLLECTION_ID &&
-        (added.has(contentKey(grant)) || grant.level !== inherited(grant.collectionId)),
-    )
+    .filter((grant) => grant.groupId === group.id && grant.collectionId !== ROOT_COLLECTION_ID)
     .sort((a, b) => placeName(a.collectionId).localeCompare(placeName(b.collectionId)));
   const said = (next: ContentLevel, place: string) =>
     t("{group} {level} {place}. Not saved yet.", {
@@ -303,7 +291,6 @@ function GroupContent({
             placeById={placeById}
             inherited={inherited}
             onAdd={(collectionId, next) => {
-              onAdd(contentKey({ groupId: group.id, collectionId }));
               onChange(
                 withContentLevel(grants, group.id, collectionId, next),
                 said(next, placeName(collectionId)),
@@ -349,6 +336,9 @@ function GroupContent({
                       ),
                       place: <span className="perm-place">{place}</span>,
                     })}
+                    {grant.level === inherited(grant.collectionId) ? (
+                      <span className="perm-exception__same">{t("Redundant")}</span>
+                    ) : null}
                   </p>
                   <IconButton
                     size="compact"

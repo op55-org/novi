@@ -8,6 +8,7 @@ import {
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   type GroupSummary,
+  grantChangesNothing,
   groupsLiftingPolicy,
   metadataRoutes,
   permissionRoutes,
@@ -15,6 +16,7 @@ import {
   type TableMetadata,
   toRelationInfo,
   userRoutes,
+  widerLevel,
 } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -47,7 +49,6 @@ import {
   dataKey,
   type GrantChange,
   type GrantMap,
-  inheritedLevel,
   type SourceChoice,
   scopeKey,
   sourceChoiceOf,
@@ -164,8 +165,6 @@ function DataGrantsEditor({
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
-  /** Exceptions added here, shown even while they give what the wider grant gives. */
-  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
 
   const tableById = useMemo(() => new Map(tables.map((table) => [table.id, table])), [tables]);
   const schemas = useMemo(
@@ -254,8 +253,6 @@ function DataGrantsEditor({
             placeName={placeName}
             groupName={groupName}
             attributes={attributes}
-            added={added}
-            onAdd={(key) => setAdded((current) => new Set(current).add(key))}
             onChange={update}
           />
         ))}
@@ -278,18 +275,13 @@ function DataGrantsEditor({
         subject={t("the permissions on {source}", { source: source.name })}
         onSave={async () => {
           await draft.save();
-          setAdded(new Set());
           toast({ tone: "success", title: t("Saved") });
         }}
         onDiscard={() => {
           const undo = draft.discard();
-          setAdded(new Set());
           toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
         }}
-        onTakeTheirs={async () => {
-          await draft.takeTheirs();
-          setAdded(new Set());
-        }}
+        onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}
       />
     </>
@@ -345,16 +337,15 @@ interface GroupGrantsProps {
   placeName: (scope: DataScope) => string;
   groupName: (id: string) => string;
   attributes: readonly string[];
-  /** Keys of exceptions added on this screen. */
-  added: ReadonlySet<string>;
-  onAdd: (key: string) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }
 
 /**
  * A group's sentence on a source ("Analysts can build questions on
- * Sales"), and under it each schema and table where it differs, with the
- * rows a table's grant shows.
+ * Sales"), and under it each of its grants on a schema or table, with the
+ * rows a table's grant shows. Every stored grant is listed: one that gives
+ * what the wider grant gives is marked so, and is the administrator's to
+ * remove.
  */
 function GroupGrants({
   group,
@@ -366,8 +357,6 @@ function GroupGrants({
   placeName,
   groupName,
   attributes,
-  added,
-  onAdd,
   onChange,
 }: GroupGrantsProps) {
   const navigate = useNavigate();
@@ -378,21 +367,9 @@ function GroupGrants({
   // keeps SQL from a group whose grant on the source gives it.
   const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
   const sqlTaken = choice === "native" && !whole.native;
-  const exceptions = [...grants.values()]
-    .filter(
-      (grant) =>
-        grant.groupId === group.id &&
-        grant.scope.kind !== "source" &&
-        (added.has(dataKey(grant)) ||
-          grant.rowPolicy !== undefined ||
-          grant.level !==
-            inheritedLevel(
-              grants,
-              group.id,
-              grant.scope as Exclude<DataScope, { kind: "source" }>,
-              schemaOf,
-            )),
-    )
+  const all = [...grants.values()];
+  const exceptions = all
+    .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
     .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
 
   const setChoice = (next: SourceChoice) =>
@@ -437,10 +414,7 @@ function GroupGrants({
             schemas={schemas}
             schemaOf={schemaOf}
             placeName={placeName}
-            onAdd={(key, next, said) => {
-              onAdd(key);
-              onChange(next, said);
-            }}
+            onAdd={onChange}
           />
           <IconButton
             size="compact"
@@ -470,6 +444,11 @@ function GroupGrants({
               grant={grant}
               group={group}
               grants={grants}
+              same={grantChangesNothing(
+                all,
+                grant,
+                grant.scope.kind === "table" ? schemaOf(grant.scope.tableId) : null,
+              )}
               place={placeName(grant.scope)}
               table={
                 grant.scope.kind === "table"
@@ -494,11 +473,15 @@ function scopeOrder(scope: DataScope, schemaOf: (tableId: string) => string | nu
   return `${schemaOf(scope.tableId) ?? ""}\u0001${scope.tableId}`;
 }
 
-/** A schema's or table's grant under its group's sentence, with the rows a table's shows. */
+/**
+ * A schema's or table's grant under its group's sentence, with the rows a
+ * table's shows, and marked when it gives what the wider grant gives.
+ */
 function ExceptionRow({
   grant,
   group,
   grants,
+  same,
   place,
   table,
   groupName,
@@ -508,6 +491,8 @@ function ExceptionRow({
   grant: DataGrant;
   group: GroupSummary;
   grants: GrantMap<DataGrant>;
+  /** It gives what the wider grant gives, for now. */
+  same: boolean;
   place: string;
   table: TableMetadata | undefined;
   groupName: (id: string) => string;
@@ -549,6 +534,7 @@ function ExceptionRow({
             ),
             place: <span className="perm-place">{place}</span>,
           })}
+          {same ? <span className="perm-exception__same">{t("Redundant")}</span> : null}
         </p>
         <IconButton
           size="compact"
@@ -631,7 +617,7 @@ function AddException({
   schemas: readonly string[];
   schemaOf: (tableId: string) => string | null;
   placeName: (scope: DataScope) => string;
-  onAdd: (key: string, next: Map<string, DataGrant>, said: string) => void;
+  onAdd: (next: Map<string, DataGrant>, said: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<string | null>(null);
@@ -661,9 +647,15 @@ function AddException({
       : { kind: "table", tableId: value.slice("table:".length) };
   const choose = (value: string) => {
     setPlace(value);
-    setLevel(
-      inheritedLevel(grants, group.id, scopeFor(value), schemaOf) === "view" ? "none" : "view",
+    const scope = scopeFor(value);
+    const wider = widerLevel(
+      [...grants.values()],
+      group.id,
+      source.id,
+      scope,
+      scope.kind === "table" ? schemaOf(scope.tableId) : null,
     );
+    setLevel(wider === "view" ? "none" : "view");
   };
   if (options.length === 0) return null;
   return (
@@ -693,7 +685,6 @@ function AddException({
             const scope = scopeFor(place);
             const next = withScopeLevel(grants, group.id, source.id, scope, level);
             onAdd(
-              dataKey({ groupId: group.id, scope }),
               next,
               t("{group} {level} on {place}. Not saved yet.", {
                 group: group.name,

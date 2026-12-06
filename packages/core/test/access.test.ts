@@ -6,11 +6,13 @@ import {
   col,
   type DataGrant,
   explainTableAccess,
+  grantChangesNothing,
   groupsLiftingPolicy,
   resolveContentLevel,
   resolveGroupSourceAccess,
   resolveSourceAccess,
   resolveTableAccess,
+  widerLevel,
 } from "../src/index.ts";
 
 const everyone = "g-everyone";
@@ -212,6 +214,40 @@ describe("resolveSourceAccess", () => {
       level: "none",
       native: false,
     });
+  });
+});
+
+describe("grantChangesNothing", () => {
+  it("is true of a grant without a policy that gives what its wider grant gives", () => {
+    const sourceGrant = grant(sales, { kind: "source" }, "view");
+    const hr = grant(sales, { kind: "schema", schema: "hr" }, "none");
+    const sameAsSource = grant(sales, { kind: "table", tableId: orders.tableId }, "view");
+    const sameAsSchema = grant(sales, { kind: "table", tableId: salaries.tableId }, "none");
+    const grants = [sourceGrant, hr, sameAsSource, sameAsSchema];
+    expect(grantChangesNothing(grants, sameAsSource, orders.schema)).toBe(true);
+    expect(grantChangesNothing(grants, sameAsSchema, salaries.schema)).toBe(true);
+    expect(grantChangesNothing(grants, hr, null)).toBe(false);
+    expect(grantChangesNothing(grants, sourceGrant, null)).toBe(false);
+    expect(
+      widerLevel(grants, sales, source, hr.scope as { kind: "schema"; schema: string }, null),
+    ).toBe("view");
+    // Lowering the source leaves it giving what it gave: it is no longer the same.
+    const lowered = [grant(sales, { kind: "source" }, "none"), hr, sameAsSource, sameAsSchema];
+    expect(grantChangesNothing(lowered, sameAsSource, orders.schema)).toBe(false);
+    expect(resolveTableAccess(lowered, groups(sales), source, orders).level).toBe("view");
+  });
+
+  it("is false of a grant with a row policy, and of one with no wider grant to equal", () => {
+    const limited = grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+      rowPolicy: policy("region"),
+    });
+    expect(
+      grantChangesNothing([grant(sales, { kind: "source" }, "view"), limited], limited, "public"),
+    ).toBe(false);
+    const alone = grant(sales, { kind: "table", tableId: orders.tableId }, "none");
+    expect(grantChangesNothing([alone], alone, "public")).toBe(true);
+    const given = grant(sales, { kind: "table", tableId: orders.tableId }, "view");
+    expect(grantChangesNothing([given], given, "public")).toBe(false);
   });
 });
 

@@ -95,6 +95,64 @@ describe("data permissions", () => {
     expect(customers).toBeTruthy();
   });
 
+  it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
+    const user = userEvent.setup();
+    const { api, support, source, orders } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Everyone's own grant on orders gives what its grant on the source gives.
+    held.grants = [
+      ...held.grants,
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: orders },
+        level: "view",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    const exceptions = within(list).getByRole("list", { name: "Exceptions for Everyone" });
+    const ordersRow = within(exceptions)
+      .getByRole("combobox", { name: "What Everyone may do on Orders" })
+      .closest("li");
+    if (!ordersRow) throw new Error("No row for orders");
+    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+    expect(
+      within(exceptions)
+        .getByRole("combobox", { name: "What Everyone may do on Customers" })
+        .closest("li")?.textContent,
+    ).not.toContain("Redundant");
+
+    // Lowering the source leaves it giving what it gave: no longer the same.
+    await choose(user, "What Everyone may do on Warehouse", "cannot see anything");
+    expect(within(ordersRow).queryByText("Redundant")).toBeNull();
+    expect(
+      within(exceptions).getByRole("combobox", { name: "What Everyone may do on Orders" })
+        .textContent,
+    ).toBe("can see saved questions");
+    await choose(user, "What Everyone may do on Warehouse", "can see saved questions");
+    expect(within(ordersRow).getByText("Redundant")).toBeTruthy();
+
+    // Removing it is the administrator's choice, saved like any other.
+    await user.click(
+      within(exceptions).getByRole("button", {
+        name: "Remove the exception for Everyone on Orders",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    expect(within(review).getByText("Everyone follows the wider grant on Orders.")).toBeTruthy();
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+    expect(
+      grantsSent(api).some(
+        (grant) => grant.scope.kind === "table" && grant.scope.tableId === orders,
+      ),
+    ).toBe(false);
+    expect(support).toBeTruthy();
+  });
+
   it("changes levels on the source, a table, and SQL, lists them, and saves them together", async () => {
     const user = userEvent.setup();
     const { api, analysts, source, orders } = warehouse();
@@ -448,6 +506,33 @@ describe("collection permissions", () => {
       collectionId: reports,
       level: "edit",
     });
+  });
+
+  it("shows a collection's grant that gives what it would inherit, marked, and removable", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const reports = "01a24000-0000-7000-8000-00000000d001";
+    api.collections.push(collection(reports, "Finance reports"));
+    api.content.grants = [
+      { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "view" },
+      { groupId: EVERYONE_GROUP_ID, collectionId: reports, level: "view" },
+    ];
+    openApp("/admin/permissions/collections", api);
+    const row = (
+      await screen.findByRole("combobox", { name: "What Everyone may do in Finance reports" })
+    ).closest("li");
+    if (!row) throw new Error("No row for Finance reports");
+    expect(within(row).getByText("Redundant")).toBeTruthy();
+    await choose(user, "What Everyone may do in Our analytics", "cannot see");
+    expect(within(row).queryByText("Redundant")).toBeNull();
+    await user.click(
+      within(row).getByRole("button", {
+        name: "Remove the exception for Everyone on Finance reports",
+      }),
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "What Everyone may do in Finance reports" }),
+    ).toBeNull();
   });
 });
 
