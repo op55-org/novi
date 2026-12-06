@@ -35,6 +35,12 @@ export type ContentFacts =
       parentLevel: ContentLevel | null;
       /** The root, a person's personal collection, or neither: tops stay in place. */
       top: "root" | "personal" | null;
+      /**
+       * It holds, at any depth, a collection the person may not edit: moving
+       * it, or putting it in the trash or taking it out, would change what
+       * others may do there.
+       */
+      holdsBelowEdit: boolean;
       trash: TrashState;
     }
   | { kind: "dashboard"; level: ContentLevel; trash: TrashState }
@@ -93,6 +99,16 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
     if (action === "move" || action === "trash" || action === "restore") {
       const parent = facts.parentLevel ?? "none";
       if (!contentAllows(parent, "edit")) return refusal(parent, "edit", "collection it is in");
+      if (facts.holdsBelowEdit) {
+        return new NoviError(
+          "forbidden",
+          action === "move"
+            ? "This collection holds collections you cannot change, so you cannot move it. Ask an administrator."
+            : action === "trash"
+              ? "This collection holds collections you cannot change, so you cannot put it in the trash. Ask an administrator."
+              : "This collection holds collections you cannot change, so you cannot restore it. Ask an administrator.",
+        );
+      }
     }
   }
 

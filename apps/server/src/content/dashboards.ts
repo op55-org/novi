@@ -15,7 +15,13 @@ import {
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
-import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
+import {
+  type AccessChecker,
+  accessFor,
+  contentAllows,
+  refusal,
+  unseen,
+} from "../access/checker.ts";
 import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -38,7 +44,6 @@ import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
  * question in it.
  */
 
-const NOT_FOUND = "There is no such dashboard.";
 const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
@@ -47,7 +52,7 @@ type CardRow = typeof dashboardCards.$inferSelect;
 
 async function loadDashboard(executor: Executor, id: string): Promise<DashboardRow> {
   const [row] = await executor.select().from(dashboards).where(eq(dashboards.id, id));
-  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  if (!row) throw unseen("dashboard");
   return row;
 }
 
@@ -813,7 +818,7 @@ async function requireCurrent(
 /** A dashboard's row, locked for the rest of the transaction. */
 async function lockDashboard(tx: Executor, id: string): Promise<DashboardRow> {
   const [row] = await tx.select().from(dashboards).where(eq(dashboards.id, id)).for("update");
-  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  if (!row) throw unseen("dashboard");
   return row;
 }
 

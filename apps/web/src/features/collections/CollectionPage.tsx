@@ -92,8 +92,8 @@ export function CollectionPage() {
       return (
         <Page title={t("Collection not found")}>
           <EmptyState
-            title={t("This collection does not exist")}
-            description={t("It may have been deleted, or the link is mistyped.")}
+            title={t("This collection is not available")}
+            description={t("It does not exist, or you do not have access to it.")}
             headingLevel={1}
           />
         </Page>

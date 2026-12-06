@@ -688,7 +688,7 @@ describe("dashboards", () => {
       params: { id: board.id },
       body: { revision: await rev("dashboard", board.id), collectionId: world.ids.finance },
     });
-    await world.viewer.fails(questionRoutes.get, { params: { id: own.id } }, "forbidden");
+    await world.viewer.fails(questionRoutes.get, { params: { id: own.id } }, "not-found");
   });
 
   it("goes to the trash and comes back", async () => {

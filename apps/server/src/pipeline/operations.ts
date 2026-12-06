@@ -8,7 +8,7 @@ import {
 import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
-import { contentAllows } from "../access/checker.ts";
+import { contentAllows, unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
 import { compileOnly, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
@@ -104,11 +104,9 @@ export async function runAdHoc(
 /** A dashboard the subject may see, or the refusal. */
 export async function visibleDashboard(env: RunEnvironment, id: string) {
   const [dashboard] = await env.services.db.select().from(dashboards).where(eq(dashboards.id, id));
-  if (!dashboard) throw new NoviError("not-found", "There is no such dashboard.");
+  if (!dashboard) throw unseen("dashboard");
   const level = await env.scope.checker.collectionLevel(dashboard.collectionId);
-  if (!contentAllows(level, "view")) {
-    throw new NoviError("forbidden", "You do not have access to this dashboard.");
-  }
+  if (!contentAllows(level, "view")) throw unseen("dashboard");
   return dashboard;
 }
 

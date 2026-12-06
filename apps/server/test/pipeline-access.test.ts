@@ -129,19 +129,19 @@ describe("the access table", () => {
         "forbidden",
       ],
     ],
-    // Data but no content: their own queries, nothing saved.
-    ["dataOnly", ["forbidden", "ok", "ok", "forbidden", "forbidden", "forbidden", "forbidden"]],
+    // Data but no content: their own queries, nothing saved, which answers as nothing at all.
+    ["dataOnly", ["not-found", "ok", "ok", "forbidden", "not-found", "not-found", "not-found"]],
     // Neither.
     [
       "nobody",
       [
-        "forbidden",
+        "not-found",
         "invalid-query",
         "invalid-query",
         "forbidden",
-        "forbidden",
-        "forbidden",
-        "forbidden",
+        "not-found",
+        "not-found",
+        "not-found",
       ],
     ],
   ];
@@ -336,7 +336,8 @@ describe("what cannot be bound to a table refuses the run", () => {
           },
         ],
       }),
-      "forbidden",
+      // A question the person may not see answers as one that does not exist.
+      "not-found",
     ],
   ];
   for (const [name, who, query, code, path] of shapes) {

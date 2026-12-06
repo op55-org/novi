@@ -235,8 +235,9 @@ export class FakeBrowserNovi {
   }
 
   private refusal(have: Level, what: string): Answer {
+    // As the server: something the person may not see answers as something that does not exist.
     return have === "none"
-      ? refuse(403, "forbidden", `You do not have access to this ${what}.`)
+      ? refuse(404, "not-found", `There is no such ${what}, or you do not have access to it.`)
       : refuse(
           403,
           "forbidden",
@@ -505,7 +506,11 @@ export class FakeBrowserNovi {
   private create(who: string, body: Record<string, unknown>): Answer {
     const parentId = String(body.parentId);
     if (!this.collections.has(parentId)) {
-      return refuse(404, "not-found", "There is no such collection.");
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
     }
     const level = this.level(who, parentId);
     if (level !== "edit") return this.refusal(level, "collection");
@@ -550,7 +555,12 @@ export class FakeBrowserNovi {
     query?: URLSearchParams,
   ): Answer {
     const row = this.collections.get(id);
-    if (!row) return refuse(404, "not-found", "There is no such collection.");
+    if (!row)
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
     const level = this.level(who, id);
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");

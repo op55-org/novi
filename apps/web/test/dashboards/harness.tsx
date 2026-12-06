@@ -247,7 +247,12 @@ export class FakeDashboardApi {
     card?: Extract<Card, { kind: "question" }>,
   ) => ResultSet | { code: string; message: string } = (questionId) => {
     const found = Object.values(QUESTIONS).find((entry) => entry.question.id === questionId);
-    return found ? found.answer(1) : { code: "not-found", message: "There is no such question." };
+    return found
+      ? found.answer(1)
+      : {
+          code: "not-found",
+          message: "There is no such question, or you do not have access to it.",
+        };
   };
   /** The values each filter offers, by parameter id. */
   filterValues = new Map<string, FilterValues>();
@@ -405,7 +410,9 @@ export class FakeDashboardApi {
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {
       const found = this.questions.get(questionGet[1]);
-      return found ? ok(found) : refuse(404, "not-found", "There is no such question.");
+      return found
+        ? ok(found)
+        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
     }
     const values = /^POST \/api\/v1\/dashboards\/[^/]+\/parameters\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {

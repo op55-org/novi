@@ -139,8 +139,8 @@ export function SavedQuestionPage() {
           <NoAccess what={t("this question")} headingLevel={1} />
         ) : isNoviError(error) && error.code === "not-found" ? (
           <EmptyState
-            title={t("This question does not exist")}
-            description={t("It may have been deleted, or the link is mistyped.")}
+            title={t("This question is not available")}
+            description={t("It does not exist, or you do not have access to it.")}
             headingLevel={1}
           />
         ) : (

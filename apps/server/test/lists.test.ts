@@ -361,7 +361,7 @@ describe("a collection's items, in the order asked", () => {
     await world.viewer.fails(
       collectionRoutes.items,
       { params: { id: world.ids.finance }, query: { sort: "updated", direction: "desc" } },
-      "forbidden",
+      "not-found",
     );
   });
 });

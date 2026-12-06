@@ -13,7 +13,13 @@ import {
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
-import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
+import {
+  type AccessChecker,
+  accessFor,
+  contentAllows,
+  refusal,
+  unseen,
+} from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -37,8 +43,6 @@ import { writeQuestionRevision } from "./revisions.ts";
  * SQL). Saves name the revision they were read at; a stale one is refused.
  */
 
-const NOT_FOUND = "There is no such question.";
-
 async function people(
   executor: Executor,
   ids: (string | null)[],
@@ -54,7 +58,7 @@ async function people(
 
 async function loadQuestion(executor: Executor, id: string): Promise<QuestionRow> {
   const [row] = await executor.select().from(questions).where(eq(questions.id, id));
-  if (!row) throw new NoviError("not-found", NOT_FOUND);
+  if (!row) throw unseen("question");
   return row;
 }
 
@@ -131,16 +135,25 @@ export async function canSeeQuestion(
   return canSeeData(await queryAccess(services, checker, row.query));
 }
 
-/** Refuses a question whose query and drawing take more than `MAX_QUESTION_BYTES`. */
+/**
+ * Refuses a question whose query and drawing take more than
+ * `MAX_QUESTION_BYTES`. The refusal says how large it is only with `sizes`:
+ * to someone who may not see the question, its size would tell of its query.
+ */
 export function checkQuestionSize(
   name: string,
   parts: { query: Query; visualization?: Visualization | undefined },
+  options: { sizes?: boolean } = {},
 ): void {
   const bytes = Buffer.byteLength(JSON.stringify(parts), "utf8");
   if (bytes <= MAX_QUESTION_BYTES) return;
+  const takes =
+    options.sizes === false ? "" : `: its query and chart settings take ${kilobytes(bytes)}, and`;
   throw new NoviError(
     "invalid-request",
-    `The question “${name}” is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
+    options.sizes === false
+      ? `The question “${name}” is too large to save: a question's query and chart settings can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`
+      : `The question “${name}” is too large to save${takes} a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
   );
 }
 
@@ -189,8 +202,8 @@ export async function createQuestion(
     );
   }
   const collectionId = input.collectionId ?? "";
-  checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
   await requireWritableCollection(checker, collectionId);
+  checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
   // A structured question stores the columns `describe()` gives; a native one
   // none until a run of it stores them (never the client's).
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
@@ -279,7 +292,7 @@ async function changeQuestion(
   const row = await services.db.transaction(async (tx) => {
     await lockCollectionTree(tx, "shared");
     const [current] = await tx.select().from(questions).where(eq(questions.id, id)).for("update");
-    if (!current) throw new NoviError("not-found", NOT_FOUND);
+    if (!current) throw unseen("question");
     const decide = accessFor({ db: tx }, checker.subject);
     const owner = (await ownerDashboards(tx, [current], true)).get(current.dashboardId ?? "");
     const facts = await questionFacts(decide, current, owner);
@@ -319,19 +332,35 @@ export async function updateQuestion(
   },
 ): Promise<ChangedQuestion> {
   const { revision, resultColumns: _ignored, ...fields } = changes;
-  const before = await loadQuestion(services.db, id);
-  checkQuestionSize(fields.name ?? before.name, {
-    query: fields.query ?? before.query,
-    visualization: fields.visualization ?? before.visualization,
-  });
-  const queryChanged = fields.query !== undefined && !sameJson(fields.query, before.query);
-  // Data access is decided as a run of the new query would be, before the change's transaction.
-  const described =
-    queryChanged && fields.query
-      ? (await authorizeQueryChange(services, checker, fields.query, id)).resultColumns
-      : null;
   const action =
     fields.query !== undefined || fields.visualization !== undefined ? "edit" : "rename";
+  // Access first: nothing of the question is read for, compared with, or told to someone
+  // who may not see it or change it. It is decided again in the change's transaction.
+  const before = await loadQuestion(services.db, id);
+  const owner = (await ownerDashboards(services.db, [before])).get(before.dashboardId ?? "");
+  const facts = await questionFacts(checker, before, owner);
+  if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+  const seen = await canSeeQuestion(services, checker, before);
+  if (fields.query !== undefined && !seen) {
+    throw new NoviError(
+      "forbidden",
+      "You may not see the data this question reads, so you cannot change its query. Ask an administrator for access to the data.",
+    );
+  }
+  checkQuestionSize(
+    fields.name ?? before.name,
+    {
+      query: fields.query ?? before.query,
+      visualization: fields.visualization ?? before.visualization,
+    },
+    { sizes: seen },
+  );
+  const sent = fields.query;
+  const authorized = sent !== undefined && !sameJson(sent, before.query);
+  // Data access is decided as a run of the new query would be, before the change's transaction.
+  const described = authorized
+    ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
+    : null;
   return changeQuestion(
     services,
     checker,
@@ -340,11 +369,17 @@ export async function updateQuestion(
     revision,
     action,
     async (tx, _decide, current) => {
-      // The query authorized is the one written: a query saved meanwhile is a newer revision.
-      // Columns are never the client's. A structured question's are described
-      // from its query; a native question's belong to one revision of its query,
-      // so changing the query clears them until a run of it stores them again.
-      const resultColumns = queryChanged ? (described ?? []) : undefined;
+      // What is compared is the row locked here. A query that differs from it is written only
+      // when this request authorized it: one sent as it was, over a query saved meanwhile, is not.
+      const writes = sent !== undefined && !sameJson(sent, current.query);
+      if (writes && !authorized) {
+        throw current.revision !== before.revision
+          ? new NoviError("conflict", STALE)
+          : new NoviError("forbidden", "You may not change this question's query.");
+      }
+      // Columns are never the client's: those of the query written. A structured question's
+      // are described from its query; a native question's belong to one revision of its
+      // query, so changing the query clears them until a run of it stores them again.
       await audit(services, tx, actor, {
         action: "question.update",
         entityType: "question",
@@ -356,15 +391,15 @@ export async function updateQuestion(
           ? { name: fields.name, sortKey: nameSortKey(fields.name) }
           : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
-        ...(fields.query !== undefined
+        ...(writes && sent !== undefined
           ? {
-              query: fields.query,
-              queryType: fields.query.type,
-              datasourceId: fields.query.datasourceId,
+              query: sent,
+              queryType: sent.type,
+              datasourceId: sent.datasourceId,
+              resultColumns: described ?? [],
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
-        ...(resultColumns !== undefined ? { resultColumns } : {}),
       };
     },
   );

@@ -4,13 +4,13 @@ import {
   type DashboardSnapshot,
   dashboardSnapshotSchema,
   type Json,
-  NoviError,
   newId,
   QUESTION_SNAPSHOT_VERSION,
   type QuestionSnapshot,
   questionSnapshotSchema,
 } from "@novi/core";
 import { and, asc, eq, isNull } from "drizzle-orm";
+import { unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
@@ -54,7 +54,7 @@ export async function writeQuestionRevision(
 /** A dashboard's snapshot, read from what is stored of it through `tx`. */
 export async function dashboardSnapshot(tx: Executor, id: string): Promise<DashboardSnapshot> {
   const [row] = await tx.select().from(dashboards).where(eq(dashboards.id, id));
-  if (!row) throw new NoviError("not-found", "There is no such dashboard.");
+  if (!row) throw unseen("dashboard");
   const [tabs, cards] = await Promise.all([
     tx
       .select({ id: dashboardTabs.id, name: dashboardTabs.name })

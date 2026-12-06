@@ -147,13 +147,28 @@ The application database holds:
   answers with the thing. It is decided inside its own transaction, on the
   thing's row locked against that revision and on its place as the
   transaction sees it, so a save authorized for a place it has since left
-  is refused. A change to a question answers with the question only to
-  someone who may see it; someone who may change it but not read its data
-  gets its outline (where it is, its revision, what they may do).
+  is refused. Access is decided first: whether the person may change the
+  thing is settled before its revision, its size, or what was sent is
+  compared with what is stored. A change of a question's query is
+  authorized against the query read before the transaction and compared
+  again with the locked row: when they differ, the change is refused (a
+  conflict if the revision moved), and the result columns written are
+  always those of the query written. A change to a question answers with
+  the question only to someone who may see it; someone who may change it
+  but not read its data gets its outline (where it is, its revision, what
+  they may do), and no comparison of a query or a size tells them
+  anything of it.
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
   cannot leave a cycle. A collection whose path does not reach the root or
-  a personal collection is refused to everyone. A collection above one the
+  a personal collection is refused to everyone. Moving a collection, or
+  putting it in the trash or taking it out, hands over or takes away
+  everything in it, so it needs `edit` on every collection inside it at
+  any depth; and a collection with its own grants, or holding one that
+  has them, does not go into a personal collection (which is its owner's
+  whatever the grants) until that sharing is removed. A collection's
+  `personalOwnerId` is kept with it, so whose tree it is in is read
+  without walking up. A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
@@ -1795,10 +1810,21 @@ and by the admin screens to explain):
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
 
+- Something a person may not see is, to them, something that does not
+  exist. A collection, question, or dashboard they may not see answers
+  every route that names it as an id that names nothing does
+  (`not-found`, "There is no such question, or you do not have access to
+  it."), whatever the request sends: a wrong revision, an oversized
+  change, a guess of its query. Access is decided before anything of the
+  thing is read, compared, or told (`access/checker.ts`'s `unseen`). A
+  dashboard's card is the exception: the person may see the dashboard,
+  so a card whose question they may not see answers `forbidden` and
+  shows as unavailable.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').

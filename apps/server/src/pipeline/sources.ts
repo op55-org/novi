@@ -17,7 +17,8 @@ import type { QueryScope } from "./scope.ts";
  *
  * - A question used as a source or joined is loaded from the database by id,
  *   never taken from the client. It must be on the same data source, and the
- *   subject must be allowed to see it (`view` on its collection).
+ *   subject must be allowed to see it (`view` on its collection); one they
+ *   may not see answers as one that does not exist.
  * - Each question is loaded, checked, and resolved once per request however
  *   many times it is referred to, so a chain of questions each reading the
  *   one before several times costs work in proportion to its length.
@@ -118,10 +119,13 @@ export async function resolveSources(
       );
     }
     const row = await scope.question(id);
-    // One that does not exist and one in the trash read the same.
-    if (!row) throw new NoviError("not-found", "A saved question this reads no longer exists.");
-    if (!(await scope.canViewQuestion(row))) {
-      throw refuse("forbidden", "You do not have access to a saved question this reads.");
+    // One that does not exist, one in the trash, and one the subject may not see read the same:
+    // a query that names a question tells nothing of it.
+    if (!row || !(await scope.canViewQuestion(row))) {
+      throw new NoviError(
+        "not-found",
+        "A saved question this reads does not exist, or you do not have access to it.",
+      );
     }
     if (row.query.datasourceId !== datasourceId) {
       throw refuse(

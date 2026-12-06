@@ -1,7 +1,7 @@
-import { NoviError, ROOT_COLLECTION_ID } from "@novi/core";
+import { ROOT_COLLECTION_ID } from "@novi/core";
 import { eq } from "drizzle-orm";
 import type { ContentFacts, TrashState } from "../access/actions.ts";
-import type { AccessChecker } from "../access/checker.ts";
+import { type AccessChecker, unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboards } from "../db/schema.ts";
@@ -105,12 +105,13 @@ export async function collectionFacts(
 ): Promise<ContentFacts & { kind: "collection" }> {
   const path = await checker.collectionPath(collectionId);
   const node = path[0];
-  if (!node) throw new NoviError("not-found", "There is no such collection.");
+  if (!node) throw unseen("collection");
   return {
     kind: "collection",
     level: await checker.collectionLevel(collectionId),
     parentLevel: node.parentId === null ? null : await checker.collectionLevel(node.parentId),
     top: node.id === ROOT_COLLECTION_ID ? "root" : node.parentId === null ? "personal" : null,
+    holdsBelowEdit: await checker.holdsBelowEdit(collectionId),
     trash: await collectionTrash(checker, collectionId),
   };
 }

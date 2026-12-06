@@ -118,7 +118,7 @@ describe("seventy thousand collections", () => {
     await world.analyst.fails(
       collectionRoutes.children,
       { params: { id: world.ids.viewerPersonal } },
-      "forbidden",
+      "not-found",
     );
   });
 

@@ -208,7 +208,10 @@ describe("with the server's own limits", () => {
       expect(events).toEqual([
         {
           type: "error",
-          error: { code: "forbidden", message: "You do not have access to this dashboard." },
+          error: {
+            code: "not-found",
+            message: "There is no such dashboard, or you do not have access to it.",
+          },
         },
         { type: "done" },
       ]);
