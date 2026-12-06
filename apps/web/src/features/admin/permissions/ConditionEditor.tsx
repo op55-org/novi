@@ -193,6 +193,9 @@ function Comparison({
 
   const numeric = family === "number";
   const invalid = tried && error !== null;
+  // Each editor changes what it shows and keeps the rest of the input (whether
+  // a text match is case sensitive, and whatever an input gains later): a
+  // policy that loses an option when its value is edited shows other rows.
   let editor: ReactNode = null;
   if (attributeOperator) {
     editor = (
@@ -224,7 +227,7 @@ function Comparison({
         size="compact"
         inputMode={numeric ? "decimal" : undefined}
         value={String(input.value)}
-        onChange={(event) => setInput({ editor: "one", value: event.target.value })}
+        onChange={(event) => setInput({ ...input, value: event.target.value })}
         invalid={invalid}
         aria-describedby={invalid ? errorId : undefined}
         autoFocus
@@ -257,7 +260,7 @@ function Comparison({
       <ValuesEditor
         source={fieldValuesSource(fields.find((field) => field.name === column))}
         values={input.values}
-        onChange={(values) => setInput({ editor: "list", values })}
+        onChange={(values) => setInput({ ...input, values })}
         numeric={numeric}
         label={info?.displayName ?? column}
       />
@@ -270,17 +273,14 @@ function Comparison({
         data-size="compact"
         aria-label={t("Date")}
         value={input.value}
-        onChange={(event) => setInput({ editor: "date", value: event.target.value })}
+        onChange={(event) => setInput({ ...input, value: event.target.value })}
       />
     );
   } else if (input?.editor === "date-range") {
     editor = <DateRange input={input} onChange={setInput} />;
   } else if (input?.editor === "relative") {
     editor = (
-      <RelativePeriod
-        period={input.period}
-        onChange={(period) => setInput({ editor: "relative", period })}
-      />
+      <RelativePeriod period={input.period} onChange={(period) => setInput({ ...input, period })} />
     );
   }
 

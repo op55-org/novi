@@ -182,6 +182,57 @@ describe("data permissions", () => {
     });
   });
 
+  it("keeps a policy's other options when its value is edited", async () => {
+    const user = userEvent.setup();
+    const { api, support, source } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    held.grants = held.grants.map((grant) =>
+      grant.groupId === support.id
+        ? {
+            ...grant,
+            rowPolicy: {
+              type: "call",
+              fn: "contains",
+              args: [
+                { type: "column", name: "country" },
+                { type: "literal", value: "I" },
+              ],
+              options: { caseSensitive: true },
+            },
+          }
+        : grant,
+    );
+    openApp("/admin/permissions", api);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /^Rows of Support on Customers: Country contains I/,
+      }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Row condition" });
+    const value = within(editor).getByRole("textbox", { name: "Value" });
+    await user.clear(value);
+    await user.type(value, "i");
+    await user.click(within(editor).getByRole("button", { name: "Update" }));
+
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: /^Save 1 change/ });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
+    const sent = grantsSent(api).find(
+      (grant) => grant.groupId === support.id && grant.rowPolicy !== undefined,
+    );
+    expect(sent?.rowPolicy).toEqual({
+      type: "call",
+      fn: "contains",
+      args: [
+        { type: "column", name: "country" },
+        { type: "literal", value: "i" },
+      ],
+      options: { caseSensitive: true },
+    });
+  });
+
   it("says a policy does nothing at all when Everyone sees every row", async () => {
     const user = userEvent.setup();
     const { api, support, source, customers } = warehouse();
