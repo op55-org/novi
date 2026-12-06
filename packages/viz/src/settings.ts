@@ -27,11 +27,32 @@ export class SettingsReader {
     return this.stored[key] !== undefined && this.stored[key] !== null;
   }
 
-  private wrong(key: string, expected: string): void {
+  /**
+   * A stored value of the wrong kind, and `shown`, the value used instead.
+   * Its words are the panel's (see `resolveSettings`): the setting's label
+   * and what is shown, never its key or the value stored.
+   */
+  private wrong<T extends Json>(key: string, shown: T): T {
     this.issues.push({
       key,
       reason: "invalid",
-      message: `The setting "${key}" should be ${expected}; it was left out.`,
+      message: "A saved setting could not be used.",
+      shown,
+    });
+    return shown;
+  }
+
+  /**
+   * A value of the wrong kind stored for one series or column (`name`)
+   * under `key`, at its control's key `at`, and the value used instead.
+   */
+  wrongEntry(key: string, name: string, at: string, shown: Json): void {
+    this.issues.push({
+      key,
+      entry: { name, key: at },
+      reason: "invalid",
+      message: "A saved setting could not be used.",
+      shown,
     });
   }
 
@@ -39,24 +60,21 @@ export class SettingsReader {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback;
     if (typeof value === "string") return value;
-    this.wrong(key, "text");
-    return fallback;
+    return this.wrong(key, fallback);
   }
 
   number(key: string, fallback: number | null): number | null {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback;
     if (typeof value === "number" && Number.isFinite(value)) return value;
-    this.wrong(key, "a number");
-    return fallback;
+    return this.wrong(key, fallback);
   }
 
   boolean(key: string, fallback: boolean): boolean {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback;
     if (typeof value === "boolean") return value;
-    this.wrong(key, "on or off");
-    return fallback;
+    return this.wrong(key, fallback);
   }
 
   choice<T extends string>(key: string, options: readonly T[], fallback: T): T {
@@ -65,16 +83,14 @@ export class SettingsReader {
     if (typeof value === "string" && (options as readonly string[]).includes(value)) {
       return value as T;
     }
-    this.wrong(key, `one of ${options.map((option) => `"${option}"`).join(", ")}`);
-    return fallback;
+    return this.wrong(key, fallback);
   }
 
   color(key: string): string | null {
     const value = this.stored[key];
     if (value === undefined || value === null) return null;
     if (isColor(value)) return value;
-    this.wrong(key, "a color such as #3266d6");
-    return null;
+    return this.wrong(key, null);
   }
 
   /**
@@ -87,7 +103,7 @@ export class SettingsReader {
       key,
       column: name,
       reason,
-      message: `The column "${name}" is no longer in the results, so the chart no longer uses it.`,
+      message: "“{column}” is no longer in the results.",
     });
   }
 
@@ -96,7 +112,7 @@ export class SettingsReader {
       key,
       column: name,
       reason: "unfit",
-      message: `The column "${name}" cannot be used there.`,
+      message: "{column} can no longer be used there.",
     });
   }
 
@@ -119,7 +135,7 @@ export class SettingsReader {
       else if (!accept(column)) this.unfit(key, value);
       else return value;
     } else if (value !== undefined && value !== null) {
-      this.wrong(key, "a column");
+      return this.wrong(key, fallback());
     }
     return fallback();
   }
@@ -139,10 +155,7 @@ export class SettingsReader {
   ): string[] {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback().slice(0, max);
-    if (!Array.isArray(value)) {
-      this.wrong(key, "a list of columns");
-      return fallback().slice(0, max);
-    }
+    if (!Array.isArray(value)) return this.wrong(key, fallback().slice(0, max));
     const kept: string[] = [];
     for (const entry of value) {
       if (typeof entry !== "string") continue;
@@ -164,7 +177,7 @@ export class SettingsReader {
     const out: Record<string, T> = {};
     if (value === undefined || value === null) return out;
     if (typeof value !== "object" || Array.isArray(value)) {
-      this.wrong(key, "settings by name");
+      this.wrong(key, null);
       return out;
     }
     for (const [name, entry] of Object.entries(value)) {
@@ -176,9 +189,12 @@ export class SettingsReader {
 
   /** Per-column settings (titles and displays), dropping columns the result no longer has. */
   columnSettings(key = "columns"): Record<string, ColumnSettings> {
-    const all = this.entries(key, (entry) => {
+    const all = this.entries(key, (entry, name) => {
       const settings: ColumnSettings = {};
       if (typeof entry.title === "string") settings.title = entry.title;
+      else if (entry.title !== undefined && entry.title !== null) {
+        this.wrongEntry(key, name, "title", columnNamed(this.columns, name)?.displayName ?? null);
+      }
       const display = entry.display;
       if (
         display !== undefined &&
@@ -187,6 +203,8 @@ export class SettingsReader {
         !Array.isArray(display)
       ) {
         settings.display = display;
+      } else if (display !== undefined && display !== null) {
+        this.wrongEntry(key, name, "display", null);
       }
       return settings;
     });
@@ -216,14 +234,19 @@ export function readSeriesSettings(
   reader: SettingsReader,
   key = "seriesSettings",
 ): Record<string, SeriesSettings> {
-  return reader.entries(key, (entry) => {
+  return reader.entries(key, (entry, name) => {
     const settings: SeriesSettings = {};
-    if (typeof entry.title === "string" && entry.title.trim() !== "") settings.title = entry.title;
+    const set = (at: string) => entry[at] !== undefined && entry[at] !== null;
+    if (typeof entry.title === "string") {
+      if (entry.title.trim() !== "") settings.title = entry.title;
+    } else if (set("title")) reader.wrongEntry(key, name, "title", null);
     if (isColor(entry.color)) settings.color = entry.color;
+    else if (set("color")) reader.wrongEntry(key, name, "color", null);
     if (entry.display === "bar" || entry.display === "line" || entry.display === "area") {
       settings.display = entry.display;
-    }
+    } else if (set("display")) reader.wrongEntry(key, name, "display", null);
     if (entry.axis === "left" || entry.axis === "right") settings.axis = entry.axis;
+    else if (set("axis")) reader.wrongEntry(key, name, "axis", null);
     return settings;
   });
 }

@@ -57,7 +57,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             kind: "column",
             key: "bars",
             label: "Bars behind numbers",
-            accepts: { families: ["number"] },
+            accepts: { role: "measure", families: ["number"] },
             min: 0,
             max: 2000,
           },
@@ -103,7 +103,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             key: "widths",
             column: name,
             reason: "dropped",
-            message: `The column "${name}" is no longer in the results, so the chart no longer uses it.`,
+            message: "“{column}” is no longer in the results.",
           });
         } else if (typeof width === "number" && Number.isFinite(width)) {
           widths[name] = Math.max(MIN_WIDTH, Math.round(width));

@@ -7,7 +7,7 @@ import type { SettingsPanel } from "./panel.ts";
 import type { ResultStats } from "./stats.ts";
 import type { HercegTable } from "./table.ts";
 import type { Appearance } from "./theme.ts";
-import type { Translate } from "./words.ts";
+import type { MessageValues, Translate } from "./words.ts";
 
 /**
  * The contracts of a visualization: what the picker reads at once, what
@@ -131,14 +131,38 @@ export type StoredSettings = Readonly<Record<string, Json>>;
  */
 export type SettingIssueReason = "gone" | "unfit" | "dropped" | "invalid" | "unmet";
 
-/** A stored setting that was left out, and why. */
+/**
+ * A stored setting that was left out, and why. `resolve` gives each in
+ * English, its `message` written with `{name}` placeholders filled from
+ * `values` (and `{column}` with the name people see for `column`);
+ * `resolveSettings` writes them for a person: a setting named by its
+ * label in the panel, a column by the name it was saved under, in the
+ * words of a translation.
+ */
 export interface SettingIssue {
   key: string;
   /** The column it named, when it named one. */
   column?: string | undefined;
   /** Why; `unmet` when left out. */
   reason?: SettingIssueReason | undefined;
+  /**
+   * What a person reads. From `resolve`, English with placeholders; from
+   * `resolveSettings`, written: "Order could not be used as saved; “As in
+   * the results” is shown."
+   */
   message: string;
+  /** Values of the message's placeholders, other than `{column}`. */
+  values?: MessageValues | undefined;
+  /**
+   * For a setting repeated per series or per column (`per-series`,
+   * `per-column`): the series' key or the column's name, and the key of the
+   * control inside it.
+   */
+  entry?: { name: string; key: string } | undefined;
+  /** Where a stored value was of the wrong kind (`invalid`): the value used instead. */
+  shown?: Json | undefined;
+  /** Once written: the English text it was written from, by which it is translated. */
+  source?: string | undefined;
 }
 
 /** Complete settings: what was stored and still makes sense, the rest chosen from the result. */
@@ -180,6 +204,7 @@ export interface BuildInput<S> {
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
+ * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -193,7 +218,8 @@ export type DrawingIssueReason =
   | "earlier"
   | "shown-as-zero"
   | "cut-off"
-  | "shared";
+  | "shared"
+  | "gathered";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -209,6 +235,24 @@ export interface DrawingIssue {
   reason: DrawingIssueReason;
   /** What a person reads: "3 rows have no Created at and are not shown." */
   message: string;
+  /** The English text it was written from, by which it is translated. */
+  source?: string | undefined;
+}
+
+/**
+ * One thing a drawing says of itself, beside it, in its accessible
+ * description, and in its exports, in the same words: the rows cut short,
+ * rows not drawn, rows drawn otherwise, and settings not used as saved, in
+ * that order (`noticesOf`).
+ */
+export interface Notice {
+  /** What it says, in the drawing's words. */
+  text: string;
+  /** The English text it was written from, by which it is translated. */
+  source: string;
+  kind: "truncated" | "left-out" | "drawn-otherwise" | "setting";
+  /** Several notices said as one line ("3 saved settings could not be used."): each of them. */
+  each?: readonly Notice[] | undefined;
 }
 
 /** A series a chart draws, as its legend and its per-series settings name it. */

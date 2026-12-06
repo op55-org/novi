@@ -3,18 +3,21 @@ import { renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
+  Notice,
+  Resolved,
   SettingIssue,
   StoredSettings,
   VisualizationImplementation,
   VizContext,
 } from "./contracts.ts";
-import { type ColumnSettings, fieldRulesWithIssues } from "./fields.ts";
+import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
+import { GONE, noticesOf, noticeTexts, savedName, UNFIT, writeSettingIssues } from "./notices.ts";
 import type { ColumnControl, SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable } from "./table.ts";
 import { drawingColors } from "./theme.ts";
-import { wordsOf } from "./words.ts";
+import { english, type Translate, wordsOf } from "./words.ts";
 
 /** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
 export interface VisualizationChoice {
@@ -28,14 +31,20 @@ export interface Drawn {
   type: string;
   /** The complete settings, for the panel to show. */
   settings: unknown;
-  /** Every stored setting left out, for the panel to show. */
+  /** Every stored setting left out, written for a person, for the panel to show. */
   issues: SettingIssue[];
   /**
    * The issues that change what is drawn from what was stored: every one
    * but a dropped entry for a column the result no longer has, which draws
-   * nothing. Shown beside the drawing wherever it is drawn.
+   * nothing.
    */
   changed: SettingIssue[];
+  /**
+   * Everything the drawing says of itself (`noticesOf`): beside it, in its
+   * accessible description (a chart's own, which ends with them), and in
+   * its exports, in the same words.
+   */
+  notices: Notice[];
   stats: ResultStats;
   drawing: Drawing;
 }
@@ -76,7 +85,8 @@ export function drawWith(
   context: VizContext,
   stats: ResultStats = resultStats(result),
 ): Drawn {
-  const resolved = implementation.resolve(result.columns, stats, settings);
+  const say = wordsOf(context);
+  const resolved = resolveSettings(implementation, result.columns, stats, settings, say);
   // A chart is never drawn as something it was not saved as: a column chosen
   // for a part of it that is gone is not filled with another.
   const stale = staleOf(implementation.panel, resolved.issues, result, settings);
@@ -85,9 +95,8 @@ export function drawWith(
       details: { stale: stale.map((entry) => ({ ...entry })) },
     });
   }
-  const columnSettings = columnSettingsOf(resolved.settings);
-  const { rules, issues } = fieldRulesWithIssues(result.columns, columnSettings, {
-    empty: wordsOf(context)("(empty)"),
+  const rules = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
+    empty: say("(empty)"),
   });
   const drawing = implementation.build({
     result,
@@ -97,23 +106,101 @@ export function drawWith(
     settings: resolved.settings,
     context,
   });
-  const all: SettingIssue[] = [
-    ...resolved.issues,
-    ...issues.map((issue) => ({
-      key: "columns",
-      column: issue.column,
-      reason: "invalid" as const,
-      message: issue.message,
-    })),
-  ];
+  const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
+  const notices = noticesOf(drawing, changed, result, say);
   return {
     type,
     settings: resolved.settings,
-    issues: all,
-    changed: all.filter((issue) => issue.reason !== "dropped"),
+    issues: resolved.issues,
+    changed,
+    notices,
     stats,
-    drawing,
+    drawing: described(drawing, notices),
   };
+}
+
+/**
+ * A drawing whose own description ends with what it says of itself: a
+ * chart's is its text alternative, and its exports'.
+ */
+function described(drawing: Drawing, notices: readonly Notice[]): Drawing {
+  if (drawing.kind !== "chart" || notices.length === 0) return drawing;
+  const own = drawing.options.description;
+  const description = [typeof own === "string" ? own.trim() : "", ...noticeTexts(notices)]
+    .filter((text) => text !== "")
+    .join(" ");
+  return { ...drawing, options: { ...drawing.options, description } };
+}
+
+/**
+ * A visualization's complete settings for a result: `resolve`, with what
+ * was written for a column read only for that column. Settings a column
+ * picker owns (`ColumnControl.owns`: its titles, and the settings per
+ * series where its values are the series) belong to the column it stored;
+ * where it draws another (the stored one is gone, or cannot be used
+ * there, and one is chosen in its place), they are not read. Where it
+ * stored nothing, they belong to the column it chooses, as settings saved
+ * before a picker kept its column did.
+ *
+ * Its issues are written for a person in `say`'s words (English where
+ * left out): what it could not use as saved, a format refused among them,
+ * named as the panel names it.
+ */
+export function resolveSettings(
+  implementation: VisualizationImplementation,
+  columns: ResultSet["columns"],
+  stats: ResultStats,
+  stored: StoredSettings,
+  say: Translate = english(),
+): Resolved<unknown> {
+  const first = implementation.resolve(columns, stats, stored);
+  const strays = new Set<string>();
+  for (const picker of pickersOf(implementation.panel)) {
+    const own = stored[picker.key];
+    if (own === undefined || sameChoice(own, chosenOf(first.settings, picker.key))) continue;
+    for (const key of picker.owns ?? []) if (stored[key] !== undefined) strays.add(key);
+  }
+  const kept = Object.fromEntries(Object.entries(stored).filter(([key]) => !strays.has(key)));
+  // The issues are the first reading's: they say why the column was not drawn.
+  const settings =
+    strays.size === 0 ? first.settings : implementation.resolve(columns, stats, kept).settings;
+  // A format the drawing cannot use for its column's kind is left out.
+  const formats = fieldRulesWithIssues(columns, columnSettingsOf(settings)).issues;
+  const issues: SettingIssue[] = [
+    ...first.issues,
+    ...formats.map((issue) => ({
+      key: "columns",
+      column: issue.column,
+      reason: "invalid" as const,
+      message:
+        issue.source === "settings"
+          ? "The saved format cannot be used for {column}; its usual format is shown."
+          : "The format {column} has in the data model cannot be used; its usual format is shown.",
+    })),
+  ];
+  return {
+    settings,
+    issues: writeSettingIssues(issues, { panel: implementation.panel, columns, stored, say }),
+  };
+}
+
+/** The column pickers of a panel, by their keys. */
+function pickersOf(panel: SettingsPanel): ColumnControl[] {
+  return panel.sections.flatMap((section) =>
+    section.controls.filter((control): control is ColumnControl => control.kind === "column"),
+  );
+}
+
+/** What resolved settings hold for a key, as a column picker would store it. */
+function chosenOf(settings: unknown, key: string): unknown {
+  return settings !== null && typeof settings === "object" && key in settings
+    ? (settings as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** Whether a picker's stored choice is what it resolved to: the same column, or columns in order. */
+function sameChoice(stored: Json, resolved: unknown): boolean {
+  return JSON.stringify(stored) === JSON.stringify(resolved ?? null);
 }
 
 /**
@@ -146,61 +233,24 @@ function staleOf(
   result: ResultSet,
   stored: StoredSettings,
 ): StaleSetting[] {
-  const pickers = new Map<string, ColumnControl>();
-  for (const section of panel.sections) {
-    for (const control of section.controls) {
-      if (control.kind === "column") pickers.set(control.key, control);
-    }
-  }
+  const pickers = new Map(pickersOf(panel).map((picker) => [picker.key, picker]));
   return issues.flatMap((issue) => {
     const picker = pickers.get(issue.key);
     if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
-    const savedName = savedNameOf(stored, picker, issue.column);
+    const saved = savedName({ stored }, issue.column, picker);
     return [
       {
         key: issue.key,
         label: picker.label,
         column: issue.column,
         ...(column ? { columnLabel: column.displayName } : {}),
-        ...(savedName !== undefined ? { savedName } : {}),
+        ...(saved !== undefined ? { savedName: saved } : {}),
         reason: issue.reason,
       },
     ];
   });
-}
-
-/**
- * The name stored settings give a column, as a person saw it: its own
- * title (`columns`), its series' title (`seriesSettings`), or a title the
- * picker writes for what it chose (`ColumnControl.titles`) where it chose
- * that column alone.
- */
-function savedNameOf(
-  stored: StoredSettings,
-  picker: ColumnControl,
-  column: string,
-): string | undefined {
-  const text = (value: Json | undefined): string | undefined =>
-    typeof value === "string" && value.trim() !== "" ? value : undefined;
-  const entry = (key: string): Record<string, Json> | undefined => {
-    const settings = stored[key];
-    if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
-    const own = settings[column];
-    return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
-  };
-  const own = text(entry("columns")?.title) ?? text(entry("seriesSettings")?.title);
-  if (own !== undefined) return own;
-  const chosen = stored[picker.key];
-  const alone =
-    chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
-  if (!alone) return undefined;
-  for (const key of picker.titles ?? []) {
-    const title = text(stored[key]);
-    if (title !== undefined) return title;
-  }
-  return undefined;
 }
 
 /** One line saying which columns are gone, in the context's words. */
@@ -209,13 +259,10 @@ function staleMessage(stale: readonly StaleSetting[], context: VizContext): stri
   return stale
     .map((entry) =>
       entry.reason === "gone"
-        ? say("{setting}: “{column}” is no longer in the results.", {
+        ? say(GONE, { setting: say(entry.label), column: entry.savedName ?? entry.column })
+        : say(UNFIT, {
             setting: say(entry.label),
-            column: entry.savedName ?? entry.column,
-          })
-        : say("{setting}: {column} can no longer be used there.", {
-            setting: say(entry.label),
-            column: entry.columnLabel ?? entry.column,
+            column: entry.savedName ?? entry.columnLabel ?? entry.column,
           }),
     )
     .join(" ");
@@ -285,11 +332,14 @@ export function drawsAsImage(drawing: Drawing): boolean {
 
 /**
  * A drawing as a standalone SVG document at the context's size and in its
- * (static) theme, for exports and scheduled reports. Refuses with
- * `unsupported` what cannot be drawn as an image (see `drawsAsImage`).
+ * (static) theme, for exports and scheduled reports, saying what the
+ * drawing says of itself (`Drawn.notices`): a chart's description ends
+ * with them, and a self-drawn one's document gains them as its
+ * description. Refuses with `unsupported` what cannot be drawn as an image
+ * (see `drawsAsImage`).
  */
 export function drawingToSVG(
-  drawn: Pick<Drawn, "drawing" | "settings">,
+  drawn: Pick<Drawn, "drawing" | "settings"> & Partial<Pick<Drawn, "notices">>,
   result: ResultSet,
   context: VizContext,
 ): string {
@@ -299,7 +349,7 @@ export function drawingToSVG(
   if (drawing.kind !== "element" || drawing.renderer.toSVG === undefined) {
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn in a page, not as an image.`);
   }
-  return drawing.renderer.toSVG({
+  const svg = drawing.renderer.toSVG({
     result,
     settings: drawn.settings,
     ...size,
@@ -307,4 +357,28 @@ export function drawingToSVG(
     timeZone: result.timeZone,
     locale: context.locale,
   });
+  return withDescription(svg, noticeTexts(drawn.notices ?? []).join(" "));
+}
+
+/**
+ * An SVG document that says `text` too: in its own description where it
+ * has one, else in one put first in it.
+ */
+function withDescription(svg: string, text: string): string {
+  if (text === "") return svg;
+  const escaped = text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+  const own = /<desc(\s[^>]*)?>([^<]*)<\/desc>/.exec(svg);
+  if (own) {
+    const said = own[2]?.trim() ?? "";
+    const desc = `<desc${own[1] ?? ""}>${said === "" ? escaped : `${said} ${escaped}`}</desc>`;
+    return svg.slice(0, own.index) + desc + svg.slice(own.index + own[0].length);
+  }
+  const open = /<svg\b[^>]*>/.exec(svg);
+  if (!open) return svg;
+  const at = open.index + open[0].length;
+  return `${svg.slice(0, at)}<desc>${escaped}</desc>${svg.slice(at)}`;
 }

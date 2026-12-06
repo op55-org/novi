@@ -90,6 +90,19 @@ describe("what a drawing does not show", () => {
     expect(own).toContain(note.textContent);
     expect(own.split(note.textContent ?? "").length).toBe(2);
   });
+
+  it("is in a chart's own description where a setting is drawn otherwise than set", async () => {
+    // Bars asked for on a logarithmic axis are drawn on a linear one.
+    const { container } = shown(fixtures.revenueByCategory(), "bar", { yScale: "log" });
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toBe(
+      "A logarithmic axis needs values above zero on lines; the axis is linear.",
+    );
+    await waitFor(() => expect(container.querySelector("[role=figure]")).not.toBeNull());
+    const figure = container.querySelector("[role=figure]");
+    if (figure === null) throw new Error("no chart");
+    expect(description(figure)).toContain(note.textContent);
+  });
 });
 
 describe("the notices beside a drawing", () => {
@@ -117,7 +130,7 @@ describe("the notices beside a drawing", () => {
   it("are one line: the first, by what changes the reading most, and a count of the rest", async () => {
     fiveNotices();
     const note = await screen.findByRole("note");
-    expect(note.querySelector(".viz__notice")?.textContent).toBe("Showing the first 4 rows");
+    expect(note.querySelector(".viz__notice")?.textContent).toBe("Showing the first 4 rows.");
     // The count is the line's one action, so nothing pushes it out of a small card.
     expect(
       within(note)
@@ -132,11 +145,12 @@ describe("the notices beside a drawing", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual([
-      "Showing the first 4 rowsDownload all rows",
+      "Showing the first 4 rows.Download all rows",
       "1 row has no Month and is not shown.",
       "1 row goes past the ends set for the axis and is cut off.",
       "A logarithmic axis needs values above zero on lines; the axis is linear.",
-      'The setting "legend" should be one of "top", "bottom", "right", "none"; it was left out.',
+      // Named by its label in the panel, with what is shown: no stored key or value.
+      "Legend could not be used as saved; “None” is shown.",
     ]);
   });
 

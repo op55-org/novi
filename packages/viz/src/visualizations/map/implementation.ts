@@ -25,7 +25,12 @@ import {
   isMeasure,
   type VizColumn,
 } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  ChartDrawing,
+  SeriesInfo,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import world from "../../maps/world.json" with { type: "json" };
 import {
@@ -105,6 +110,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",
@@ -182,6 +188,13 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     };
   },
 
+  variations(columns): StoredSettings[] {
+    // Colored by a grouping it would not color by itself: one of many values,
+    // or the one it names its points by.
+    const grouping = columns.find(isNameGrouping);
+    return grouping ? [{ color: grouping.name }] : [];
+  },
+
   build(input): ChartDrawing {
     const { result, settings, stats, context, table } = input;
     const latitude = requireColumn(result.columns, settings.latitude, "a latitude");
@@ -217,7 +230,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     rowsMeeting(table, needs, issues);
 
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       projection: projectionFor(stats, latitude.name, longitude.name),
       legend: legendOption(settings.legend, keys.length, context),

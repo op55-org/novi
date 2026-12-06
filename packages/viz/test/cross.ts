@@ -6,9 +6,10 @@ import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
  * grouping (a name, a time, a number, bins of a number) alone and in
  * pairs (two times among them), with one or two measures that add up or
  * not, and each of those with a missing value in each column in turn,
- * negative and zero values, a group on two rows, a row left out (so the
- * series of two groupings do not cover the same positions), a period with
- * no rows, and the rows cut short.
+ * negative and zero values, values of both signs in every stack (each
+ * place's series, and each row's measures, alternate in sign), a group on
+ * two rows, a row left out (so the series of two groupings do not cover
+ * the same positions), a period with no rows, and the rows cut short.
  */
 
 type Value = string | number | null;
@@ -158,6 +159,19 @@ export function crossResults(): { name: string; result: ResultSet }[] {
           return copy;
         });
       });
+      if (measures.length > 1 || groupings.length > 1) {
+        // A stack of the measures, or of the series at each place, holds both signs.
+        changed("both signs in every stack", (copy) =>
+          copy.map((row, index) =>
+            row.map((value, column) => {
+              const which = column - groupings.length;
+              return which >= 0 && typeof value === "number" && (index + which) % 2 === 1
+                ? -value
+                : value;
+            }),
+          ),
+        );
+      }
       if (groupings.length > 0) {
         changed("a group on two rows", (copy) => {
           const first = copy[0];

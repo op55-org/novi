@@ -45,7 +45,7 @@ export const singleControls = (): PanelControl[] => [
     accepts: { families: ["number"] },
     min: 1,
     max: 1,
-    titles: ["label"],
+    owns: ["label"],
   },
   { kind: "text", key: "label", label: "Label" },
   {

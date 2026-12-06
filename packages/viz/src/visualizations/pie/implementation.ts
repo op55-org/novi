@@ -92,6 +92,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",
@@ -282,16 +283,18 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       );
     }
 
-    const notes = gathered
-      ? [
-          say("{count} smaller slices are gathered as “{other}”.", {
-            count: ranked.length - shown.length,
-            other: say("Other"),
-          }),
-        ]
-      : [];
+    if (gathered) {
+      // The rows of the slices gathered are drawn, as one slice: said, by slices.
+      const own = new Set(shown.map(([name]) => name));
+      let inOther = 0;
+      for (let row = 0; row < rows.length; row++) {
+        const name = rows.value(dimension.name, row);
+        if (typeof name === "string" && !own.has(name)) inOther++;
+      }
+      issues.add("gathered", dimension.name, inOther, { count: ranked.length - shown.length });
+    }
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { notes, issues }),
+      ...baseOptions(input, settings),
       fields,
       scales: { color: scale },
       legend: legendOption(settings.legend, keys.length, context),

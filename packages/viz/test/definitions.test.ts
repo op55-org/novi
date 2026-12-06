@@ -2,7 +2,14 @@ import { readdirSync } from "node:fs";
 import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import { BUILTIN_IDS, type ChartDrawing, type Drawing } from "../src/index.ts";
+import {
+  accepts,
+  BUILTIN_IDS,
+  type ChartDrawing,
+  type Drawing,
+  family,
+  isAdditive,
+} from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { draw, interactiveContext, registry, render } from "./helpers.ts";
 
@@ -204,5 +211,38 @@ describe("a grouping named like a CSS color", () => {
     const data = orders();
     const drawn = await draw("boxplot", data, { x: "tan", y: "total" });
     expect(() => render(drawn.drawing, data)).not.toThrow();
+  });
+});
+
+describe("a picker", () => {
+  it("does not offer a key where its chart refuses one: a scatter's numbers, a box plot's columns, a table's bars", async () => {
+    const result = fixtures.rawOrders(20);
+    const id = result.columns.find((column) => column.name === "id");
+    if (id === undefined) throw new Error("rawOrders has an id");
+    const pickers: Record<string, readonly string[] | undefined> = {
+      scatter: undefined,
+      boxplot: undefined,
+      table: ["bars"],
+    };
+    for (const [type, only] of Object.entries(pickers)) {
+      const { panel } = await registry.load(type);
+      for (const section of panel.sections) {
+        for (const control of section.controls) {
+          if (control.kind !== "column" || (only && !only.includes(control.key))) continue;
+          const facts = {
+            role: id.role,
+            family: family(id),
+            semanticType: id.semanticType,
+            additive: isAdditive(id),
+          };
+          expect(accepts(control.accepts, facts), `${type} ${control.label}`).toBe(false);
+          // And a key it does not offer is one it refuses.
+          const stored = { [control.key]: control.max === 1 ? "id" : ["id"] };
+          await expect(draw(type, result, stored), control.label).rejects.toThrow(
+            /can no longer be used there/,
+          );
+        }
+      }
+    }
   });
 });

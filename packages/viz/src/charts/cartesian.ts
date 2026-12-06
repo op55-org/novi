@@ -205,7 +205,20 @@ export function resolveCartesian(
     reader.issues.push({
       key: "stack",
       column: unstackable.name,
-      message: `Stacking adds values up, and "${unstackable.displayName}" does not add up; the values are drawn ${kind === "area" ? "overlapping" : "side by side"}.`,
+      message:
+        kind === "area"
+          ? "Stacking adds values up, and {column} does not add up; the values are drawn overlapping."
+          : "Stacking adds values up, and {column} does not add up; the values are drawn side by side.",
+    });
+    stack = "none";
+  }
+  // Herceg piles an area's layers each on the one before, which is a signed
+  // stack only where the values have one sign: values of both are drawn
+  // overlapping, each from zero. Bars it stacks positive up, negative down.
+  if (stack !== "none" && kind === "area" && bothSigns(stats, yDrawn)) {
+    reader.issues.push({
+      key: "stack",
+      message: "Stacking areas needs values of one sign; the values are drawn overlapping.",
     });
     stack = "none";
   }
@@ -296,6 +309,14 @@ export function resolveCartesian(
   return { settings, issues: reader.issues };
 }
 
+/** Whether the columns' numbers, together, hold values below zero and above it. */
+function bothSigns(stats: ResultStats, names: readonly string[]): boolean {
+  const ends = names.map((name) => statsOf(stats, name));
+  const below = ends.some(({ min }) => typeof min === "number" && min < 0);
+  const above = ends.some(({ max }) => typeof max === "number" && max > 0);
+  return below && above;
+}
+
 /** Whether a column's numbers are all zero or more (none counts). */
 function nonNegativeStats(stats: ResultStats, name: string): boolean {
   const { min } = statsOf(stats, name);
@@ -357,7 +378,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension" },
       min: 1,
       max: 1,
-      titles: [kind === "row" ? "yTitle" : "xTitle"],
+      owns: [kind === "row" ? "yTitle" : "xTitle"],
     },
     {
       kind: "column",
@@ -366,7 +387,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "measure", families: ["number"] },
       min: kind === "combo" ? 2 : 1,
       max: 12,
-      titles: [kind === "row" ? "xTitle" : "yTitle"],
+      owns: [kind === "row" ? "xTitle" : "yTitle"],
     },
   ];
   if (kind !== "combo") {
@@ -377,6 +398,8 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       accepts: { role: "dimension", families: ["string", "boolean", "number"] },
       min: 0,
       max: 1,
+      // Its values are the series: what is set for each is set for them.
+      owns: ["seriesSettings"],
     });
   }
   const display: PanelControl[] = [];
@@ -1122,7 +1145,7 @@ export function buildCartesian(
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
   const options: ChartConfig = {
-    ...baseOptions(input, settings, { issues }),
+    ...baseOptions(input, settings),
     fields,
     marks: drawn.marks,
     scales: { color: scale },
@@ -1207,6 +1230,9 @@ function valueExtents(
     high[row] = Number.isNaN(high[row] ?? Number.NaN) ? to : Math.max(high[row] ?? to, to);
   };
   const values = measures.map((name) => data.numbers(name));
+  // A row a time or number axis cannot place is left out, so it reaches nowhere.
+  const along = data.kind(x) === "category" ? undefined : data.numbers(x);
+  const placed = (row: number) => along === undefined || Number.isFinite(along[row] ?? Number.NaN);
   const stacked =
     settings.stack !== "none" && (kind === "bar" || kind === "row" || kind === "area");
   if (!stacked) {
@@ -1216,7 +1242,7 @@ function valueExtents(
       const point = kind === "line" || (kind === "combo" && display === "line");
       for (let row = 0; own && row < data.length; row++) {
         const value = own[row] ?? Number.NaN;
-        if (!Number.isFinite(value)) continue;
+        if (!Number.isFinite(value) || !placed(row)) continue;
         widen(row, point ? value : Math.min(0, value), point ? value : Math.max(0, value));
       }
     });
@@ -1226,9 +1252,9 @@ function valueExtents(
   const rank = new Map(seriesOrder.map((key, index) => [key, index]));
   const layer = (row: number) =>
     series === undefined ? 0 : (rank.get(String(data.value(series, row))) ?? seriesOrder.length);
-  const rows = Array.from({ length: data.length }, (_, row) => row).sort(
-    (a, b) => layer(a) - layer(b) || a - b,
-  );
+  const rows = Array.from({ length: data.length }, (_, row) => row)
+    .filter(placed)
+    .sort((a, b) => layer(a) - layer(b) || a - b);
   const wholes = new Map<string, number>();
   if (settings.stack === "normalized") {
     for (const row of rows) {

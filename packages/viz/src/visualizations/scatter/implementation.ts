@@ -62,9 +62,12 @@ export interface ScatterSettings extends CommonSettings, AxesSettings, GoalSetti
   seriesSettings: Record<string, SeriesSettings>;
 }
 
+/** Keys name rows; they are no amount to place or size a point by. */
+const KEYS = ["key", "foreign-key"];
+
 /** Numbers worth placing: not identifiers. */
 const numeric = (column: VizColumn) =>
-  isNumber(column) && column.semanticType !== "key" && column.semanticType !== "foreign-key";
+  isNumber(column) && !KEYS.includes(column.semanticType ?? "");
 
 export const implementation: VisualizationImplementation<ScatterSettings> = {
   panel: {
@@ -76,25 +79,25 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             kind: "column",
             key: "x",
             label: "X axis",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 1,
             max: 1,
-            titles: ["xTitle"],
+            owns: ["xTitle"],
           },
           {
             kind: "column",
             key: "y",
             label: "Y axis",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 1,
             max: 1,
-            titles: ["yTitle"],
+            owns: ["yTitle"],
           },
           {
             kind: "column",
             key: "size",
             label: "Bubble size",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 0,
             max: 1,
           },
@@ -105,6 +108,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
+            owns: ["seriesSettings"],
           },
         ],
       },
@@ -324,7 +328,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       fields,
       marks,
       scales: { color: scale },

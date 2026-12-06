@@ -1,7 +1,8 @@
+import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import { type StoredSettings, staleSettings } from "../src/index.ts";
-import { draw } from "./helpers.ts";
+import { resolveSettings, resultStats, type StoredSettings, staleSettings } from "../src/index.ts";
+import { draw, registry } from "./helpers.ts";
 
 /**
  * A chart is never drawn as something it was not saved as: a column saved
@@ -96,6 +97,7 @@ describe("a chart whose saved column is gone", () => {
       {
         key: "yScale",
         message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+        source: "A logarithmic axis needs values above zero on lines; the axis is linear.",
       },
     ]);
   });
@@ -107,5 +109,86 @@ describe("a chart whose saved column is gone", () => {
     });
     expect(drawn.changed).toEqual([]);
     expect(drawn.drawing.kind).toBe("chart");
+  });
+});
+
+/**
+ * The reviewer's rows, two points each of a team and of a region, the team
+ * of one named as the region of the other; and a third, so a grouping of
+ * two values colors the points when none is chosen.
+ */
+const teamsAndRegions = (team = "team") =>
+  fixtures.makeResult(
+    [
+      { name: "x", displayName: "X", baseType: "integer", kind: "aggregation" },
+      { name: "y", displayName: "Y", baseType: "integer", kind: "aggregation" },
+      { name: team, displayName: "Team", baseType: "string" },
+      { name: "region", displayName: "Region", baseType: "string" },
+    ],
+    [
+      [1, 10, "A", "B"],
+      [2, 20, "B", "A"],
+      [3, 30, "A", "A"],
+    ],
+  );
+
+/** A result with one column renamed: the column it had is gone. */
+const without = (result: ResultSet, column: string): ResultSet => ({
+  ...result,
+  runId: `${result.runId}-without-${column}`,
+  columns: result.columns.map((entry) =>
+    entry.name === column ? { ...entry, name: `${column}_now`, displayName: "Now" } : entry,
+  ),
+});
+
+const ALPHA = { A: { title: "Team Alpha", color: "#e0464f" } };
+
+describe("what is set for each series", () => {
+  const seriesOf = async (settings: StoredSettings, result = teamsAndRegions()) => {
+    const { drawing } = await draw("scatter", result, settings);
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    return drawing.series.map(({ key, label, color }) => ({ key, label, color }));
+  };
+  const alpha = { key: "A", label: "Team Alpha", color: "#e0464f" };
+
+  it("is the series' of the column it was set for", async () => {
+    expect(await seriesOf({ color: "team", seriesSettings: ALPHA })).toContainEqual(alpha);
+  });
+
+  it("is not read where that column is drawn no longer, and the chart says which is gone", async () => {
+    const result = without(teamsAndRegions(), "team");
+    const stored = { color: "team", seriesSettings: ALPHA };
+    const resolved = resolveSettings(
+      await registry.load("scatter"),
+      result.columns,
+      resultStats(result),
+      stored,
+    ).settings as { color: string | null; seriesSettings: object };
+    // Another column colors the points in its place, with nothing set for its A.
+    expect(resolved.color).toBe("team_now");
+    expect(resolved.seriesSettings).toEqual({});
+    const error = await refusal(draw("scatter", result, stored));
+    expect(staleSettings(error)?.map((entry) => entry.column)).toEqual(["team"]);
+  });
+
+  it("saved before series kept their column, is the stored column's, else the one drawn", async () => {
+    expect(await seriesOf({ color: "region", seriesSettings: ALPHA })).toContainEqual(alpha);
+    // Nothing stored for the color: the team colors the points, and its A is named.
+    expect(await seriesOf({ seriesSettings: ALPHA })).toContainEqual(alpha);
+  });
+
+  it("where the series are measures, is each measure's, through choosing again", async () => {
+    // Saved as two lines, one named Revenue; the results no longer hold it.
+    const saved = {
+      y: ["sum_total", "count"],
+      seriesSettings: { sum_total: { title: "Revenue" } },
+    };
+    const result = without(fixtures.revenueByMonth(), "sum_total");
+    const error = await refusal(draw("line", result, saved));
+    expect(error).toMatchObject({ message: "Y axis: “Revenue” is no longer in the results." });
+    // Chosen again: the measure in its place is not drawn under its name.
+    const again = await draw("line", result, { ...saved, y: ["avg_total", "count"] });
+    if (again.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(again.drawing.series.map((entry) => entry.label)).toEqual(["Average of Total", "Count"]);
   });
 });

@@ -38,10 +38,10 @@ export const implementation: VisualizationImplementation<CartesianSettings> = {
       if (barsOn("left").length > 0) {
         for (const name of barsOn("right")) {
           settings[name] = { ...settings[name], display: "line" };
-          const column = columns.find((each) => each.name === name);
           issues.push({
             key: "seriesSettings",
-            message: `Bars on both axes would cover each other; "${settings[name]?.title ?? column?.displayName ?? name}" is drawn as a line.`,
+            column: name,
+            message: "Bars on both axes would cover each other; {column} is drawn as a line.",
           });
         }
       }

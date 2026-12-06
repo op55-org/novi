@@ -1,0 +1,212 @@
+import { type ResultSet, valueAt } from "@novi/core";
+import { type ChartDrawing, type HercegTable, isEmptyKey, type MarkInfo } from "../src/index.ts";
+import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { fieldOf, type Spec, specOf } from "./accounting.ts";
+
+/**
+ * What a chart hands Herceg, against its result, digit for digit: each row
+ * of each data mark's table is a row of the result, every field the mark
+ * reads holding that row's value exactly. Pixels cannot tell 100 from
+ * 100.4; this can, and it holds for every mark, those whose drawing the
+ * suite does not read (a heatmap's cells, a box plot's boxes, a Sankey's
+ * flows, a radar's points, a map's points) among them.
+ *
+ * A mark's table may reshape the result only as Herceg's rules for the
+ * mark allow, each said here: a row the drawing declares filled in
+ * (`MarkInfo.filled`) stands for no row and holds no amount; a pie's
+ * "Other" holds the sum of the slices it gathers; a histogram's row of a
+ * bin the query made may stand anywhere in that bin.
+ */
+
+/** The fields a mark places by, or sizes or colors with: every channel that reads a field. */
+const CHANNELS = [
+  "x",
+  "y",
+  "series",
+  "category",
+  "value",
+  "source",
+  "target",
+  "size",
+  "latitude",
+  "longitude",
+  "open",
+  "high",
+  "low",
+  "close",
+  "color",
+  "weight",
+] as const;
+
+/** A value as a key: digits for a number, the text, `true` or `false`, or none. */
+type Key = string;
+const NONE = "\u0000none";
+
+function resultKey(value: string | number | boolean | null): Key {
+  if (value === null) return NONE;
+  if (typeof value === "number") return Number.isNaN(value) ? NONE : String(value);
+  return String(value);
+}
+
+function tableKey(table: HercegTable, field: string, row: number): Key {
+  if (table.kind(field) === "category") {
+    const { codes, dictionary } = table.categories(field);
+    const label = dictionary[codes[row] ?? -1];
+    return label === undefined || isEmptyKey(label) ? NONE : label;
+  }
+  const value = table.numbers(field)[row] ?? Number.NaN;
+  return Number.isNaN(value) ? NONE : String(value);
+}
+
+/** The fields a mark's spec reads, as channels name them: one, a list, or `{ field }`. */
+function channelFields(spec: Spec): string[] {
+  const out = new Set<string>();
+  for (const channel of CHANNELS) {
+    const value = spec[channel];
+    if (Array.isArray(value)) {
+      for (const entry of value) if (typeof entry === "string") out.add(entry);
+    } else {
+      const one = fieldOf(spec, channel);
+      if (one !== undefined) out.add(one);
+    }
+  }
+  const encode = spec.encode;
+  if (encode !== null && typeof encode === "object" && "color" in encode) {
+    const color = fieldOf(encode as Spec, "color");
+    if (color !== undefined) out.add(color);
+  }
+  const path = spec.path;
+  if (Array.isArray(path)) for (const entry of path) if (typeof entry === "string") out.add(entry);
+  return [...out];
+}
+
+/** Faults of what each data mark of a chart hands Herceg, against the result. */
+export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string[] {
+  const faults: string[] = [];
+  for (const mark of drawing.options.marks) {
+    const spec = specOf(mark);
+    const id = typeof spec?.id === "string" ? spec.id : undefined;
+    const info = id === undefined ? undefined : drawing.marks[id];
+    if (spec === undefined || info === undefined) continue;
+    faults.push(...markFaults(spec, info, result));
+  }
+  return faults;
+}
+
+function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
+  const { table } = info;
+  const id = String(spec.id);
+  const names = new Set(result.columns.map((column) => column.name));
+  const fields = channelFields(spec).filter((field) => names.has(field) && has(table, field));
+  if (fields.length === 0) return [];
+  const data = new Map(
+    fields.map((field) => [field, result.data[result.columns.findIndex((c) => c.name === field)]]),
+  );
+  const resultAt = (field: string, row: number): Key => {
+    const own = data.get(field);
+    return own === undefined ? NONE : resultKey(valueAt(own, row));
+  };
+  // A histogram's bins the query made: a row stands anywhere in its own bin.
+  const bins =
+    spec.type === "histogram" && spec.bins !== null && typeof spec.bins === "object"
+      ? (spec.bins as { step?: unknown; start?: unknown })
+      : undefined;
+  const step = typeof bins?.step === "number" ? bins.step : undefined;
+  const start = typeof bins?.start === "number" ? bins.start : 0;
+  const binned = step !== undefined ? fieldOf(spec, "x") : undefined;
+  const binOf = (key: Key): Key =>
+    key === NONE || step === undefined
+      ? key
+      : String(Math.floor((Number(key) - start) / step + 1e-9));
+  const keyOf = (row: number, at: (field: string, row: number) => Key) =>
+    JSON.stringify(
+      fields.map((field) => (field === binned ? binOf(at(field, row)) : at(field, row))),
+    );
+
+  // The result's rows by their values of the fields the mark reads.
+  const rows = new Map<string, number>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const key = keyOf(row, resultAt);
+    rows.set(key, (rows.get(key) ?? 0) + 1);
+  }
+  const category = fieldOf(spec, "category");
+  const value = fieldOf(spec, "value");
+  const faults: string[] = [];
+  const strays: string[] = [];
+  for (let row = 0; row < table.length; row++) {
+    if (info.filled?.[row]) {
+      // Filled in: no row of the result, so no amount.
+      for (const field of fields) {
+        if (table.kind(field) !== "number") continue;
+        const amount = table.numbers(field)[row] ?? Number.NaN;
+        if (amount !== 0 && !Number.isNaN(amount) && !isPlace(spec, field)) {
+          faults.push(`${id} fills in a row with ${field} ${amount}, standing for no row`);
+        }
+      }
+      continue;
+    }
+    if (spec.type === "pie" && category !== undefined && tableKey(table, category, row) === OTHER) {
+      if (value !== undefined) faults.push(...otherFaults(table, row, category, value, result));
+      continue;
+    }
+    const key = keyOf(row, (field, at) => tableKey(table, field, at));
+    const left = rows.get(key) ?? 0;
+    if (left > 0) rows.set(key, left - 1);
+    else strays.push(describe(fields, key));
+  }
+  if (strays.length > 0) {
+    faults.push(
+      `${id} hands Herceg ${strays.length} rows the result does not hold (${strays.slice(0, 2).join("; ")})`,
+    );
+  }
+  return faults;
+}
+
+/** Whether a field places a mark (a position), rather than sizing it. */
+function isPlace(spec: Spec, field: string): boolean {
+  const along = spec.orient === "y" ? "y" : "x";
+  return fieldOf(spec, along) === field || fieldOf(spec, "series") === field;
+}
+
+/** A pie's "Other": the sum of the result's amounts of the slices the table does not draw apart. */
+function otherFaults(
+  table: HercegTable,
+  at: number,
+  category: string,
+  value: string,
+  result: ResultSet,
+): string[] {
+  const apart = new Set<string>();
+  for (let row = 0; row < table.length; row++) {
+    if (row !== at) apart.add(tableKey(table, category, row));
+  }
+  const names = result.data[result.columns.findIndex((column) => column.name === category)];
+  const amounts = result.data[result.columns.findIndex((column) => column.name === value)];
+  let sum = 0;
+  for (let row = 0; names && amounts && row < result.rowCount; row++) {
+    const amount = valueAt(amounts, row);
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) continue;
+    if (!apart.has(resultKey(valueAt(names, row)))) sum += amount;
+  }
+  const drawn = table.numbers(value)[at] ?? Number.NaN;
+  return Math.abs(drawn - sum) <= Math.abs(sum) * 1e-12
+    ? []
+    : [`the gathered slice holds ${drawn} for slices of ${sum}`];
+}
+
+/** Whether a table has a field. */
+function has(table: HercegTable, field: string): boolean {
+  try {
+    table.kind(field);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function describe(fields: readonly string[], key: string): string {
+  const values = JSON.parse(key) as string[];
+  return fields
+    .map((field, index) => `${field} ${values[index] === NONE ? "none" : values[index]}`)
+    .join(", ");
+}

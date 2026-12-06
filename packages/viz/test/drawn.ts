@@ -78,6 +78,14 @@ export interface DrawingRead {
   texts: string[];
   /** The texts outside the plots (ticks, titles, legends), with where they are anchored. */
   labels: { text: string; x: number; y: number; anchor: string }[];
+  /** The legend's entries: each swatch's color and the text written after it, where it stands. */
+  legend: { fill: string; text: string; x: number; y: number }[];
+  /**
+   * A hidden value axis read another way (see `withHiddenAxesRead` in
+   * `placed.ts`): the value at a pixel along a side, read off the same
+   * chart drawn with the axis shown.
+   */
+  hidden?: (side: AxisSide, log: boolean) => ((pixel: number) => number) | undefined;
 }
 
 const attribute = (attributes: string, name: string): string | undefined =>
@@ -129,7 +137,10 @@ export function readDrawing(svg: string): DrawingRead {
       decoded(match[1] ?? ""),
     ),
     labels: [],
+    legend: [],
   };
+  // A legend's swatches: small squares outside the plots, each before its text.
+  const swatches: { x: number; y: number; size: number; fill: string }[] = [];
   // Groups open and close around the shapes: what each is clipped to and filled with.
   const stack: { plot: Rect | undefined; fill: string | undefined }[] = [];
   for (const match of svg.matchAll(/<(\/?)(\w+)([^>]*?)(\/?)>/g)) {
@@ -160,6 +171,18 @@ export function readDrawing(svg: string): DrawingRead {
         y: number(own, "y"),
         anchor: attribute(own, "text-anchor") ?? "start",
       });
+      continue;
+    }
+    if (tag === "rect" && plot === undefined) {
+      const size = number(own, "width");
+      if (size > 0 && size <= 16 && Math.abs(number(own, "height") - size) < 0.01) {
+        swatches.push({
+          x: number(own, "x"),
+          y: number(own, "y"),
+          size,
+          fill: attribute(own, "fill") ?? group?.fill ?? "black",
+        });
+      }
       continue;
     }
     if (plot === undefined) continue;
@@ -211,6 +234,16 @@ export function readDrawing(svg: string): DrawingRead {
           read.polygons.push({ points: subpath.points, fill, plot });
         }
       }
+    }
+  }
+  // Each swatch's text is the nearest after it on its line.
+  for (const swatch of swatches) {
+    const middle = swatch.y + swatch.size / 2;
+    const text = read.labels
+      .filter((label) => label.x > swatch.x && Math.abs(label.y - middle) <= swatch.size)
+      .sort((a, b) => a.x - b.x)[0];
+    if (text !== undefined) {
+      read.legend.push({ fill: swatch.fill, text: text.text, x: text.x, y: text.y });
     }
   }
   return read;
@@ -476,13 +509,16 @@ function ticksOf(read: DrawingRead, side: AxisSide): { value: number; at: number
 
 /**
  * A value axis read from its ticks: the value at a pixel along it, linear,
- * or logarithmic (`log`). Undefined where fewer than two ticks say.
+ * or logarithmic (`log`), or as the drawing's `hidden` reads it where the
+ * axis is hidden. Undefined where fewer than two ticks say.
  */
 export function axisMap(
   read: DrawingRead,
   side: AxisSide,
   log = false,
 ): ((pixel: number) => number) | undefined {
+  const hidden = read.hidden?.(side, log);
+  if (hidden !== undefined) return hidden;
   const ticks = ticksOf(read, side)
     .filter((tick) => !log || tick.value > 0)
     .sort((a, b) => a.at - b.at);

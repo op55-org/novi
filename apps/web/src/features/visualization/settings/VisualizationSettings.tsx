@@ -1,13 +1,14 @@
 import "./settings.css";
 import type { ResultSet } from "@novi/core";
-import type {
-  PanelControl,
-  PanelSection,
-  PerColumnControl,
-  PerSeriesControl,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
+import {
+  type PanelControl,
+  type PanelSection,
+  type PerColumnControl,
+  type PerSeriesControl,
+  resolveSettings,
+  type SeriesInfo,
+  type StoredSettings,
+  type VisualizationImplementation,
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
@@ -31,7 +32,7 @@ import {
   ToggleSetting,
 } from "./controls.tsx";
 import { FormatSetting } from "./FormatSetting.tsx";
-import { keepTitlesWithColumns } from "./titles.ts";
+import { keepOwnedWithColumns } from "./owned.ts";
 
 export interface VisualizationSettingsProps {
   /** The result the settings are resolved against; none while the first run goes. */
@@ -74,7 +75,7 @@ export function VisualizationSettings({
     () =>
       ready === null || result === undefined
         ? null
-        : ready.resolve(result.columns, statsOf(result), settings),
+        : resolveSettings(ready, result.columns, statsOf(result), settings, t),
     [ready, result, settings],
   );
   const hasSeries =
@@ -122,10 +123,10 @@ export function VisualizationSettings({
     stored: settings,
     resolved: resolved.settings,
     series,
-    // A title written for a column stays with it (`ColumnControl.titles`).
+    // What was written for a column stays with it (`ColumnControl.owns`).
     set: (path, value) =>
       onChange(
-        keepTitlesWithColumns(
+        keepOwnedWithColumns(
           ready.panel,
           settings,
           setAt(settings, path, value),
@@ -135,7 +136,7 @@ export function VisualizationSettings({
       ),
     reset: (path) =>
       onChange(
-        keepTitlesWithColumns(
+        keepOwnedWithColumns(
           ready.panel,
           settings,
           removeAt(settings, path),

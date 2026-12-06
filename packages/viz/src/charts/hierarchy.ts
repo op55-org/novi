@@ -73,6 +73,8 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: levels.min,
             max: levels.max,
+            // The outermost grouping's values are the series a tree colors.
+            ...(kind === "funnel" ? {} : { owns: ["seriesSettings"] }),
           },
           {
             kind: "column",
@@ -203,7 +205,7 @@ export function buildHierarchy(
     });
   }
   const options: ChartConfig = {
-    ...baseOptions(input, settings, { issues }),
+    ...baseOptions(input, settings),
     fields,
     marks: [mark],
     ...(kind === "funnel" ? {} : { scales: { color: scale } }),

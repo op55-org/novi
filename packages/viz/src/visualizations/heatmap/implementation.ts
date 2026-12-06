@@ -34,7 +34,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
             accepts: { role: "dimension" },
             min: 1,
             max: 1,
-            titles: ["xTitle"],
+            owns: ["xTitle"],
           },
           {
             kind: "column",
@@ -43,7 +43,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
             accepts: { role: "dimension" },
             min: 1,
             max: 1,
-            titles: ["yTitle"],
+            owns: ["yTitle"],
           },
           {
             kind: "column",
@@ -115,7 +115,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
     const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       marks: [
         heatmap(rows, {
           id: "heatmap",

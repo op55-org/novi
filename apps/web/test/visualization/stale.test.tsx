@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Visualization, VisualizationSettings } from "../../src/features/visualization/index.ts";
-import { keepTitlesWithColumns } from "../../src/features/visualization/settings/titles.ts";
+import { keepOwnedWithColumns } from "../../src/features/visualization/settings/owned.ts";
 import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /**
@@ -40,6 +40,22 @@ describe("a visualization saved with a column that is gone", () => {
     expect(container.querySelector("[role=figure]")).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Choose again" }));
     expect(edit).toHaveBeenCalledTimes(1);
+  });
+
+  it("is named in the settings panel as beside the drawing", async () => {
+    renderWithRegistry(
+      <VisualizationSettings
+        result={fixtures.ordersByStatus()}
+        type="bar"
+        settings={saved}
+        onChange={() => {}}
+      />,
+    );
+    const note = await screen.findByRole("note");
+    expect(within(note).getByRole("listitem").textContent).toBe(
+      "Y axis: “Revenue” is no longer in the results.",
+    );
+    expect(note.textContent).not.toContain("sum_total");
   });
 
   it("says which where the page cannot edit, with nothing to press", async () => {
@@ -106,7 +122,7 @@ describe("a title written for a column", () => {
   it("goes when another column is chosen", async () => {
     const result = fixtures.revenueByMonth();
     const before = { y: ["sum_total"], yTitle: "Revenue" };
-    const after = keepTitlesWithColumns(
+    const after = keepOwnedWithColumns(
       await panelOf("bar"),
       before,
       { ...before, y: ["count"] },
@@ -119,7 +135,7 @@ describe("a title written for a column", () => {
   it("stays when the same column is chosen again", async () => {
     const result = fixtures.revenueByMonth();
     const before = { y: ["sum_total"], yTitle: "Revenue" };
-    const after = keepTitlesWithColumns(
+    const after = keepOwnedWithColumns(
       await panelOf("bar"),
       before,
       before,
@@ -131,7 +147,7 @@ describe("a title written for a column", () => {
 
   it("keeps the column it was written for chosen when that was automatic", async () => {
     const result = fixtures.revenueByMonth();
-    const after = keepTitlesWithColumns(
+    const after = keepOwnedWithColumns(
       await panelOf("bar"),
       {},
       { yTitle: "Revenue" },
@@ -143,7 +159,7 @@ describe("a title written for a column", () => {
 
   it("keeps a number's column for its label", async () => {
     const result = fixtures.totalRevenue();
-    const after = keepTitlesWithColumns(
+    const after = keepOwnedWithColumns(
       await panelOf("number"),
       {},
       { label: "Revenue" },

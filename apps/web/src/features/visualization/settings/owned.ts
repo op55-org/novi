@@ -4,19 +4,20 @@ import { removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
 import { resolvedAt } from "./context.ts";
 
 /**
- * Stored settings after a change at `path`, with titles kept with the
- * columns they were written for (`ColumnControl.titles`): choosing a
- * column in a picker removes the titles stored with the column it held
- * before, and writing a title while its picker chooses automatically
- * stores the column it chose, so a title never passes to another column.
+ * Stored settings after a change at `path`, with what was written for a
+ * column kept with that column (`ColumnControl.owns`: a title, the settings
+ * of each series its values name): choosing a column in a picker removes
+ * what was stored with the column it held before, and writing such a
+ * setting while its picker chooses automatically stores the column it
+ * chose, so nothing written for one column passes to another.
  *
- * Which column a title was written for is what `before` stores, never
+ * Which column a setting was written for is what `before` stores, never
  * what the settings resolved to: where the stored column is gone, the
  * resolved one is a stand-in, and choosing it is choosing another column.
  * `resolved` are the complete settings before the change, read only to
- * store the column a title is written for.
+ * store the column a setting is written for.
  */
-export function keepTitlesWithColumns(
+export function keepOwnedWithColumns(
   panel: SettingsPanel,
   before: StoredSettings,
   after: StoredSettings,
@@ -24,24 +25,26 @@ export function keepTitlesWithColumns(
   resolved: unknown,
 ): StoredSettings {
   const [key, ...rest] = path;
-  if (key === undefined || rest.length > 0) return after;
+  if (key === undefined) return after;
   const pickers = panel.sections.flatMap((section) =>
     section.controls.filter(
       (control): control is ColumnControl =>
-        control.kind === "column" && (control.titles?.length ?? 0) > 0,
+        control.kind === "column" && (control.owns?.length ?? 0) > 0,
     ),
   );
   let next = after;
-  const picker = pickers.find((control) => control.key === key);
+  const picker = rest.length === 0 ? pickers.find((control) => control.key === key) : undefined;
   if (picker) {
     const chosen = storedAt(after, [key]);
     const held = storedAt(before, [key]);
     if (chosen === undefined || JSON.stringify(chosen) !== JSON.stringify(held)) {
-      for (const title of picker.titles ?? []) next = removeAt(next, [title]);
+      for (const owned of picker.owns ?? []) next = removeAt(next, [owned]);
     }
     return next;
   }
-  const owner = pickers.find((control) => control.titles?.includes(key));
+  // Written for the column chosen: keep that column chosen. Where it chooses
+  // none (series that are measures), the setting is each measure's own.
+  const owner = pickers.find((control) => control.owns?.includes(key));
   if (owner && storedAt(after, [key]) !== undefined && storedAt(after, [owner.key]) === undefined) {
     const column = resolvedAt(resolved, [owner.key]);
     if (isColumns(column)) next = setAt(next, [owner.key], column);

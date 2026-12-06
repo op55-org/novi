@@ -94,7 +94,7 @@ describe("downloading a question's rows", () => {
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("radio", { name: "Table" }));
-    await screen.findByText("Showing the first 2 rows");
+    expect((await screen.findByRole("note")).textContent).toContain("Showing the first 2 rows.");
     await user.click(await screen.findByRole("button", { name: "Download all rows" }));
     await waitFor(() => expect(api.downloads).toHaveLength(1));
     expect(api.downloads[0]?.body).toEqual({ format: "csv" });

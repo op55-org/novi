@@ -42,7 +42,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
-            titles: ["xTitle"],
+            owns: ["xTitle"],
           },
           {
             kind: "column",
@@ -52,7 +52,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             accepts: { role: "measure", families: ["number"], additive: true },
             min: 0,
             max: 1,
-            titles: ["yTitle"],
+            owns: ["yTitle"],
           },
           {
             kind: "number",
@@ -176,7 +176,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     }
     const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
-      ...baseOptions(input, settings, { issues }),
+      ...baseOptions(input, settings),
       marks: [mark],
       legend: false,
       x: {

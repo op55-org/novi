@@ -41,12 +41,17 @@ export function unmet(value: number, need: Need): DrawingIssueReason | undefined
   return undefined;
 }
 
-const MESSAGES: Record<DrawingIssueReason, string> = {
+/**
+ * What a drawing says of rows it does not draw as they are, by reason, in
+ * English: `{count}` rows, `{column}` the column's name, `{place}` the
+ * columns a place is of.
+ */
+export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   missing: "{count} rows have no {column} and are not shown.",
   infinite: "{count} rows have an infinite {column} and are not shown.",
   negative: "{count} rows have a negative {column} and are not shown.",
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
-  repeated: "{count} rows repeat the place of a later row and are not shown.",
+  repeated: "{count} rows have the same {place} as a later row; the later one is shown.",
   cycle: "{count} rows flow back to where they came from and are not shown.",
   "outside-range":
     "{count} rows have an open or close outside their low and high and are not shown.",
@@ -54,11 +59,32 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
   earlier: "{count} earlier periods are not shown.",
   "shown-as-zero": "{count} cells have no {column} and show 0.",
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
-  shared: "{count} rows share a cell, and their {column} does not add up: it is not shown.",
+  shared: "{count} rows share a cell, and values of {column} cannot be combined.",
+  gathered: "{count} smaller slices are gathered as “{other}”.",
 };
 
-/** Reasons whose rows are drawn, only not as they are: cut off at a set end, or drawn as zero. */
-const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set(["cut-off", "shown-as-zero"]);
+/** A dial's ends are its own, not an axis': what its rows past them are said in. */
+export const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
+
+/**
+ * Reasons whose rows are drawn, only not as they are: cut off at a set
+ * end, drawn as zero, or gathered with others into one part.
+ */
+export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
+  "cut-off",
+  "shown-as-zero",
+  "gathered",
+]);
+
+/** What else an issue's words say, besides its rows and column. */
+export interface IssueDetail {
+  /** The columns a place is of, where rows repeat a place (`repeated`). */
+  place?: readonly string[];
+  /** Where the ends rows pass are: an axis' (the default), or a dial's (`cut-off`). */
+  ends?: "axis" | "dial";
+  /** What is counted, where it is not rows: a pie's slices gathered (`gathered`). */
+  count?: number;
+}
 
 /**
  * The issues of one drawing, as they are found: rows counted by reason and
@@ -68,7 +94,12 @@ export class IssueList {
   readonly #say: Translate;
   readonly #fields: readonly FieldRule[];
   readonly #columns: readonly VizColumn[];
-  readonly #found: { reason: DrawingIssueReason; column: string; rows: number }[] = [];
+  readonly #found: {
+    reason: DrawingIssueReason;
+    column: string;
+    rows: number;
+    detail: IssueDetail;
+  }[] = [];
 
   constructor(input: Pick<BuildInput<unknown>, "context" | "fields" | "result">) {
     this.#say = wordsOf(input.context);
@@ -77,11 +108,13 @@ export class IssueList {
   }
 
   /** Counts `rows` more rows left out for a reason, by a column. */
-  add(reason: DrawingIssueReason, column: string, rows: number): void {
+  add(reason: DrawingIssueReason, column: string, rows: number, detail: IssueDetail = {}): void {
     if (rows <= 0) return;
     const same = this.#found.find((entry) => entry.reason === reason && entry.column === column);
-    if (same) same.rows += rows;
-    else this.#found.push({ reason, column, rows });
+    if (same) {
+      same.rows += rows;
+      if (detail.count !== undefined) same.detail.count = (same.detail.count ?? 0) + detail.count;
+    } else this.#found.push({ reason, column, rows, detail: { ...detail } });
   }
 
   /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
@@ -102,23 +135,34 @@ export class IssueList {
       ...this.#found.filter((entry) => !DRAWN_OTHERWISE.has(entry.reason)),
       ...this.#found.filter((entry) => DRAWN_OTHERWISE.has(entry.reason)),
     ];
-    return ordered.map(({ reason, column, rows }) => {
-      const found = columnNamed(this.#columns, column);
-      const label = found ? labelOf(this.#fields, found) : column;
+    return ordered.map(({ reason, column, rows, detail }) => {
       // A tile's count is of every row; the others count the rows meant.
-      const count = reason === "beyond-first" ? rows + 1 : rows;
+      const count = detail.count ?? (reason === "beyond-first" ? rows + 1 : rows);
+      const source =
+        reason === "cut-off" && detail.ends === "dial" ? PAST_DIAL : ISSUE_MESSAGES[reason];
+      const place = (detail.place ?? []).map((name) => this.#label(name));
       return {
         rows,
         column,
         reason,
-        message: this.#say(MESSAGES[reason], { count, column: label }),
+        source,
+        message: this.#say(source, {
+          count,
+          column: this.#label(column),
+          place:
+            place.length === 2
+              ? this.#say("{first} and {second}", { first: place[0] ?? "", second: place[1] ?? "" })
+              : place.join(", "),
+          other: this.#say("Other"),
+        }),
       };
     });
   }
 
-  /** The messages, for a chart's description. */
-  get messages(): string[] {
-    return this.issues.map((issue) => issue.message);
+  /** The name people see for a column of the result. */
+  #label(name: string): string {
+    const found = columnNamed(this.#columns, name);
+    return found ? labelOf(this.#fields, found) : name;
   }
 }
 
@@ -213,7 +257,7 @@ export function rowsOf(
  * Leaves out each row flagged as drawn whose values of `fields` a later
  * drawn row repeats, as Herceg keeps the last row of a place (a radar's
  * spoke and shape, a heatmap's cell), and counts them as repeated by
- * `column`.
+ * `column`, saying the place is of `fields`.
  */
 export function leaveOutRepeated(
   source: HercegTable,
@@ -234,7 +278,7 @@ export function leaveOutRepeated(
     }
     last.set(place, row);
   }
-  issues.add("repeated", column, repeated);
+  issues.add("repeated", column, repeated, { place: fields });
 }
 
 /** The issue of a tile or dial showing one row of several: the others are not shown. */
