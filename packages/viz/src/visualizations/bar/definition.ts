@@ -7,7 +7,17 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import type { ResultStats } from "../../stats.ts";
-import { distinct, fit, misfit, NEEDS_GROUPING, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
+import {
+  axisGrouping,
+  barsAlong,
+  covering,
+  distinct,
+  fit,
+  misfit,
+  NEEDS_GROUPING,
+  NEEDS_NUMBER,
+  shapeOf,
+} from "../../suitability.ts";
 
 /** Vertical bars: best for a few categories. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
@@ -15,6 +25,11 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
   const x = shape.dimensions[0];
   if (!x) return misfit(NEEDS_GROUPING);
+  const along = axisGrouping(columns, stats, "bar");
+  const thin = along && barsAlong(along);
+  if (thin) return misfit(thin);
+  const covers = along && covering(columns, stats, along, true);
+  if (covers) return misfit(covers);
   if (shape.dimensions.length > 2) return fit(0.15);
   const values = distinct(stats, x);
   if (isTemporal(x)) return fit(0.7);

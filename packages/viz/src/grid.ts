@@ -1,4 +1,6 @@
 import {
+  type ColumnInput,
+  encodedCategory,
   type GroupAggregate,
   max,
   type RowView,
@@ -6,6 +8,8 @@ import {
   rowView,
   type Schema,
   sum,
+  table,
+  time,
 } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
@@ -87,11 +91,21 @@ export function pivotModelOptions(
 ): PivotGridModelOptions {
   const ops: Record<string, GroupAggregate> = {};
   const aggregates: Record<string, { title: string }> = {};
+  const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   for (const measure of drawing.measures) {
-    ops[measure.column] = drawing.cells === "value" ? max(measure.column) : sum(measure.column);
+    // A measure kept apart is never added: its cells of one row show it.
+    ops[measure.column] =
+      drawing.cells === "value" || apart.has(measure.column)
+        ? max(measure.column)
+        : sum(measure.column);
     aggregates[measure.column] = { title: measure.title };
   }
-  const pivot = pivotRows(rowView(table), {
+  const data = apart.size > 0 ? sharedCellsEmptied(table, drawing, apart) : table;
+  const fields = [
+    ...drawing.fields,
+    ...(drawing.apart ?? []).map((entry) => ({ match: entry.column, missing: entry.several })),
+  ];
+  const pivot = pivotRows(rowView(data), {
     rows: drawing.rows,
     pivot: drawing.pivot,
     ops,
@@ -100,10 +114,48 @@ export function pivotModelOptions(
   return {
     data: pivot,
     aggregates,
-    fields: drawing.fields,
+    fields,
     timeZone: drawing.timeZone,
     locale: drawing.locale,
   };
+}
+
+/**
+ * The table with the measures kept apart emptied in every row that shares
+ * its cell with another, so a cell of several of them shows none.
+ */
+function sharedCellsEmptied(
+  source: HercegTable,
+  drawing: PivotDrawing,
+  apart: ReadonlySet<string>,
+): HercegTable {
+  const key = (row: number) =>
+    JSON.stringify([source.value(drawing.rows, row), source.value(drawing.pivot, row)]);
+  const counts = new Map<string, number>();
+  for (let row = 0; row < source.length; row++) {
+    counts.set(key(row), (counts.get(key(row)) ?? 0) + 1);
+  }
+  const columns: Record<string, ColumnInput> = {};
+  for (const name of new Set([
+    drawing.rows,
+    drawing.pivot,
+    ...drawing.measures.map((m) => m.column),
+  ])) {
+    const kind = source.kind(name);
+    if (kind === "category") {
+      const own = source.categories(name);
+      columns[name] = encodedCategory(Int32Array.from(own.codes), [...own.dictionary]);
+      continue;
+    }
+    const values = Float64Array.from(source.numbers(name));
+    if (apart.has(name)) {
+      for (let row = 0; row < source.length; row++) {
+        if ((counts.get(key(row)) ?? 0) > 1) values[row] = Number.NaN;
+      }
+    }
+    columns[name] = kind === "time" ? time(values) : values;
+  }
+  return table(columns, { origin: source });
 }
 
 /** A cell of a table drawing's grid, as Herceg's grid model and its click name it. */

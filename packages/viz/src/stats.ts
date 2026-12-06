@@ -1,4 +1,4 @@
-import type { ColumnData, ResultSet } from "@novi/core";
+import { type ColumnData, type ResultSet, valueAt } from "@novi/core";
 
 /** Distinct values are counted up to this many; past it a column is "many-valued". */
 export const DISTINCT_CAP = 1000;
@@ -25,6 +25,14 @@ export interface ResultStats {
   rowCount: number;
   /** Whether a row or size limit cut the result short. */
   truncated: boolean;
+  /**
+   * Whether no two rows hold the same values of every grouping (dimension
+   * column): each row a place of its own once every grouping is drawn
+   * apart. True for a result with no groupings and one row or none.
+   * Statistics made without rows (from a question's columns alone) leave
+   * it out: it is then taken to hold, as it does for a grouped query.
+   */
+  uniqueGroups?: boolean | undefined;
   /** By column name. */
   columns: Readonly<Record<string, ColumnStats>>;
 }
@@ -37,7 +45,31 @@ export function resultStats(result: ResultSet): ResultStats {
     columns[column.name] =
       data === undefined ? emptyStats(result.rowCount) : columnStats(data, result.rowCount);
   });
-  return { rowCount: result.rowCount, truncated: result.truncated, columns };
+  return {
+    rowCount: result.rowCount,
+    truncated: result.truncated,
+    uniqueGroups: uniqueGroups(result),
+    columns,
+  };
+}
+
+/** Whether no two rows share the values of every grouping. */
+function uniqueGroups(result: ResultSet): boolean {
+  const groupings = result.columns.flatMap((column, index) => {
+    const data = result.data[index];
+    return column.role === "dimension" && data !== undefined ? [data] : [];
+  });
+  if (groupings.length === 0) return result.rowCount <= 1;
+  const seen = new Set<string>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const key =
+      groupings.length === 1
+        ? String(valueAt(groupings[0] as ColumnData, row))
+        : JSON.stringify(groupings.map((data) => valueAt(data, row)));
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
 }
 
 function emptyStats(rowCount: number): ColumnStats {

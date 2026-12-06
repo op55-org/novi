@@ -41,6 +41,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
             accepts: { families: ["string", "boolean"] },
             min: 1,
             max: 1,
+            titles: ["xTitle"],
           },
           {
             kind: "column",
@@ -49,6 +50,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["yTitle"],
           },
           { kind: "toggle", key: "outliers", label: "Points past the whiskers" },
         ],

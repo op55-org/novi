@@ -1,4 +1,13 @@
-import { family, isDimension, isMeasure, isNumber, isTemporal, type VizColumn } from "./columns.ts";
+import {
+  family,
+  isAdditive,
+  isDimension,
+  isMeasure,
+  isNumber,
+  isTemporal,
+  isTimeDimension,
+  type VizColumn,
+} from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 
@@ -94,6 +103,18 @@ export const NEEDS_NUMBER = "Needs a number to measure.";
 export const NEEDS_GROUPING =
   "Needs a grouping, such as a date or a category, and a number to measure.";
 
+/**
+ * The reason given where a visualization adds a measure up (a part of a
+ * whole, a flow, a stack, a bin's height) and the result's measures do not
+ * add up.
+ */
+export const NEEDS_ADDITIVE =
+  "Needs a number that adds up, such as a count or a sum; averages and distinct counts do not.";
+
+/** A measure that adds up: something to measure whose values are sums or counts. */
+export const isAdditiveMeasure = (column: VizColumn): boolean =>
+  isMeasure(column) && isAdditive(column);
+
 /** How many values a column has (0 for none), up to the statistics' cap. */
 export function distinct(stats: ResultStats, column: VizColumn | undefined): number {
   return column ? statsOf(stats, column.name).distinct : 0;
@@ -106,6 +127,104 @@ export function zeroOrMore(stats: ResultStats, column: VizColumn | undefined): b
   return min === null || (typeof min === "number" && min >= 0);
 }
 
+/** The charts drawn along an x axis and a value axis. */
+export type AxisChart = "line" | "area" | "bar" | "row" | "combo";
+
+/**
+ * The grouping a chart along an axis draws along by default: for bars,
+ * the values within another grouping (products, not their categories);
+ * else a time grouping (not for rows, which read names); else the first
+ * grouping of names for rows; else the first grouping, or the first time
+ * column.
+ */
+export function axisGrouping(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  kind: AxisChart,
+): VizColumn | undefined {
+  const dimensions = columns.filter(isDimension);
+  const nested = kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
+  if (nested) return nested.inner;
+  // Bars stand only where they have room (`barsAlong`).
+  const room = (column: VizColumn) =>
+    kind === "line" || kind === "area" || barsAlong(column) === undefined;
+  if (kind !== "row") {
+    const time = dimensions.find((column) => isTimeDimension(column) && room(column));
+    if (time) return time;
+  }
+  const named = dimensions.find((column) => !isTemporal(column));
+  if (kind === "row" && named) return named;
+  return dimensions.find(room) ?? dimensions[0] ?? columns.find(isTemporal);
+}
+
+/** Why bars cannot stand at single times. */
+export const BARS_BY_UNIT =
+  "Needs times grouped by a unit, such as by day: a bar at each single time is too thin to see.";
+
+/**
+ * Why bars along `x` would not be seen, or undefined where they would.
+ * Herceg makes bars along times as wide as the two closest times allow, so
+ * along single times (a time grouped by no unit, or a column of the rows
+ * as they are) two rows a moment apart leave every bar no width.
+ */
+export function barsAlong(x: VizColumn): string | undefined {
+  return isTemporal(x) && x.unit === undefined ? BARS_BY_UNIT : undefined;
+}
+
+/**
+ * Whether each row has a place of its own along `x`: no two rows share a
+ * value. Rows with none share the empty group's place along names; along
+ * times and numbers they are not drawn (and are counted), so take none.
+ */
+export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
+  // Statistics made without rows know nothing of the values: as grouped.
+  if (stats.columns[x.name] === undefined) return true;
+  const own = statsOf(stats, x.name);
+  const missing = Math.round(own.missing * stats.rowCount);
+  const named = family(x) === "string" || family(x) === "boolean";
+  return (
+    !own.distinctCapped && own.distinct + (named ? Math.min(missing, 1) : missing) >= stats.rowCount
+  );
+}
+
+/** Why a chart along an axis would draw two groupings and several numbers over each other. */
+export const SPLIT_DRAWS_ONE =
+  "Needs one number to split by a second grouping: its rows would be drawn over each other.";
+/** Why a chart along an axis would draw three groupings over each other. */
+export const TWO_GROUPINGS =
+  "Needs two groupings at most, one along the axis and one to split by: its rows would be drawn over each other.";
+/** Why a chart along an axis would split by a time grouping, which it does not. */
+export const SPLIT_BY_NAMES =
+  "Needs a second grouping that is not a time, to split by: its rows would be drawn over each other.";
+/** Why a chart along an axis would draw rows sharing a place over each other. */
+export const ONE_ROW_PER_PLACE =
+  "Needs one row for each value along the axis: summarize the rows by it first.";
+
+/**
+ * Why a chart along `x` would draw rows over each other (bars covering
+ * bars, a line doubling back), or undefined where it would not: each row
+ * has a place of its own along `x`, or each has one along `x` and one
+ * more grouping (not a time), which splits one number into series
+ * (`split`: the chart splits; a combo does not).
+ */
+export function covering(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  x: VizColumn,
+  split: boolean,
+): string | undefined {
+  if (onePerPlace(stats, x)) return undefined;
+  const shape = shapeOf(columns, stats);
+  if (stats.uniqueGroups === false) return ONE_ROW_PER_PLACE;
+  if (shape.dimensions.length > 2) return TWO_GROUPINGS;
+  const other = shape.dimensions.find((column) => column !== x);
+  if (!split || other === undefined) return ONE_ROW_PER_PLACE;
+  if (isTemporal(other)) return SPLIT_BY_NAMES;
+  const measures = shape.measures.length > 0 ? shape.measures : shape.numbers;
+  if (measures.length > 1) return SPLIT_DRAWS_ONE;
+  return undefined;
+}
+
 /** Line and area: best over time. */
 export function lineFit(
   columns: readonly VizColumn[],
@@ -116,10 +235,14 @@ export function lineFit(
   if (shape.measures.length === 0 && shape.numbers.length === 0) return misfit(NEEDS_NUMBER);
   const x = shape.times[0] ?? shape.dimensions[0];
   if (!x) {
-    if (!shape.summary && columns.some(isTemporal)) return fit(0.25);
+    const time = columns.find(isTemporal);
+    if (!shape.summary && time && onePerPlace(stats, time)) return fit(0.25);
+    if (!shape.summary && time) return misfit(ONE_ROW_PER_PLACE);
     return misfit(NEEDS_GROUPING);
   }
   if (shape.rows < 2) return misfit("Needs at least two rows to draw a line.");
+  const covers = covering(columns, stats, x, true);
+  if (covers) return misfit(covers);
   const others = shape.dimensions.filter((column) => column !== x);
   const split = others[0];
   if (others.length > 1) return fit(0.15);
@@ -137,8 +260,10 @@ export function treemapFit(
   levels = 2,
 ): Suitability {
   const shape = shapeOf(columns, stats);
-  const measure = shape.measures[0];
-  if (!measure) return misfit(NEEDS_NUMBER);
+  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
+  // A group's size is the sum of what it holds.
+  const measure = shape.measures.find(isAdditive);
+  if (!measure) return misfit(NEEDS_ADDITIVE);
   if (shape.names.length === 0) return misfit("Needs a grouping of names, such as a category.");
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   if (shape.dimensions.length > levels) return fit(0.1);

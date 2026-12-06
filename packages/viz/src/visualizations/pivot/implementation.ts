@@ -126,11 +126,26 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
       named.push({ match: column.name, missing: empty });
     }
     // A cell of one row shows its value, none where it has none; sums (for
-    // totals, or cells of several rows) write 0 there, which is counted.
-    const cells = settings.totals || repeats(table, rows.name, pivot.name) ? "sum" : "value";
+    // totals, or cells of several rows) write 0 there, which is counted. A
+    // measure that does not add up is never added: a cell of several of its
+    // rows is left empty, says so, and its rows are counted.
+    const shared = rowsSharingCells(table, rows.name, pivot.name);
+    const cells = settings.totals || shared > 0 ? "sum" : "value";
     const issues = new IssueList(input);
-    if (cells === "sum") {
-      for (const name of settings.measures) {
+    const say = wordsOf(context);
+    const apart: { column: string; several: string }[] = [];
+    for (const name of settings.measures) {
+      const column = columnNamed(result.columns, name);
+      if (shared > 0 && column !== undefined && !isAdditive(column)) {
+        issues.add("shared", name, shared);
+        // Where single rows have no value either, the column's own missing
+        // text says both: Herceg writes every empty cell of a measure alike.
+        const missingOnes = cellsWithoutValues(table, rows.name, pivot.name, name) > 0;
+        apart.push({
+          column: name,
+          several: missingOnes ? (missingText(named, name) ?? "") : say("Several values"),
+        });
+      } else if (cells === "sum") {
         issues.add("shown-as-zero", name, cellsWithoutValues(table, rows.name, pivot.name, name));
       }
     }
@@ -143,6 +158,7 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
         title: columnTitle(result.columns, settings.columns, name),
       })),
       cells,
+      ...(apart.length > 0 ? { apart } : {}),
       totals: settings.totals,
       fields: named,
       timeZone: result.timeZone,
@@ -158,15 +174,16 @@ function cellKey(table: HercegTable, rows: string, pivot: string, row: number): 
   return JSON.stringify([table.value(rows, row), table.value(pivot, row)]);
 }
 
-/** Whether two rows fall in one cell. */
-function repeats(table: HercegTable, rows: string, pivot: string): boolean {
-  const seen = new Set<string>();
+/** How many rows share their cell with another row. */
+function rowsSharingCells(table: HercegTable, rows: string, pivot: string): number {
+  const counts = new Map<string, number>();
   for (let row = 0; row < table.length; row++) {
     const key = cellKey(table, rows, pivot, row);
-    if (seen.has(key)) return true;
-    seen.add(key);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return false;
+  let shared = 0;
+  for (const count of counts.values()) if (count > 1) shared += count;
+  return shared;
 }
 
 /** How many cells have rows, none of them with a finite value of `measure`. */

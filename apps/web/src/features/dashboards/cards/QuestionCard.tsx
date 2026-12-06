@@ -242,6 +242,7 @@ export const QuestionCard = memo(function QuestionCard({
         onClick={editing ? undefined : onClick}
         onRetry={onRetry}
         onDownload={saved && !editing ? onDownload : undefined}
+        onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
       />
     );

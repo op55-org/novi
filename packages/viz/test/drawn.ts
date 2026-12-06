@@ -1,0 +1,425 @@
+/**
+ * Reading what a chart drew, from the SVG Herceg's static renderer writes
+ * (its guide "Export": SVG): the shapes inside each plot, so a test can
+ * compare the drawing itself with the result. Herceg writes a plot's marks
+ * in a group clipped to the plot; bars, bins, and rectangles as boxes
+ * (subpaths whose straight sides are all level or upright, corners rounded
+ * by curves), lines as runs of straight segments, areas as closed
+ * polygons, slices as subpaths with arcs, and points as circles. Text,
+ * axes, gridlines, and legends are outside the plot's group.
+ */
+
+/** A rectangle on the drawing, in SVG pixels: left, top, right, bottom. */
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** A filled box: a bar, a bin, a rectangle of a tree. */
+export interface Box extends Rect {
+  fill: string;
+  /** The plot it is drawn in: the rectangle its group is clipped to. */
+  plot: Rect;
+}
+
+/** A run of straight segments: a line's piece between gaps. */
+export interface Run {
+  points: [number, number][];
+  stroke: string;
+  plot: Rect;
+}
+
+/** A closed polygon of straight sides: an area's piece between gaps. */
+export interface Polygon {
+  points: [number, number][];
+  fill: string;
+  plot: Rect;
+}
+
+/** A slice of a pie or ring: its angles, clockwise from the top, in degrees. */
+export interface Sector {
+  from: number;
+  to: number;
+  fill: string;
+  plot: Rect;
+}
+
+/** A point: a circle's center and radius. */
+export interface Dot {
+  x: number;
+  y: number;
+  r: number;
+  fill: string;
+  plot: Rect;
+}
+
+/** What a chart drew inside its plots. */
+export interface DrawingRead {
+  plots: Rect[];
+  boxes: Box[];
+  runs: Run[];
+  polygons: Polygon[];
+  sectors: Sector[];
+  dots: Dot[];
+  /** Raster images in a plot (a heatmap's cells): not read. */
+  images: number;
+  /** The text alternative: the SVG's `<desc>`. */
+  description: string;
+  /** Every text the drawing writes, in order. */
+  texts: string[];
+  /** The texts outside the plots (ticks, titles, legends), with where they are anchored. */
+  labels: { text: string; x: number; y: number; anchor: string }[];
+}
+
+const attribute = (attributes: string, name: string): string | undefined =>
+  new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1];
+
+const number = (attributes: string, name: string): number =>
+  Number(attribute(attributes, name) ?? Number.NaN);
+
+const decoded = (text: string): string =>
+  text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#34;", '"')
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+
+/** Reads a chart's SVG. */
+export function readDrawing(svg: string): DrawingRead {
+  const clips = new Map<string, Rect>();
+  for (const match of svg.matchAll(/<clipPath id="([^"]+)"><rect([^>]*)\/><\/clipPath>/g)) {
+    const own = match[2] ?? "";
+    const x = number(own, "x");
+    const y = number(own, "y");
+    clips.set(match[1] ?? "", {
+      x0: x,
+      y0: y,
+      x1: x + number(own, "width"),
+      y1: y + number(own, "height"),
+    });
+  }
+  const read: DrawingRead = {
+    plots: [...clips.values()],
+    boxes: [],
+    runs: [],
+    polygons: [],
+    sectors: [],
+    dots: [],
+    images: 0,
+    description: decoded(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
+    texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
+      decoded(match[1] ?? ""),
+    ),
+    labels: [],
+  };
+  // Groups open and close around the shapes: what each is clipped to and filled with.
+  const stack: { plot: Rect | undefined; fill: string | undefined }[] = [];
+  for (const match of svg.matchAll(/<(\/?)(\w+)([^>]*?)(\/?)>/g)) {
+    const [, closing, tag, own = ""] = match;
+    if (tag === "g") {
+      if (closing) {
+        stack.pop();
+        continue;
+      }
+      const outer = stack.at(-1);
+      const clip = /url\(#([^)]+)\)/.exec(attribute(own, "clip-path") ?? "")?.[1];
+      stack.push({
+        plot: (clip === undefined ? undefined : clips.get(clip)) ?? outer?.plot,
+        fill: attribute(own, "fill") ?? outer?.fill,
+      });
+      if (match[4]) stack.pop();
+      continue;
+    }
+    if (closing) continue;
+    const group = stack.at(-1);
+    const plot = group?.plot;
+    if (tag === "text" && plot === undefined) {
+      const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
+      const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
+      read.labels.push({
+        text,
+        x: number(own, "x"),
+        y: number(own, "y"),
+        anchor: attribute(own, "text-anchor") ?? "start",
+      });
+      continue;
+    }
+    if (plot === undefined) continue;
+    const fill = attribute(own, "fill") ?? group?.fill ?? "black";
+    if (tag === "circle") {
+      read.dots.push({
+        x: number(own, "cx"),
+        y: number(own, "cy"),
+        r: number(own, "r"),
+        fill,
+        plot,
+      });
+    } else if (tag === "image") {
+      read.images++;
+    } else if (tag === "rect") {
+      const x = number(own, "x");
+      const y = number(own, "y");
+      read.boxes.push({
+        x0: x,
+        y0: y,
+        x1: x + number(own, "width"),
+        y1: y + number(own, "height"),
+        fill,
+        plot,
+      });
+    } else if (tag === "path") {
+      const d = attribute(own, "d") ?? "";
+      const stroke = attribute(own, "stroke");
+      for (const subpath of subpaths(d)) {
+        if (fill === "none") {
+          if (stroke !== undefined && stroke !== "none" && !subpath.arc) {
+            read.runs.push({ points: subpath.points, stroke, plot });
+          }
+        } else if (subpath.arc) {
+          const sector = sectorOf(subpath);
+          if (sector) read.sectors.push({ ...sector, fill, plot });
+        } else if (subpath.level) {
+          const xs = subpath.points.map(([x]) => x);
+          const ys = subpath.points.map(([, y]) => y);
+          read.boxes.push({
+            x0: Math.min(...xs),
+            y0: Math.min(...ys),
+            x1: Math.max(...xs),
+            y1: Math.max(...ys),
+            fill,
+            plot,
+          });
+        } else {
+          read.polygons.push({ points: subpath.points, fill, plot });
+        }
+      }
+    }
+  }
+  return read;
+}
+
+/** A subpath: its points (ends of segments, not curves' control points), and what it is made of. */
+interface Subpath {
+  points: [number, number][];
+  /** Whether every straight side is level or upright. */
+  level: boolean;
+  arc: boolean;
+  /** The arcs' radii and ends, for slices. */
+  arcs: {
+    r: number;
+    large: boolean;
+    sweep: boolean;
+    from: [number, number];
+    to: [number, number];
+  }[];
+}
+
+/** The subpaths of a path's data, with absolute points. */
+function subpaths(d: string): Subpath[] {
+  const out: Subpath[] = [];
+  const tokens = [...d.matchAll(/([MLHVCSQTAZmlhvcsqtaz])|(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/g)];
+  let at: [number, number] = [0, 0];
+  let current: Subpath | undefined;
+  let command = "";
+  let index = 0;
+  const next = (): number => Number(tokens[index++]?.[2] ?? Number.NaN);
+  const isNumber = () => tokens[index]?.[2] !== undefined;
+  const lineTo = (point: [number, number]) => {
+    if (!current) return;
+    const [x, y] = at;
+    if (Math.abs(point[0] - x) > 0.05 && Math.abs(point[1] - y) > 0.05) current.level = false;
+    current.points.push(point);
+    at = point;
+  };
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (token?.[1] !== undefined) {
+      command = token[1];
+      index++;
+      if (command === "Z" || command === "z") {
+        if (current?.points[0]) {
+          const first = current.points[0];
+          if (Math.abs(first[0] - at[0]) > 0.05 && Math.abs(first[1] - at[1]) > 0.05)
+            current.level = false;
+          at = first;
+        }
+        continue;
+      }
+    }
+    if (!isNumber()) {
+      index++;
+      continue;
+    }
+    const relative = command === command.toLowerCase();
+    const base: [number, number] = relative ? at : [0, 0];
+    switch (command.toUpperCase()) {
+      case "M": {
+        const point: [number, number] = [base[0] + next(), base[1] + next()];
+        current = { points: [point], level: true, arc: false, arcs: [] };
+        out.push(current);
+        at = point;
+        // Pairs after a move are lines.
+        command = relative ? "l" : "L";
+        break;
+      }
+      case "L":
+        lineTo([base[0] + next(), base[1] + next()]);
+        break;
+      case "H":
+        lineTo([(relative ? at[0] : 0) + next(), at[1]]);
+        break;
+      case "V":
+        lineTo([at[0], (relative ? at[1] : 0) + next()]);
+        break;
+      case "C": {
+        next();
+        next();
+        next();
+        next();
+        const point: [number, number] = [base[0] + next(), base[1] + next()];
+        current?.points.push(point);
+        at = point;
+        break;
+      }
+      case "S":
+      case "Q": {
+        next();
+        next();
+        const point: [number, number] = [base[0] + next(), base[1] + next()];
+        current?.points.push(point);
+        at = point;
+        break;
+      }
+      case "A": {
+        const r = next();
+        next();
+        next();
+        const large = next() === 1;
+        const sweep = next() === 1;
+        const point: [number, number] = [base[0] + next(), base[1] + next()];
+        if (current) {
+          current.arc = true;
+          current.arcs.push({ r, large, sweep, from: at, to: point });
+          current.points.push(point);
+        }
+        at = point;
+        break;
+      }
+      default:
+        next();
+    }
+  }
+  return out;
+}
+
+/**
+ * A slice's angles from its outer arc (the arc of the largest radius),
+ * its center found as SVG finds an arc's (the specification's "Elliptical
+ * arc implementation notes", for a circle): clockwise from the top.
+ */
+function sectorOf(subpath: Subpath): { from: number; to: number } | undefined {
+  const outer = subpath.arcs.reduce<Subpath["arcs"][number] | undefined>(
+    (best, arc) => (best === undefined || arc.r > best.r ? arc : best),
+    undefined,
+  );
+  if (!outer) return undefined;
+  const [x1, y1] = outer.from;
+  const [x2, y2] = outer.to;
+  const hx = (x1 - x2) / 2;
+  const hy = (y1 - y2) / 2;
+  const chord = hx * hx + hy * hy;
+  if (chord === 0) return undefined;
+  const sign = outer.large !== outer.sweep ? 1 : -1;
+  const coefficient = sign * Math.sqrt(Math.max(0, (outer.r * outer.r - chord) / chord));
+  const cx = coefficient * hy + (x1 + x2) / 2;
+  const cy = -coefficient * hx + (y1 + y2) / 2;
+  const angle = ([x, y]: [number, number]) =>
+    ((Math.atan2(x - cx, cy - y) * 180) / Math.PI + 360) % 360;
+  // A slice past half the circle is drawn as several arcs of its radius,
+  // one after another: it spans from the first's start to the last's end.
+  const arcs = subpath.arcs.filter((arc) => Math.abs(arc.r - outer.r) < 0.01);
+  const first = arcs[0] ?? outer;
+  const last = arcs.at(-1) ?? outer;
+  // A sweep runs clockwise on screen; otherwise the slice runs from its end.
+  const [start, end] = outer.sweep ? [first.from, last.to] : [last.to, first.from];
+  const from = angle(start);
+  let to = angle(end);
+  if (to <= from) to += 360;
+  return { from, to };
+}
+
+/** The overlap of two rectangles, in square pixels. */
+export function overlap(a: Rect, b: Rect): number {
+  const width = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const height = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+/**
+ * How deep two rectangles overlap: the shorter side of what they share,
+ * in pixels, 0 where they do not meet.
+ */
+export function overlapDepth(a: Rect, b: Rect): number {
+  const width = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const height = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return width > 0 && height > 0 ? Math.min(width, height) : 0;
+}
+
+/** Pixels Herceg's rounding may move an edge by. */
+export const ROUNDING = 0.5;
+
+/** The precision Herceg writes coordinates to, in pixels. */
+export const PRECISION = 0.1;
+
+/** How far a rectangle passes its plot's edges, in pixels: 0 inside, rounding aside. */
+export function beyond(rect: Rect, plot: Rect): number {
+  const past = Math.max(plot.x0 - rect.x0, plot.y0 - rect.y0, rect.x1 - plot.x1, rect.y1 - plot.y1);
+  return past > ROUNDING ? past : 0;
+}
+
+/**
+ * A number as an axis writes it ("1.5M", "$20K", "−3", "45%", "1,200"),
+ * or undefined for text that is not one (a name, a date).
+ */
+export function tickValue(text: string): number | undefined {
+  const plain = text
+    .replaceAll("\u2212", "-")
+    .replaceAll(",", "")
+    .replace(/[$€£¥\s]/g, "");
+  const match = /^(-?\d+(?:\.\d+)?)([KMBT%]?)$/.exec(plain);
+  if (!match) return undefined;
+  const scale = { "": 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12, "%": 0.01 }[match[2] ?? ""] ?? 1;
+  return Number(match[1]) * scale;
+}
+
+/**
+ * The value axis' scale, read from its ticks: value units per pixel along
+ * it, from the two numeric ticks farthest apart. `along` is "y" for a
+ * vertical value axis (its ticks beside the plot, at the left), "x" for a
+ * horizontal one (below the plot). Undefined where the ticks do not say.
+ */
+export function axisScale(read: DrawingRead, along: "x" | "y"): number | undefined {
+  const plot = read.plots[0];
+  if (!plot) return undefined;
+  const ticks = read.labels.flatMap((label) => {
+    const value = tickValue(label.text);
+    if (value === undefined) return [];
+    if (along === "y" && label.anchor === "end" && label.x <= plot.x0) {
+      return [{ value, at: label.y }];
+    }
+    if (along === "x" && label.anchor === "middle" && label.y >= plot.y1) {
+      return [{ value, at: label.x }];
+    }
+    return [];
+  });
+  if (ticks.length < 2) return undefined;
+  ticks.sort((a, b) => a.at - b.at);
+  const first = ticks[0];
+  const last = ticks.at(-1);
+  if (!first || !last || first.at === last.at) return undefined;
+  return Math.abs((last.value - first.value) / (last.at - first.at));
+}

@@ -15,6 +15,12 @@ export interface TileViewProps {
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
+  /**
+   * The id of the notice beside the drawing (what it does not show, and
+   * settings drawn otherwise), which describes a drawing that writes no
+   * description of its own.
+   */
+  describedBy?: string | undefined;
 }
 
 /**
@@ -23,7 +29,14 @@ export interface TileViewProps {
  * as its column's display writes it. With a click handler the tile is one
  * button standing for the cell of the result it shows.
  */
-export function TileView({ drawing, result, label, onClick, onRender }: TileViewProps) {
+export function TileView({
+  drawing,
+  result,
+  label,
+  onClick,
+  onRender,
+  describedBy,
+}: TileViewProps) {
   const { tile } = drawing;
   useLayoutEffect(() => onRender?.(), [drawing, onRender]);
 
@@ -51,7 +64,12 @@ export function TileView({ drawing, result, label, onClick, onRender }: TileView
 
   if (!clickable) {
     return (
-      <figure className="viz-tile" data-type={tile.type} aria-label={name}>
+      <figure
+        className="viz-tile"
+        data-type={tile.type}
+        aria-label={name}
+        aria-describedby={describedBy}
+      >
         {content}
       </figure>
     );
@@ -66,6 +84,7 @@ export function TileView({ drawing, result, label, onClick, onRender }: TileView
       role="button"
       tabIndex={0}
       aria-label={name}
+      aria-describedby={describedBy}
       onClick={(event: MouseEvent<HTMLDivElement>) =>
         report(event.detail === 0 ? "keyboard" : "pointer", () =>
           event.detail === 0 ? rectOf(event.currentTarget) : pointAt(event.clientX, event.clientY),

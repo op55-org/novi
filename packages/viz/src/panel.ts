@@ -15,6 +15,11 @@ export interface ColumnFilter {
   families?: readonly TypeFamily[] | undefined;
   /** Semantic types it takes; any when left out. */
   semanticTypes?: readonly string[] | undefined;
+  /**
+   * Only numbers whose values add up (sums and counts, `isAdditive`): for
+   * what a visualization adds, stacks, or takes shares of.
+   */
+  additive?: boolean | undefined;
 }
 
 /** Choosing columns of the result: one (stores a name) or several (stores a list of names). */
@@ -27,6 +32,13 @@ export interface ColumnControl {
   /** How many may be chosen; with `max` 1 the setting is one name or null. */
   min: number;
   max: number;
+  /**
+   * Text settings written for the column it chooses (an axis' title, a
+   * number's label), which go with that column: choosing another removes
+   * them, and writing one while the column is chosen automatically keeps
+   * that column chosen.
+   */
+  titles?: readonly string[] | undefined;
   visibleWhen?: FormControl["visibleWhen"];
   advanced?: boolean | undefined;
 }
@@ -113,9 +125,16 @@ export interface SettingsPanel {
 /** Whether a column fits a picker's filter. */
 export function accepts(
   filter: ColumnFilter,
-  column: { role: "dimension" | "measure"; family: TypeFamily; semanticType?: string | undefined },
+  column: {
+    role: "dimension" | "measure";
+    family: TypeFamily;
+    semanticType?: string | undefined;
+    /** Whether its values add up (`isAdditive`). */
+    additive?: boolean | undefined;
+  },
 ): boolean {
   if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.additive === true && column.additive !== true) return false;
   if (filter.families !== undefined && !filter.families.includes(column.family)) return false;
   if (
     filter.semanticTypes !== undefined &&

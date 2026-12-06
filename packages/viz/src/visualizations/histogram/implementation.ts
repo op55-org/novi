@@ -1,13 +1,7 @@
+import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
 import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
-import {
-  columnNamed,
-  isBinned,
-  isDimension,
-  isMeasure,
-  isNumber,
-  type VizColumn,
-} from "../../columns.ts";
+import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -18,6 +12,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
 import { paletteColor } from "../../theme.ts";
 
 export interface HistogramSettings extends CommonSettings {
@@ -47,15 +42,17 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            titles: ["xTitle"],
           },
           {
             kind: "column",
             key: "value",
             label: "Height",
             help: "Empty counts rows.",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], additive: true },
             min: 0,
             max: 1,
+            titles: ["yTitle"],
           },
           {
             kind: "number",
@@ -93,8 +90,9 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     const value = binned
       ? reader.column(
           "value",
-          (column) => isMeasure(column) && column.name !== x,
-          () => columns.find((column) => isMeasure(column) && column.name !== x)?.name ?? null,
+          (column) => isAdditiveMeasure(column) && column.name !== x,
+          () =>
+            columns.find((column) => isAdditiveMeasure(column) && column.name !== x)?.name ?? null,
           true,
         )
       : null;
@@ -129,17 +127,29 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     let data = input.table;
     let mark: ChartMark;
     if (x.binning !== undefined) {
+      // Each row is a bin already counted: its height is a count or sum,
+      // never the number of rows, which is one per bin.
+      if (!value || !isAdditiveMeasure(value)) throw new NoviError("unsupported", NEEDS_ADDITIVE);
       // Bins the query made: each row is a bin, at its lower edge. Drawn at
-      // the bins' middles so each falls inside its own bin, weighted by its value.
+      // the bins' middles so each falls inside its own bin, weighted by its
+      // value, in bins of the query's width starting at the smallest edge:
+      // Herceg leaves out values below a fixed start, and an edge lies on
+      // the origin's alignment, whichever side of the origin it is.
       const { width, origin } = x.binning;
       const edges = input.table.numbers(x.name);
       const weights = value ? input.table.numbers(value.name) : undefined;
       const centers = new Float64Array(input.table.length);
       const heights = new Float64Array(input.table.length);
+      let lowest = Number.POSITIVE_INFINITY;
       for (let row = 0; row < input.table.length; row++) {
-        centers[row] = (edges[row] ?? Number.NaN) + width / 2;
+        const edge = edges[row] ?? Number.NaN;
+        centers[row] = edge + width / 2;
         heights[row] = weights ? (weights[row] ?? 0) : 1;
+        if (Number.isFinite(edge)) lowest = Math.min(lowest, edge);
       }
+      const start = Number.isFinite(lowest)
+        ? origin + Math.floor((lowest - origin) / width) * width
+        : origin;
       const columns: Record<string, ColumnInput> = {
         [x.name]: centers,
         [value?.name ?? "__rows"]: heights,
@@ -149,7 +159,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         id: "histogram",
         x: x.name,
         weight: value?.name ?? "__rows",
-        bins: { step: width, start: origin },
+        bins: { step: width, start },
         fill: color,
         fillOpacity: 0.9,
       });

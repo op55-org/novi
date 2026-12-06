@@ -118,11 +118,26 @@ export interface VizContext {
 /** Settings as stored: only what a person changed, by key. */
 export type StoredSettings = Readonly<Record<string, Json>>;
 
+/**
+ * Why a stored setting was left out:
+ *
+ * | Reason | The setting |
+ * | --- | --- |
+ * | `gone` | Named a column for a part of the drawing (an axis, the slices, a size) that the result no longer has. |
+ * | `unfit` | Named a column the result has, but that cannot be used for that part. |
+ * | `dropped` | Was one entry of a list that keeps the rest (a table's column order, a column's title or format) for a column the result no longer has. |
+ * | `invalid` | Held a value of the wrong kind. |
+ * | `unmet` | Asked for what the result cannot be drawn as (a stack of values that do not add up, a logarithmic axis over zero), and was drawn otherwise. The default. |
+ */
+export type SettingIssueReason = "gone" | "unfit" | "dropped" | "invalid" | "unmet";
+
 /** A stored setting that was left out, and why. */
 export interface SettingIssue {
   key: string;
-  /** The column it named, when it named one the result no longer has. */
+  /** The column it named, when it named one. */
   column?: string | undefined;
+  /** Why; `unmet` when left out. */
+  reason?: SettingIssueReason | undefined;
   message: string;
 }
 
@@ -161,6 +176,8 @@ export interface BuildInput<S> {
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `beyond-first` | Come after the one row a tile or dial shows. |
  * | `shown-as-zero` | Are drawn, but as zero: a pivot's cell with no value where its totals are shown. |
+ * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
+ * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -170,7 +187,9 @@ export type DrawingIssueReason =
   | "repeated"
   | "cycle"
   | "beyond-first"
-  | "shown-as-zero";
+  | "shown-as-zero"
+  | "cut-off"
+  | "shared";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -263,6 +282,12 @@ export interface PivotDrawing {
    * totals shows the value.
    */
   cells?: "sum" | "value" | undefined;
+  /**
+   * Measures that do not add up whose cells hold several rows: such a cell
+   * is not added up but left empty, and written `several` (its rows
+   * counted in the issues).
+   */
+  apart?: { column: string; several: string }[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];

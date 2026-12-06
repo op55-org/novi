@@ -15,7 +15,13 @@ const knownCase = () =>
   fixtures.makeResult(
     [
       { name: "category", displayName: "Category", baseType: "string" },
-      { name: "total", displayName: "Total", baseType: "float", kind: "aggregation" },
+      {
+        name: "total",
+        displayName: "Total",
+        baseType: "float",
+        kind: "aggregation",
+        additive: true,
+      },
     ],
     [
       ["Kitchen", 100],
