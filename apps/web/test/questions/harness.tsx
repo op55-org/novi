@@ -173,9 +173,14 @@ export class FakeQuestionApi {
 }
 
 /** Opens the app at `path` over `api`. */
-export function openQuestion(api: FakeQuestionApi, path: string) {
+export function openQuestion(
+  api: FakeQuestionApi,
+  path: string,
+  /** `reload` keeps what the tab's session storage holds, as a reload of the page does. */
+  options: { reload?: boolean } = {},
+) {
   vi.stubGlobal("fetch", api.fetch);
-  sessionStorage.clear();
+  if (!options.reload) sessionStorage.clear();
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({
     queries: { ...queryClient.getDefaultOptions().queries, retry: false },

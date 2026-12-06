@@ -5,6 +5,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
 import { useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
+import { useKeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -18,7 +19,7 @@ import {
   SkeletonText,
 } from "../../ui/index.ts";
 import { DataPicker } from "./DataPicker.tsx";
-import { decodeDraft, type QuestionDraft } from "./draft.ts";
+import { type QuestionDraft, readDraftAddress } from "./draft.ts";
 import { QuestionEditor } from "./QuestionEditor.tsx";
 
 /**
@@ -32,7 +33,8 @@ const newRoute = getRouteApi("/app/question/new");
 /** `/question/new`: what data, then the question; or the draft the address holds. */
 export function NewQuestionPage() {
   const { q, mode, dashboard } = newRoute.useSearch();
-  const draft = useMemo(() => (q === undefined ? undefined : decodeDraft(q)), [q]);
+  const keep = useKeptWork();
+  const draft = useMemo(() => (q === undefined ? undefined : readDraftAddress(keep, q)), [q]);
   if (mode === "sql") {
     return (
       <Page title={t("New SQL query")}>
@@ -49,7 +51,9 @@ export function NewQuestionPage() {
       </Page>
     );
   }
-  if ("error" in draft) return <BrokenLink message={draft.error} />;
+  if ("error" in draft) {
+    return draft.missing ? <MissingDraft /> : <BrokenLink message={draft.error} />;
+  }
   // A drill or another table opens a new editor; back and forward within one change its draft.
   return (
     <QuestionEditor
@@ -67,16 +71,19 @@ const savedRoute = getRouteApi("/app/question/$id");
 export function SavedQuestionPage() {
   const { id } = savedRoute.useParams();
   const { q } = savedRoute.useSearch();
+  const keep = useKeptWork();
   const question = useQuery(apiQuery(questionRoutes.get, { params: { id } }));
   // The draft is read once per question: later changes of the address are the editor's.
   const initial = useMemo<
-    (QuestionDraft & { revision?: number | undefined }) | { error: string } | undefined
+    | (QuestionDraft & { revision?: number | undefined })
+    | { error: string; missing?: true }
+    | undefined
   >(() => {
     const data = question.data;
     if (data?.query.type !== "structured") return undefined;
     return q === undefined
       ? { query: data.query, visualization: data.visualization }
-      : decodeDraft(q);
+      : readDraftAddress(keep, q);
   }, [question.data?.id]);
 
   if (question.isPending) {
@@ -129,7 +136,13 @@ export function SavedQuestionPage() {
     );
   }
   if (initial === undefined) return null;
-  if ("error" in initial) return <BrokenLink message={initial.error} />;
+  if ("error" in initial) {
+    return initial.missing ? (
+      <MissingDraft question={data.id} />
+    ) : (
+      <BrokenLink message={initial.error} />
+    );
+  }
   return (
     <QuestionEditor
       key={data.id}
@@ -137,6 +150,44 @@ export function SavedQuestionPage() {
       question={data}
       baseRevision={initial.revision}
     />
+  );
+}
+
+/**
+ * The address names an unsaved question kept in another tab, or one this
+ * tab no longer keeps: said in a line, with a way on. From a saved
+ * question's address, the way on is the question as saved.
+ */
+function MissingDraft({ question }: { question?: string }) {
+  return (
+    <Page title={t("Question")}>
+      <EmptyState
+        title={t("This unsaved question is not here.")}
+        headingLevel={1}
+        action={
+          question ? (
+            <ButtonLink
+              to="/question/$id"
+              params={{ id: question }}
+              search={{}}
+              variant="primary"
+              icon={<ChartColumnBig aria-hidden />}
+            >
+              {t("Open the question as saved")}
+            </ButtonLink>
+          ) : (
+            <ButtonLink
+              to="/question/new"
+              search={{}}
+              variant="primary"
+              icon={<ChartColumnBig aria-hidden />}
+            >
+              {t("Start a new question")}
+            </ButtonLink>
+          )
+        }
+      />
+    </Page>
   );
 }
 

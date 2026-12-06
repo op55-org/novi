@@ -1430,6 +1430,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   unsaved changes to a saved one, live in the URL (`?q=`: the query and
   its visualization as a versioned draft, base64url), so drills, reloads,
   and the back button work; an address of an unknown version is refused.
+  A draft past 4,000 characters, which servers and proxies may refuse in
+  an address, is kept in the browser tab (in memory and session storage)
+  under an id made from it, and the address carries `~` and that id;
+  opened where it is not kept, the page says the unsaved question is not
+  here.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
 - A draft of a saved question remembers the revision it was started from

@@ -27,6 +27,7 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { useKeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -51,10 +52,10 @@ import { useReportZone } from "../filters/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { SaveDialog, SqlDialog, saveFailure, useSaveChanges } from "./dialogs.tsx";
 import {
-  decodeDraft,
+  draftAddress,
   draftOf,
-  encodeDraft,
   type QuestionDraft,
+  readDraftAddress,
   sameDraft,
   savedDraft,
 } from "./draft.ts";
@@ -104,6 +105,7 @@ export function QuestionEditor({
   const queryClient = useQueryClient();
   const toast = useToast();
   const search = useSearch({ strict: false }) as { q?: string | undefined };
+  const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
   const query = present.query;
@@ -149,11 +151,11 @@ export function QuestionEditor({
     if (!changed && question !== null) holds = q === undefined;
     else if (q === undefined) holds = false;
     else {
-      const read = decodeDraft(q);
+      const read = readDraftAddress(keep, q);
       holds = !("error" in read) && sameDraft(read, present) && read.revision === revision;
     }
     if (holds || q !== seen.current) return;
-    const next = question !== null && !changed ? undefined : encodeDraft(present, revision);
+    const next = question !== null && !changed ? undefined : draftAddress(keep, present, revision);
     seen.current = next;
     void navigate({
       to: ".",
@@ -165,7 +167,7 @@ export function QuestionEditor({
   useEffect(() => {
     if (search.q === seen.current) return;
     seen.current = search.q;
-    const next = search.q === undefined ? saved : decodeDraft(search.q);
+    const next = search.q === undefined ? saved : readDraftAddress(keep, search.q);
     if (next === null || "error" in next) return;
     if (!sameDraft(next, present)) dispatch({ type: "replace", draft: next });
   }, [search.q]);
@@ -211,10 +213,10 @@ export function QuestionEditor({
     (next: StructuredQuery) => {
       void navigate({
         to: "/question/new",
-        search: { q: encodeDraft(draftOf(next)), dashboard: forDashboard },
+        search: { q: draftAddress(keep, draftOf(next)), dashboard: forDashboard },
       });
     },
-    [navigate, forDashboard],
+    [navigate, forDashboard, keep],
   );
 
   // -- Running --

@@ -64,7 +64,7 @@ import {
 } from "../../ui/index.ts";
 import { type ClickAction, DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
-import { encodeDraft, draftOf as questionDraft } from "../questions/draft.ts";
+import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import {
   preloadDrawing,
   useVisualizationRegistry,
@@ -1172,7 +1172,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         onClose={() => setMenu(null)}
         onDrill={(query) => {
           setMenu(null);
-          void navigate({ to: "/question/new", search: { q: encodeDraft(questionDraft(query)) } });
+          void navigate({
+            to: "/question/new",
+            search: { q: draftAddress(keep, questionDraft(query)) },
+          });
         }}
       />
       <ConflictDialog
