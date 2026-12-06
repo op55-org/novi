@@ -349,6 +349,7 @@ export class WirePool {
    */
   async #finish(lease: Lease): Promise<void> {
     const { client } = lease;
+    // Takes effect once the read in flight, if there is one, has ended: its rows are still kept out.
     lease.gate.unwatch();
     try {
       // A read still in flight (the run was stopped) ends once the cancel
