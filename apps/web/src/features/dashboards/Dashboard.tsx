@@ -52,6 +52,7 @@ import { apiKey, apiQuery, call } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog } from "../../app/saving.tsx";
+import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -693,6 +694,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     dispatch({ type: "add-card", id, tabId, card: { kind, text: "" }, size: DEFAULT_SIZES[kind] });
     setFocusCard(id);
   };
+
+  // A session that ends without the person's asking keeps their changes for their next sign-in,
+  // which comes back here and restores them as coming back from building a question does.
+  useKeepOnEnd(() => {
+    const current = latestState.current;
+    if (!latest.current.editing || !isDirty(current)) return;
+    stashEdit(keep, dashboard.id, {
+      revision: current.revision,
+      base: current.saved,
+      draft: current.present,
+      tabId: latestTab.current,
+      forSignIn: true,
+    });
+  });
 
   // The page is left only once the draft is kept somewhere to come back to.
   const keepForQuestion = (): boolean => {

@@ -17,8 +17,10 @@ import {
 /**
  * Everything a page holds belongs to one session: when it ends or changes,
  * in this tab or another, the page drops its cached answers, stops its
- * requests and disowns their answers, forgets drafts kept in the browser,
- * takes its toasts away, and starts clean.
+ * requests and disowns their answers, takes its toasts away, and starts
+ * clean. Drafts kept in the browser are the person's: a session that ends
+ * without their asking keeps them for their next sign-in; their own
+ * sign-out, or anyone else's sign-in, forgets them.
  */
 
 function browser() {
@@ -77,7 +79,7 @@ describe("in one tab", () => {
     expect(api.callsTo("POST", /restore$/)).toEqual([]);
   });
 
-  it("drops what it holds when a request finds the session over, and comes back after", async () => {
+  it("drops what it holds but drafts when a request finds the session over, and comes back after", async () => {
     const user = userEvent.setup();
     const { api, ana, secret } = browser();
     const tab = open(api, `/collection/${secret}`);
@@ -89,10 +91,29 @@ describe("in one tab", () => {
     await userEvent.setup().click(tab.page().getByRole("link", { name: "Trash" }));
     await waitFor(() => expect(tab.path()).toBe("/auth/sign-in"));
     expect(cached(tab)).not.toMatch(/Ana's plans/);
-    expect(keptInTab()).toEqual([]);
+    // Her draft, and whose it is, wait for her.
+    expect(keptInTab().sort()).toEqual(["novi.owner", "novi.question-draft.y"]);
 
     await signIn(user, tab, ana);
     await waitFor(() => expect(tab.path()).toBe("/trash"));
+    expect(tab.app.keep().get("question-draft.y")).toEqual({ by: ana.name });
+  });
+
+  it("forgets the drafts of a session that ended unasked when someone else signs in", async () => {
+    const user = userEvent.setup();
+    const { api, ana, bo, secret } = browser();
+    const tab = open(api, `/collection/${secret}`);
+    await tab.page().findByRole("heading", { name: "Ana's plans" });
+    tab.app.keep().put("question-draft.y", { by: ana.name });
+
+    api.signedIn = null;
+    await user.click(tab.page().getByRole("link", { name: "Trash" }));
+    await waitFor(() => expect(tab.path()).toBe("/auth/sign-in"));
+    await signIn(user, tab, bo);
+    await tab.page().findByRole("heading", { name: "Hello, Bo" });
+    expect(keptInTab()).toEqual(["novi.owner"]);
+    expect(tab.app.keep().get("question-draft.y")).toBeUndefined();
+    expect(sessionStorage.getItem("novi.owner")).toContain(bo.id);
   });
 
   it("sends someone else who signs in after it to their own home, not the page left behind", async () => {
@@ -140,6 +161,50 @@ describe("across tabs", () => {
     await waitFor(() => expect(first.path()).toBe("/auth/sign-in"));
     expect(cached(first)).not.toMatch(/Ana's plans/);
     expect(first.page().queryByText("Ana's plans")).toBeNull();
+  });
+
+  it("keeps each tab's drafts when one finds the session over, and forgets them when one signs out", async () => {
+    const user = userEvent.setup();
+    const { api, ana, secret } = browser();
+    const first = open(api, `/collection/${secret}`);
+    const second = open(api, "/");
+    await first.page().findByRole("heading", { name: "Ana's plans" });
+    await second.page().findByRole("heading", { name: "Hello, Ana" });
+    first.app.keep().put("question-draft.first", { by: ana.name });
+
+    // The session ends on the server; the second tab's next request finds out.
+    api.signedIn = null;
+    await act(() => second.app.queryClient().invalidateQueries());
+    await waitFor(() => expect(second.path()).toBe("/auth/sign-in"));
+    await waitFor(() => expect(first.path()).toBe("/auth/sign-in"));
+    expect(first.app.keep().get("question-draft.first")).toEqual({ by: ana.name });
+
+    // Back as herself, and then she signs out by her own act: every tab forgets.
+    await signIn(user, first, ana);
+    await waitFor(() => expect(first.path()).toBe(`/collection/${secret}`));
+    await waitFor(() => expect(second.path()).not.toBe("/auth/sign-in"));
+    expect(first.app.keep().get("question-draft.first")).toEqual({ by: ana.name });
+    await signOut(user, second);
+    await waitFor(() => expect(first.path()).toBe("/auth/sign-in"));
+    expect(first.app.keep().get("question-draft.first")).toBeUndefined();
+    expect(keptInTab()).toEqual([]);
+  });
+
+  it("forgets the drafts a tab kept at sign-in when the person signs out in another", async () => {
+    const { api, ana, secret } = browser();
+    const first = open(api, `/collection/${secret}`);
+    await first.page().findByRole("heading", { name: "Ana's plans" });
+    first.app.keep().put("question-draft.first", { by: ana.name });
+    api.signedIn = null;
+    await act(() => first.app.queryClient().invalidateQueries());
+    await waitFor(() => expect(first.path()).toBe("/auth/sign-in"));
+    expect(first.app.keep().get("question-draft.first")).toEqual({ by: ana.name });
+
+    // Another tab, signed in again, signs out by her own act; this one did not hear the sign-in.
+    const second = open(api, "/auth/sign-in");
+    await act(() => second.app.session.signedOut());
+    await waitFor(() => expect(first.app.keep().get("question-draft.first")).toBeUndefined());
+    expect(first.path()).toBe("/auth/sign-in");
   });
 
   it("starts a tab clean as the new person when another tab signs someone else in", async () => {

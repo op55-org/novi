@@ -37,6 +37,7 @@ import {
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
 import { useInTurn, useLeaveSignal } from "../../app/saving.tsx";
+import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -56,7 +57,7 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
-import { returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
+import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
@@ -140,12 +141,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const dirty = saved === undefined || !sameContent(present, saved);
   const changed = question !== null && dirty;
 
-  // A newer version read in the background is taken only when nothing is unsaved; otherwise the
-  // draft keeps its revision, and saving meets the server's conflict.
+  // A newer version read in the background is taken only when nothing is unsaved, or when it says
+  // what the draft says (a save whose answer the page never had, such as one on its way when the
+  // session ended); otherwise the draft keeps its revision, and saving meets the server's conflict.
   useEffect(() => {
     if (!question || !latest || present.revision === undefined) return;
-    if (question.revision <= present.revision || saved === undefined) return;
-    if (sameContent(present, saved)) dispatch({ type: "reset", draft: latest });
+    if (question.revision <= present.revision) return;
+    const unchanged = saved !== undefined && sameContent(present, saved);
+    if (unchanged || sameContent(present, latest)) dispatch({ type: "reset", draft: latest });
   }, [question, latest, present, saved]);
 
   // Herceg arrives while the first run goes.
@@ -217,6 +220,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     disabled: !changed,
     enableBeforeUnload: changed,
     withResolver: true,
+  });
+  // The draft is in the tab's store already. When the session ends unasked, so is the dashboard's
+  // draft it is built for, for as long as the person takes to sign in again.
+  useKeepOnEnd(() => {
+    if (forDashboard) keepStashedEditForSignIn(keep, forDashboard);
   });
 
   // -- Editing --

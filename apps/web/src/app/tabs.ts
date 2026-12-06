@@ -5,8 +5,14 @@
  * storage, whose changes other tabs hear as `storage` events.
  */
 
-/** What a tab tells the others. */
-export type TabMessage = { kind: "signed-out" } | { kind: "signed-in"; person: string };
+/**
+ * What a tab tells the others: the person signed out, their session ended
+ * without their asking (a request found it over), or someone signed in.
+ */
+export type TabMessage =
+  | { kind: "signed-out" }
+  | { kind: "ended" }
+  | { kind: "signed-in"; person: string };
 
 export interface TabChannel {
   /** Tells every other tab of this browser. */
@@ -22,7 +28,7 @@ const NAME = "novi.session";
 function read(data: unknown): TabMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const { kind, person } = data as Record<string, unknown>;
-  if (kind === "signed-out") return { kind };
+  if (kind === "signed-out" || kind === "ended") return { kind };
   if (kind === "signed-in" && typeof person === "string" && person !== "") return { kind, person };
   return null;
 }

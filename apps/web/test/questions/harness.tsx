@@ -19,6 +19,7 @@ import { draftAddress, type QuestionDraft } from "../../src/features/questions/d
 import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
+import { BO, PASSWORD } from "../people.ts";
 import { registry } from "../visualization/harness.tsx";
 import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
@@ -33,7 +34,10 @@ import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
  * the data source's engine lacks.
  * Every change it accepts acts when it arrives and can be answered late,
  * failed, and answered out of order (`wire.hold`, `wire.interrupt`,
- * `wire.failWhile`); runs stream and can answer late (`runsGate`).
+ * `wire.failWhile`); runs stream and can answer late (`runsGate`). It
+ * signs people in and out, and with no one signed in it refuses every
+ * request but the status and signing in as `unauthenticated`, runs and
+ * downloads included, as the server does.
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
@@ -82,12 +86,19 @@ function newQuestionId(): string {
   return `0193b000-0000-7000-8000-${String(0xc000 + made).padStart(12, "0")}`;
 }
 
+/** Ana, who asks the questions; her personal collection is the fake's first. */
+export const ANA: Me = {
+  ...me(false),
+  user: { ...me(false).user, personalCollectionId: COLLECTION_ID },
+};
+
+export { BO, PASSWORD } from "../people.ts";
+
 export class FakeQuestionApi {
-  /** Who is signed in; null for no one. Their personal collection is the first below. */
-  person: Me | null = {
-    ...me(false),
-    user: { ...me(false).user, personalCollectionId: COLLECTION_ID },
-  };
+  /** Who is signed in; null for no one. Ana's personal collection is the first below. */
+  person: Me | null = ANA;
+  /** Who may sign in, each with `PASSWORD`. */
+  people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
@@ -155,6 +166,14 @@ export class FakeQuestionApi {
 
     const savedRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     const adHoc = route === "POST /api/v1/queries/run";
+    const download = /^POST \/api\/v1\/(questions\/[^/]+|queries)\/download$/.test(route);
+    if ((savedRun || adHoc || download) && this.person === null) {
+      const refused = refuse(401, "unauthenticated", "Sign in to continue.");
+      return new Response(JSON.stringify(refused.body), {
+        status: refused.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     if (savedRun || adHoc) {
       const run: QuestionRunCall = {
         questionId: savedRun?.[1] ?? null,
@@ -183,7 +202,7 @@ export class FakeQuestionApi {
         ...this.heartbeats,
       ]);
     }
-    if (/^POST \/api\/v1\/(questions\/[^/]+|queries)\/download$/.test(route)) {
+    if (download) {
       this.downloads.push({ path: url.pathname, body });
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
@@ -245,9 +264,23 @@ export class FakeQuestionApi {
         methods: [{ id: "password", name: "Email and password", shape: "credentials" }],
       });
     }
-    if (route === "GET /api/v1/me") {
-      return this.person ? ok(this.person) : refuse(401, "unauthenticated", "Sign in first.");
+    if (route === "POST /api/v1/auth/sign-in") {
+      const person = this.people.find((each) => each.user.email === body.email);
+      if (!person || body.password !== PASSWORD) {
+        return refuse(401, "invalid-credentials", "That email and password do not match.");
+      }
+      this.person = person;
+      return ok(person);
     }
+    if (
+      route === "POST /api/v1/auth/sign-out" ||
+      route === "POST /api/v1/auth/sign-out-everywhere"
+    ) {
+      this.person = null;
+      return ok({ ok: true });
+    }
+    if (this.person === null) return refuse(401, "unauthenticated", "Sign in to continue.");
+    if (route === "GET /api/v1/me") return ok(this.person);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({

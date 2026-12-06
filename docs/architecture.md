@@ -1935,15 +1935,29 @@ Every response carries one (`apps/server/src/http/security.ts`).
   full screen names itself, since the browser shows nothing outside it.
   Toasts move into whatever is full screen.
 - Everything a page holds belongs to one session (`app/session.ts`): the
-  cache of server answers, requests on their way, drafts kept in the
-  browser, toasts and their actions, and the router's state. When the
-  session ends or changes, in the tab or another (a sign out, a sign in, a
-  request answered `unauthenticated`, an answer for "me" naming someone
-  else), the page draws nothing, stops every request (their answers are
-  disowned), forgets what it kept, and starts again with a new cache and
-  router: at sign-in, coming back afterwards only for the same person, or
-  at home for a new one. Tabs of a browser tell each other on a
-  `BroadcastChannel`, or through a storage event where there is none.
+  cache of server answers, requests on their way, toasts and their
+  actions, and the router's state. When the session ends or changes, in
+  the tab or another (a sign out, a sign in, a request answered
+  `unauthenticated`, an answer for "me" naming someone else), the page
+  draws nothing, stops every request (their answers are disowned), and
+  starts again with a new cache and router: at sign-in, coming back
+  afterwards only for the same person, or at home for a new one. Tabs of a
+  browser tell each other on a `BroadcastChannel`, or through a storage
+  event where there is none, whether the person signed out or their
+  session ended without their asking.
+- Drafts kept in the browser belong to their person, not to the session.
+  When the session ends without their asking (it expired, or was ended
+  elsewhere, and a request was answered `unauthenticated`), the tab's store
+  keeps their drafts and whose they are; a page holding unsaved work
+  outside the store (a dashboard being edited) puts it there first
+  (`useKeepOnEnd`), kept until they sign in again however long that takes.
+  Signing in again as them goes back to where they were, with the draft.
+  The first thing anyone else's sign-in does is forget the store, before
+  anything reads it; the person's own sign-out, in any tab, forgets it
+  too. Recent tables, kept in the browser beyond the tab, are forgotten
+  at every end. What this leaves: the text of an unsaved question stays in
+  that tab's session storage while nobody is signed in, until the tab
+  closes or someone else signs in there. Nothing shows it.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -1960,11 +1974,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   (`KEPT_LIMITS`): what no page shows is forgotten oldest first, by count
   and by size, before storage is full, and a write storage refuses is
   tried once more after the oldest stored are forgotten; what a page
-  shows is never forgotten to make room. The store belongs to the session: it is forgotten when
-  the session ends or changes, claimed for whoever the page finds signed
-  in, and its scope is new each time, so a draft of another session's is
-  not opened (the page shows the saved question, or a new one, and says
-  nothing of it). One of this session's that the tab does not keep says
+  shows is never forgotten to make room. The store belongs to its person:
+  it is forgotten at their own sign-out and when anyone else signs in, kept
+  through a session that ends unasked, claimed for whoever the page finds
+  signed in, and its scope is new each time it is claimed for someone, so a
+  draft of another person's is not opened (the page shows the saved
+  question, or a new one, and says nothing of it). One of this session's that the tab does not keep says
   so in a line. A link shared on purpose is a saved question; a new
   question on a table holds nothing of anyone's and has an address of its
   own (`?q=start.`) that opens anywhere. An address that holds a whole
@@ -1975,8 +1990,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   wherever it is kept or restored (the tab's store, each history entry,
   undo and redo), and saving sends that one: a newer version read in the
   background changes nothing on screen while there are unsaved changes,
-  and saving then meets the server's conflict. With nothing unsaved, the
-  page takes the newer version. Only the person's own saves (Save
+  and saving then meets the server's conflict. With nothing unsaved, or
+  when the newer version says what the draft says (a save whose answer
+  the page never had), the page takes the newer version. Only the
+  person's own saves (Save
   changes, a rename, a move) move a draft to a newer revision, carrying
   what changed since each was sent (`app/drafts.ts`). A rename changes
   the name alone and goes on top of the version last read. Saves of one
