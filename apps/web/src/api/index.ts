@@ -1,4 +1,4 @@
-export { api, call, endRequests, onSessionEnded, runStream } from "./api.ts";
+export { api, call, endRequests, file, onSessionEnded, runStream } from "./api.ts";
 export type {
   ApiClient,
   CallArgs,

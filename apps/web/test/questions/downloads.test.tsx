@@ -2,6 +2,8 @@ import type { StructuredQuery } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endRequests } from "../../src/api/index.ts";
+import { downloadRun } from "../../src/features/runs/download.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
@@ -125,5 +127,31 @@ describe("a run on the question page", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.runs.at(-1)?.fresh).toBe(true));
+  });
+});
+
+describe("a download whose session ends before the file comes", () => {
+  it("saves nothing and says nothing", async () => {
+    let release: (answer: Response) => void = () => {};
+    const fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const done = downloadRun("/api/v1/queries/download", { format: "csv" }, "orders");
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      // The person signs out; the server answers afterwards all the same.
+      endRequests();
+      release(new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } }));
+      await expect(done).resolves.toBeUndefined();
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(clicked).not.toHaveBeenCalled();
+    } finally {
+      clicked.mockRestore();
+    }
   });
 });

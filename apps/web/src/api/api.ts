@@ -19,6 +19,9 @@ export const call = api.call;
 /** Reads the JSON-lines stream of a query run; see `client.ts`. */
 export const runStream = api.runStream;
 
+/** Asks for a file a route answers with, and reads it whole; see `client.ts`. */
+export const file = api.file;
+
 /** Stops every request on its way, for when the session they belong to ends; see `client.ts`. */
 export const endRequests = api.endRequests;
 

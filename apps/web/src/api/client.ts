@@ -65,6 +65,17 @@ export interface ApiClient {
   call<R extends RouteContract>(contract: R, ...args: CallArgs<R>): Promise<RouteResponse<R>>;
   runStream(url: string, body: unknown, options: RunStreamOptions): Promise<void>;
   /**
+   * Asks a route that answers with a file (`stream: "file"`) and reads it
+   * whole: its bytes, and the name the server gives it (null when it gives
+   * none). `accept` is the type of file asked for.
+   */
+  file(
+    url: string,
+    body: unknown,
+    accept: string,
+    options?: CallOptions,
+  ): Promise<{ blob: Blob; name: string | null }>;
+  /**
    * Stops every request on its way, which rejects as aborted with `reason`;
    * requests sent afterwards are not affected. For when the session they
    * were sent in ends: their answers belong to no one on the page.
@@ -295,10 +306,41 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       }
     },
 
+    async file(url, body, accept, callOptions) {
+      const signal = requestSignal(callOptions?.signal);
+      const response = await send(url, "POST", body, accept, signal);
+      if (!response.ok) return fail(response, true, signal);
+      let blob: Blob;
+      try {
+        blob = await response.blob();
+      } catch (error) {
+        if (aborted(signal)) throw signal.reason;
+        throw unreachable(error);
+      }
+      // The session ended while the file was read: it is no one's to keep.
+      if (aborted(signal)) throw signal.reason;
+      return { blob, name: fileName(response.headers.get("Content-Disposition")) };
+    },
+
     endRequests(reason = sessionEnded()) {
       const ending = session;
       session = new AbortController();
       ending.abort(reason);
     },
   };
+}
+
+/** The file name a `Content-Disposition` header gives, if any. */
+function fileName(header: string | null): string | null {
+  if (!header) return null;
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1]);
+    } catch {
+      // Fall through to the plain name.
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain?.[1] ?? null;
 }

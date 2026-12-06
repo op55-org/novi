@@ -439,3 +439,54 @@ describe("runStream", () => {
     expect(error).toMatchObject({ code: "internal" });
   });
 });
+
+describe("a file", () => {
+  const csv = () =>
+    new Response("id\n1\n", {
+      headers: {
+        "Content-Type": "text/csv",
+        "Content-Disposition": "attachment; filename*=UTF-8''Order%20count.csv",
+      },
+    });
+
+  it("is read whole, with the name the server gives it", async () => {
+    const { fetch, calls } = fakeFetch(csv);
+    const client = createApiClient({ fetch });
+    const file = await client.file("/api/v1/queries/download", { format: "csv" }, "text/csv");
+    expect(file.name).toBe("Order count.csv");
+    expect(await file.blob.text()).toBe("id\n1\n");
+    expect(headers(calls[0]?.init ?? {})).toMatchObject({
+      Accept: "text/csv",
+      "X-Novi-Request": "1",
+    });
+  });
+
+  it("is not handed over when its session ended while it was on its way", async () => {
+    let release: (answer: Response) => void = () => {};
+    const { fetch, calls } = fakeFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const client = createApiClient({ fetch });
+    const file = client.file("/api/v1/queries/download", { format: "csv" }, "text/csv");
+    file.catch(() => undefined);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    client.endRequests();
+    // The request was told to stop; a server that answers anyway is not listened to.
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+    release(csv());
+    await expect(file).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("fails with the server's own words", async () => {
+    const { fetch } = fakeFetch(() =>
+      json({ error: { code: "forbidden", message: "You may not download this." } }, 403),
+    );
+    const client = createApiClient({ fetch });
+    await expect(
+      client.file("/api/v1/queries/download", { format: "csv" }, "text/csv"),
+    ).rejects.toMatchObject({ code: "forbidden", message: "You may not download this." });
+  });
+});
