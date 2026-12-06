@@ -1,6 +1,6 @@
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, resolve } from "../src/index.ts";
+import { drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
@@ -133,6 +133,49 @@ describe("drills", () => {
       call("and", [call(">=", [col("total"), lit(50)]), call("<", [col("total"), lit(100)])]),
     ]);
     valid(binZoom?.query);
+  });
+
+  it("filter a clicked bucket by its instants where it is one span, and by itself where it is not", () => {
+    const hours = ordersQuery({
+      breakouts: [
+        { name: "hour", expr: call("time-bucket", [col("created_at")], { unit: "hour" }) },
+      ],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: number, to: number, timeZone?: string) =>
+      drills(hours, [{ column: "hour", from, to }], metadata, { timeZone }).find(
+        (drill) => drill.kind === "underlying",
+      )?.query;
+    // New York's two 01:00 hours of 1 November 2026 are one span.
+    const once = behind(
+      Date.parse("2026-11-01T05:00:00Z"),
+      Date.parse("2026-11-01T07:00:00Z"),
+      "America/New_York",
+    );
+    expect(once?.stages[0]?.filters).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("2026-11-01T05:00:00.000Z", "datetime"),
+        lit("2026-11-01T07:00:00.000Z", "datetime"),
+      ]),
+    ]);
+    // Chatham's clock goes back from 03:45 to 02:45 on 5 April 2026, so its 02:00
+    // hour comes again after a part of its 03:00 hour: the click filters the hour.
+    const twice = behind(
+      Date.parse("2026-04-04T12:15:00Z"),
+      Date.parse("2026-04-04T13:15:00Z"),
+      "Pacific/Chatham",
+    );
+    const bucket = call("=", [
+      call("time-bucket", [col("created_at")], { unit: "hour" }),
+      lit("2026-04-04T12:15:00.000Z", "datetime"),
+    ]);
+    expect(twice?.stages[0]?.filters).toEqual([bucket]);
+    valid(twice);
+    const words = resolve(twice as Parameters<typeof resolve>[0], metadata).stages[0]?.filters[0];
+    expect(words && filterText(words)).toBe("Created at: Hour is April 4, 2026 at 12:15");
+    // Read in the filter editor, it is a filter of its own expression, kept whole.
+    expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
   });
 
   it("break a summary down by other columns, filtered to the click", () => {

@@ -93,10 +93,14 @@ interface SubqueryColumn extends Carried {
  */
 type Carried = Pick<
   Compiled,
-  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown"
+  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown" | "bucket"
 >;
 
-/** The facts of `value` that a column holding it keeps (`Carried`). */
+/**
+ * The facts of `value` that a column holding it keeps (`Carried`). A
+ * bucket keeps its unit, not the time it truncated, which is not read
+ * where the column is.
+ */
 const carried = (value: Carried): Carried => ({
   type: value.type,
   time: value.time,
@@ -104,6 +108,7 @@ const carried = (value: Carried): Carried => ({
   databaseType: value.databaseType,
   digits: value.digits,
   widthUnknown: value.widthUnknown,
+  bucket: value.bucket === undefined ? undefined : { unit: value.bucket.unit },
 });
 
 /** Whether a value of `type` is a number whose width a dialect may need to know. */

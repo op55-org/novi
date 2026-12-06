@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { PGlite, types } from "@electric-sql/pglite";
 import type { ColumnDecoding } from "@novi/core";
-import { parseTime, SQLITE_FUNCTIONS } from "@novi/core";
+import { clockStart, parseTime, SQLITE_FUNCTIONS, zonedParts } from "@novi/core";
 import pg from "pg";
 import { inject } from "vitest";
 import {
@@ -496,8 +496,11 @@ export function decode(value: unknown, decoding: ColumnDecoding, zones: Zones): 
     switch (time) {
       case "instant":
         return parseTime(text, "UTC");
-      case "report-local":
-        return parseTime(text, zones.reportTimeZone);
+      case "report-local": {
+        // A reading Novi computed: a bucket's first reading stands for its first moment.
+        const at = parseTime(text, "UTC");
+        return at === null ? null : clockStart(zonedParts(at, "UTC"), zones.reportTimeZone);
+      }
       case "source-local":
         return parseTime(text, zones.sourceTimeZone);
       case "date":

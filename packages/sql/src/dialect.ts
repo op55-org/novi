@@ -67,10 +67,12 @@ export interface Compiled {
    * For a wall-clock reading Novi computed, what is known of it on a zone
    * that skips readings. `shown`: a reading the zone shows, never one it
    * skips, so it is read as it is, and its order is its instants' order.
-   * `ordered`: perhaps one it skips, but in its instants' order: the start
-   * of a bucket (`time-bucket`), since every reading in a bucket follows
-   * its start and precedes the next bucket's, and a start the zone skips is
-   * read (R2) as the bucket's first instant.
+   * `ordered`: perhaps one it skips, but in its instants' order: the first
+   * reading of a bucket (`time-bucket`), since every reading in a bucket
+   * follows it and precedes the next bucket's. A bucket's first reading
+   * stands for the bucket's first moment (`clockStart` of `@novi/core`),
+   * which for one the clock skips is the change that skips it; read as an
+   * instant in SQL, it is read by R2.
    */
   reading?: "shown" | "ordered" | undefined;
   /**
@@ -113,8 +115,10 @@ export interface Compiled {
   /**
    * For a time truncated to a unit (`time-bucket`): the unit and the time
    * truncated, so a comparison with a constant can be a range of that time.
+   * A bucket read from the step that made it carries its unit alone: it is
+   * compared as it is, by its first reading.
    */
-  bucket?: { unit: TimeUnit; of: Compiled } | undefined;
+  bucket?: { unit: TimeUnit; of?: Compiled | undefined } | undefined;
   /**
    * For a number put in bins (`bin`): the bins and the number, for the same
    * reason, and whether the bins were found exactly (a whole or exact number

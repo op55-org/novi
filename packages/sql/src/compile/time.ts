@@ -2,7 +2,8 @@ import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
 import {
   binEnd,
   binStart,
-  bucketsAreSpans,
+  bucketEdgeIsExact,
+  bucketReading,
   formatDay,
   formatLocal,
   parseTime,
@@ -319,16 +320,50 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     } else condition = conditionOf(operator, at);
     let subject = value;
     while (subject.bucket) {
-      // A bucket that is not one span of instants is compared as it is: by
-      // the instant its start stands for, which is what it is grouped by.
-      if (!bucketsAreSpans(at, subject.bucket.unit, report)) {
-        const start: Compiled = { sql: toInstant(subject), type: "datetime", time: "instant" };
-        return conditionSql(condition, start, compareInstant);
+      const { unit, of } = subject.bucket;
+      const through = throughBuckets(condition, timeBuckets(unit));
+      // A condition on buckets is one on the times in them where each bound
+      // is an edge no change of the clock sends readings back across; and a
+      // bucket a step before made is compared where it was made, if at all.
+      if (of !== undefined && boundsExact(through, unit)) {
+        condition = through;
+        subject = of;
+        continue;
       }
-      condition = throughBuckets(condition, timeBuckets(subject.bucket.unit));
-      subject = subject.bucket.of;
+      return labelCondition(through, subject, unit);
     }
     return conditionSql(condition, subject, compareInstant);
+  };
+
+  /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */
+  const boundsExact = (condition: Condition, unit: TimeUnit): boolean => {
+    if (condition.kind !== "range") return true;
+    return [condition.from, condition.to].every(
+      (bound) => bound === undefined || bucketEdgeIsExact(bound.at, unit, report),
+    );
+  };
+
+  /**
+   * A condition on buckets, written on the buckets themselves: each bound,
+   * a bucket's start, as the bucket's first reading, which is what the
+   * grouping truncated to and compares in the buckets' order. Exact for any
+   * bucket, and not a range of the stored column.
+   */
+  const labelCondition = (condition: Condition, bucket: Compiled, unit: TimeUnit): Sql => {
+    const label = (at: number): Sql => {
+      const reading = bucketReading(at, unit, report, weekStart);
+      return bucket.time === "date"
+        ? param(reading.slice(0, 10), "date")
+        : bucket.time === "instant"
+          ? param(at, "instant")
+          : param(reading, "local");
+    };
+    const compareLabel = (operator: Comparison, _value: Compiled, at: number): Sql =>
+      sql`(${bucket.sql} ${raw(operator)} ${label(at)})`;
+    if (condition.kind === "range" && condition.from === undefined && condition.to === undefined) {
+      return sql`(${bucket.sql} IS NOT NULL)`;
+    }
+    return conditionSql(condition, bucket, compareLabel);
   };
 
   const isTimeConstant = (value: Compiled): boolean =>

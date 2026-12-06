@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addUnits,
   bucketEnd,
+  clockStart,
   formatDay,
   formatLocal,
   parseTime,
@@ -172,6 +173,24 @@ describe("clock buckets", () => {
     expect(bucketEnd(utc("2026-03-01T05:00:00Z"), "week", NY)).toBe(utc("2026-03-08T05:00:00Z"));
     expect(bucketEnd(utc("2026-03-02T05:00:00Z"), "week", NY)).toBe(utc("2026-03-09T04:00:00Z"));
     expect(bucketEnd(utc("2026-03-01T05:00:00Z"), "month", NY)).toBe(utc("2026-04-01T04:00:00Z"));
+  });
+
+  it("start a bucket whose first reading the clock skips at the change that skips it", () => {
+    // Chatham goes from 02:45 to 03:45 on 27 September 2026: its 03:00 hour holds
+    // 03:45 to 03:59, from the change on. 03:00 itself reads (R2) as 04:00.
+    const CHATHAM = "Pacific/Chatham";
+    const change = utc("2026-09-26T14:00:00Z");
+    expect(zonedToEpoch({ year: 2026, month: 9, day: 27, hour: 3 }, CHATHAM)).toBe(
+      change + 15 * 60_000,
+    );
+    expect(clockStart({ year: 2026, month: 9, day: 27, hour: 3 }, CHATHAM)).toBe(change);
+    expect(startOf(change + 5 * 60_000, "hour", CHATHAM)).toBe(change);
+    expect(shiftBucket(change - 1, 1, "hour", CHATHAM)).toBe(change);
+    expect(bucketEnd(change, "hour", CHATHAM)).toBe(change + 15 * 60_000);
+    // A reading the clock shows starts at its first occurrence.
+    expect(clockStart({ year: 2026, month: 11, day: 1, hour: 1 }, NY)).toBe(
+      utc("2026-11-01T05:00:00Z"),
+    );
   });
 
   it("step back over the hour New York skips", () => {

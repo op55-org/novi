@@ -4,6 +4,7 @@ import {
   type ColumnData,
   type ColumnDecoding,
   type ColumnEncoding,
+  clockStart,
   NoviError,
   zonedParts,
   zonedToEpoch,
@@ -616,17 +617,16 @@ class TimeBuilder implements Builder {
       case "instant":
         return utcEpoch(clock);
       case "report-local":
-        return zonedToEpoch(clock, this.#zones.report);
+        // A reading Novi computed; a bucket's first reading stands for the
+        // bucket's first moment, which `clockStart` gives for any reading.
+        return clockStart(clock, this.#zones.report);
       default:
         return zonedToEpoch(clock, this.#zones.source);
     }
   }
 
   #midnight(clock: WallClock): number {
-    return zonedToEpoch(
-      { year: clock.year, month: clock.month, day: clock.day },
-      this.#zones.report,
-    );
+    return clockStart({ year: clock.year, month: clock.month, day: clock.day }, this.#zones.report);
   }
 
   finish(): CollectedColumn {
