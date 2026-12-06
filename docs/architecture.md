@@ -239,14 +239,19 @@ every engine. `/` is true division and gives null on division by zero.
 
 **A complete order.** Where a limit cuts rows (a step's own, or the most a
 result holds) and where rows leave the statement, the order is complete, so
-the same question picks and shows the same rows every time and on every
-engine. After what the person sorted by come, in this order of preference:
+the same question picks and shows the same rows every time. After what
+the person sorted by come, in this order of preference:
 the groupings, in their order; for rows of one table joined only through
 foreign keys, its primary key; otherwise every column that can be sorted
 (not JSON, bytes, or values of unknown type), in their order. Each is
 ascending, missing values last. Rows that differ only in a column that
 cannot be sorted, or in text a case-insensitive collation calls equal, still
-tie. A table without a key is sorted by every column to take its first
+tie. It does not promise the order of text: text is ordered by the engine's
+collation for the column (byte order on SQLite, DuckDB, and ClickHouse by
+default; the database's or column's collation on PostgreSQL, Redshift, and
+MySQL), which Novi does not override. So where text decides the order, two
+engines may show rows in a different order, and a limit may keep different
+rows; numbers, times, and booleans order the same on every engine. A table without a key is sorted by every column to take its first
 rows, which an engine does by reading all of them. Value lists are the one
 exception: they ask for no order (`unordered`), so the engine can stop at
 the limit.
@@ -386,13 +391,17 @@ the offsets either side of it. An argument it repeats whose SQL is 500
 characters or more is computed once, as a custom column of the step in a
 subquery before the step's own (`compile/share.ts`), found by compiling the
 step once on trial. So a chain of guarded arithmetic, or of moved times,
-grows linearly too. Only a part that reads a column and holds no aggregate
+grows linearly too: ten moves of a time, by a day and an hour in turn, are
+1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, and 13 KB
+on Redshift. A value bound more than once in a statement (a zone, an
+amount) is sent once where the dialect's placeholders number their
+parameters (`RenderTarget.namesParams`: all but MySQL's `?`). Only a part that reads a column and holds no aggregate
 is taken out; a chain over an aggregate still multiplies, and is refused
 past the budget. Redshift names no fence (the ones its planner is known to
 respect gather a subquery's rows in one place), so its planner may merge
 such subqueries back; the PostgreSQL stand-in for it does, and runs out of
 memory on a chain of eight guarded sums, five quotients, or four products
-of doubles. DuckDB expands `NULLIF` into a
+of doubles, or of five moved times. DuckDB expands `NULLIF` into a
 `CASE` that copies its argument where the compiler cannot see it, so its
 dialect writes no `NULLIF` around a computed value.
 
@@ -552,6 +561,17 @@ type; shared code never does); the functions it needs registered
 on each connection (`session`, with the settings its SQL's meaning depends
 on); limits on list lengths; and how its errors map to Novi's error codes.
 
+**How the SQL compiler keeps the time rules.** A time the compiler
+computes carries a marker of what kind of reading it is (`Compiled.reading`
+in `dialect.ts`): `shown`, a reading the zone's clock shows, never one it
+skips; `ordered`, perhaps a skipped one, but in its instants' order; or
+none, a reading R2 reads (`TimeDialect.shown`) before anything compares,
+sorts, or groups it. A reading not `ordered` is sorted, and its least and
+greatest taken, by its instant. Steps and levels of custom columns are
+subqueries, kept apart by the dialect's `fence`. These are the compiler's
+means, not the rules: an engine compiled another way meets the rules
+themselves ([An engine that does not speak SQL](extending.md#an-engine-that-does-not-speak-sql)).
+
 Engine requirements the dialects rely on:
 
 | Engine | Needs |
@@ -559,7 +579,7 @@ Engine requirements the dialects rely on:
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
 | MySQL | 8.0.17 or later (`CAST(... AS DOUBLE)`), and the server's time zone tables, which `test()` checks and explains how to load (`mysql_tzinfo_to_sql`). Each run sets the session's `sql_mode` to `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`, so backslash escapes and double-quoted strings are as the statement gate reads them. Comments the server runs (`/*! … */`, MariaDB's `/*M! … */`) are refused. Novi does not override the database's collation: equality, grouping, and distinct counts of text follow it, and on MySQL it usually ignores case and accents. `ENUM` and `SET` columns are read as text (`CAST(… AS CHAR)`), which sorts by the connection's collation rather than by the declaration; a filter for one value compares an `ENUM` as stored. Matching that ignores case is written explicitly (folded, then compared by code point), so it does not depend on the collation. The MySQL dialect is written from the documentation and has not run against a server. |
-| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
