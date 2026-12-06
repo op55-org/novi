@@ -356,11 +356,13 @@ interface NoticeLine {
  * without saying so.
  *
  * Beside the drawing it is one line, so a small card keeps its room: the
- * first notice, by what changes the reading most, and where there are
- * more, a count that opens them all, with their actions; the first's
- * action stands in the line only where it is alone, so the count is never
- * pushed out. Every drawing but a chart is described by all of them
- * (`id`); a chart's own description says them.
+ * first notice, by what changes the reading most, and a button that opens
+ * them all with their actions: a count where there are more, "More" where
+ * the one notice is cut short, so that nothing is left to a pointer's
+ * hover to read. The first's action stands in the line only where the
+ * line opens nothing, so the button is never pushed out. Every drawing
+ * but a chart is described by all of them (`id`); a chart's own
+ * description says them.
  */
 function Notices({
   id,
@@ -395,20 +397,24 @@ function Notices({
     })),
   ];
   const [first, ...rest] = lines;
+  const footer = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const cut = useCutShort(line, footer, first?.text ?? "");
   if (first === undefined) return null;
   const described = [...issues.map((issue) => issue.message), ...changed.map((i) => t(i.message))];
+  const opens = rest.length > 0 || cut;
   return (
     <>
-      <div className="viz__footer" role="note">
-        <span className="viz__notice" title={first.text}>
+      <div className="viz__footer" role="note" ref={footer}>
+        <span className="viz__notice" ref={line}>
           {first.text}
         </span>
-        {rest.length === 0 ? first.action : null}
-        {rest.length > 0 ? (
+        {opens ? null : first.action}
+        {opens ? (
           <Popover>
             <PopoverTrigger asChild>
               <LinkButton className="viz__more">
-                {t("{count} more", { count: rest.length })}
+                {rest.length > 0 ? t("{count} more", { count: rest.length }) : t("More")}
               </LinkButton>
             </PopoverTrigger>
             <PopoverContent aria-label={t("What the drawing does not show")}>
@@ -469,6 +475,35 @@ function Misfit({
       />
     </div>
   );
+}
+
+/**
+ * Whether a line cuts `words` short in `text`, read before the paint. Once
+ * cut it stays so until the words change or `box`, the line's own box,
+ * changes width: what stands in the line beside the words depends on the
+ * answer, so an answer taken again at every draw would go back and forth.
+ */
+function useCutShort(
+  text: RefObject<HTMLElement | null>,
+  box: RefObject<HTMLElement | null>,
+  words: string,
+): boolean {
+  const [cut, setCut] = useState(false);
+  const [width, setWidth] = useState(0);
+  // New words or a new width: the line starts over as one that cuts nothing.
+  useLayoutEffect(() => setCut(false), [words, width]);
+  useLayoutEffect(() => {
+    const element = text.current;
+    if (element !== null && element.scrollWidth > element.clientWidth) setCut(true);
+  });
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [box]);
+  return cut;
 }
 
 /**

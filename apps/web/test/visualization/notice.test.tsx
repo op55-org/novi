@@ -3,7 +3,7 @@ import { builtinVisualizations, createVisualizationRegistry, type StoredSettings
 import * as fixtures from "@novi/viz/fixtures";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { rankedList } from "../../src/features/dev/rankedList.ts";
 import {
   Visualization,
@@ -144,5 +144,49 @@ describe("the notices beside a drawing", () => {
     shown(fixtures.revenueByCategory(), "number");
     const note = await screen.findByRole("note");
     expect(within(note).queryByRole("button")).toBeNull();
+  });
+
+  it("opens the one notice where the line cuts it short, for a keyboard as for a pointer", async () => {
+    // The line is narrower than its words, as on a card at its smallest.
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("viz__notice") ? 900 : 0;
+    });
+    shown(fixtures.revenueByCategory(), "number");
+    const note = await screen.findByRole("note");
+    const more = await within(note).findByRole("button", { name: "More" });
+    more.focus();
+    await userEvent.keyboard("{Enter}");
+    const all = await screen.findByRole("dialog", { name: "What the drawing does not show" });
+    expect(
+      within(all)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Only the first of 5 rows is shown."]);
+  });
+
+  it("keeps a lone notice's action in the opened list where the line is cut short", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("viz__notice") ? 900 : 0;
+    });
+    const result = fixtures.makeResult(fixtures.revenueByCategory().columns, [["Kitchen", 10]], {
+      truncated: true,
+    });
+    shown(result, "bar");
+    const note = await screen.findByRole("note");
+    // One button in the line, so nothing pushes it out: the action is in what it opens.
+    await waitFor(() =>
+      expect(
+        within(note)
+          .getAllByRole("button")
+          .map((button) => button.textContent),
+      ).toEqual(["More"]),
+    );
+    await userEvent.click(within(note).getByRole("button", { name: "More" }));
+    const all = await screen.findByRole("dialog", { name: "What the drawing does not show" });
+    expect(within(all).getByRole("button", { name: "Download all rows" })).toBeTruthy();
   });
 });
