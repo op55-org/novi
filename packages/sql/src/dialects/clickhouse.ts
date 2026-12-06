@@ -394,10 +394,14 @@ const FORBIDDEN = new Set([497]);
 export const clickhouse: Dialect = {
   id: "clickhouse",
   displayName: "ClickHouse",
-  // Each parameter is a node of the statement's syntax tree; ClickHouse
-  // refuses trees of more than 50,000 nodes by default.
-  maxParams: 20_000,
-  maxInList: 10_000,
+  // The driver sends each value as a field of the request's form, beside
+  // the statement's own; ClickHouse's HTTP interface takes 1,000 such
+  // values (`http_max_fields`, a server setting a request cannot raise).
+  maxParams: 1_000,
+  maxInList: 1_000,
+  // And each field, the statement's text included, of up to 128 KiB
+  // (`http_max_field_value_size`).
+  maxStatementBytes: 131_072,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier(name) {
@@ -410,6 +414,7 @@ export const clickhouse: Dialect = {
     // ClickHouse reads backslash escapes inside quoted names.
     return `\`${name.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``;
   },
+  namesParams: true,
   bind(index, value, type) {
     // Typed query parameters: `{p1:Int64}`. The driver sends the value of
     // `{pN:…}` as the statement's parameter `pN`; a missing value needs a

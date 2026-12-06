@@ -211,6 +211,13 @@ export interface RenderTarget {
     value: string | number | boolean | null,
     type: ParamKind,
   ): { text: string; value: SqlParam };
+  /**
+   * Whether a placeholder names its parameter by number (`$2`, `?2`,
+   * `{p2:String}`), so one parameter can be written in several places: a
+   * value bound more than once in a statement is then sent once. Leave it
+   * out where placeholders are matched to values in order (`?`).
+   */
+  namesParams?: boolean;
 }
 
 /** A statement's text, its parameters, and what each parameter stands for. */
@@ -226,6 +233,8 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
   const texts: string[] = [];
   const params: SqlParam[] = [];
   const kinds: ParamKind[] = [];
+  // Each value's number, where the target can write one number twice.
+  const numbered = new Map<string, number>();
   // Depth-first without recursion: shared fragments are written out at each use.
   const stack: { parts: readonly (Chunk | Sql)[]; next: number }[] = [
     { parts: fragment.parts, next: 0 },
@@ -245,14 +254,25 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
     if (part.kind === "text") texts.push(part.text);
     else if (part.kind === "ident") texts.push(target.quoteIdentifier(part.name));
     else {
+      const key = target.namesParams === true ? paramKey(part.value, part.type) : undefined;
+      const known = key === undefined ? undefined : numbered.get(key);
+      if (known !== undefined) {
+        texts.push(target.bind(known, part.value, part.type).text);
+        continue;
+      }
       const bound = target.bind(params.length + 1, part.value, part.type);
       params.push(bound.value);
       kinds.push(part.type);
       texts.push(bound.text);
+      if (key !== undefined) numbered.set(key, params.length);
     }
   }
   return { text: texts.join(""), params, kinds };
 }
+
+/** What makes two bound values one: their kind, their type in JavaScript, and the value itself. */
+const paramKey = (value: string | number | boolean | null, type: ParamKind): string =>
+  `${type}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
 
 /** How many parameters a fragment binds. */
 export const paramCount = (fragment: Sql): number => fragment.params;

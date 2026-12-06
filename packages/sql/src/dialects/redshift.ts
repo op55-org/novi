@@ -418,6 +418,7 @@ export const redshift: Dialect = {
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier: quoteWith('"'),
+  namesParams: true,
   bind(index, value, type) {
     const placeholder = `$${index}`;
     switch (type) {

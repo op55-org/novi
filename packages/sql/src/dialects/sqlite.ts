@@ -158,18 +158,22 @@ export const sqlite: Dialect = {
     ],
   },
   quoteIdentifier: quoteWith('"'),
-  bind(_index, value, type) {
+  // `?N` names the parameter, so one value can be written twice.
+  namesParams: true,
+  bind(index, value, type) {
+    const placeholder = `?${index}`;
     switch (type) {
       case "boolean":
-        return { text: "?", value: value === true ? 1 : value === false ? 0 : value };
+        return { text: placeholder, value: value === true ? 1 : value === false ? 0 : value };
       case "local":
-        return { text: "?", value: spaced(String(value)) };
+        return { text: placeholder, value: spaced(String(value)) };
       case "exact": {
         // SQLite's integers hold 64 bits; its other numbers are doubles. Its
         // cast saturates a whole number past 64 bits, so such a number is
         // bound as the double that holds it exactly, or refused.
         const text = String(value);
-        if (scaleOf(text) === 0 && fitsInt64(text)) return { text: "CAST(? AS INTEGER)", value };
+        if (scaleOf(text) === 0 && fitsInt64(text))
+          return { text: `CAST(${placeholder} AS INTEGER)`, value };
         const whole = scaleOf(text) === 0;
         const exact = whole ? BigInt(Number(text)) === BigInt(text) : doubleHolds(text);
         if (!exact) {
@@ -181,10 +185,10 @@ export const sqlite: Dialect = {
               : "numbers with a fraction as doubles, to about 15 significant digits",
           );
         }
-        return { text: "?", value: Number(text) };
+        return { text: placeholder, value: Number(text) };
       }
       default:
-        return { text: "?", value };
+        return { text: placeholder, value };
     }
   },
   time: {

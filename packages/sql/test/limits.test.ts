@@ -12,7 +12,7 @@ import {
 } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
-import { everywhere } from "./harness.ts";
+import { compileFor, everywhere } from "./harness.ts";
 
 /**
  * R7: nothing a question holds makes the compiler do unbounded work. Custom
@@ -201,6 +201,99 @@ describe("the statement budget", () => {
     expect(result.ok ? [] : [...new Set(result.diagnostics.map((d) => d.code))]).toEqual([
       "too-large",
     ]);
+  });
+});
+
+describe("bound values and moved times", () => {
+  const NY = { reportTimeZone: "America/New_York", sourceTimeZone: "America/New_York" };
+
+  /** `created_at` moved `steps` times, by a day and an hour in turn. */
+  const moved = (steps: number): Expr => {
+    let expr: Expr = col("created_at");
+    for (let step = 0; step < steps; step++) {
+      expr = call("time-add", [expr, lit(1)], { unit: step % 2 === 0 ? "day" : "hour" });
+    }
+    return expr;
+  };
+  const chain = (steps: number) => (engine: Parameters<typeof tableQuery>[0]) =>
+    tableQuery(engine, "orders", {
+      custom: [{ name: "moved", expr: moved(steps) }],
+      filters: [call("=", [col("id"), lit(1)])],
+      fields: [custom("moved")],
+    });
+
+  it("grows a chain of moved times by a step each, in text and in values, on every engine", async () => {
+    for (const engine of engines) {
+      const size = (steps: number) => {
+        const { request } = compileFor(engine, chain(steps)(engine.id), NY);
+        return { text: request.text.length, values: request.params.length };
+      };
+      const [one, five, ten] = [size(1), size(5), size(10)];
+      // Linear: the last five steps add about what the four before them did.
+      for (const measure of ["text", "values"] as const) {
+        const growth = { engine: engine.id, measure, late: ten[measure] - five[measure] };
+        expect(growth).toEqual({
+          ...growth,
+          late: expect.toBeOneOf(
+            Array.from({ length: Math.ceil(2 * (five[measure] - one[measure])) + 1 }, (_, n) => n),
+          ),
+        });
+      }
+    }
+    // Ten moves answer on every engine but Redshift's stand-in, whose planner
+    // merges the subqueries the moves are computed in (no fence), and copies
+    // each into its uses: it answers two.
+    const late = (await everywhere(
+      engines.filter((engine) => engine.dialect.fence !== undefined || engine.id !== "redshift"),
+      chain(10),
+      NY,
+    )) as unknown[][];
+    const early = await everywhere(engines, chain(2), NY);
+    // Order 1 was made at 2026-01-05 09:00 New York: five days and five hours on.
+    expect(late.map((row) => Number(row[0]) - Number(early[0]?.[0]))).toEqual([
+      (4 * 24 + 4) * 3_600_000,
+    ]);
+  });
+
+  it("sends a value bound more than once as one, where the engine numbers its parameters", () => {
+    for (const engine of engines) {
+      const { request } = compileFor(engine, chain(10)(engine.id), NY);
+      const sent = request.params.map((value, index) => `${request.kinds[index]}:${String(value)}`);
+      // The zone, the amounts, and the order's id: each sent once.
+      expect({ engine: engine.id, repeated: sent.length - new Set(sent).size }).toEqual({
+        engine: engine.id,
+        repeated: engine.dialect.namesParams === true ? 0 : expect.any(Number),
+      });
+    }
+  });
+
+  it("answers a list of 1,000 values on every engine, and refuses 1,001 on ClickHouse before sending", async () => {
+    const list = (count: number) => (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        filters: [
+          call("in", [col("id"), ...Array.from({ length: count }, (_, index) => lit(index + 1))]),
+        ],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      });
+    const [all] = await everywhere(engines, list(1000));
+    for (const engine of engines) {
+      const resolved = resolve(list(1001)(engine.id), metadataFrom(relations(engine.id)));
+      const result = tryCompile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
+      expect({
+        engine: engine.id,
+        refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
+      }).toEqual({
+        engine: engine.id,
+        refused:
+          engine.id === "clickhouse"
+            ? [
+                "This question uses 1001 values, more than ClickHouse accepts in one query (1000). Use fewer values in its lists.",
+              ]
+            : [],
+      });
+    }
+    const rest = engines.filter((engine) => engine.id !== "clickhouse");
+    expect(await everywhere(rest, list(1001))).toEqual([all]);
   });
 });
 

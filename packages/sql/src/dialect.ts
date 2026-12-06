@@ -319,6 +319,12 @@ export interface Dialect extends RenderTarget {
   fence?: string | undefined;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
+  /**
+   * The longest statement text, in UTF-8 bytes, where the engine's
+   * transport limits it below `MAX_STATEMENT_SIZE`. A longer one is refused
+   * before it is sent.
+   */
+  maxStatementBytes?: number | undefined;
   /** The join strategies it can write. */
   joinStrategies: ReadonlySet<Join["strategy"]>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
