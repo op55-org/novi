@@ -66,6 +66,54 @@ function useNotice(
 }
 
 /**
+ * Keeps the totals row's cells under measures that do not add up
+ * (`GridDrawing.untotalled`) empty, and names each for assistive
+ * technology ("Average is not totalled"). Herceg's grid writes "Total" in
+ * the first shown column without a total and names no cell; it draws the
+ * row's cells as they come into view, so each is kept so as it is drawn.
+ * The totals row is the last of the grid's row groups.
+ */
+function useUntotalled(
+  box: RefObject<HTMLDivElement | null>,
+  model: ReturnType<typeof createGridModel>,
+  untotalled: GridDrawing["untotalled"],
+): void {
+  useEffect(() => {
+    const element = box.current;
+    if (!element || untotalled === undefined || untotalled.length === 0) return;
+    const names = new Map(untotalled.map(({ column, name }) => [column, name]));
+    const keep = () => {
+      if (model.totalsRow === null) return;
+      const groups = element.querySelectorAll("[role=rowgroup]");
+      const row = groups[groups.length - 1];
+      if (row === undefined) return;
+      for (const cell of row.querySelectorAll("[role=gridcell]")) {
+        const index = Number(cell.getAttribute("aria-colindex")) - 1;
+        const name = names.get(model.columnLayout[index]?.field ?? "");
+        if (name === undefined) {
+          // A cell named for another column, now drawn for this one.
+          if (cell.hasAttribute(UNTOTALLED)) {
+            cell.removeAttribute(UNTOTALLED);
+            cell.removeAttribute("aria-label");
+          }
+          continue;
+        }
+        if (!cell.hasAttribute(UNTOTALLED)) cell.setAttribute(UNTOTALLED, "");
+        if (cell.getAttribute("aria-label") !== name) cell.setAttribute("aria-label", name);
+        if (cell.textContent !== "") cell.textContent = "";
+      }
+    };
+    keep();
+    const observer = new MutationObserver(keep);
+    observer.observe(element, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [box, model, untotalled]);
+}
+
+/** Marks a totals cell this page named, so it is unnamed when drawn for another column. */
+const UNTOTALLED = "data-untotalled";
+
+/**
  * Where a grid's click happened: the pointer's last press in the grid, or
  * for the keyboard the cell it is on.
  */
@@ -122,6 +170,7 @@ export function GridView({
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   useNotice(box, describedBy, model);
+  useUntotalled(box, model, drawing.untotalled);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event);

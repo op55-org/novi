@@ -1136,7 +1136,9 @@ says how.
   sort by total take only those. A measure that does not add up (an
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
-  ("Needs a number that adds up").
+  ("Needs a number that adds up"). Under such a measure a table's totals
+  cell is empty and says nothing on screen; its accessible name says the
+  measure is not totalled ("Average is not totalled").
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
   a time) that splits one number into series; otherwise it does not fit,

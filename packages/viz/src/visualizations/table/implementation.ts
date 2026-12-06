@@ -8,6 +8,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import { wordsOf } from "../../words.ts";
 
 /**
  * The table: every column of the result in a Herceg grid, in the order and
@@ -140,11 +141,20 @@ export const implementation: VisualizationImplementation<TableSettings> = {
       ];
     });
     let totals: Record<string, "sum"> | null = null;
+    const untotalled: { column: string; name: string }[] = [];
     if (settings.totals) {
       totals = {};
+      const say = wordsOf(context);
       for (const column of result.columns) {
-        if (isAdditive(column) && !settings.hidden.includes(column.name))
-          totals[column.name] = "sum";
+        if (settings.hidden.includes(column.name)) continue;
+        if (isAdditive(column)) totals[column.name] = "sum";
+        else if (isMeasure(column)) {
+          const label = columnTitle(result.columns, settings.columns, column.name);
+          untotalled.push({
+            column: column.name,
+            name: say("{column} is not totalled", { column: label }),
+          });
+        }
       }
     }
     return {
@@ -154,6 +164,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
       timeZone: result.timeZone,
       locale: context.locale,
       totals,
+      ...(untotalled.length > 0 ? { untotalled } : {}),
       rowCount: result.rowCount,
       truncated: result.truncated,
     };
