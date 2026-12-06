@@ -37,7 +37,6 @@ import {
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
-  type VisualizationRun,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -180,6 +179,14 @@ export function ResultArea({
 
   const run = snapshot.run;
   const failure = run?.status === "failed" ? run.error : undefined;
+  // Runs the question as the page asks it now: a run the person stopped, or one never asked.
+  const runNow = () => {
+    if (request) runner.run(request);
+  };
+  // An answer to what the page asked before is out of date: drawn quieter and taking no clicks.
+  // It is busy only while a run is on its way; stopped, it says so and offers Run; a run that
+  // failed says so, whatever answered before it.
+  const stale = !current && run?.status === "done";
   let stage: ReactNode;
   if (notice) {
     stage = <div className="viz-state">{notice}</div>;
@@ -200,20 +207,17 @@ export function ResultArea({
           size="compact"
           title={t("The run was stopped")}
           action={
-            <Button icon={<RotateCw />} onClick={() => runner.retry()}>
-              {t("Run again")}
+            <Button icon={<RotateCw />} onClick={runNow}>
+              {t("Run")}
             </Button>
           }
         />
       </div>
     ) : null;
   } else {
-    // An answer to what the page asked before is shown as out of date, as one being run again
-    // is; a run that failed says so, whatever answered before it.
-    const shown = current || run.status !== "done" || result === null ? run : outOfDate(result);
     stage = (
       <Visualization
-        run={shown}
+        run={run}
         type={visualization.type}
         settings={visualization.settings}
         showTable={view === "table"}
@@ -319,7 +323,9 @@ export function ResultArea({
             />
           </aside>
         ) : null}
-        <div className="question-result__stage">{stage}</div>
+        <div className="question-result__stage" data-stale={stale && !notice ? "" : undefined}>
+          {stage}
+        </div>
         {settings ? (
           <aside
             className="question-result__panel question-result__panel--settings"
@@ -339,7 +345,7 @@ export function ResultArea({
         <ResultFooter
           result={result}
           finishedAt={snapshot.finishedAt}
-          stale={snapshot.cancelled}
+          onRun={stale && snapshot.cancelled && request ? runNow : undefined}
           onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
         />
       ) : null}
@@ -355,17 +361,6 @@ export function ResultArea({
       />
     </section>
   );
-}
-
-/** The run an out-of-date answer is drawn as: dimmed, as an answer being run again is. */
-const outOfDateRuns = new WeakMap<ResultSet, VisualizationRun>();
-function outOfDate(result: ResultSet): VisualizationRun {
-  let run = outOfDateRuns.get(result);
-  if (!run) {
-    run = { status: "running", result };
-    outOfDateRuns.set(result, run);
-  }
-  return run;
 }
 
 function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {
@@ -424,16 +419,22 @@ function EmptyFilters({
   );
 }
 
-/** What the run came to: its rows (unless cut short, which the drawing says), how long it took, and when it ran. */
+/**
+ * What the run came to: its rows (unless cut short, which the drawing
+ * says), how long it took, and when it ran; a run of the question as it
+ * stands that the person stopped, with Run; and Refresh for an answer from
+ * the cache.
+ */
 function ResultFooter({
   result,
   finishedAt,
-  stale,
+  onRun,
   onRefresh,
 }: {
   result: ResultSet;
   finishedAt: number | null;
-  stale: boolean;
+  /** Given when the answer shown is from before a run the person stopped. */
+  onRun: (() => void) | undefined;
   onRefresh: (() => void) | undefined;
 }) {
   const cached = result.cachedAt;
@@ -450,8 +451,14 @@ function ResultFooter({
             : t("Ran {when}", { when: formatRelative(when) })}
         </span>
       ) : null}
-      {stale ? <span>{t("Stopped: this answer is from before your last change.")}</span> : null}
-      {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
+      {onRun ? (
+        <>
+          <span>{t("Stopped: this answer is from before your last change.")}</span>
+          <LinkButton onClick={onRun}>{t("Run")}</LinkButton>
+        </>
+      ) : cached && onRefresh ? (
+        <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton>
+      ) : null}
     </p>
   );
 }

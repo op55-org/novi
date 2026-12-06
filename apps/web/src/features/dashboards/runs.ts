@@ -30,7 +30,9 @@ import { currentValue } from "./filters.ts";
  *   often it scrolls in and out of view.
  * - A change that makes a card in the stream under way stale (a filter
  *   wired to it, a refresh) cancels that stream; its cards that are still
- *   current are asked again with the next batch.
+ *   current are asked again with the next batch. A card is busy only while
+ *   it is asked for: one that will not be asked again now shows what it
+ *   showed before.
  * - What the runner keeps is apart from what it may run. It keeps the
  *   answers of every card on the dashboard, so coming back to a tab shows
  *   them without a run; it runs only the cards the page plans now (on the
@@ -368,8 +370,9 @@ export class DashboardRunner {
       const entry = this.#entries.get(id);
       if (!entry) continue;
       entry.runningKey = null;
-      // A card no longer planned shows what it showed before it was asked for, until it is again.
-      if (!this.#planned.has(id)) this.#set(entry, settledBefore(entry.state));
+      // Busy is said only while a card is asked for: one that will not be asked again now (no
+      // longer planned, or far from the window) shows what it showed before, until it is.
+      if (!this.#needs(entry)) this.#set(entry, settledBefore(entry.state));
     }
     this.#finish(batch);
   }

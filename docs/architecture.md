@@ -1608,7 +1608,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   questions or is being worked on, with Cancel. Refresh asks past the
   cache (`fresh`). An answer carries the request it answers: one to what
   the sentence said before is dimmed and takes no clicks, and drills are
-  worked out from the answer's own question.
+  worked out from the answer's own question. Such an answer is in one of
+  four states, each with its way on: a run is on its way (Cancel), the
+  person stopped it (Run), it failed (why, and Retry), or it is from the
+  cache (Refresh). It is busy only while a run is on its way, on the
+  question page and on a dashboard's cards alike.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a
