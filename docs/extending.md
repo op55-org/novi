@@ -434,8 +434,13 @@ In short:
   a 16 MB value and a 1 KB budget.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
-- **What a run read** comes from the engine (`RunHandle.read`); leave it
-  out where the engine records it only later.
+- **What a run read is reported however it ends** (`RunOptions.reportRead`),
+  where the engine says: progress as it arrives, and the totals with
+  `final: true` once the statement has ended, whether its rows were
+  complete, cut, stopped, or failed. Where the engine records totals only
+  after the statement ended, ask its record then, by the run's label, and
+  report them late: the pipeline updates the run's record. Say nothing
+  where the engine does not.
 - **Errors come from the protocol's own error messages**, never from
   searching rows or text for words that look like one.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine

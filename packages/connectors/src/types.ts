@@ -61,8 +61,10 @@ import type {
  *   no more rows, else why the rows were cut. There is no way to end them
  *   early without saying so. An error that arrives after rows did ends
  *   `batches` with that error.
- * - **What a run read** is reported where the engine says
- *   (`RunHandle.read`): while it runs, and its totals once it ends.
+ * - **What a run read is reported however it ends**, where the engine
+ *   says (`RunOptions.reportRead`): before columns arrive, while rows
+ *   arrive, and its totals once the statement has ended, whether its rows
+ *   were complete, cut, stopped, or failed.
  * - **A listing says what it covered by its order.** `introspect` gives the
  *   tables of each schema together, in order of schema and then name as the
  *   engine sorts them, and ends only once it has listed every table of its
@@ -356,6 +358,16 @@ export interface RunOptions {
    * against its limits until `stopped` settles.
    */
   lingering?: ((stopped: Promise<StopOutcome>) => void) | undefined;
+  /**
+   * Told what the statement has read, by the engine's own account, however
+   * the run ends: before its columns arrive, while rows arrive, and after a
+   * stop, a limit, or an error. Each call replaces the one before. The last
+   * has `final: true` once the engine's totals are known, which may come
+   * after `batches` has ended, or after `run` failed (an engine that
+   * records a statement's totals only once it has ended). Never called
+   * where the engine does not say.
+   */
+  reportRead?: ReadReport | undefined;
 }
 
 /**
@@ -413,6 +425,9 @@ export interface RunRead {
   final: boolean;
 }
 
+/** Told what a statement has read (`RunOptions.reportRead`). */
+export type ReadReport = (read: RunRead) => void;
+
 /**
  * How a run's rows ended: complete, or cut, and by what. A driver says it
  * as the value `batches` ends with.
@@ -438,9 +453,4 @@ export interface RunHandle {
    * the label it shows); null where it names none.
    */
   engineId: string | null;
-  /**
-   * What the statement has read so far, while it runs, and its totals once
-   * `batches` has ended (`final`). Absent where the engine does not say.
-   */
-  read?: (() => RunRead) | undefined;
 }

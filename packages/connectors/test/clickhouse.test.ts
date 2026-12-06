@@ -7,6 +7,8 @@ import {
   clickhouseDriver,
   collect,
   createConnectContext,
+  type ReadReport,
+  type RunRead,
   runLabel,
 } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
@@ -74,6 +76,9 @@ async function fixture(
     `DROP USER IF EXISTS ${q(user)}`,
     `CREATE USER ${q(user)} IDENTIFIED WITH plaintext_password BY '${PASSWORD}'`,
     `GRANT SELECT ON ${q(database)}.* TO ${q(user)}`,
+    // What running.md suggests: the query log, its own statements only.
+    `GRANT SELECT ON system.query_log TO ${q(user)}`,
+    `CREATE ROW POLICY OR REPLACE ${q(`${user}_own`)} ON system.query_log FOR SELECT USING user = currentUser() TO ${q(user)}`,
   ]) {
     await admin(statement);
   }
@@ -82,6 +87,7 @@ async function fixture(
     user,
     async drop() {
       await admin(`DROP DATABASE IF EXISTS ${q(database)}`);
+      await admin(`DROP ROW POLICY IF EXISTS ${q(`${user}_own`)} ON system.query_log`);
       await admin(`DROP USER IF EXISTS ${q(user)}`);
     },
   };
@@ -144,6 +150,9 @@ if (server.url === null) {
       // ClickHouse has no binary type, and `Time` is not yet on by default.
       lacks: ["bytes", "clock"],
       stopWithinMs: 3000,
+      // Fails in the block that holds 300,000, after reading those before it.
+      failsAfterReading:
+        "SELECT number AS x, throwIf(number = 300000, 'Stopped on purpose') AS failed FROM numbers(1000000)",
       running: async (runId) => {
         const output = await admin(
           `SELECT read_rows FROM system.processes WHERE query_id = '${runLabel(runId)}' FORMAT TSV`,
@@ -216,10 +225,10 @@ if (server.url === null) {
     let runs = 0;
     const runId = () => `0193a000-0000-7000-8000-${String(++runs).padStart(12, "f")}`;
     const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
-    const run = (on: Connection, text: string, id = runId()) =>
+    const run = (on: Connection, text: string, id = runId(), reportRead?: ReadReport) =>
       on.run(
         { kind: "sql", text, params: [], kinds: [] },
-        { runId: id, signal: new AbortController().signal, timeoutMs: 20_000 },
+        { runId: id, signal: new AbortController().signal, timeoutMs: 20_000, reportRead },
       );
     const value = async (text: string, on = connection) => {
       const result = await collect(await run(on, text), limits);
@@ -352,12 +361,15 @@ if (server.url === null) {
 
     it("names the run in the server, and says what it read", async () => {
       const id = runId();
-      const handle = await run(connection, "SELECT count() FROM numbers(100000)", id);
+      const reads: RunRead[] = [];
+      const handle = await run(connection, "SELECT count() FROM numbers(100000)", id, (read) =>
+        reads.push(read),
+      );
       expect(handle.engineId).toBe(runLabel(id));
       for await (const _ of handle.batches) {
         // Read everything.
       }
-      expect(handle.read?.()).toEqual({
+      expect(reads.at(-1)).toEqual({
         rows: 100_000,
         bytes: 800_000,
         billedBytes: null,
@@ -416,6 +428,49 @@ if (server.url === null) {
       } finally {
         await on.close();
         await admin(`DROP USER IF EXISTS \`${capped}\``);
+      }
+    });
+
+    it("reports what a stopped statement had read, not as final, where it may not read the query log", async () => {
+      const unlogged = `novi_unlogged_${process.pid}`;
+      await admin(`DROP USER IF EXISTS \`${unlogged}\``);
+      await admin(
+        `CREATE USER \`${unlogged}\` IDENTIFIED WITH plaintext_password BY '${PASSWORD}' SETTINGS readonly = 2`,
+      );
+      const on = await clickhouseDriver().connect(
+        settings(database, unlogged),
+        createConnectContext(),
+      );
+      try {
+        const controller = new AbortController();
+        const reads: RunRead[] = [];
+        const handle = await on.run(
+          {
+            kind: "sql",
+            text: "SELECT number AS x FROM numbers(50000000000)",
+            params: [],
+            kinds: [],
+          },
+          {
+            runId: runId(),
+            signal: controller.signal,
+            timeoutMs: 20_000,
+            reportRead: (read) => reads.push(read),
+          },
+        );
+        await expect(
+          (async () => {
+            for await (const _ of handle.batches) controller.abort();
+          })(),
+        ).rejects.toMatchObject({ code: "query-cancelled" });
+        // The query log is asked for a while; it refuses this user, so nothing final comes.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.every((read) => !read.final)).toBe(true);
+        expect(reads.at(-1)?.rows).toBeGreaterThan(0);
+      } finally {
+        await on.close();
+        await admin(`DROP USER IF EXISTS \`${unlogged}\``);
       }
     });
 

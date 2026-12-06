@@ -1,6 +1,8 @@
 import { createServer } from "node:net";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { POSTGRES } from "../src/drivers/postgres/driver.ts";
+import { WirePool } from "../src/drivers/postgres/wire.ts";
 import {
   assembleExternal,
   assembleLocal,
@@ -20,8 +22,16 @@ import {
   redshiftTypeFromName,
   redshiftTypeParser,
 } from "../src/drivers/redshift/types.ts";
-import { createConnectContext, redshiftDriver } from "../src/index.ts";
+import { readRecorded, recordedRead } from "../src/drivers/redshift/usage.ts";
+import {
+  collect,
+  createConnectContext,
+  type RunRead,
+  redshiftDriver,
+  runLabel,
+} from "../src/index.ts";
 import { checkCapabilities, describeConformance, type Engine } from "./support/conformance.ts";
+import { startPglite } from "./support/pglite.ts";
 
 /**
  * The Redshift driver. Without a cluster, what can be checked without one:
@@ -476,6 +486,108 @@ describe("Redshift's catalog", () => {
   });
 });
 
+describe("what a Redshift statement read", () => {
+  it("is said once every statement under the label has ended", () => {
+    expect(recordedRead([])).toBeNull();
+    expect(recordedRead([["running", "10"]])).toBeNull();
+    expect(recordedRead([["success", "120"]])).toEqual({
+      rows: 120,
+      bytes: null,
+      billedBytes: null,
+      final: true,
+    });
+    // A statement Redshift rewrote into several is counted whole.
+    expect(
+      recordedRead([
+        ["canceled", "5"],
+        ["failed", null],
+      ]),
+    ).toMatchObject({ rows: 5 });
+    expect(
+      recordedRead([
+        ["success", "5"],
+        ["returning", "7"],
+      ]),
+    ).toBeNull();
+  });
+
+  // Redshift's monitoring views, as stand-ins on PGlite: only the columns read.
+  const VIEWS = `
+CREATE TABLE sys_query_history (query_id bigint, query_label text, query_type text, status text);
+CREATE TABLE sys_query_detail (query_id bigint, step_name text, table_id integer, input_rows bigint);
+INSERT INTO sys_query_history VALUES
+  (1, '${runLabel("0193a000-0000-7000-8000-0000000000b1")}', 'SELECT', 'success   '),
+  (2, '${runLabel("0193a000-0000-7000-8000-0000000000b1")}', 'UTILITY', 'success'),
+  (3, 'another', 'SELECT', 'success');
+INSERT INTO sys_query_detail VALUES
+  (1, 'scan   ', 100, 300), (1, 'scan', 101, 200), (1, 'scan', 0, 999), (1, 'hash', 100, 77),
+  (2, 'scan', 100, 1), (3, 'scan', 100, 4000);
+`;
+  let child: Awaited<ReturnType<typeof startPglite>>["child"] | undefined;
+  let port = 0;
+  beforeAll(async () => {
+    ({ child, port } = await startPglite(VIEWS));
+  }, 30_000);
+  afterAll(() => {
+    child?.kill("SIGTERM");
+  });
+  const local = {
+    host: "127.0.0.1",
+    database: "postgres",
+    user: "postgres",
+    password: "secret-password",
+    tls: "disable" as const,
+    ca: undefined,
+    size: 1,
+  };
+
+  it("is the rows its scans of tables took in, from the query's own record", async () => {
+    const client = new pg.Client({ ...local, port });
+    await client.connect();
+    try {
+      const read = await readRecorded(
+        client as unknown as pg.PoolClient,
+        runLabel("0193a000-0000-7000-8000-0000000000b1"),
+      );
+      expect(read).toEqual({ rows: 500, bytes: null, billedBytes: null, final: true });
+      expect(await readRecorded(client as unknown as pg.PoolClient, "nothing")).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  it("reaches the run's report once its statement has ended", async () => {
+    const wire = new WirePool({ ...local, port }, createConnectContext(), {
+      ...POSTGRES,
+      recordedRead: readRecorded,
+    });
+    try {
+      const reads: RunRead[] = [];
+      const handle = await wire.run(
+        { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
+        {
+          runId: "0193a000-0000-7000-8000-0000000000b1",
+          signal: new AbortController().signal,
+          timeoutMs: 10_000,
+          reportRead: (read) => reads.push(read),
+        },
+      );
+      await collect(handle, {
+        maxRows: 10,
+        maxBytes: 1_000_000,
+        timeZone: "UTC",
+        sourceTimeZone: "UTC",
+      });
+      for (let waited = 0; reads.length === 0 && waited < 5000; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(reads).toEqual([{ rows: 500, bytes: null, billedBytes: null, final: true }]);
+    } finally {
+      await wire.close();
+    }
+  });
+});
+
 describe("Redshift's hosts", () => {
   it("connects only where the operator allows", async () => {
     for (const [host, context, message] of [
@@ -602,6 +714,9 @@ INSERT INTO types_demo VALUES
     createdAt: "local",
     declaresKeys: true,
     stopWithinMs: 3000,
+    // Reads the digits, then divides by zero at 500.
+    failsAfterReading:
+      "SELECT 1 / (a.d * 100 + b.d * 10 + c.d - 500) AS x FROM digits a, digits b, digits c",
     failures: [
       {
         name: "a port nothing listens on",

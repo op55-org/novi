@@ -49,7 +49,6 @@ import type {
   RunEnd,
   RunHandle,
   RunOptions,
-  RunRead,
   RunRequest,
   SqlParam,
   StopOutcome,
@@ -76,6 +75,12 @@ const KILL_GRACE_MS = 5000;
  * pool's: a stop never waits behind the statements it stops.
  */
 const KILL_CONNECTIONS = 1;
+/**
+ * How long, after a statement ended other than at the end of its rows, the
+ * server's query log is asked for its totals: the log is written every
+ * 7.5 s by default.
+ */
+const QUERY_LOG_WAIT_MS = 15_000;
 /** A pooled connection unused this long is closed: the server closes them after 30 s idle. */
 const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog. */
@@ -324,6 +329,8 @@ interface Lease {
   lingering: RunOptions["lingering"];
   /** How the stop ended, once one was sent. */
   stopped: Promise<StopOutcome> | null;
+  /** Called once the server confirmed a stopped statement ended. */
+  ended: (() => void) | null;
 }
 
 const ignore = () => undefined;
@@ -493,6 +500,7 @@ class ClickHouseConnection implements Connection {
       deadline,
       lingering,
       stopped: null,
+      ended: null,
     };
     this.#leases.add(lease);
     return lease;
@@ -512,9 +520,11 @@ class ClickHouseConnection implements Connection {
       this.#kills.add(attempt);
       void attempt.then(() => this.#kills.delete(attempt));
       // A stop the server did not confirm counts until the statement's own time limit has passed.
-      lease.stopped = attempt.then((outcome) =>
-        outcome.confirmed ? outcome : waitedOut(lease.deadline, outcome),
-      );
+      lease.stopped = attempt.then((outcome) => {
+        if (!outcome.confirmed) return waitedOut(lease.deadline, outcome);
+        lease.ended?.();
+        return outcome;
+      });
       lease.lingering?.(lease.stopped);
     }
     return lease.stopped;
@@ -538,6 +548,7 @@ class ClickHouseConnection implements Connection {
       deadline: Date.now() + KILL_GRACE_MS,
       lingering: undefined,
       stopped: null,
+      ended: null,
     };
     const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
     timer.unref();
@@ -588,8 +599,44 @@ class ClickHouseConnection implements Connection {
     this.#leases.delete(lease);
   }
 
+  /**
+   * What the statement `queryId` read, from the server's query log, once it
+   * has ended other than at the end of its rows (stopped, cut, failed). The
+   * log is written a few seconds after a statement ends, so it is asked
+   * again, less often each time, for up to `QUERY_LOG_WAIT_MS`, on the
+   * connections kept for stops. Null where it has no entry by then (the
+   * log may be off, or not readable by this user).
+   */
+  async #loggedRead(queryId: string): Promise<{ rows: number; bytes: number } | null> {
+    const until = Date.now() + QUERY_LOG_WAIT_MS;
+    for (
+      let wait = 250;
+      !this.#closed && Date.now() + wait <= until;
+      wait = Math.min(wait * 2, 4000)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, wait).unref());
+      try {
+        const [row] = await this.#rows(
+          `SELECT read_rows, read_bytes FROM system.query_log
+           WHERE event_date >= yesterday() AND query_id = {p1:String} AND type != 'QueryStart'
+           LIMIT 1`,
+          [queryId],
+          this.#killer,
+        );
+        if (row !== undefined) return { rows: Number(row[0]), bytes: Number(row[1]) };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   /** Every row of a statement of Novi's own (the catalog, the version). */
-  async #rows(text: string, params: readonly SqlParam[] = []): Promise<unknown[][]> {
+  async #rows(
+    text: string,
+    params: readonly SqlParam[] = [],
+    client: ClickHouseClient = this.#client,
+  ): Promise<unknown[][]> {
     const lease = this.#lease(runLabel(randomUUID()), Date.now() + INTROSPECT_TIMEOUT_MS);
     const timer = setTimeout(() => lease.controller.abort(), INTROSPECT_TIMEOUT_MS);
     timer.unref();
@@ -599,6 +646,7 @@ class ClickHouseConnection implements Connection {
         text,
         params,
         this.#statementSettings({ max_execution_time: INTROSPECT_TIMEOUT_MS / 1000 }),
+        client,
       );
       const rows: unknown[][] = [];
       for (;;) {
@@ -774,16 +822,25 @@ class ClickHouseConnection implements Connection {
     control.onStop(() => {
       void this.#stop(lease);
     });
-    const read: { rows: number | null; bytes: number | null; final: boolean } = {
-      rows: null,
-      bytes: null,
-      final: false,
-    };
+    // What the statement read: its progress as it goes, its totals at the
+    // end of its rows, or from the query log once it ended otherwise.
+    const report = options.reportRead;
+    let reported: { rows: number; bytes: number } | null = null;
     const progress = (message: Message) => {
       if (message.progress === undefined) return;
-      read.rows = Number(message.progress.read_rows);
-      read.bytes = Number(message.progress.read_bytes);
+      reported = {
+        rows: Number(message.progress.read_rows),
+        bytes: Number(message.progress.read_bytes),
+      };
+      report?.({ ...reported, billedBytes: null, final: false });
     };
+    if (report !== undefined) {
+      lease.ended = () => {
+        void this.#loggedRead(label).then((read) => {
+          if (read !== null) report({ ...read, billedBytes: null, final: true });
+        });
+      };
+    }
     // The result limits are always Novi's: a profile's own would end a
     // result early without saying so. The row limit stops with `break`,
     // which returns at least the limit's rows before it stops, so a result
@@ -845,7 +902,7 @@ class ClickHouseConnection implements Connection {
           const message = await lines.next(meter.rowLimit);
           if (message === null) {
             lease.complete = true;
-            read.final = true;
+            if (reported !== null) report?.({ ...reported, billedBytes: null, final: true });
             end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
             break;
           }
@@ -870,12 +927,6 @@ class ClickHouseConnection implements Connection {
       columns,
       batches: new BatchStream(source, control, null),
       engineId: label,
-      read: (): RunRead => ({
-        rows: read.rows,
-        bytes: read.bytes,
-        billedBytes: null,
-        final: read.final,
-      }),
     };
   }
 

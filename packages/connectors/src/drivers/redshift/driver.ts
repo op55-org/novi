@@ -38,6 +38,7 @@ import {
   redshiftTypeName,
   redshiftTypeParser,
 } from "./types.ts";
+import { readRecorded } from "./usage.ts";
 
 /**
  * Amazon Redshift, provisioned or serverless, over its PostgreSQL wire
@@ -311,6 +312,8 @@ export function redshiftDriver(): Driver {
         // Redshift ends a cancelled statement, or ends it at statement_timeout.
         cancelGraceMs: null,
         rowBytes: redshiftRowBytes,
+        // Redshift records what a statement read once it has ended.
+        recordedRead: readRecorded,
       };
       return new RedshiftConnection(new WirePool(settings, context, engine), refusal);
     },

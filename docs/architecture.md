@@ -571,9 +571,15 @@ written in, registered with the server as one entry
 - An error the engine reports after rows began to arrive ends the batches
   with that error: a result cut short never looks complete.
 - What a statement read (rows and bytes, and the bytes billed where the
-  engine bills by data read) is given by the handle while it runs, where
-  the engine says, and as totals once it ends. The pipeline records the
-  totals on the run's `query_executions` row.
+  engine bills by data read) is reported to `RunOptions.reportRead` where
+  the engine says, however the run ends: while it runs, and as totals
+  once the statement has ended, completed, cut, stopped, or failed. An
+  engine that records totals only after the statement ended reports them
+  then: ClickHouse from `system.query_log` when the rows did not reach
+  their end, Redshift from `SYS_QUERY_HISTORY` and `SYS_QUERY_DETAIL`
+  after every run. The pipeline records the last report on the run's
+  `query_executions` row, with whether it is the totals (`read_final`),
+  and updates the row when totals arrive after it was written.
 - Keys are reported as the engine keeps them. A primary key the engine
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
@@ -793,8 +799,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 8. **Normalize** to a result set, described by `describe()`.
 9. **Record** one `query_executions` row: who, what, how long, how many
    rows, whether the cache answered, the error code, and what the engine
-   says the statement read (rows, bytes, and bytes billed; nothing for a
-   run the cache or another run answered). It holds a hash of the
+   says the statement read (rows, bytes, bytes billed, and whether those
+   are its totals; nothing for a run the cache or another run answered),
+   whether the run succeeded, failed, or was cancelled. It holds a hash of the
    statement's text, never parameter values, SQL with values in it, or
    rows.
 

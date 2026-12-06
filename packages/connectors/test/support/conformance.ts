@@ -19,6 +19,7 @@ import {
   type IntrospectedTable,
   type RunHandle,
   type RunOptions,
+  type RunRead,
   type StopOutcome,
 } from "../../src/index.ts";
 
@@ -98,6 +99,12 @@ export interface Engine {
    * time limit, which the suite does not wait for.
    */
   confirmsStops?: false;
+  /**
+   * Where the engine says what a statement read (`RunOptions.reportRead`):
+   * a statement that reads many rows and then fails. Absent where the
+   * engine does not say.
+   */
+  failsAfterReading?: string;
   /**
    * The rows the engine says a statement of the run `runId` has read, while
    * it runs there; null once nothing of it runs. Read from the engine's own
@@ -233,6 +240,19 @@ function stops(): {
     sent: () => outcomes.length,
     settled: () => Promise.all(outcomes),
   };
+}
+
+/** What a run's driver reports it read: give `report` to the run. */
+function reads(): { report: (read: RunRead) => void; all: RunRead[] } {
+  const all: RunRead[] = [];
+  return { report: (read) => all.push(read), all };
+}
+
+/** The report of the statement's totals, waited for (an engine may record them after it ends). */
+async function totals(reported: { all: RunRead[] }): Promise<RunRead | undefined> {
+  const final = () => reported.all.find((read) => read.final);
+  await eventually(async () => final() !== undefined, 20_000);
+  return final();
 }
 
 /** Waits until `check` holds, for at most `ms`; true if it did. */
@@ -759,18 +779,53 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(whole.truncated).toBe(false);
     });
 
-    it("says what the engine calls a run, and what it read, where the engine says", async () => {
-      const handle = await run(connection, engine.manyRows(5000));
+    it("says what the engine calls a run, and what it read however it ends, where the engine says", async () => {
+      const sql = (text: string) => ({ kind: "sql", text, params: [], kinds: [] });
+      const whole = reads();
+      const handle = await connection.run(
+        sql(engine.manyRows(5000)),
+        options({ reportRead: whole.report }),
+      );
       expect(handle.engineId === null || typeof handle.engineId === "string").toBe(true);
       for await (const _ of handle.batches) {
         // Read everything.
       }
-      const read = handle.read?.();
-      if (read === undefined) return;
-      expect(read.final).toBe(true);
-      expect(read.rows).toBeGreaterThan(0);
-      expect(read.bytes).toBeGreaterThan(0);
-      if (!engine.driver.capabilities.billsByRead) expect(read.billedBytes).toBeNull();
+      if (engine.failsAfterReading === undefined) {
+        expect(whole.all).toEqual([]);
+        return;
+      }
+      const read = await totals(whole);
+      expect(read?.rows).toBeGreaterThan(0);
+      expect(read?.bytes).toBeGreaterThan(0);
+      if (!engine.driver.capabilities.billsByRead) expect(read?.billedBytes).toBeNull();
+      // A statement that fails after reading.
+      const failed = reads();
+      const error = await failure(
+        (async () => {
+          const failing = await connection.run(
+            sql(engine.failsAfterReading as string),
+            options({ reportRead: failed.report }),
+          );
+          for await (const _ of failing.batches) {
+            // Read until it fails.
+          }
+        })(),
+      );
+      expect(error.code).toBe("query-failed");
+      expect((await totals(failed))?.rows).toBeGreaterThan(0);
+      // A statement cancelled while its rows arrive.
+      const controller = new AbortController();
+      const cancelled = reads();
+      const endlessHandle = await connection.run(
+        sql(engine.manyRows(endless())),
+        options({ signal: controller.signal, reportRead: cancelled.report }),
+      );
+      await expect(
+        (async () => {
+          for await (const _ of endlessHandle.batches) controller.abort();
+        })(),
+      ).rejects.toMatchObject({ code: "query-cancelled" });
+      expect((await totals(cancelled))?.rows).toBeGreaterThan(0);
     });
 
     it("ends runs in flight when it is closed", async () => {

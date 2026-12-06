@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Collected, RunRead } from "@novi/connectors";
+import type { Collected } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
 
 /**
@@ -54,8 +54,6 @@ export function cacheKey(parts: CacheKeyParts): string {
 /** A result as cached: the collected rows, how long the data source took, and when. */
 export interface CachedResult {
   collected: Collected;
-  /** What the statement read in the engine, by the engine's account; null where it does not say. */
-  read: RunRead | null;
   durationMs: number;
   /** Epoch milliseconds. */
   computedAt: number;

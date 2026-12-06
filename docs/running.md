@@ -242,9 +242,10 @@ GRANT SELECT ON analytics.* TO novi_reader;
 - A user with `readonly = 1` cannot be used: it may not change settings,
   and Novi sends the settings its answers depend on. Testing the
   connection says so.
-- Grant nothing else. Without grants on sources (`READ ON URL`,
-  `READ ON FILE`, `READ ON REMOTE`, and the like), a native question cannot
-  reach other servers or the server's files through table functions.
+- Grant nothing else, except the optional query log below. Without
+  grants on sources (`READ ON URL`, `READ ON FILE`, `READ ON REMOTE`, and
+  the like), a native question cannot reach other servers or the server's
+  files through table functions.
 
 **Settings the user's profile must allow.** Novi sends these with every
 statement. A profile constraint that forbids one, or a `min` or `max` that
@@ -271,6 +272,21 @@ UTC.
 which question it was. Cancelling a question kills its statement
 (`KILL QUERY`), which a user may do to its own; see
 [Stopping queries](#stopping-queries).
+
+**What a stopped or failed statement read.** Novi records what each
+question read. For a statement whose rows did not reach their end, the
+totals are in the query log, which the user may read only if granted.
+Grant it the log of its own statements only:
+
+```sql
+GRANT SELECT ON system.query_log TO novi_reader;
+CREATE ROW POLICY novi_reader_own ON system.query_log
+  FOR SELECT USING user = currentUser() TO novi_reader;
+```
+
+Anyone who may write SQL on this source in Novi can then read the text of
+Novi's statements on it. Without the grant, Novi records what such a
+statement had read when it ended, marked as not its totals.
 
 ### Amazon Redshift
 
@@ -338,7 +354,10 @@ groups include `novi-run-*`, with wildcards on, takes all of Novi's
 statements. Cancelling a question sends Redshift a cancel request; the
 statement stops then, or at its `statement_timeout`, which Novi sets a
 little above the question's time limit (see
-[Stopping queries](#stopping-queries)). Rows are read a few at a time:
+[Stopping queries](#stopping-queries)). Once a question's statement has
+ended, Novi reads what it read from `SYS_QUERY_HISTORY` and
+`SYS_QUERY_DETAIL`, which show a user its own statements. Rows are read a
+few at a time:
 each read asks for about 16 MB of rows by the columns' declared lengths,
 an expression's text without a length counted at 65,535 bytes, so a
 result of wide columns takes more round trips. What Novi holds while it

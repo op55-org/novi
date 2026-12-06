@@ -1,6 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
-import { fileURLToPath } from "node:url";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -11,6 +10,7 @@ import {
   type StopOutcome,
 } from "../src/index.ts";
 import { describeConformance, type Engine } from "./support/conformance.ts";
+import { startPglite } from "./support/pglite.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -44,27 +44,6 @@ INSERT INTO types_demo VALUES
    '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', '{"a": 1}', '\\x0102', 'héllo'),
   (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 `;
-
-const helper = fileURLToPath(new URL("./support/pglite-server.ts", import.meta.url));
-
-/** Starts PGlite's server with `fixture` loaded; resolves with its port and the process. */
-function startPglite(fixture: string): Promise<{ port: number; child: ChildProcess }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--no-warnings", helper, fixture], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    let output = "";
-    child.stdout?.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      const line = output.split("\n")[0];
-      if (output.includes("\n") && line !== undefined) {
-        resolve({ port: (JSON.parse(line) as { port: number }).port, child });
-      }
-    });
-    child.on("error", reject);
-    child.on("exit", (code) => reject(new Error(`PGlite exited with ${code}`)));
-  });
-}
 
 /** A local port with nothing listening on it. */
 function closedPort(): Promise<number> {

@@ -33,6 +33,7 @@ import type {
   RunColumn,
   RunHandle,
   RunOptions,
+  RunRead,
   RunRequest,
   SqlParam,
   StopOutcome,
@@ -68,6 +69,12 @@ const CONNECT_TIMEOUT_MS = 15_000;
  * A run waits for one as long as its own time limit allows.
  */
 const POOL_WAIT_MS = 15_000;
+/**
+ * How long, after a statement ended, the engine's record of it is asked for
+ * what it read (`WireEngine.recordedRead`), and the time limit of each ask.
+ */
+const RECORD_WAIT_MS = 15_000;
+const RECORD_ASK_MS = 10_000;
 
 /** What differs between engines that speak PostgreSQL's protocol. */
 export interface WireEngine {
@@ -111,6 +118,14 @@ export interface WireEngine {
    * without a length), and the row gate bounds what is held.
    */
   rowBytes?: ((fields: readonly pg.FieldDef[]) => number) | undefined;
+  /**
+   * What the statement labelled `label` read, from the engine's record of
+   * it, for an engine that records that only once a statement has ended:
+   * the totals once the record says it ended, null before. Asked on a
+   * client of the pool after the run's statement has ended, however it
+   * ended. Absent where the engine does not say.
+   */
+  recordedRead?: ((client: pg.PoolClient, label: string) => Promise<RunRead | null>) | undefined;
 }
 
 function readCursor(
@@ -186,6 +201,7 @@ export class WirePool {
   readonly #where: string;
   /** Clients checked out, so that `close` can end their runs. */
   readonly #leases = new Set<Lease>();
+  #closed = false;
 
   constructor(settings: ServerSettings, context: ConnectContext, engine: WireEngine) {
     this.#settings = settings;
@@ -445,6 +461,14 @@ export class WirePool {
       this.#stop(lease);
       options.lingering?.(lease.ended);
     });
+    // What the statement read, once it has ended, where the engine records it.
+    const recorded = engine.recordedRead;
+    const report = options.reportRead;
+    if (recorded !== undefined && report !== undefined) {
+      void lease.ended.then(() => {
+        if (lease.deadline !== null) void this.#reportRecorded(label, recorded, report);
+      });
+    }
     let first: { rows: unknown[][]; fields: pg.FieldDef[] };
     // Reads are sized from the rows read so far, so a batch holds about
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
@@ -542,8 +566,39 @@ export class WirePool {
     };
   }
 
+  /**
+   * Reports what the statement labelled `label` read, from the engine's
+   * record of it, once the record says it ended: asked again, less often
+   * each time, for up to `RECORD_WAIT_MS`. Nothing is reported where no
+   * final record appears by then, or where it cannot be read.
+   */
+  async #reportRecorded(
+    label: string,
+    recorded: NonNullable<WireEngine["recordedRead"]>,
+    report: (read: RunRead) => void,
+  ): Promise<void> {
+    const until = Date.now() + RECORD_WAIT_MS;
+    for (
+      let wait = 250;
+      !this.#closed && Date.now() + wait <= until;
+      wait = Math.min(wait * 2, 4000)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, wait).unref());
+      try {
+        const read = await this.session(RECORD_ASK_MS, (client) => recorded(client, label));
+        if (read !== null) {
+          report(read);
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+  }
+
   /** Ends runs in flight and closes the pool. */
   async close(): Promise<void> {
+    this.#closed = true;
     // Runs in flight end at once: their connections are cut, which fails
     // their reads, and they give the clients back destroyed.
     for (const lease of this.#leases) {
