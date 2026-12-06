@@ -17,6 +17,7 @@ import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -66,51 +67,76 @@ function useNotice(
 }
 
 /**
- * Keeps the totals row's cells under measures that do not add up
- * (`GridDrawing.untotalled`) empty, and names each for assistive
- * technology ("Average is not totalled"). Herceg's grid writes "Total" in
- * the first shown column without a total and names no cell; it draws the
- * row's cells as they come into view, so each is kept so as it is drawn.
- * The totals row is the last of the grid's row groups.
+ * Marks the totals row's cells under measures that do not add up
+ * (`GridDrawing.untotalled`), and names each for assistive technology
+ * ("Average is not totalled"); the style sheet shows a marked cell empty.
+ * Herceg's grid writes "Total" in the first shown column without a total
+ * and names no cell.
+ *
+ * The cells are Herceg's: it keeps the text node it writes each one's
+ * text to, and uses a cell again for another column as columns scroll,
+ * move, and hide. So nothing here writes or removes a cell's text (a text
+ * node replaced is one Herceg writes to for good, unseen), and a mark is
+ * taken off as soon as its cell is drawn for a column that has a total.
+ * Returns the marking itself, to run after each of the grid's renders as
+ * well as on every change to the row. The totals row is the last of the
+ * grid's row groups.
  */
 function useUntotalled(
   box: RefObject<HTMLDivElement | null>,
   model: ReturnType<typeof createGridModel>,
   untotalled: GridDrawing["untotalled"],
-): void {
+): () => void {
+  const marking = useRef<() => void>(() => {});
   useEffect(() => {
     const element = box.current;
     if (!element || untotalled === undefined || untotalled.length === 0) return;
     const names = new Map(untotalled.map(({ column, name }) => [column, name]));
-    const keep = () => {
-      if (model.totalsRow === null) return;
+    const totalsCells = () => {
       const groups = element.querySelectorAll("[role=rowgroup]");
-      const row = groups[groups.length - 1];
-      if (row === undefined) return;
-      for (const cell of row.querySelectorAll("[role=gridcell]")) {
+      return groups[groups.length - 1]?.querySelectorAll("[role=gridcell]") ?? [];
+    };
+    const unmark = (cell: Element) => {
+      if (!cell.hasAttribute(UNTOTALLED)) return;
+      cell.removeAttribute(UNTOTALLED);
+      cell.removeAttribute("aria-label");
+    };
+    const mark = () => {
+      if (model.totalsRow === null) return;
+      for (const cell of totalsCells()) {
         const index = Number(cell.getAttribute("aria-colindex")) - 1;
         const name = names.get(model.columnLayout[index]?.field ?? "");
         if (name === undefined) {
-          // A cell named for another column, now drawn for this one.
-          if (cell.hasAttribute(UNTOTALLED)) {
-            cell.removeAttribute(UNTOTALLED);
-            cell.removeAttribute("aria-label");
-          }
+          unmark(cell);
           continue;
         }
         if (!cell.hasAttribute(UNTOTALLED)) cell.setAttribute(UNTOTALLED, "");
         if (cell.getAttribute("aria-label") !== name) cell.setAttribute("aria-label", name);
-        if (cell.textContent !== "") cell.textContent = "";
       }
     };
-    keep();
-    const observer = new MutationObserver(keep);
-    observer.observe(element, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
+    marking.current = mark;
+    mark();
+    const observer = new MutationObserver(mark);
+    observer.observe(element, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-colindex"],
+    });
+    return () => {
+      observer.disconnect();
+      marking.current = () => {};
+      for (const cell of totalsCells()) unmark(cell);
+    };
   }, [box, model, untotalled]);
+  return useCallback(() => marking.current(), []);
 }
 
-/** Marks a totals cell this page named, so it is unnamed when drawn for another column. */
+/**
+ * Marks a totals cell under a measure that is not totalled: the style sheet
+ * shows it empty, and the mark is what says its name is this page's to take off.
+ */
 const UNTOTALLED = "data-untotalled";
 
 /**
@@ -170,7 +196,7 @@ export function GridView({
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   useNotice(box, describedBy, model);
-  useUntotalled(box, model, drawing.untotalled);
+  const markUntotalled = useUntotalled(box, model, drawing.untotalled);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event);
@@ -193,7 +219,10 @@ export function GridView({
         theme={THEME}
         style={{ width: "100%", height: "100%" }}
         onCellClick={onClick ? handleCellClick : undefined}
-        onRender={onRender ? () => onRender() : undefined}
+        onRender={() => {
+          markUntotalled();
+          onRender?.();
+        }}
       />
     </div>
   );
