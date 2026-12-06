@@ -56,6 +56,7 @@ export class Wire {
   calls: Call[] = [];
   private holds: Hold[] = [];
   private interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
+  private failures: { method: string; path: RegExp; answer: () => Answer }[] = [];
   private readonly serve: (call: Call) => Answer;
 
   constructor(serve: (call: Call) => Answer) {
@@ -81,6 +82,15 @@ export class Wire {
     this.interrupts.push({ method, path, answer });
   }
 
+  /** Answers every request to a route with `answer` until the returned function is called. */
+  failWhile(method: string, path: RegExp, answer: () => Answer): () => void {
+    const failing = { method, path, answer };
+    this.failures.push(failing);
+    return () => {
+      this.failures = this.failures.filter((each) => each !== failing);
+    };
+  }
+
   /** The calls to one route, by method and path pattern. */
   callsTo(method: string, path: RegExp): Call[] {
     return this.calls.filter((call) => call.method === method && path.test(call.path));
@@ -100,10 +110,15 @@ export class Wire {
     const interrupt = this.interrupts.findIndex(
       (each) => each.method === method && each.path.test(url.pathname),
     );
+    const failing = this.failures.find(
+      (each) => each.method === method && each.path.test(url.pathname),
+    );
     const answer =
       interrupt >= 0
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
-        : this.serve(call);
+        : failing
+          ? failing.answer()
+          : this.serve(call);
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       await new Promise<void>((resolve, reject) => {

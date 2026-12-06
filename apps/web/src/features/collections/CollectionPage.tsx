@@ -19,7 +19,7 @@ import {
   SquareCode,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery, call, useMe } from "../../api/index.ts";
 import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -43,7 +43,12 @@ import {
   type TableSort,
   useToast,
 } from "../../ui/index.ts";
-import { invalidateContent, MoveDialog, RenameCollectionDialog } from "./dialogs.tsx";
+import {
+  invalidateContent,
+  MoveDialog,
+  RenameCollectionDialog,
+  withWhoCanChange,
+} from "./dialogs.tsx";
 import {
   childrenByParent,
   collectionIdFromParam,
@@ -142,7 +147,7 @@ export function CollectionPage() {
       ) : items.data.items.length === 0 ? (
         <EmptyCollection collection={data} />
       ) : (
-        <ItemsTable items={items.data.items} />
+        <ItemsTable items={items.data.items} parent={data} />
       )}
     </Page>
   );
@@ -191,14 +196,28 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   const restore = useMutation({
     mutationFn: () => call(collectionRoutes.restore, { params: { id: collection.id } }),
     onSuccess: () => invalidateContent(queryClient),
+    onError: (error) =>
+      toast({
+        tone: "error",
+        title: t("Novi could not restore it"),
+        description: errorText(withWhoCanChange(error)),
+      }),
   });
+  const mounted = useMounted();
 
-  const manage: MenuEntry[] =
-    collection.canManage && !collection.archived
+  // Offered only where what the API says shows it will work: a name needs
+  // edit here (a personal collection is named after its owner); moving and
+  // the trash also need edit where it is.
+  const live = !collection.archived;
+  const personalTop = collection.personalOwnerId !== null && collection.parentId === null;
+  const manage: MenuEntry[] = [
+    ...(live && collection.canEdit && !personalTop
+      ? [{ label: t("Rename"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) }]
+      : []),
+    ...(live && collection.canManage
       ? [
-          { label: t("Rename"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
           { label: t("Move"), icon: <FolderInput aria-hidden />, onSelect: () => setMoving(true) },
-          { kind: "separator" },
+          { kind: "separator" as const },
           {
             label: t("Move to trash"),
             icon: <Trash2 aria-hidden />,
@@ -206,7 +225,8 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
             onSelect: () => setTrashing(true),
           },
         ]
-      : [];
+      : []),
+  ];
 
   const canAdd = collection.canEdit && !collection.archived;
   return (
@@ -283,14 +303,21 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
         )}
         confirmLabel={t("Move to trash")}
         onConfirm={async () => {
-          await call(collectionRoutes.trash, { params: { id: collection.id } });
-          await invalidateContent(queryClient);
+          try {
+            await call(collectionRoutes.trash, { params: { id: collection.id } });
+          } catch (error) {
+            throw withWhoCanChange(error);
+          }
+          void invalidateContent(queryClient);
+          // Whoever left the page while it was on its way stays where they went.
           const parent = collection.parentId;
-          await navigate(
-            parent
-              ? { to: "/collection/$id", params: { id: collectionParam(parent) } }
-              : { to: "/" },
-          );
+          if (mounted.current) {
+            await navigate(
+              parent
+                ? { to: "/collection/$id", params: { id: collectionParam(parent) } }
+                : { to: "/" },
+            );
+          }
           toast({
             tone: "success",
             title: t("Moved “{name}” to the trash", { name }),
@@ -360,7 +387,38 @@ function sortItems(items: readonly Item[], sort: TableSort): Item[] {
   });
 }
 
-function ItemsTable({ items }: { items: readonly Item[] }) {
+/** Whether the component is still on the page, for answers that arrive after it left. */
+function useMounted() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
+}
+
+/** An error's words, for a toast. */
+function errorText(error: unknown): string | undefined {
+  return error instanceof Error ? error.message : undefined;
+}
+
+/**
+ * What a person may do to a thing a collection holds, from what the API
+ * says: the thing's own edit, and, to move or trash a collection, edit on
+ * the collection it is in. A question that belongs to a dashboard moves
+ * with it.
+ */
+function actionsFor(item: Item, parentCanEdit: boolean) {
+  if (!item.canEdit) return { rename: false, move: false, trash: false };
+  if (item.type === "collection") {
+    return { rename: true, move: parentCanEdit, trash: parentCanEdit };
+  }
+  return { rename: false, move: item.dashboardId === null, trash: true };
+}
+
+function ItemsTable({ items, parent }: { items: readonly Item[]; parent: Collection }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [sort, setSort] = useState<TableSort>({ key: "name", direction: "ascending" });
@@ -446,33 +504,34 @@ function ItemsTable({ items }: { items: readonly Item[] }) {
         rowLabel={(item) => item.name}
         sort={sort}
         onSortChange={setSort}
-        rowActions={(item) =>
-          item.canEdit
-            ? [
-                ...(item.type === "collection"
-                  ? [
-                      {
-                        label: t("Rename"),
-                        icon: <Pencil aria-hidden />,
-                        onSelect: () => setRenaming(item),
-                      },
-                    ]
-                  : []),
-                {
-                  label: t("Move"),
-                  icon: <FolderInput aria-hidden />,
-                  onSelect: () => setMoving(item),
-                },
-                { kind: "separator" as const },
-                {
-                  label: t("Move to trash"),
-                  icon: <Trash2 aria-hidden />,
-                  danger: true,
-                  onSelect: () => setTrashing(item),
-                },
-              ]
-            : []
-        }
+        rowActions={(item) => {
+          const can = actionsFor(item, parent.canEdit && !parent.archived);
+          const entries: MenuEntry[] = [];
+          if (can.rename) {
+            entries.push({
+              label: t("Rename"),
+              icon: <Pencil aria-hidden />,
+              onSelect: () => setRenaming(item),
+            });
+          }
+          if (can.move) {
+            entries.push({
+              label: t("Move"),
+              icon: <FolderInput aria-hidden />,
+              onSelect: () => setMoving(item),
+            });
+          }
+          if (can.trash) {
+            if (entries.length > 0) entries.push({ kind: "separator" });
+            entries.push({
+              label: t("Move to trash"),
+              icon: <Trash2 aria-hidden />,
+              danger: true,
+              onSelect: () => setTrashing(item),
+            });
+          }
+          return entries;
+        }}
       />
       {renaming ? (
         <RenameCollectionDialog
@@ -515,8 +574,12 @@ function ItemsTable({ items }: { items: readonly Item[] }) {
           confirmLabel={t("Move to trash")}
           onConfirm={async () => {
             const item = trashing;
-            await trash(item);
-            await invalidateContent(queryClient);
+            try {
+              await trash(item);
+            } catch (error) {
+              throw withWhoCanChange(error);
+            }
+            void invalidateContent(queryClient);
             toast({
               tone: "success",
               title: t("Moved “{name}” to the trash", { name: item.name }),
@@ -527,7 +590,7 @@ function ItemsTable({ items }: { items: readonly Item[] }) {
                     toast({
                       tone: "error",
                       title: t("Novi could not restore it"),
-                      description: error instanceof Error ? error.message : undefined,
+                      description: errorText(withWhoCanChange(error)),
                     }),
                   );
                 },

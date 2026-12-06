@@ -77,6 +77,78 @@ export function useAttempts(): Attempts {
   return useMemo(() => ({ start, end }), [start, end]);
 }
 
+/** What happens with a submission's answer. */
+export interface SubmitHandlers<T> {
+  /** The answer, while the dialog or form that asked is still open. */
+  done: (result: T) => void | Promise<void>;
+  /**
+   * The answer after the person closed or left what asked: whatever it made
+   * must not act on the screen; say in a line what was made, with a way to it.
+   */
+  doneAfterLeaving?: (result: T) => void;
+}
+
+/** A dialog's or form's submissions (see `useSubmit`). */
+export interface Submit {
+  /**
+   * Runs `work` unless a submission of this opening is on its way, which
+   * pressing again or holding Enter would otherwise start twice.
+   */
+  run: <T>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => Promise<void>;
+  /** Whether a submission is on its way. */
+  busy: boolean;
+  /** Why the last submission failed, while it is the one shown. */
+  error: unknown;
+  /** Ends this opening: what is on its way is disowned, and its error forgotten. */
+  end: () => void;
+}
+
+/**
+ * The submissions of one dialog or form, for each time it is opened: one at
+ * a time, each acting on what was sent. Closing ends the opening (call
+ * `end`), as does the screen going away; an answer that comes later does
+ * not close, navigate, or show an error, and when the server made
+ * something, `doneAfterLeaving` says so.
+ */
+export function useSubmit(): Submit {
+  const attempts = useAttempts();
+  const live = useRef<Attempt | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const end = useCallback(() => {
+    attempts.end();
+    live.current = null;
+    setBusy(false);
+    setError(null);
+  }, [attempts]);
+  const run = useCallback(
+    async <T,>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => {
+      if (live.current?.current()) return;
+      const attempt = attempts.start();
+      live.current = attempt;
+      setBusy(true);
+      setError(null);
+      try {
+        const result = await work(attempt);
+        if (!attempt.current()) {
+          handlers.doneAfterLeaving?.(result);
+          return;
+        }
+        await handlers.done(result);
+      } catch (caught) {
+        if (attempt.current() && !isAbort(caught)) setError(caught);
+      } finally {
+        if (attempt.current()) {
+          live.current = null;
+          setBusy(false);
+        }
+      }
+    },
+    [attempts],
+  );
+  return { run, busy, error, end };
+}
+
 /** Whether an error is a request ended on purpose (the screen went away), not a failure. */
 export function isAbort(error: unknown): boolean {
   return (

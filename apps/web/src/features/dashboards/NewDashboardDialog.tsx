@@ -1,7 +1,9 @@
 import { type Dashboard, dashboardRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -11,9 +13,10 @@ import {
   Field,
   TextArea,
   TextField,
+  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
-import { invalidateContent } from "../collections/dialogs.tsx";
+import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
 
 export interface NewDashboardDialogProps {
   open: boolean;
@@ -30,6 +33,9 @@ export function NewDashboardDialog({
   onCreated,
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(collectionId);
@@ -44,21 +50,11 @@ export function NewDashboardDialog({
     }
   }, [open, collectionId]);
 
-  const create = useMutation({
-    mutationFn: (input: { name: string; description: string; collectionId: string }) =>
-      call(dashboardRoutes.create, {
-        body: {
-          name: input.name,
-          description: input.description || null,
-          collectionId: input.collectionId,
-        },
-      }),
-    onSuccess: async (dashboard) => {
-      await invalidateContent(queryClient);
-      onOpenChange(false);
-      onCreated?.(dashboard);
-    },
-  });
+  // Closing ends this opening: an answer that comes later does not close or move anything.
+  const close = () => {
+    create.end();
+    onOpenChange(false);
+  };
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
   const collectionError =
@@ -68,16 +64,35 @@ export function NewDashboardDialog({
     event.preventDefault();
     setTried(true);
     if (name.trim() === "" || collection === null) return;
-    create.mutate({ name: name.trim(), description: description.trim(), collectionId: collection });
+    const body = {
+      name: name.trim(),
+      description: description.trim() || null,
+      collectionId: collection,
+    };
+    void create.run(() => call(dashboardRoutes.create, { body }), {
+      done: async (dashboard) => {
+        await invalidateContent(queryClient);
+        close();
+        onCreated?.(dashboard);
+      },
+      doneAfterLeaving: (dashboard) => {
+        void invalidateContent(queryClient);
+        toast({
+          tone: "success",
+          title: t("Created “{name}”", { name: dashboard.name }),
+          action: {
+            label: t("Open"),
+            onAction: () => void navigate({ to: "/dashboard/$id", params: { id: dashboard.id } }),
+          },
+        });
+      },
+    });
   };
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) create.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New dashboard")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
@@ -99,10 +114,10 @@ export function NewDashboardDialog({
         <Field label={t("Where it goes")} error={collectionError} required>
           <CollectionPicker value={collection} onValueChange={setCollection} />
         </Field>
-        <DialogError error={create.isError ? create.error : null} />
+        <DialogError error={create.error ? withWhoCanChange(create.error) : null} />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.isPending}>
+          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={create.busy}>
             {t("Create dashboard")}
           </Button>
         </DialogFooter>

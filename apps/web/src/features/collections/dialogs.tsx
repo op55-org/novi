@@ -4,13 +4,16 @@ import {
   dashboardRoutes,
   type Item,
   isNoviError,
+  NoviError,
   questionRoutes,
   searchRoutes,
   trashRoutes,
 } from "@novi/core";
-import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -21,8 +24,10 @@ import {
   serverFieldErrors,
   TextArea,
   TextField,
+  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "./CollectionPicker.tsx";
+import { collectionParam } from "./items.tsx";
 
 /** Marks everything that lists content as stale, after something was made, moved, renamed, or trashed. */
 export function invalidateContent(queryClient: QueryClient): Promise<void> {
@@ -36,6 +41,20 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
       searchRoutes.search,
     ].map((contract) => queryClient.invalidateQueries({ queryKey: apiKey(contract) })),
   ).then(() => undefined);
+}
+
+/**
+ * An error as a person should read it: a refusal the page could not
+ * foresee also says who can change what they may do.
+ */
+export function withWhoCanChange(error: unknown): unknown {
+  if (!isNoviError(error) || error.code !== "forbidden") return error;
+  // The server's own words already name who, where they say it.
+  if (/administrator/i.test(error.message)) return error;
+  return new NoviError(
+    "forbidden",
+    `${error.message} ${t("An administrator can change what you may do here.")}`,
+  );
 }
 
 /** A field's error from the server's answer, if it was about that field. */
@@ -60,11 +79,15 @@ export function NewCollectionDialog({
   onCreated,
 }: NewCollectionDialogProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [parent, setParent] = useState<string | null>(parentId);
   const [tried, setTried] = useState(false);
 
+  // Each opening starts empty, in the place it was opened for.
   useEffect(() => {
     if (open) {
       setName("");
@@ -74,21 +97,10 @@ export function NewCollectionDialog({
     }
   }, [open, parentId]);
 
-  const create = useMutation({
-    mutationFn: (input: { name: string; description: string; parentId: string }) =>
-      call(collectionRoutes.create, {
-        body: {
-          name: input.name,
-          description: input.description || null,
-          parentId: input.parentId,
-        },
-      }),
-    onSuccess: async (collection) => {
-      await invalidateContent(queryClient);
-      onOpenChange(false);
-      onCreated?.(collection);
-    },
-  });
+  const close = () => {
+    create.end();
+    onOpenChange(false);
+  };
 
   const nameError =
     tried && name.trim() === "" ? t("A name is needed.") : bodyError(create.error, "name");
@@ -101,16 +113,39 @@ export function NewCollectionDialog({
     event.preventDefault();
     setTried(true);
     if (name.trim() === "" || parent === null) return;
-    create.mutate({ name: name.trim(), description: description.trim(), parentId: parent });
+    const body = {
+      name: name.trim(),
+      description: description.trim() || null,
+      parentId: parent,
+    };
+    void create.run(() => call(collectionRoutes.create, { body }), {
+      done: async (collection) => {
+        await invalidateContent(queryClient);
+        close();
+        onCreated?.(collection);
+      },
+      doneAfterLeaving: (collection) => {
+        void invalidateContent(queryClient);
+        toast({
+          tone: "success",
+          title: t("Created “{name}”", { name: collection.name }),
+          action: {
+            label: t("Open"),
+            onAction: () =>
+              void navigate({
+                to: "/collection/$id",
+                params: { id: collectionParam(collection.id) },
+              }),
+          },
+        });
+      },
+    });
   };
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) create.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New collection")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
@@ -132,10 +167,12 @@ export function NewCollectionDialog({
         <Field label={t("Where it goes")} error={parentError} required>
           <CollectionPicker value={parent} onValueChange={setParent} />
         </Field>
-        <DialogError error={create.isError && !nameError && !parentError ? create.error : null} />
+        <DialogError
+          error={create.error && !nameError && !parentError ? withWhoCanChange(create.error) : null}
+        />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.isPending}>
+          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={create.busy}>
             {t("Create collection")}
           </Button>
         </DialogFooter>
@@ -159,30 +196,30 @@ export function RenameCollectionDialog({
   onRenamed,
 }: RenameDialogProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const save = useSubmit();
   const [name, setName] = useState(collection.name);
   const [description, setDescription] = useState(collection.description ?? "");
   const [tried, setTried] = useState(false);
 
-  useEffect(() => {
-    if (open) {
+  // The server's values are taken when the dialog opens or its collection
+  // changes, never while it is open: a background read leaves what is typed.
+  const opening = open ? collection.id : null;
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  if (opening !== openedFor) {
+    setOpenedFor(opening);
+    if (opening !== null) {
       setName(collection.name);
       setDescription(collection.description ?? "");
       setTried(false);
     }
-  }, [open, collection]);
+  }
 
-  const save = useMutation({
-    mutationFn: () =>
-      call(collectionRoutes.update, {
-        params: { id: collection.id },
-        body: { name: name.trim(), description: description.trim() || null },
-      }),
-    onSuccess: async (saved) => {
-      await invalidateContent(queryClient);
-      onOpenChange(false);
-      onRenamed?.(saved);
-    },
-  });
+  const close = () => {
+    save.end();
+    onOpenChange(false);
+  };
 
   const nameError =
     tried && name.trim() === "" ? t("A name is needed.") : bodyError(save.error, "name");
@@ -190,10 +227,7 @@ export function RenameCollectionDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) save.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
     >
       <form
@@ -202,7 +236,31 @@ export function RenameCollectionDialog({
         onSubmit={(event) => {
           event.preventDefault();
           setTried(true);
-          if (name.trim() !== "") save.mutate();
+          if (name.trim() === "") return;
+          const id = collection.id;
+          const body = { name: name.trim(), description: description.trim() || null };
+          void save.run(() => call(collectionRoutes.update, { params: { id }, body }), {
+            done: async (saved) => {
+              await invalidateContent(queryClient);
+              close();
+              onRenamed?.(saved);
+            },
+            doneAfterLeaving: (saved) => {
+              void invalidateContent(queryClient);
+              toast({
+                tone: "success",
+                title: t("Saved “{name}”", { name: saved.name }),
+                action: {
+                  label: t("Open"),
+                  onAction: () =>
+                    void navigate({
+                      to: "/collection/$id",
+                      params: { id: collectionParam(saved.id) },
+                    }),
+                },
+              });
+            },
+          });
         }}
       >
         <Field label={t("Name")} error={nameError} required>
@@ -220,10 +278,10 @@ export function RenameCollectionDialog({
             rows={2}
           />
         </Field>
-        <DialogError error={save.isError && !nameError ? save.error : null} />
+        <DialogError error={save.error && !nameError ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={save.isPending}>
+          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={save.busy}>
             {t("Save")}
           </Button>
         </DialogFooter>
@@ -244,29 +302,30 @@ export interface MoveDialogProps {
 /** Moves a collection, question, or dashboard to another collection. */
 export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveDialogProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const move = useSubmit();
   const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) setTarget(null);
   }, [open]);
 
-  const move = useMutation({
-    mutationFn: async (to: string) => {
-      if (item.type === "collection") {
-        await call(collectionRoutes.move, { params: { id: item.id }, body: { parentId: to } });
-      } else if (item.type === "dashboard") {
-        await call(dashboardRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
-      } else {
-        await call(questionRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
-      }
-      return to;
-    },
-    onSuccess: async (to) => {
-      await invalidateContent(queryClient);
-      onOpenChange(false);
-      onMoved?.(to);
-    },
-  });
+  const close = () => {
+    move.end();
+    onOpenChange(false);
+  };
+
+  const send = async (to: string) => {
+    if (item.type === "collection") {
+      await call(collectionRoutes.move, { params: { id: item.id }, body: { parentId: to } });
+    } else if (item.type === "dashboard") {
+      await call(dashboardRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+    } else {
+      await call(questionRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+    }
+    return to;
+  };
 
   const excluded = new Set(exclude ?? []);
   if (item.collectionId) excluded.add(item.collectionId);
@@ -274,10 +333,7 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) move.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Move “{name}”", { name: item.name })}
       description={
         item.type === "collection"
@@ -290,21 +346,41 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (target) move.mutate(target);
+          if (!target) return;
+          const name = item.name;
+          void move.run(() => send(target), {
+            done: async (to) => {
+              await invalidateContent(queryClient);
+              close();
+              onMoved?.(to);
+            },
+            doneAfterLeaving: (to) => {
+              void invalidateContent(queryClient);
+              toast({
+                tone: "success",
+                title: t("Moved “{name}”", { name }),
+                action: {
+                  label: t("Open"),
+                  onAction: () =>
+                    void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
+                },
+              });
+            },
+          });
         }}
       >
         <Field label={t("Move to")}>
-          <CollectionPicker value={target} onValueChange={setTarget} exclude={excluded} />
+          <CollectionPicker
+            value={target}
+            onValueChange={setTarget}
+            exclude={excluded}
+            noneText={t("No other collection you can add to.")}
+          />
         </Field>
-        <DialogError error={move.isError ? move.error : null} />
+        <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={move.isPending}
-            disabled={target === null}
-          >
+          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button type="submit" variant="primary" loading={move.busy} disabled={target === null}>
             {t("Move")}
           </Button>
         </DialogFooter>
