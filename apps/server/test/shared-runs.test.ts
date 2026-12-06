@@ -198,7 +198,7 @@ describe("one warehouse behind three servers", () => {
     const on = cluster;
     let next = 0;
     let stopping = false;
-    const answered: boolean[] = [];
+    const answered: { server: number; ok: boolean }[] = [];
     const load = async () => {
       while (!stopping) {
         const index = next++;
@@ -209,7 +209,7 @@ describe("one warehouse behind three servers", () => {
         const answer = await run(on, server, "analyst", on.native(`select ${index} as n`)).catch(
           () => ({ result: null, error: null }),
         );
-        answered.push(answer.result !== null);
+        answered.push({ server, ok: answer.result !== null });
       }
     };
     const workers = Array.from({ length: 24 }, load);
@@ -226,10 +226,11 @@ describe("one warehouse behind three servers", () => {
     await Promise.all(workers);
     expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
     expect(on.source.received.length).toBeGreaterThan(40);
-    // Runs on a server that stopped while they ran end with it; the rest are answered.
-    expect(answered.filter(Boolean).length).toBeGreaterThan(answered.length * 0.8);
+    // Runs on a server that stopped while they ran end with it; every other run is answered.
+    const failed = answered.filter((entry) => !entry.ok);
+    for (const entry of failed) expect(on.servers[entry.server]?.dead).toBe(true);
     console.info(
-      `Servers joining and leaving: ${on.source.received.length} statements, at most ${on.source.peak} at once (limit ${LIMIT}); ${answered.filter(Boolean).length} of ${answered.length} runs answered.`,
+      `Servers joining and leaving: ${on.source.received.length} statements, at most ${on.source.peak} at once (limit ${LIMIT}); ${answered.length - failed.length} of ${answered.length} runs answered, the rest on the two servers that stopped.`,
     );
   });
 
@@ -264,7 +265,7 @@ describe("one warehouse behind three servers", () => {
     expect(after).toBeGreaterThanOrEqual(1_000);
     void starter.catch(() => {});
     console.info(
-      `A runner that died: its waiters were answered by a second execution ${after} ms after it died (lease 800 ms).`,
+      `A runner that died: its waiters were answered by a second execution ${after} ms after it died (lease 2,000 ms).`,
     );
   });
 });
