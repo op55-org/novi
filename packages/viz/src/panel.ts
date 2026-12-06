@@ -15,6 +15,11 @@ export interface ColumnFilter {
   families?: readonly TypeFamily[] | undefined;
   /** Semantic types it takes; any when left out. */
   semanticTypes?: readonly string[] | undefined;
+  /**
+   * Only numbers whose values add up (sums and counts, `isAdditive`): for
+   * what a visualization adds, stacks, or takes shares of.
+   */
+  additive?: boolean | undefined;
 }
 
 /** Choosing columns of the result: one (stores a name) or several (stores a list of names). */
@@ -113,9 +118,16 @@ export interface SettingsPanel {
 /** Whether a column fits a picker's filter. */
 export function accepts(
   filter: ColumnFilter,
-  column: { role: "dimension" | "measure"; family: TypeFamily; semanticType?: string | undefined },
+  column: {
+    role: "dimension" | "measure";
+    family: TypeFamily;
+    semanticType?: string | undefined;
+    /** Whether its values add up (`isAdditive`). */
+    additive?: boolean | undefined;
+  },
 ): boolean {
   if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.additive === true && column.additive !== true) return false;
   if (filter.families !== undefined && !filter.families.includes(column.family)) return false;
   if (
     filter.semanticTypes !== undefined &&

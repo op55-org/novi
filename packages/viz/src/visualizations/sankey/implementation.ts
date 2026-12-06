@@ -1,8 +1,12 @@
 import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
 import { baseOptions, requireColumn, withSeriesTitles } from "../../charts/common.ts";
-import { isNameGrouping } from "../../charts/parts.ts";
-import { isMeasure } from "../../columns.ts";
+import {
+  defaultMeasure,
+  isNameGrouping,
+  isPartMeasure,
+  requireAdditive,
+} from "../../charts/parts.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
@@ -54,7 +58,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             kind: "column",
             key: "value",
             label: "Width",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], additive: true },
             min: 1,
             max: 1,
           },
@@ -75,7 +79,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
       (column) => isNameGrouping(column) && column.name !== source,
       () => names.find((column) => column.name !== source)?.name ?? null,
     );
-    const value = reader.column("value", isMeasure, () => columns.find(isMeasure)?.name ?? null);
+    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
     return {
       settings: {
         ...readCommon(reader),
@@ -97,6 +101,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     );
     const target = requireColumn(result.columns, settings.target, "a grouping the flows go to");
     const value = requireColumn(result.columns, settings.value, "a number for the flows' widths");
+    requireAdditive(value);
     // A flow needs a width above zero; one back to where it came from (a
     // cycle, or a flow from a node to itself) cannot be laid out.
     const issues = new IssueList(input);

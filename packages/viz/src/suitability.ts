@@ -1,4 +1,12 @@
-import { family, isDimension, isMeasure, isNumber, isTemporal, type VizColumn } from "./columns.ts";
+import {
+  family,
+  isAdditive,
+  isDimension,
+  isMeasure,
+  isNumber,
+  isTemporal,
+  type VizColumn,
+} from "./columns.ts";
 import type { Suitability } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 
@@ -94,6 +102,18 @@ export const NEEDS_NUMBER = "Needs a number to measure.";
 export const NEEDS_GROUPING =
   "Needs a grouping, such as a date or a category, and a number to measure.";
 
+/**
+ * The reason given where a visualization adds a measure up (a part of a
+ * whole, a flow, a stack, a bin's height) and the result's measures do not
+ * add up.
+ */
+export const NEEDS_ADDITIVE =
+  "Needs a number that adds up, such as a count or a sum; averages and distinct counts do not.";
+
+/** A measure that adds up: something to measure whose values are sums or counts. */
+export const isAdditiveMeasure = (column: VizColumn): boolean =>
+  isMeasure(column) && isAdditive(column);
+
 /** How many values a column has (0 for none), up to the statistics' cap. */
 export function distinct(stats: ResultStats, column: VizColumn | undefined): number {
   return column ? statsOf(stats, column.name).distinct : 0;
@@ -137,8 +157,10 @@ export function treemapFit(
   levels = 2,
 ): Suitability {
   const shape = shapeOf(columns, stats);
-  const measure = shape.measures[0];
-  if (!measure) return misfit(NEEDS_NUMBER);
+  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
+  // A group's size is the sum of what it holds.
+  const measure = shape.measures.find(isAdditive);
+  if (!measure) return misfit(NEEDS_ADDITIVE);
   if (shape.names.length === 0) return misfit("Needs a grouping of names, such as a category.");
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   if (shape.dimensions.length > levels) return fit(0.1);

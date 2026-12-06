@@ -18,6 +18,7 @@ import { chosenColor, colorScale, emptyColor } from "../colors.ts";
 import {
   columnNamed,
   family,
+  isAdditive,
   isDimension,
   isMeasure,
   isNumber,
@@ -185,14 +186,26 @@ export function resolveCartesian(
   const stacking = series !== null && x !== null && statsOf(stats, x).distinct < stats.rowCount;
 
   const stackOptions: readonly Stack[] = ["none", "stacked", "normalized"];
+  // A stack adds its parts up: only measures that add up stack.
+  const unstackable = yDrawn
+    .map((name) => columnNamed(columns, name))
+    .find((column) => column !== undefined && !isAdditive(column));
   let stack =
     kind === "area" || kind === "bar" || kind === "row"
       ? reader.choice(
           "stack",
           stackOptions,
-          kind === "area" && (stacking || yDrawn.length > 1) ? "stacked" : "none",
+          kind === "area" && (stacking || yDrawn.length > 1) && !unstackable ? "stacked" : "none",
         )
       : "none";
+  if (stack !== "none" && unstackable) {
+    reader.issues.push({
+      key: "stack",
+      column: unstackable.name,
+      message: `Stacking adds values up, and "${unstackable.displayName}" does not add up; the values are drawn ${kind === "area" ? "overlapping" : "side by side"}.`,
+    });
+    stack = "none";
+  }
   // Shares of a whole have no meaning for negative values: they stack signed.
   if (stack === "normalized" && yDrawn.some((name) => !nonNegativeStats(stats, name))) {
     reader.issues.push({
@@ -459,25 +472,41 @@ function repeats(source: HercegTable, field: string): boolean {
   return false;
 }
 
-/** The order of categories along their axis: as in the results, or by the first measure. */
+/**
+ * The order of categories along their axis by the first measure: by each
+ * category's total where the measure adds up, else by its largest value,
+ * which needs no adding.
+ */
 function sortedCategories(
   source: HercegTable,
   x: string,
-  measure: string,
+  measure: VizColumn,
   order: "descending" | "ascending",
 ): string[] {
   const { codes, dictionary } = source.categories(x);
   const totals = new Map<string, number>();
-  const values = source.numbers(measure);
+  const values = source.numbers(measure.name);
+  const adds = isAdditive(measure);
   for (let row = 0; row < source.length; row++) {
     const label = dictionary[codes[row] ?? -1];
     if (label === undefined) continue;
     const value = values[row] ?? Number.NaN;
-    totals.set(label, (totals.get(label) ?? 0) + (Number.isNaN(value) ? 0 : value));
+    const before = totals.get(label);
+    if (Number.isNaN(value)) {
+      if (before === undefined) totals.set(label, adds ? 0 : Number.NEGATIVE_INFINITY);
+    } else if (before === undefined) {
+      totals.set(label, value);
+    } else {
+      totals.set(label, adds ? before + value : Math.max(before, value));
+    }
   }
-  const sorted = [...totals.entries()].sort((a, b) =>
-    order === "descending" ? b[1] - a[1] : a[1] - b[1],
-  );
+  // Categories with no value at all (−∞) tie, after the others.
+  const sorted = [...totals.entries()].sort((a, b) => {
+    if (a[1] === b[1]) return 0;
+    if (a[1] === Number.NEGATIVE_INFINITY) return 1;
+    if (b[1] === Number.NEGATIVE_INFINITY) return -1;
+    return order === "descending" ? b[1] - a[1] : a[1] - b[1];
+  });
   return sorted.map(([label]) => label);
 }
 
@@ -776,8 +805,8 @@ export function buildCartesian(
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
   };
-  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && yNames[0]) {
-    groupAxis.domain = sortedCategories(data, x.name, yNames[0], settings.sort);
+  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
+    groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
   }
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);

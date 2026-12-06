@@ -153,7 +153,9 @@ export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from ".
 export {
   distinct,
   fit,
+  isAdditiveMeasure,
   misfit,
+  NEEDS_ADDITIVE,
   NEEDS_GROUPING,
   NEEDS_NUMBER,
   type Shape,

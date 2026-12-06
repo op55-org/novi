@@ -1,13 +1,7 @@
+import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
 import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
-import {
-  columnNamed,
-  isBinned,
-  isDimension,
-  isMeasure,
-  isNumber,
-  type VizColumn,
-} from "../../columns.ts";
+import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -18,6 +12,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
 import { paletteColor } from "../../theme.ts";
 
 export interface HistogramSettings extends CommonSettings {
@@ -53,7 +48,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             key: "value",
             label: "Height",
             help: "Empty counts rows.",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], additive: true },
             min: 0,
             max: 1,
           },
@@ -93,8 +88,9 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     const value = binned
       ? reader.column(
           "value",
-          (column) => isMeasure(column) && column.name !== x,
-          () => columns.find((column) => isMeasure(column) && column.name !== x)?.name ?? null,
+          (column) => isAdditiveMeasure(column) && column.name !== x,
+          () =>
+            columns.find((column) => isAdditiveMeasure(column) && column.name !== x)?.name ?? null,
           true,
         )
       : null;
@@ -129,6 +125,9 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     let data = input.table;
     let mark: ChartMark;
     if (x.binning !== undefined) {
+      // Each row is a bin already counted: its height is a count or sum,
+      // never the number of rows, which is one per bin.
+      if (!value || !isAdditiveMeasure(value)) throw new NoviError("unsupported", NEEDS_ADDITIVE);
       // Bins the query made: each row is a bin, at its lower edge. Drawn at
       // the bins' middles so each falls inside its own bin, weighted by its
       // value, in bins of the query's width starting at the smallest edge:
