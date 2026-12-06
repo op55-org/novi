@@ -7,12 +7,12 @@ import {
   type EffectiveAccess,
   EVERYONE_GROUP_ID,
   type Expr,
+  explainTableAccess,
   type GroupSummary,
   groupsLiftingPolicy,
   NoviError,
   newId,
   resolveSourceAccess,
-  resolveTableAccess,
   walkExpr,
 } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -372,8 +372,10 @@ export async function replaceDataGrants(
 
 /**
  * What one person may do with each table of a data source, and which of
- * their groups make it so: the groups whose policies limit the rows, and
- * the groups that give the table without one (and so lift every policy).
+ * their groups make it so: `core`'s `explainTableAccess`, over the grants
+ * the access module decides with, so the explanation is the decision. It
+ * says whether they are active: a deactivated person's requests are all
+ * refused, whatever their groups give.
  */
 export async function explainAccess(
   executor: Executor,
@@ -382,7 +384,7 @@ export async function explainAccess(
 ): Promise<EffectiveAccess> {
   await requireSource(executor, datasourceId);
   const [user] = await executor
-    .select({ id: users.id, name: users.name, email: users.email })
+    .select({ id: users.id, name: users.name, email: users.email, active: users.active })
     .from(users)
     .where(eq(users.id, userId));
   if (!user) throw new NoviError("not-found", "There is no such person.");
@@ -393,7 +395,8 @@ export async function explainAccess(
   const groupIds = new Set([EVERYONE_GROUP_ID, ...memberRows.map((row) => row.groupId)]);
   const isAdmin = groupIds.has(ADMIN_GROUP_ID);
   const groupList = await groupSummaries(executor, groupIds);
-  const names = new Map(groupList.map((group) => [group.id, group]));
+  /** Groups by id, in the order the screens list them. */
+  const named = (ids: readonly string[]) => groupList.filter((group) => ids.includes(group.id));
   const rows = await executor
     .select()
     .from(dataGrants)
@@ -402,7 +405,6 @@ export async function explainAccess(
   const tableList = (await sourceTables(executor, datasourceId)).filter((table) => table.active);
 
   const tablesAccess = tableList.map((table) => {
-    const ref = { tableId: table.id, schema: table.schema };
     const base = {
       tableId: table.id,
       schema: table.schema,
@@ -410,35 +412,30 @@ export async function explainAccess(
       displayName: table.displayName,
     };
     if (isAdmin) {
+      const admins = named([ADMIN_GROUP_ID]);
       return {
         ...base,
         level: "query" as const,
+        levelBy: admins,
         rows: "all" as const,
-        limitedBy: [],
-        unrestrictedBy: names.has(ADMIN_GROUP_ID) ? [names.get(ADMIN_GROUP_ID)!] : [],
+        rowsBy: admins,
       };
     }
-    const access = resolveTableAccess(grants, groupIds, datasourceId, ref);
-    const limitedBy: GroupSummary[] = [];
-    const unrestrictedBy: GroupSummary[] = [];
-    for (const groupId of groupIds) {
-      const one = resolveTableAccess(grants, new Set([groupId]), datasourceId, ref);
-      if (one.level === "none") continue;
-      const group = names.get(groupId);
-      if (!group) continue;
-      (one.rows === "all" ? unrestrictedBy : limitedBy).push(group);
-    }
+    const access = explainTableAccess(grants, groupIds, datasourceId, {
+      tableId: table.id,
+      schema: table.schema,
+    });
     return {
       ...base,
       level: access.level,
+      levelBy: named(access.levelBy),
       rows:
         access.level === "none"
           ? ("none" as const)
           : access.rows === "all"
             ? ("all" as const)
             : ("limited" as const),
-      limitedBy: access.rows === "all" ? [] : limitedBy,
-      unrestrictedBy,
+      rowsBy: named(access.rowsBy),
     };
   });
 

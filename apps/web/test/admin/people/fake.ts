@@ -6,11 +6,11 @@ import {
   type DataGrant,
   type DatasourceSummary,
   EVERYONE_GROUP_ID,
+  explainTableAccess,
   type InstanceSettings,
   type Me,
   ROOT_COLLECTION_ID,
   resolveSourceAccess,
-  resolveTableAccess,
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
@@ -363,27 +363,29 @@ export class FakePeopleNovi {
     if (!person) return refuse(404, "not-found", "There is no such person.");
     const grants = this.dataGrants.get(sourceId)?.grants ?? [];
     const groupIds = this.groupIdsOf(userId);
+    const isAdmin = this.isAdmin(person.id);
     const name = (id: string) => ({ id, name: this.groups.get(id)?.name ?? "?" });
     const tables = (this.tables.get(sourceId) ?? []).map((each) => {
-      const place = { tableId: each.id, schema: each.schema };
-      const access = resolveTableAccess(grants, groupIds, sourceId, place);
-      const unrestrictedBy: string[] = [];
-      const limitedBy: string[] = [];
-      for (const groupId of groupIds) {
-        const one = resolveTableAccess(grants, new Set([groupId]), sourceId, place);
-        if (one.level === "none") continue;
-        if (one.rows === "all") unrestrictedBy.push(groupId);
-        else limitedBy.push(groupId);
-      }
-      return {
+      const base = {
         tableId: each.id,
         schema: each.schema,
         name: each.name,
         displayName: each.displayName,
+      };
+      if (isAdmin) {
+        const admins = [name(ADMIN_GROUP_ID)];
+        return { ...base, level: "query", levelBy: admins, rows: "all", rowsBy: admins };
+      }
+      const access = explainTableAccess(grants, groupIds, sourceId, {
+        tableId: each.id,
+        schema: each.schema,
+      });
+      return {
+        ...base,
         level: access.level,
+        levelBy: access.levelBy.map(name),
         rows: access.level === "none" ? "none" : access.rows === "all" ? "all" : "limited",
-        limitedBy: access.rows === "all" ? [] : limitedBy.map(name),
-        unrestrictedBy: unrestrictedBy.map(name),
+        rowsBy: access.rowsBy.map(name),
       };
     });
     return ok({
@@ -391,10 +393,13 @@ export class FakePeopleNovi {
         id: person.id,
         name: person.name,
         email: person.email,
-        isAdmin: this.isAdmin(person.id),
+        isAdmin,
+        active: person.active,
       },
       groups: [...groupIds].map(name),
-      source: resolveSourceAccess(grants, groupIds, sourceId),
+      source: isAdmin
+        ? { level: "query", native: true }
+        : resolveSourceAccess(grants, groupIds, sourceId),
       tables,
     });
   }

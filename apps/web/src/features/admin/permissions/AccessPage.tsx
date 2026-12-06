@@ -19,6 +19,7 @@ import {
   Link,
   LoadMore,
   matches,
+  Notice,
   Select,
   Table,
   type TableColumn,
@@ -183,7 +184,11 @@ function Explanation({ userId, source }: { userId: string; source: { id: string;
   return <AccessView access={access.data} source={source} />;
 }
 
-/** The person's access to the whole source, then to each table, with the groups behind it. */
+/**
+ * The person's access to the whole source, then to each table, with the
+ * groups behind its level and its rows. A deactivated person is said to be
+ * first: what follows is what their groups give, out of their reach.
+ */
 function AccessView({ access, source }: { access: EffectiveAccess; source: { name: string } }) {
   const [search, setSearch] = useState("");
   const found = useMemo(
@@ -197,14 +202,30 @@ function AccessView({ access, source }: { access: EffectiveAccess; source: { nam
   );
   const part = useShownPart(found);
   const name = <strong>{access.user.name}</strong>;
+  const deactivated = access.user.active ? null : (
+    <Notice role="note">
+      {t("{person} is deactivated. This is what their groups give, once reactivated.", {
+        person: access.user.name,
+      })}
+    </Notice>
+  );
   if (access.user.isAdmin) {
     return (
-      <p className="perm-sentence perm-summary">
-        {tRich("{person} is an administrator and can do everything.", { person: name })}
-      </p>
+      <div className="perm-access">
+        {deactivated}
+        <p className="perm-sentence perm-summary">
+          {tRich("{person} is an administrator and can do everything.", { person: name })}
+        </p>
+      </div>
     );
   }
   const groups = access.groups.map((group) => group.name);
+  /** The groups behind a part, as a line under it. */
+  const behind = (words: string) => (
+    <span className="app-item-description app-item-description--flush">{words}</span>
+  );
+  const names = (list: EffectiveTableAccess["levelBy"]) =>
+    joinNames(list.map((group) => group.name));
   const columns: TableColumn<EffectiveTableAccess>[] = [
     {
       key: "table",
@@ -213,45 +234,44 @@ function AccessView({ access, source }: { access: EffectiveAccess; source: { nam
       cell: (table) => (
         <>
           <span>{table.displayName}</span>
-          {table.schema ? (
-            <span className="app-item-description app-item-description--flush">{table.schema}</span>
-          ) : null}
+          {table.schema ? behind(table.schema) : null}
         </>
       ),
     },
     {
       key: "level",
       header: t("Access"),
-      cell: (table) => <span data-level={table.level}>{dataLevelWords(table.level)}</span>,
+      cell: (table) => (
+        <>
+          <span data-level={table.level}>{dataLevelWords(table.level)}</span>
+          {table.levelBy.length > 0
+            ? behind(t("through {groups}", { groups: names(table.levelBy) }))
+            : null}
+        </>
+      ),
     },
     {
       key: "rows",
       header: t("Rows"),
       cell: (table) =>
-        table.rows === "none"
-          ? "—"
-          : table.rows === "all"
-            ? t("All")
-            : t("Limited by {groups}", {
-                groups: joinNames(table.limitedBy.map((group) => group.name)),
-              }),
-    },
-    {
-      key: "through",
-      header: t("Through"),
-      hideOnPhone: true,
-      cell: (table) => {
-        const through = [...table.unrestrictedBy, ...table.limitedBy].map((group) => group.name);
-        return through.length === 0 ? (
-          <span className="people-never">{t("No group")}</span>
+        table.rows === "none" ? (
+          "—"
+        ) : table.rows === "all" ? (
+          <>
+            <span>{t("All")}</span>
+            {behind(t("through {groups}", { groups: names(table.rowsBy) }))}
+          </>
         ) : (
-          joinNames(through)
-        );
-      },
+          <>
+            <span>{t("Limited")}</span>
+            {behind(t("by {groups}", { groups: names(table.rowsBy) }))}
+          </>
+        ),
     },
   ];
   return (
     <div className="perm-access">
+      {deactivated}
       <div className="perm-summary">
         <p className="perm-sentence">
           {t("On all of {place}: {level}.", {

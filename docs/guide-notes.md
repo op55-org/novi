@@ -345,9 +345,11 @@ sampled yet is sampled after the next sync, if sampling is on.
   **Discard** forgets them, with Undo. If someone else saved in the
   meantime, keep yours on top of theirs, or discard yours and see theirs.
 - **One person** shows what one person may do with each table of a data
-  source, whether their rows are limited and by which groups, and through
-  which groups they have it. It reads what is saved, not changes being
-  made.
+  source, and the groups behind each part: those that give the level, and
+  those that decide the rows (whose policies limit them, or that give every
+  row and so lift another group's policy). For someone deactivated it says
+  first that what follows is what their groups give, which they can use
+  only once reactivated. It reads what is saved, not changes being made.
 
 ## Settings
 

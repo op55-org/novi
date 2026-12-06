@@ -5,6 +5,7 @@ import {
   call,
   col,
   type DataGrant,
+  explainTableAccess,
   groupsLiftingPolicy,
   resolveContentLevel,
   resolveSourceAccess,
@@ -210,6 +211,64 @@ describe("resolveSourceAccess", () => {
       level: "none",
       native: false,
     });
+  });
+});
+
+describe("explainTableAccess", () => {
+  it("names the group that gives the level apart from the one that gives every row", () => {
+    // Everyone sees every row; Sales may build, but only on its rows: the person builds on every row.
+    const grants = [
+      grant(everyone, { kind: "source" }, "view"),
+      grant(sales, { kind: "table", tableId: orders.tableId }, "query", {
+        rowPolicy: policy("region"),
+      }),
+    ];
+    expect(explainTableAccess(grants, groups(everyone, sales), source, orders)).toEqual({
+      level: "query",
+      rows: "all",
+      levelBy: [sales],
+      rowsBy: [everyone],
+    });
+  });
+
+  it("names every group whose policy limits the rows, and none for a table not given", () => {
+    const grants = [
+      grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+        rowPolicy: policy("region"),
+      }),
+      grant(analysts, { kind: "table", tableId: orders.tableId }, "query", {
+        rowPolicy: policy("team"),
+      }),
+    ];
+    expect(explainTableAccess(grants, groups(everyone, sales, analysts), source, orders)).toEqual({
+      level: "query",
+      rows: [policy("region"), policy("team")],
+      levelBy: [analysts],
+      rowsBy: [sales, analysts],
+    });
+    expect(explainTableAccess(grants, groups(everyone, sales), source, salaries)).toEqual({
+      level: "none",
+      rows: [],
+      levelBy: [],
+      rowsBy: [],
+    });
+  });
+
+  it("decides as resolveTableAccess does", () => {
+    const grants = [
+      grant(everyone, { kind: "source" }, "view"),
+      grant(everyone, { kind: "schema", schema: "hr" }, "none"),
+      grant(analysts, { kind: "table", tableId: salaries.tableId }, "query"),
+      grant(sales, { kind: "table", tableId: orders.tableId }, "view", {
+        rowPolicy: policy("region"),
+      }),
+    ];
+    for (const people of [groups(everyone), groups(everyone, sales), groups(analysts, sales)]) {
+      for (const table of [orders, salaries]) {
+        const { level, rows } = explainTableAccess(grants, people, source, table);
+        expect({ level, rows }).toEqual(resolveTableAccess(grants, people, source, table));
+      }
+    }
   });
 });
 

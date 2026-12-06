@@ -419,10 +419,74 @@ describe("what one person may do", () => {
     });
     const row = (name: string) =>
       within(table).getByRole("rowheader", { name }).closest("tr")?.textContent;
-    expect(row("Orders")).toBe("Orderscan see saved questionsAllEveryone");
-    expect(row("Customers")).toBe("Customerscan see saved questionsLimited by SupportSupport");
+    expect(row("Orders")).toBe("Orderscan see saved questionsthrough EveryoneAllthrough Everyone");
+    expect(row("Customers")).toBe(
+      "Customerscan see saved questionsthrough SupportLimitedby Support",
+    );
     expect(screen.getByText("On all of Warehouse: cannot see anything.")).toBeTruthy();
     expect(screen.getByText("In Everyone and Support")).toBeTruthy();
+    expect(screen.queryByText(/is deactivated/)).toBeNull();
+  });
+
+  it("names the group that lets them build apart from the one that lifts its rows", async () => {
+    const { api, support, source, customers } = warehouse();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" }, ["Support"]);
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Everyone sees every row of customers; Support builds on them, only on its rows.
+    held.grants = [
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: source.id,
+        scope: { kind: "source" },
+        level: "view",
+      },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: customers },
+        level: "query",
+        rowPolicy: {
+          type: "call",
+          fn: "=",
+          args: [
+            { type: "column", name: "country" },
+            { type: "attribute", name: "country" },
+          ],
+        },
+      },
+    ];
+    openApp(`/admin/permissions/access?person=${lena.id}&source=${source.id}`, api);
+    const table = await screen.findByRole("table", {
+      name: "What Lena Kovač may do with each table",
+    });
+    const row = within(table).getByRole("rowheader", { name: "Customers" }).closest("tr");
+    expect(row?.textContent).toBe("Customerscan build questionsthrough SupportAllthrough Everyone");
+  });
+
+  it("leads with a deactivated person's being unable to use what their groups give", async () => {
+    const { api, source } = warehouse();
+    const pat = api.addPerson({ name: "Pat Admin", email: "pat@example.com", active: false }, [
+      "Administrators",
+    ]);
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com", active: false }, [
+      "Support",
+    ]);
+    openApp(`/admin/permissions/access?person=${lena.id}&source=${source.id}`, api);
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toBe(
+      "Lena Kovač is deactivated. This is what their groups give, once reactivated.",
+    );
+    // It comes before what is listed.
+    const table = screen.getByRole("table", { name: "What Lena Kovač may do with each table" });
+    expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    openApp(`/admin/permissions/access?person=${pat.id}&source=${source.id}`, api);
+    await waitFor(() =>
+      expect(screen.getAllByRole("note").map((each) => each.textContent)).toContain(
+        "Pat Admin is deactivated. This is what their groups give, once reactivated.",
+      ),
+    );
   });
 
   it("finds a person to explain, by name", async () => {

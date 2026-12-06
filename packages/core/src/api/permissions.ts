@@ -40,19 +40,27 @@ export const dataPermissionsSchema = z.strictObject({
 });
 export type DataPermissions = z.infer<typeof dataPermissionsSchema>;
 
-/** One person's effective access to one table, and where it comes from. */
+/**
+ * One person's effective access to one table, and the groups behind each
+ * part of it, as `core`'s `explainTableAccess` works it out from the rules
+ * the server decides with.
+ */
 export const effectiveTableAccessSchema = z.strictObject({
   tableId: idSchema,
   schema: z.string().nullable(),
   name: z.string(),
   displayName: z.string(),
   level: dataLevelSchema,
+  /** Their groups that each give `level`. Empty when it is `none`. */
+  levelBy: z.array(groupSummarySchema),
   /** `limited` when every group that gives the table has a row policy on it. */
   rows: z.enum(["all", "limited", "none"]),
-  /** Their groups whose row policies limit the rows (when `rows` is `limited`). */
-  limitedBy: z.array(groupSummarySchema),
-  /** Their groups that give the table without a policy (so lift any policy). */
-  unrestrictedBy: z.array(groupSummarySchema),
+  /**
+   * Their groups that decide the rows: for `all`, those that give the table
+   * without a row policy (lifting any other group's); for `limited`, those
+   * whose policies limit them. Empty for `none`.
+   */
+  rowsBy: z.array(groupSummarySchema),
 });
 export type EffectiveTableAccess = z.infer<typeof effectiveTableAccessSchema>;
 
@@ -62,6 +70,12 @@ export const effectiveAccessSchema = z.strictObject({
     name: z.string(),
     email: z.string(),
     isAdmin: z.boolean(),
+    /**
+     * False once deactivated: they cannot sign in and every request of
+     * theirs is refused. What follows is then what their groups give, which
+     * they can use only once reactivated.
+     */
+    active: z.boolean(),
   }),
   groups: z.array(groupSummarySchema),
   /** Access to the whole source, which native queries need. */

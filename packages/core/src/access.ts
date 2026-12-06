@@ -185,6 +185,45 @@ export function resolveTableAccess(
   return { level, rows: unrestricted ? "all" : policies };
 }
 
+/** A person's access to one table, and which of their groups make it so. */
+export interface ExplainedTableAccess extends TableAccess {
+  /** Their groups that each give `level` on their own. Empty when it is `none`. */
+  levelBy: string[];
+  /**
+   * Their groups that decide the rows. When they see every row: the groups
+   * that give the table without a row policy, which lift any other group's.
+   * When rows are limited: the groups whose policies limit them. Empty when
+   * `level` is `none`.
+   */
+  rowsBy: string[];
+}
+
+/**
+ * A person's access to a table, as `resolveTableAccess` decides it, with
+ * the groups behind its two parts: the level, and the rows. The admin
+ * screens explain one person's access with this, so the explanation is
+ * the decision.
+ */
+export function explainTableAccess(
+  grants: readonly DataGrant[],
+  groupIds: ReadonlySet<string>,
+  datasourceId: string,
+  table: { tableId: string; schema: string | null },
+): ExplainedTableAccess {
+  const access = resolveTableAccess(grants, groupIds, datasourceId, table);
+  const levelBy: string[] = [];
+  const rowsBy: string[] = [];
+  if (access.level === "none") return { ...access, levelBy, rowsBy };
+  for (const groupId of groupIds) {
+    const own = resolveTableAccess(grants, new Set([groupId]), datasourceId, table);
+    if (own.level === "none") continue;
+    if (own.level === access.level) levelBy.push(groupId);
+    // Every row comes from a group without a policy; limited rows from every group that gives any.
+    if (access.rows !== "all" || own.rows === "all") rowsBy.push(groupId);
+  }
+  return { ...access, levelBy, rowsBy };
+}
+
 /** A person's access to a whole data source, which native queries need. */
 export interface SourceAccess {
   /** The level they hold on every table of the source, with every row. */
