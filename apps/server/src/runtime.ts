@@ -29,7 +29,7 @@ function describePostgres(url: string): string {
 
 export async function openRuntime(config: Config, logger: Logger): Promise<Runtime> {
   if (config.mode === "postgres" && config.databaseUrl !== null) {
-    const database = await openPostgresDatabase(config.databaseUrl);
+    const database = await openPostgresDatabase(config.databaseUrl, { logger });
     return {
       database,
       secretKeys: config.secretKeys,

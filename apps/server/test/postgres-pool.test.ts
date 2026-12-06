@@ -1,0 +1,71 @@
+import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type DatabaseHandle, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
+import { memoryLogger } from "../src/platform/logger.ts";
+
+/**
+ * The server's pool when the application database drops its connections
+ * (a restart, a failover, a proxy that ends idle ones): the server stays
+ * up, says so, and its next statement runs on a new connection. PGlite
+ * serves the protocol behind a relay whose connections the test cuts.
+ */
+
+let pglite: PGlite;
+let socket: PGLiteSocketServer;
+let relay: Server;
+let database: DatabaseHandle;
+const held = new Set<Socket>();
+const logger = memoryLogger();
+
+beforeAll(async () => {
+  pglite = await PGlite.create();
+  socket = new PGLiteSocketServer({ db: pglite, port: 0, host: "127.0.0.1", maxConnections: 2 });
+  await socket.start();
+  const [host, port] = socket.getServerConn().split(":");
+  relay = createServer((client) => {
+    const upstream = connect(Number(port), host);
+    held.add(client);
+    client.pipe(upstream);
+    upstream.pipe(client);
+    client.on("error", () => {});
+    upstream.on("error", () => {});
+    client.on("close", () => {
+      held.delete(client);
+      upstream.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+  const { port: relayed } = relay.address() as AddressInfo;
+  database = await openPostgresDatabase(`postgres://postgres@127.0.0.1:${relayed}/postgres`, {
+    poolSize: 1,
+    logger,
+  });
+});
+
+afterAll(async () => {
+  await database?.close();
+  await new Promise<void>((resolve) => relay.close(() => resolve()));
+  await socket?.stop();
+  await pglite?.close();
+});
+
+describe("the pool of connections to the application database", () => {
+  it("outlives an idle connection the database ends, and opens another", async () => {
+    expect(rowsOf(await database.db.execute(sql`select 1 as one`))).toEqual([{ one: 1 }]);
+    expect(held.size).toBe(1);
+
+    // The database's side goes away while the connection sits idle in the pool.
+    for (const client of held) client.resetAndDestroy();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(logger.lines.map((line) => line.msg)).toContain(
+      "A connection to the application database was lost while idle. Another is opened when one is needed.",
+    );
+    // What the line says of the error is its code, never its text.
+    expect(JSON.stringify(logger.lines)).not.toContain("stack");
+    expect(rowsOf(await database.db.execute(sql`select 2 as two`))).toEqual([{ two: 2 }]);
+  });
+});

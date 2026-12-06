@@ -207,16 +207,27 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
 /**
  * Connects to PostgreSQL. Migrations run on one connection holding an
  * advisory lock, so servers starting at once apply them one at a time; the
- * second finds nothing left to do.
+ * second finds nothing left to do. Losing an idle connection is logged to
+ * `logger` and never ends the process.
  */
 export async function openPostgresDatabase(
   url: string,
-  options: { poolSize?: number } = {},
+  options: { poolSize?: number; logger?: Logger } = {},
 ): Promise<DatabaseHandle> {
   const pool = new pg.Pool({
     connectionString: url,
     max: options.poolSize ?? 10,
     application_name: "novi",
+  });
+  // A connection the pool holds idle is still open to the database, and says so when the
+  // database goes away (a restart, a failover, a proxy that ends idle connections). The pool
+  // drops it and opens another when one is next needed; with nobody listening, the event
+  // would end the process, and every statement it runs at the warehouses with it.
+  pool.on("error", (error) => {
+    options.logger?.warn(
+      "A connection to the application database was lost while idle. Another is opened when one is needed.",
+      { error },
+    );
   });
   const db = drizzleNodePg({ client: pool, schema }) as unknown as Database;
   return {
