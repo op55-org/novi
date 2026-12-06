@@ -85,6 +85,7 @@ export class FakePeopleNovi {
       parentId: null,
       personalOwnerId: null,
       canEdit: true,
+      hasChildren: false,
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
@@ -346,6 +347,30 @@ export class FakePeopleNovi {
     };
   }
 
+  /** A collection as the tree lists it, saying whether it holds others. */
+  private withChildren(node: CollectionNode): CollectionNode {
+    return { ...node, hasChildren: this.collections.some((each) => each.parentId === node.id) };
+  }
+
+  /** The root and every collection a grant is on, each with the collections above it. */
+  private granted() {
+    const byId = new Map(this.collections.map((node) => [node.id, node]));
+    const ids = new Set([
+      ROOT_COLLECTION_ID,
+      ...this.content.grants.map((grant) => grant.collectionId),
+    ]);
+    return [...ids].flatMap((id) => {
+      const node = byId.get(id);
+      if (!node) return [];
+      const path: { id: string; name: string }[] = [];
+      for (let up = node.parentId ? byId.get(node.parentId) : undefined; up; ) {
+        path.unshift({ id: up.id, name: up.name });
+        up = up.parentId ? byId.get(up.parentId) : undefined;
+      }
+      return [{ id: node.id, name: node.name, path }];
+    });
+  }
+
   private groupList() {
     const order = (group: Group) =>
       group.kind === "everyone" ? 0 : group.kind === "custom" ? 2 : 1;
@@ -551,9 +576,24 @@ export class FakePeopleNovi {
     if (method === "GET" && tables?.[1]) {
       return ok({ datasourceId: tables[1], tables: this.tables.get(tables[1]) ?? [] });
     }
-    if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
+    if (route === "GET /api/v1/collections") {
+      const ids = new Set(this.collections.map((node) => node.id));
+      const tops = this.collections.filter(
+        (node) => node.parentId === null || !ids.has(node.parentId),
+      );
+      return ok({ collections: tops.map((node) => this.withChildren(node)) });
+    }
+    const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);
+    if (method === "GET" && children?.[1]) {
+      const shown = this.collections
+        .filter((node) => node.parentId === children[1])
+        .map((node) => this.withChildren(node));
+      const part = partOf(shown, query, "children");
+      if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
+      return ok({ collections: part.items, nextCursor: part.nextCursor });
+    }
     if (route === "GET /api/v1/permissions/content") {
-      return ok({ ...this.content, groups: this.summaries() });
+      return ok({ ...this.content, groups: this.summaries(), collections: this.granted() });
     }
     if (route === "PUT /api/v1/permissions/content") {
       if (body.revision !== this.content.revision) return this.conflict();
@@ -561,7 +601,7 @@ export class FakePeopleNovi {
         revision: this.content.revision + 1,
         grants: body.grants as ContentGrant[],
       };
-      return ok({ ...this.content, groups: this.summaries() });
+      return ok({ ...this.content, groups: this.summaries(), collections: this.granted() });
     }
     const explain = /^\/api\/v1\/permissions\/data\/([^/]+)\/people\/([^/]+)$/.exec(path);
     if (method === "GET" && explain?.[1] && explain[2]) return this.explain(explain[1], explain[2]);
@@ -771,5 +811,5 @@ export function collection(
   name: string,
   parentId = ROOT_COLLECTION_ID,
 ): CollectionNode {
-  return { id, name, parentId, personalOwnerId: null, canEdit: true };
+  return { id, name, parentId, personalOwnerId: null, canEdit: true, hasChildren: false };
 }

@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
-import { revisionOf } from "./support/server.ts";
+import { revisionOf, wholeTree } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -48,7 +48,7 @@ describe("collections", () => {
       body: { revision: child.revision, name: "Paid media", description: "" },
     });
     expect(renamed).toMatchObject({ name: "Paid media", description: null, revision: 2 });
-    const tree = await world.analyst.ok(collectionRoutes.tree, {});
+    const tree = { collections: await wholeTree(world.analyst) };
     expect(tree.collections.map((node) => node.name)).toEqual(
       expect.arrayContaining([
         "Our analytics",

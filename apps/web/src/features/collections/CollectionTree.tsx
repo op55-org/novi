@@ -1,46 +1,41 @@
-import { collectionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
+import { type CollectionNode, collectionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMatchRoute } from "@tanstack/react-router";
-import { ChevronRight, Folder, FolderOpen, UserRound } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { Folder, FolderOpen, UserRound } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { apiQuery, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Link, Skeleton } from "../../ui/index.ts";
-import {
-  ancestry,
-  childrenByParent,
-  collectionIdFromParam,
-  collectionName,
-  collectionParam,
-} from "./items.tsx";
+import { Link, LoadMore, Skeleton } from "../../ui/index.ts";
+import { Branches } from "./branches.tsx";
+import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
 
 /**
- * The collections in the sidebar, every one the person may see, as a tree
- * that opens to the collection being viewed: what the root holds, then any
- * collection whose parent they may not see (at the top, without the names
- * of what is above it), then "My items" with what it holds.
+ * The collections in the sidebar as a tree that opens to the collection
+ * being viewed: what the root holds, then any collection whose parent the
+ * person may not see (at the top, without the names of what is above it),
+ * then "My items" with what it holds. Each level is read when it opens.
  */
 export function CollectionTree() {
   const me = useMe();
-  const tree = useQuery(apiQuery(collectionRoutes.tree));
+  const tops = useQuery(apiQuery(collectionRoutes.tree));
   const matchRoute = useMatchRoute();
   const match = matchRoute({ to: "/collection/$id", fuzzy: false });
   const currentId = match ? collectionIdFromParam(match.id) : null;
+  // The page of the collection being viewed reads it; its path is what opens here.
+  const current = useQuery({
+    ...apiQuery(collectionRoutes.get, { params: { id: currentId ?? "" } }),
+    enabled: false,
+  });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
-  const nodes = tree.data?.collections ?? [];
-  const children = useMemo(() => childrenByParent(nodes), [nodes]);
-
-  // Open the tree down to the collection being viewed, and show what it holds.
+  const path = current.data?.id === currentId ? current.data?.path : undefined;
   useEffect(() => {
-    if (!currentId || nodes.length === 0) return;
-    const path = ancestry(nodes, currentId);
-    setExpanded((current) =>
-      path.every((id) => current.has(id)) ? current : new Set([...current, ...path]),
-    );
-  }, [currentId, nodes]);
+    if (!currentId || !path) return;
+    const opened = [...path.map((step) => step.id), currentId];
+    setExpanded((now) => (opened.every((id) => now.has(id)) ? now : new Set([...now, ...opened])));
+  }, [currentId, path]);
 
-  if (tree.isPending) {
+  if (tops.isPending) {
     return (
       <div className="app-tree__loading" aria-hidden>
         <Skeleton width="70%" />
@@ -49,128 +44,79 @@ export function CollectionTree() {
       </div>
     );
   }
-  if (tree.isError) {
+  if (tops.isError) {
     return <p className="app-tree__error">{t("Collections could not be loaded.")}</p>;
   }
 
   const toggle = (id: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
+    setExpanded((now) => {
+      const next = new Set(now);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-
+  const nodes = tops.data.collections;
+  const root = nodes.find((node) => node.id === ROOT_COLLECTION_ID);
   const personal = nodes.find((node) => node.id === me.user.personalCollectionId);
-  const seen = new Set(nodes.map((node) => node.id));
-  // What the root holds, and what is under a collection the person may not see.
-  const top = [
-    ...(children.get(ROOT_COLLECTION_ID) ?? []),
-    ...nodes
-      .filter(
-        (node) =>
-          node.parentId !== null &&
-          node.parentId !== ROOT_COLLECTION_ID &&
-          !seen.has(node.parentId),
-      )
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  ];
-
-  return (
-    <ul className="app-tree">
-      {top.map((node) => (
-        <TreeNode
-          key={node.id}
-          id={node.id}
-          name={node.name}
-          childrenOf={children}
-          expanded={expanded}
-          onToggle={toggle}
-          depth={0}
-        />
-      ))}
-      {personal ? (
-        <TreeNode
-          id={personal.id}
-          name={collectionName(personal, me)}
-          personal
-          childrenOf={children}
-          expanded={expanded}
-          onToggle={toggle}
-          depth={0}
-        />
-      ) : null}
-    </ul>
-  );
-}
-
-interface TreeNodeProps {
-  id: string;
-  name: string;
-  /** The person's own collection, drawn with their icon. */
-  personal?: boolean;
-  childrenOf: Map<string | null, { id: string; name: string }[]>;
-  expanded: ReadonlySet<string>;
-  onToggle: (id: string) => void;
-  depth: number;
-}
-
-function TreeNode({
-  id,
-  name,
-  personal = false,
-  childrenOf,
-  expanded,
-  onToggle,
-  depth,
-}: TreeNodeProps) {
-  const groupId = useId();
-  const kids = childrenOf.get(id) ?? [];
-  const open = expanded.has(id);
-  const Icon = personal ? UserRound : open ? FolderOpen : Folder;
-  return (
-    <li>
-      <div className="app-tree__row">
-        {kids.length > 0 ? (
-          <button
-            type="button"
-            className="app-tree__toggle"
-            aria-expanded={open}
-            aria-controls={groupId}
-            aria-label={
-              open ? t("Hide what is in {name}", { name }) : t("Show what is in {name}", { name })
-            }
-            onClick={() => onToggle(id)}
-          >
-            <ChevronRight aria-hidden />
-          </button>
-        ) : null}
+  const restricted = nodes.filter((node) => node !== root && node !== personal);
+  const nameOf = (node: CollectionNode) => collectionName(node, me);
+  const row = (node: CollectionNode) => {
+    const Icon =
+      node.id === me.user.personalCollectionId
+        ? UserRound
+        : expanded.has(node.id)
+          ? FolderOpen
+          : Folder;
+    return (
+      <>
         <Icon className="app-tree__icon" aria-hidden />
         <Link
           to="/collection/$id"
-          params={{ id: collectionParam(id) }}
+          params={{ id: collectionParam(node.id) }}
           className="app-nav__item"
           data-quiet=""
           activeOptions={{ exact: true }}
         >
-          <span className="app-nav__text">{name}</span>
+          <span className="app-nav__text">{nameOf(node)}</span>
         </Link>
-      </div>
-      {kids.length > 0 && open && depth < 20 ? (
-        <ul id={groupId}>
-          {kids.map((kid) => (
-            <TreeNode
-              key={kid.id}
-              id={kid.id}
-              name={kid.name}
-              childrenOf={childrenOf}
-              expanded={expanded}
-              onToggle={onToggle}
-              depth={depth + 1}
-            />
-          ))}
-        </ul>
+      </>
+    );
+  };
+  const branches = (list: readonly CollectionNode[]) => (
+    <Branches nodes={list} expanded={expanded} onToggle={toggle} row={row} nameOf={nameOf} />
+  );
+
+  return (
+    <ul className="app-tree">
+      {root?.hasChildren ? <Level id={root.id} draw={branches} /> : null}
+      {branches(restricted)}
+      {personal ? branches([personal]) : null}
+    </ul>
+  );
+}
+
+/** What one collection holds, drawn as rows of the list it is in: the root's, at the top. */
+function Level({ id, draw }: { id: string; draw: (list: readonly CollectionNode[]) => ReactNode }) {
+  const parts = useListParts(
+    collectionRoutes.children,
+    { params: { id } },
+    (answer) => answer.collections,
+  );
+  if (parts.isPending) {
+    return (
+      <li className="app-tree__loading" aria-hidden>
+        <Skeleton width="62%" />
+      </li>
+    );
+  }
+  return (
+    <>
+      {draw(parts.items)}
+      {parts.hasMore ? (
+        <li>
+          <LoadMore hasMore onMore={parts.loadMore} loading={parts.loadingMore} />
+        </li>
       ) : null}
-    </li>
+    </>
   );
 }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { stoppedError } from "@novi/connectors";
 import { type ErrorCode, errorBodySchema, NoviError, type RunState } from "@novi/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { inTexts } from "../db/arrays.ts";
 import type { Database } from "../db/database.ts";
 import { executionWaiters, servers, sharedExecutions } from "../db/schema.ts";
 import type { Signals } from "../db/signals.ts";
@@ -338,7 +339,7 @@ export class Claims {
           live: sql<boolean>`(${sharedExecutions.leaseExpiresAt} > now() and exists (select 1 from ${servers} where ${servers.id} = ${sharedExecutions.serverId} and ${servers.expiresAt} > now()))`,
         })
         .from(sharedExecutions)
-        .where(inArray(sharedExecutions.key, keys));
+        .where(inTexts(sharedExecutions.key, keys));
     } catch (error) {
       this.#logger.warn("Looking at statements other servers run failed; looking again soon.", {
         error,

@@ -299,7 +299,16 @@ export class FakeBrowserNovi {
       parentId: row.parentId,
       personalOwnerId: this.path(row.id).at(-1)?.ownerId ?? null,
       canEdit: this.level(personId, row.id) === "edit",
+      hasChildren: this.visibleChildren(personId, row.id).length > 0,
     };
+  }
+
+  /** The collections in one that a person may see, not in the trash, by name. */
+  private visibleChildren(personId: string, id: string): StoredCollection[] {
+    return [...this.collections.values()]
+      .filter((child) => child.parentId === id && !child.archived)
+      .filter((child) => this.level(personId, child.id) !== "none")
+      .sort((a, b) => byName(a.name, b.name));
   }
 
   private collectionItem(personId: string, row: StoredCollection): Item {
@@ -454,15 +463,25 @@ export class FakeBrowserNovi {
       return this.part([...collections, ...things], query);
     }
     if (route === "GET /api/v1/collections") {
-      const collections = [...this.collections.values()]
-        .filter((row) => !this.inTrash(row.id))
+      // The tops, as the server gives them: the root, each collection whose parent the person
+      // may not see, then their own personal collection.
+      const seen = (row: StoredCollection) =>
+        !this.inTrash(row.id) && this.level(who, row.id) !== "none";
+      const tops = [...this.collections.values()]
+        .filter((row) => (this.path(row.id).at(-1)?.ownerId ?? null) === null && seen(row))
         .filter((row) => {
-          const owner = this.path(row.id).at(-1)?.ownerId ?? null;
-          return owner === null || owner === who;
+          const parent = row.parentId ? this.collections.get(row.parentId) : undefined;
+          return parent === undefined || this.level(who, parent.id) === "none";
         })
-        .filter((row) => this.level(who, row.id) !== "none")
-        .sort((a, b) => byName(a.name, b.name))
-        .map((row) => this.node(who, row));
+        .sort((a, b) =>
+          a.id === ROOT_COLLECTION_ID
+            ? -1
+            : b.id === ROOT_COLLECTION_ID
+              ? 1
+              : byName(a.name, b.name),
+        );
+      const own = [...this.collections.values()].find((row) => row.ownerId === who);
+      const collections = [...tops, ...(own ? [own] : [])].map((row) => this.node(who, row));
       return ok({ collections });
     }
     if (route === "POST /api/v1/collections") return this.create(who, body);
@@ -538,6 +557,13 @@ export class FakeBrowserNovi {
       if (action === undefined) {
         this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
         return ok(this.describe(who, id));
+      }
+      if (action === "children") {
+        const shown = this.visibleChildren(who, id).map((child) => this.node(who, child));
+        const part = partOf(shown, query, "children");
+        return part
+          ? ok({ collections: part.items, nextCursor: part.nextCursor })
+          : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
       }
       const children = [...this.collections.values()]
         .filter((child) => child.parentId === id && !child.archived)

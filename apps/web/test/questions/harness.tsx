@@ -98,6 +98,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: "01a24000-0000-7000-8000-000000000001",
       canEdit: true,
+      hasChildren: false,
     },
     {
       id: OTHER_COLLECTION_ID,
@@ -105,6 +106,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: null,
       canEdit: true,
+      hasChildren: false,
     },
   ];
   /** The values each field lists, by field id. */

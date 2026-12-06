@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
@@ -179,7 +180,7 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(moved.count()).toBe(1));
 

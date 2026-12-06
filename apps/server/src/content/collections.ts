@@ -3,22 +3,24 @@ import {
   type CollectionSort,
   type CollectionSortDirection,
   type CollectionNode as CollectionTreeNode,
+  compareSortKeys,
   type Item,
   NoviError,
   nameSortKey,
   newId,
+  ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
-import { cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
+import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { DEFAULT_PART, judgeRows, listedSource, recordView } from "./items.ts";
-import { collectionFacts } from "./placement.ts";
+import { collectionFacts, collectionTrash } from "./placement.ts";
 
 /**
  * Collections: one shared tree under the root, and a personal tree per
@@ -162,36 +164,154 @@ export async function getCollection(
   return describeCollection(services, checker, id);
 }
 
-/** Every collection the subject may see that is not in the trash, their own personal tree included. */
-export async function collectionTree(
-  services: Services,
+/**
+ * The tree's nodes for collections the subject may see, each saying whether
+ * it holds one they may see that is not in the trash. A collection in one
+ * they may see has its level unless a grant of their groups is on it, so
+ * only those with such a grant are decided one by one: as many as there
+ * are grants, whatever the size of the tree.
+ */
+async function treeNodes(
+  services: Pick<Services, "db">,
   checker: AccessChecker,
-  subject: UserSubject,
+  rows: readonly { id: string; name: string; parentId: string | null }[],
 ): Promise<CollectionTreeNode[]> {
-  const rows = await services.db
-    .select({ id: collections.id, parentId: collections.parentId, name: collections.name })
-    .from(collections)
-    .where(isNull(collections.archivedAt))
-    .orderBy(asc(collections.name));
-  const levels = await checker.collectionLevels(rows.map((row) => row.id));
-  const out: CollectionTreeNode[] = [];
-  for (const row of rows) {
-    const path = await checker.collectionPath(row.id);
-    if (path.some((node) => node.archivedAt !== null)) continue;
-    const owner = path.at(-1)?.ownerId ?? null;
-    // Administrators may open anyone's personal collection, but the tree shows only their own.
-    if (owner !== null && owner !== subject.userId) continue;
-    const level = levels.get(row.id) ?? "none";
-    if (!contentAllows(level, "view")) continue;
-    out.push({
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const groupIds = checker.subject.type === "user" ? [...checker.subject.groupIds] : [];
+  const theirs = sql`exists (select 1 from content_grants g
+    where g.collection_id = c.id and g.group_id = any(${sql.param(groupIds)}::uuid[]))`;
+  const inheriting = rowsOf(
+    await services.db.execute(sql`
+      select p.id::text as id from unnest(${sql.param(ids)}::uuid[]) as p(id)
+      where exists (
+        select 1 from collections c
+        where c.parent_id = p.id and c.archived_at is null and not ${theirs})`),
+  );
+  const granted = rowsOf(
+    await services.db.execute(sql`
+      select c.id::text as id, c.parent_id::text as parent_id from collections c
+      where c.parent_id = any(${sql.param(ids)}::uuid[]) and c.archived_at is null and ${theirs}`),
+  );
+  const holding = new Set(inheriting.map((row) => String(row.id)));
+  const grantedLevels = await checker.collectionLevels(granted.map((row) => String(row.id)));
+  for (const row of granted) {
+    if (contentAllows(grantedLevels.get(String(row.id)) ?? "none", "view")) {
+      holding.add(String(row.parent_id));
+    }
+  }
+  const levels = await checker.collectionLevels(ids);
+  return Promise.all(
+    rows.map(async (row) => ({
       id: row.id,
       name: row.name,
       parentId: row.parentId,
-      personalOwnerId: owner,
-      canEdit: level === "edit",
-    });
+      personalOwnerId: (await checker.collectionPath(row.id)).at(-1)?.ownerId ?? null,
+      canEdit: levels.get(row.id) === "edit",
+      hasChildren: holding.has(row.id),
+    })),
+  );
+}
+
+/**
+ * The tops of the tree as the subject may see it, not in the trash: the
+ * root, each collection they may see whose parent they may not (one their
+ * groups have a grant on, so as many as there are grants), and their own
+ * personal collection. Other people's personal collections are never read.
+ */
+export async function collectionTops(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  subject: UserSubject,
+): Promise<CollectionTreeNode[]> {
+  const granted = checker.isAdmin
+    ? []
+    : rowsOf(
+        await services.db.execute(sql`
+          select distinct g.collection_id::text as id from content_grants g
+          join collections c on c.id = g.collection_id
+          where g.group_id = any(${sql.param([...subject.groupIds])}::uuid[])
+            and g.level <> 'none' and c.archived_at is null and c.personal_owner_id is null`),
+      ).map((row) => String(row.id));
+  const [own] = await services.db
+    .select({ id: collections.id })
+    .from(collections)
+    .where(eq(collections.ownerId, subject.userId));
+  const candidates = [...new Set([ROOT_COLLECTION_ID, ...granted])];
+  const levels = await checker.collectionLevels(candidates);
+  const tops: { id: string; name: string; parentId: string | null }[] = [];
+  for (const id of candidates) {
+    const path = await checker.collectionPath(id);
+    const node = path[0];
+    if (!node || path.some((step) => step.archivedAt !== null)) continue;
+    if (!contentAllows(levels.get(id) ?? "none", "view")) continue;
+    if (
+      node.parentId !== null &&
+      contentAllows(await checker.collectionLevel(node.parentId), "view")
+    ) {
+      continue;
+    }
+    tops.push({ id: node.id, name: node.name, parentId: node.parentId });
   }
-  return out;
+  // The root first, then the others by name.
+  tops.sort((a, b) =>
+    a.id === ROOT_COLLECTION_ID
+      ? -1
+      : b.id === ROOT_COLLECTION_ID
+        ? 1
+        : compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  if (own) {
+    const [node] = await checker.collectionPath(own.id);
+    if (node) tops.push({ id: node.id, name: node.name, parentId: null });
+  }
+  return treeNodes(services, checker, tops);
+}
+
+/**
+ * The collections in one that the subject may see, not in the trash, by
+ * name, a part at a time; nothing for one in the trash.
+ */
+export async function collectionChildren(
+  services: Pick<Services, "db" | "secrets">,
+  checker: AccessChecker,
+  id: string,
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<CollectionTreeNode>> {
+  await require(checker, id, "view");
+  if (isTrashed(await collectionTrash(checker, id))) return { items: [], nextCursor: null };
+  const parts: KeyPart[] = [
+    { expr: byBytes(collections.sortKey), kind: "text", direction: "asc" },
+    { expr: sql`${collections.id}`, kind: "text", direction: "asc" },
+  ];
+  type Row = { id: string; name: string; parentId: string | null };
+  return judgedPart<Row, CollectionTreeNode>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<Row>(
+          services.db,
+          collections,
+          { id: collections.id, name: collections.name, parentId: collections.parentId },
+          parts,
+          and(eq(collections.parentId, id), isNull(collections.archivedAt)),
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: page.cursor,
+    limit: page.limit ?? DEFAULT_PART,
+    judge: async (rows) => {
+      const levels = await checker.collectionLevels(rows.map((row) => row.id));
+      const visible = rows.filter((row) => contentAllows(levels.get(row.id) ?? "none", "view"));
+      const nodes = new Map(
+        (await treeNodes(services, checker, visible)).map((node) => [node.id, node]),
+      );
+      return rows.map((row) => nodes.get(row.id) ?? null);
+    },
+    seal: cursorSeal(services.secrets, checker.subject, `children:${id}`),
+  });
 }
 
 /**

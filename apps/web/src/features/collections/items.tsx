@@ -1,4 +1,4 @@
-import type { CollectionCrumb, CollectionNode, Item, Me } from "@novi/core";
+import type { CollectionCrumb, Item, Me } from "@novi/core";
 import { ROOT_COLLECTION_ID } from "@novi/core";
 import { ChartColumnBig, Folder, LayoutDashboard, Lock } from "lucide-react";
 import type { ReactNode } from "react";
@@ -118,30 +118,4 @@ export function ItemLink({ item, quiet = true }: { item: Item; quiet?: boolean }
         </Link>
       );
   }
-}
-
-/** Collections as a tree: children by parent id, each list sorted by name. */
-export function childrenByParent(
-  nodes: readonly CollectionNode[],
-): Map<string | null, CollectionNode[]> {
-  const map = new Map<string | null, CollectionNode[]>();
-  for (const node of nodes) {
-    const list = map.get(node.parentId) ?? [];
-    list.push(node);
-    map.set(node.parentId, list);
-  }
-  for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name));
-  return map;
-}
-
-/** The ids from the top down to a collection, itself included. */
-export function ancestry(nodes: readonly CollectionNode[], id: string): string[] {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  const path: string[] = [];
-  let current = byId.get(id);
-  while (current && path.length < 100) {
-    path.unshift(current.id);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
-  }
-  return path;
 }

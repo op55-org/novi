@@ -14,6 +14,7 @@ import {
   revisionOf,
   type TestClient,
   type TestServer,
+  wholeTree,
 } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -128,8 +129,7 @@ describe("a path that does not reach the top", () => {
   });
 
   it("leaves the loop out of the tree", async () => {
-    const tree = await world.admin.ok(collectionRoutes.tree, {});
-    const ids = tree.collections.map((node) => node.id);
+    const ids = (await wholeTree(world.admin)).map((node) => node.id);
     expect(ids).not.toContain(loopA);
     expect(ids).not.toContain(inside);
     expect(ids).toContain(world.ids.shared);

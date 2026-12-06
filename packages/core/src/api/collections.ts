@@ -75,13 +75,15 @@ export const collectionSchema = z.strictObject({
 });
 export type Collection = z.infer<typeof collectionSchema>;
 
-/** A collection as the sidebar tree and the move picker list it. */
+/** A collection as the sidebar tree and the collection picker list it, a level at a time. */
 export const collectionNodeSchema = z.strictObject({
   id: idSchema,
   name: z.string(),
   parentId: idSchema.nullable(),
   personalOwnerId: idSchema.nullable(),
   canEdit: z.boolean(),
+  /** Whether it holds a collection the person may see that is not in the trash. */
+  hasChildren: z.boolean(),
 });
 export type CollectionNode = z.infer<typeof collectionNodeSchema>;
 
@@ -127,7 +129,16 @@ export const collectionRoutes = {
     path: "/api/v1/collections",
     response: z.strictObject({ collections: z.array(collectionNodeSchema) }),
     summary:
-      "Every collection the person may see that is not in the trash, their own personal collection included.",
+      "The tops of the collection tree as the person may see it, not in the trash: the root, each collection whose parent they may not see (by name), and their own personal collection. What each holds comes from `children`.",
+  }),
+  children: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/children",
+    params: idParamsSchema,
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ collections: z.array(collectionNodeSchema), ...partShape }),
+    summary:
+      "The collections in one that the person may see, not in the trash, by name, a part at a time.",
   }),
   get: defineRoute({
     method: "GET",

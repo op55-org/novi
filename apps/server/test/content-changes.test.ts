@@ -73,8 +73,9 @@ describe("what is in the trash", () => {
       query: world.orders(),
     });
     await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
+    // A dashboard's own question is found through its dashboard, never apart from it.
     const found = await world.analyst.ok(searchRoutes.search, { query: { q: "Weekly numbers" } });
-    expect(found.items.map((item) => item.id)).toContain(own.id);
+    expect(found.items.map((item) => item.id)).not.toContain(own.id);
 
     await world.analyst.ok(dashboardRoutes.trash, {
       params: { id: board.id },

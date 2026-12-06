@@ -1,8 +1,9 @@
 import type { Item, Query } from "@novi/core";
-import { desc, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
   type CandidateSource,
@@ -264,6 +265,25 @@ export function listedSource(
   };
 }
 
+/**
+ * Rows of a kind that are in the shared tree or in the reader's own
+ * personal tree: other people's personal collections, and what is in
+ * them, are never a list's candidates (an administrator opens one by going
+ * to it). A question that belongs to a dashboard is in no collection, and
+ * is never listed apart from its dashboard.
+ */
+export function inReadersTrees(
+  type: ListedRow["type"],
+  reader: { type: "user"; userId: string } | { type: "system" },
+): SQL {
+  const me = reader.type === "user" ? reader.userId : null;
+  const mine = (owner: SQL) => sql`(${owner} is null or ${owner} = ${me}::uuid)`;
+  if (type === "collection") return mine(sql`${collections.personalOwnerId}`);
+  const table = type === "dashboard" ? dashboards : questions;
+  return sql`exists (select 1 from ${collections} c
+    where c.id = ${table.collectionId} and ${mine(sql`c.personal_owner_id`)})`;
+}
+
 /** Notes that a person opened something, for their recent items. */
 export async function recordView(
   services: Pick<Services, "clock">,
@@ -302,19 +322,19 @@ export async function recentItems(
       : services.db
           .select(listedColumns.collection)
           .from(collections)
-          .where(inArray(collections.id, idsOf("collection"))),
+          .where(inIds(collections.id, idsOf("collection"))),
     idsOf("dashboard").length === 0
       ? []
       : services.db
           .select(listedColumns.dashboard)
           .from(dashboards)
-          .where(inArray(dashboards.id, idsOf("dashboard"))),
+          .where(inIds(dashboards.id, idsOf("dashboard"))),
     idsOf("question").length === 0
       ? []
       : services.db
           .select(listedColumns.question)
           .from(questions)
-          .where(inArray(questions.id, idsOf("question"))),
+          .where(inIds(questions.id, idsOf("question"))),
   ]);
   const items = await visibleItems(services, checker, {
     collections: collectionRows,
@@ -346,11 +366,16 @@ export async function trashItems(
   ];
   return judgedPart({
     parts: partsOf(collections),
-    sources: [
-      listedSource(services, "collection", isNotNull(collections.archivedAt), partsOf(collections)),
-      listedSource(services, "dashboard", isNotNull(dashboards.archivedAt), partsOf(dashboards)),
-      listedSource(services, "question", isNotNull(questions.archivedAt), partsOf(questions)),
-    ],
+    sources: (["collection", "dashboard", "question"] as const).map((type) => {
+      const table =
+        type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+      return listedSource(
+        services,
+        type,
+        and(isNotNull(table.archivedAt), inReadersTrees(type, checker.subject)),
+        partsOf(table),
+      );
+    }),
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.

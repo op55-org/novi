@@ -1,5 +1,7 @@
 import {
   authRoutes,
+  type CollectionNode,
+  collectionRoutes,
   type ErrorBody,
   type ErrorCode,
   groupRoutes,
@@ -286,4 +288,27 @@ export async function revisionOf(
     .where(eq(table.id, id));
   if (!row) throw new Error(`There is no ${kind} ${id}.`);
   return row.revision;
+}
+
+/**
+ * Every collection a person's tree shows, read as the sidebar reads it: the
+ * tops, then what each node holds, a level at a time.
+ */
+export async function wholeTree(client: TestClient): Promise<CollectionNode[]> {
+  const { collections: tops } = await client.ok(collectionRoutes.tree, {});
+  const nodes = [...tops];
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (!node?.hasChildren) continue;
+    let cursor: string | undefined;
+    do {
+      const part = await client.ok(collectionRoutes.children, {
+        params: { id: node.id },
+        query: cursor ? { cursor } : {},
+      });
+      nodes.push(...part.collections);
+      cursor = part.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+  return nodes;
 }

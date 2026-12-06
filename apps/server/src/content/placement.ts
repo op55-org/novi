@@ -1,7 +1,8 @@
 import { NoviError, ROOT_COLLECTION_ID } from "@novi/core";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { ContentFacts, TrashState } from "../access/actions.ts";
 import type { AccessChecker } from "../access/checker.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboards } from "../db/schema.ts";
 
@@ -91,7 +92,7 @@ export async function ownerDashboards(
       archivedAt: dashboards.archivedAt,
     })
     .from(dashboards)
-    .where(ids.length === 1 ? eq(dashboards.id, ids[0] ?? "") : inArray(dashboards.id, ids));
+    .where(ids.length === 1 ? eq(dashboards.id, ids[0] ?? "") : inIds(dashboards.id, ids));
   // A change to a question holds its dashboard's place still until it commits.
   for (const owner of lock ? await select.for("share") : await select) owners.set(owner.id, owner);
   return owners;

@@ -10,9 +10,10 @@ import {
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
+import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, tables } from "../db/schema.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
@@ -84,7 +85,7 @@ async function tableCounts(
   const rows = await services.db
     .select({ datasourceId: tables.datasourceId, tables: count() })
     .from(tables)
-    .where(and(inArray(tables.datasourceId, [...ids]), eq(tables.active, true)))
+    .where(and(inIds(tables.datasourceId, [...ids]), eq(tables.active, true)))
     .groupBy(tables.datasourceId);
   return new Map(rows.map((row) => [row.datasourceId, row.tables]));
 }

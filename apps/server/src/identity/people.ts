@@ -8,8 +8,9 @@ import {
   type UserAttributes,
   type UserDetail,
 } from "@novi/core";
-import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import {
@@ -93,7 +94,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
     })
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
-    .where(ids === undefined ? undefined : inArray(users.id, [...ids]))
+    .where(ids === undefined ? undefined : inIds(users.id, [...ids]))
     .orderBy(asc(users.name), asc(users.email));
   const groupRows =
     rows.length === 0
@@ -109,7 +110,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
           .innerJoin(groups, eq(groups.id, memberships.groupId))
           .leftJoin(signInProviders, providerOfMembership)
           .where(
-            inArray(
+            inIds(
               memberships.userId,
               rows.map((row) => row.id),
             ),
@@ -262,7 +263,7 @@ export async function raisePersonRevision(
   await executor
     .update(users)
     .set({ revision: sql`${users.revision} + 1` })
-    .where(inArray(users.id, [...new Set(userIds)]));
+    .where(inIds(users.id, [...new Set(userIds)]));
 }
 
 /**
@@ -282,7 +283,7 @@ async function setChosenGroups(
     throw new NoviError("invalid-request", "Everyone already holds every person; leave it out.");
   }
   if (wanted.length > 0) {
-    const found = await tx.select({ id: groups.id }).from(groups).where(inArray(groups.id, wanted));
+    const found = await tx.select({ id: groups.id }).from(groups).where(inIds(groups.id, wanted));
     if (found.length !== wanted.length) {
       throw new NoviError("invalid-request", "One of the chosen groups does not exist.");
     }
@@ -320,7 +321,7 @@ async function setChosenGroups(
         and(
           eq(memberships.userId, userId),
           eq(memberships.origin, MANUAL_ORIGIN),
-          inArray(memberships.groupId, remove),
+          inIds(memberships.groupId, remove),
         ),
       );
   }

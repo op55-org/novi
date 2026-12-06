@@ -7,8 +7,9 @@ import {
 } from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { contentAllows } from "../access/checker.ts";
+import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
 import { compileOnly, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
@@ -154,7 +155,7 @@ async function runCards(
   const cards = await env.services.db
     .select()
     .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), inArray(dashboardCards.id, wanted)));
+    .where(and(eq(dashboardCards.dashboardId, dashboardId), inIds(dashboardCards.id, wanted)));
   const byId = new Map(cards.map((card) => [card.id, card]));
 
   const runCard = async (cardId: string) => {

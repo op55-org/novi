@@ -13,10 +13,11 @@ import {
   type PersonSummary,
   type QueryColumn,
 } from "@novi/core";
-import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeWire } from "../access/query-access.ts";
+import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -70,7 +71,7 @@ async function visibleQuestions(
   const rows = await services.db
     .select()
     .from(questions)
-    .where(inArray(questions.id, [...new Set(ids)]));
+    .where(inIds(questions.id, [...new Set(ids)]));
   for (const row of rows) {
     if (row.archivedAt !== null) continue;
     if (!(await canSeeQuestion(services, checker, row))) continue;
@@ -398,7 +399,7 @@ async function ownedChanges(
   const rows = await services.db
     .select()
     .from(questions)
-    .where(inArray(questions.id, [...ids]));
+    .where(inIds(questions.id, [...ids]));
   const stored = new Map(rows.map((row) => [row.id, row]));
   const changes: OwnedChange[] = [];
   for (const input of listed) {
@@ -503,12 +504,12 @@ export async function saveDashboard(
   const elsewhere = await services.db
     .select({ id: dashboardCards.id })
     .from(dashboardCards)
-    .where(and(inArray(dashboardCards.id, ids), sql`${dashboardCards.dashboardId} <> ${id}`))
+    .where(and(inIds(dashboardCards.id, ids), sql`${dashboardCards.dashboardId} <> ${id}`))
     .union(
       services.db
         .select({ id: dashboardTabs.id })
         .from(dashboardTabs)
-        .where(and(inArray(dashboardTabs.id, ids), sql`${dashboardTabs.dashboardId} <> ${id}`)),
+        .where(and(inIds(dashboardTabs.id, ids), sql`${dashboardTabs.dashboardId} <> ${id}`)),
     );
   if (elsewhere.length > 0) {
     throw new NoviError(
@@ -619,7 +620,7 @@ export async function saveDashboard(
       .where(
         keepCards.length === 0
           ? eq(dashboardCards.dashboardId, id)
-          : and(eq(dashboardCards.dashboardId, id), notInArray(dashboardCards.id, keepCards)),
+          : and(eq(dashboardCards.dashboardId, id), notInIds(dashboardCards.id, keepCards)),
       );
     const keepTabs = document.tabs.map((tab) => tab.id);
     await tx
@@ -627,7 +628,7 @@ export async function saveDashboard(
       .where(
         keepTabs.length === 0
           ? eq(dashboardTabs.dashboardId, id)
-          : and(eq(dashboardTabs.dashboardId, id), notInArray(dashboardTabs.id, keepTabs)),
+          : and(eq(dashboardTabs.dashboardId, id), notInIds(dashboardTabs.id, keepTabs)),
       );
     for (const [position, tab] of document.tabs.entries()) {
       await tx
@@ -676,7 +677,7 @@ export async function saveDashboard(
           and(
             eq(questions.dashboardId, id),
             isNull(questions.archivedAt),
-            inArray(questions.id, removed),
+            inIds(questions.id, removed),
           ),
         )
         .returning();

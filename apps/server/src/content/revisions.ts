@@ -10,7 +10,8 @@ import {
   type QuestionSnapshot,
   questionSnapshotSchema,
 } from "@novi/core";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
@@ -77,7 +78,7 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
             and(
               eq(questions.dashboardId, id),
               isNull(questions.archivedAt),
-              inArray(questions.id, shown),
+              inIds(questions.id, shown),
             ),
           )
           .orderBy(asc(questions.id));

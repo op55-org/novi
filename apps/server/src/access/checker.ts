@@ -11,7 +11,8 @@ import {
   type SourceAccess,
   type TableAccess,
 } from "@novi/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
@@ -73,10 +74,7 @@ export async function loadCollectionNodes(
   const result = await executor.execute(sql`
     with recursive tree as (
       select id, parent_id, owner_id, name, archived_at from collections
-        where id in (${sql.join(
-          [...new Set(ids)].map((id) => sql`${id}::uuid`),
-          sql`, `,
-        )})
+        where ${inIds(sql`id`, [...new Set(ids)])}
       union
       select c.id, c.parent_id, c.owner_id, c.name, c.archived_at
         from collections c join tree t on c.id = t.parent_id
@@ -163,7 +161,7 @@ export class AccessChecker {
       return this.#services.db
         .select()
         .from(contentGrants)
-        .where(inArray(contentGrants.groupId, groupIds));
+        .where(inIds(contentGrants.groupId, groupIds));
     })();
     return this.#contentGrants;
   }
@@ -179,7 +177,7 @@ export class AccessChecker {
           .select()
           .from(dataGrants)
           .where(
-            and(eq(dataGrants.datasourceId, datasourceId), inArray(dataGrants.groupId, groupIds)),
+            and(eq(dataGrants.datasourceId, datasourceId), inIds(dataGrants.groupId, groupIds)),
           );
         return rows.map(toDataGrant);
       })();

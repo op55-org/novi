@@ -34,6 +34,7 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
   return Promise.all(
     [
       collectionRoutes.tree,
+      collectionRoutes.children,
       collectionRoutes.get,
       collectionRoutes.items,
       trashRoutes.list,

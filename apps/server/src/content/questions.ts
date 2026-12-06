@@ -11,10 +11,11 @@ import {
   type Question,
   type Visualization,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, refusal } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -47,7 +48,7 @@ async function people(
   const rows = await executor
     .select({ id: users.id, name: users.name })
     .from(users)
-    .where(inArray(users.id, wanted));
+    .where(inIds(users.id, wanted));
   return new Map(rows.map((row) => [row.id, row]));
 }
 
