@@ -97,6 +97,17 @@ it, and through it they act as one installation:
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
 | Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
 
+Servers share results and statements only with servers whose first
+`NOVI_SECRET_KEY` is the same: the stored keys of both are digests made
+with it. Servers whose first keys differ share nothing of either, though
+they still divide each source's statement limit. To change the key, put
+the new key first and the old one after it (comma-separated) on every
+server, and restart them; while some still have the old key first, each
+side computes what it asks for itself. Keep the old key listed while
+anything saved with it remains: a password or other secret is sealed
+with the key that was first when it was saved, opens only while that key
+is listed, and is sealed with the new key when it is entered again.
+
 Each server opens three kinds of connection: its pool (10), one for its
 heartbeat, and one it listens for the others' signals on. A connection
 pooler in front of PostgreSQL must let `LISTEN` through (session

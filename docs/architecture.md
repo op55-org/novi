@@ -1047,11 +1047,13 @@ server; it is authorized as any run.
 | --- | --- | --- |
 | Where results are kept | The server's memory (`NOVI_QUERY_CACHE_MB`) | The application database for every server (`NOVI_QUERY_SHARED_CACHE_MB`, as stored), and the small ones (up to a sixteenth of `NOVI_QUERY_CACHE_MB`) also in each server's memory |
 | A copy in memory is served | Until it expires | While the database still holds the same entry (one read of its row), so a refresh on another server is seen at once |
-| Encrypted | No (it never leaves the process) | Sealed with the installation's secret key, bound to its entry |
+| Encrypted | No (it never leaves the process) | Sealed with the installation's secret key, bound to its entry and its key |
+| Its expiry is counted by | The server's clock | The application database's clock, from the lifetime the database holds when the entry is written, so servers whose clocks differ agree |
 
 - An entry expires by its source's cache lifetime less a random part of
   up to 5% of it, so the cards of a dashboard computed together do not
-  expire together.
+  expire together. Changing a source's cache lifetime removes its
+  entries; a source that no longer caches keeps none.
 - An entry read in the last tenth of its lifetime (at least 1 second, at
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it
@@ -1061,13 +1063,24 @@ server; it is authorized as any run.
   It claims the statement before any run can join it: a refresh that does
   not get the claim does nothing, so a run that joins one is never failed
   by it.
-- In the database, entries are bounded in total (least recently used go
-  first), and removed when they expire, when their source's connection
-  settings or metadata generation move on, and with their source. The
-  key is a keyed digest of the cache key: nothing stored tells a
-  statement or its values. Each is encoded (V8's serializer, raw deflate
-  at level 1, off the main thread), sealed, and kept in chunks of 1 MB.
-  An entry this release cannot read is a miss, and is removed.
+- In the database, cached entries are bounded in total (least recently
+  used go first; one larger than a quarter of the bound is not kept). A
+  result handed to runs waiting on another server is kept for them for a
+  minute, outside the bound. An entry is kept only if its source's
+  connection settings and metadata generation are still those it was
+  computed with; entries of older ones are removed, as are those that
+  expired, and all of a source's with the source. Each server tidies in
+  the background after it writes, at most once every 10 seconds (about
+  60 ms for 200,000 entries on PGlite); whether a write succeeded never
+  depends on it.
+- The key is a keyed digest of the cache key: nothing stored tells a
+  statement or its values. Each entry is serialized with V8's serializer
+  on the main thread (about 5 to 20 ms for a result of 64 MB), compressed
+  with raw deflate at level 1 off it, sealed, and kept in chunks of 1 MB.
+  Each server encodes or decodes at most one result at the byte limit
+  (64 MB, as sent) at a time, since each holds about twice its size
+  beyond the result while it does. An entry this release cannot read, or
+  whose seal does not open, is a miss, and is removed.
 
 **Limits.**
 
@@ -1077,8 +1090,8 @@ server; it is authorized as any run.
 | Rows or groups of any result, native results included | 10,000 |
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
-| Runs at once | 4 per person on each server; a data source's statement limit, all servers together (below) |
-| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
+| Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
+| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
@@ -1258,9 +1271,9 @@ not failed, and another run claims it.
 - A run that begins waiting in the moment an execution ends, when the
   source does not cache, may run the statement again.
 
-**Staleness.** A result is served from where it is kept until its expiry,
-and an entry about to expire up to a minute longer while it is recomputed
-([Cache](#running-a-query)). A copy in a server's memory is served only
+**Staleness.** A result is served from where it is kept until its
+expiry, never after it; an entry in demand is recomputed in the last
+tenth of its lifetime, before it expires ([Cache](#running-a-query)). A copy in a server's memory is served only
 while it is the entry the database holds, so a refresh anywhere replaces
 it everywhere; when the database cannot be asked, the copy is served until
 its own expiry.

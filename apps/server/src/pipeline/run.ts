@@ -54,6 +54,7 @@ import {
   type CachedResult,
   cacheKey,
   expiryOf,
+  expirySpread,
   refreshWindowMs,
   type StoredEntry,
 } from "./cache.ts";
@@ -1159,12 +1160,13 @@ async function keep(
     metadataGeneration: source.metadataGeneration,
   };
   const ttl = cacheable(context);
+  const spread = expirySpread();
   try {
     if (ttl > 0) {
       const entry = await cache.write(
         key,
         result,
-        { ...meta, expiresAt: expiryOf(result.computedAt, ttl), kind: "cache" },
+        { ...meta, expiresAt: expiryOf(result.computedAt, ttl, spread), spread, kind: "cache" },
         claim?.write,
       );
       if (entry !== null || claim === null) return;
@@ -1174,7 +1176,7 @@ async function keep(
       const entry = await cache.write(
         key,
         result,
-        { ...meta, expiresAt: 0, kind: "handover" },
+        { ...meta, expiresAt: 0, spread, kind: "handover" },
         claim.write,
       );
       if (entry !== null) return;

@@ -69,8 +69,14 @@ export interface EntryMeta {
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds: when it expires, for a store in this server's memory. */
   expiresAt: number;
+  /**
+   * The part of its source's cache lifetime it lives (`expirySpread`): a
+   * store in the application database sets its expiry from the lifetime the
+   * database holds when it is written, by the database's clock.
+   */
+  spread: number;
   /**
    * `cache`: served to later runs until it expires. `handover`: kept only
    * for the runs on other servers waiting for it, never served as cached.
@@ -124,6 +130,8 @@ export interface ResultStore {
   handed(id: string, key: string): Promise<StoredEntry | null>;
   /** Removes every entry of a data source. */
   forget(datasourceId: string): Promise<void>;
+  /** Ends its background work; waits for what is under way. */
+  stop(): Promise<void>;
   /** Bytes it holds in this server's memory, about. */
   readonly memoryBytes: number;
 }
@@ -234,6 +242,8 @@ export class MemoryResultStore implements ResultStore {
     this.#entries.clear();
     this.#bytes = 0;
   }
+
+  async stop(): Promise<void> {}
 }
 
 /** About how many bytes a collected result takes in memory. */
@@ -252,14 +262,20 @@ function resultBytes(collected: Collected): number {
 }
 
 /**
- * When an entry of a source with a cache lifetime of `ttlSeconds`, computed
- * at `computedAt`, expires: the lifetime less a random part of up to 5% of
- * it, so the cards of a dashboard computed together do not all expire at
- * the same moment. Never later than the lifetime.
+ * The part of its source's cache lifetime an entry lives: the whole less a
+ * random part of up to 5%, so the cards of a dashboard computed together do
+ * not all expire at the same moment. Never more than the whole.
  */
-export function expiryOf(computedAt: number, ttlSeconds: number, random = Math.random()): number {
-  const lifetime = ttlSeconds * 1000;
-  return computedAt + Math.round(lifetime * (1 - 0.05 * random));
+export function expirySpread(random = Math.random()): number {
+  return 1 - 0.05 * random;
+}
+
+/**
+ * When an entry of a source with a cache lifetime of `ttlSeconds`, computed
+ * at `computedAt`, expires, living `spread` of the lifetime.
+ */
+export function expiryOf(computedAt: number, ttlSeconds: number, spread = expirySpread()): number {
+  return computedAt + Math.round(ttlSeconds * 1000 * spread);
 }
 
 /**

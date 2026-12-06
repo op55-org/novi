@@ -2,9 +2,9 @@ import { promisify } from "node:util";
 import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
 import { newId } from "@novi/core";
-import { and, asc, eq, gt, lt, ne, or, sql } from "drizzle-orm";
-import type { Database } from "../db/database.ts";
-import { storedResultChunks, storedResults } from "../db/schema.ts";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { type Database, type Executor, rowsOf } from "../db/database.ts";
+import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
@@ -23,30 +23,48 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  * waited on another server's execution.
  *
  * - **Encoded** with V8's serializer (it keeps every number, `NaN` and
- *   infinities included), compressed with raw deflate at level 1 off the
- *   main thread, and sealed with the installation's secret key, bound to
- *   the entry's id: results are people's data. The sealed bytes are kept in
- *   chunks of at most `CHUNK_BYTES`, stored without the database's own
- *   compression.
+ *   infinities included) on the server's main thread, compressed with raw
+ *   deflate at level 1 off it, and sealed with the installation's secret
+ *   key, bound to the entry's id and key: results are people's data. The
+ *   sealed bytes are kept in chunks of at most `CHUNK_BYTES`, stored
+ *   without the database's own compression. Results are encoded and
+ *   decoded at most `maxResultBytes` (as sent) at a time (`CodecGate`):
+ *   doing so holds memory beyond the result.
  * - **Keyed** by a keyed digest of the run's cache key, so neither a key
  *   nor anything else in the tables tells a statement or its values.
+ * - **Timed by the database.** Every time an entry is compared with is the
+ *   database's (`now()`, in the statement): a cached entry's expiry is set
+ *   from its source's cache lifetime as the database holds it when the
+ *   entry is written (nothing is kept for a source that no longer caches,
+ *   or whose connection or metadata moved on), and what is found is
+ *   returned with what is left of its life, which a server then counts on
+ *   its own clock.
  * - **Bounded.** Entries expire by their source's cache lifetime (handed
- *   over ones within `HANDOVER_MS`), entries of an older connection or
- *   metadata of their source are removed when a newer one is written,
- *   every entry of a source goes with the source, and past `maxBytes` (as
- *   stored) the least recently used are removed.
+ *   over ones within `HANDOVER_MS`), entries of a source's older
+ *   connection or metadata are removed, every entry of a source goes with
+ *   the source and when its cache lifetime changes, and past `maxBytes`
+ *   (as stored) the least recently used cached entries are removed; a
+ *   handed-over result is exempt from the bound for the minute it is kept
+ *   for its waiters. Tidying runs in the background after writes, at most
+ *   once every `TIDY_EVERY_MS` per server, and never decides whether a
+ *   write succeeded.
  * - **Versioned.** The encoding starts with its version; an entry this
- *   release cannot read is a miss, and is removed.
+ *   release cannot read, or whose seal does not open, is a miss, and is
+ *   removed.
  */
 
 /** Bytes of one stored chunk at most. */
 export const CHUNK_BYTES = 1024 * 1024;
 /** How long a handed-over result is kept for the runs waiting on it. */
 export const HANDOVER_MS = 60_000;
+/** A server tidies the stored results at most this often, in milliseconds. */
+export const TIDY_EVERY_MS = 10_000;
 /** The encoding's version, its first byte. */
 const ENCODING = 1;
 /** An entry's last use is written at most this often. */
 const USED_EVERY_MS = 60_000;
+/** Least recently used entries read at a time when the store is over its bound. */
+const EVICT_BATCH = 500;
 
 const deflate = promisify(deflateRaw);
 const inflate = promisify(inflateRaw);
@@ -76,39 +94,75 @@ export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> 
   return value as CachedResult;
 }
 
-/** Sealed for its entry alone: bytes moved to another entry do not open. */
-const binding = (id: string) => ({ entity: "stored-result", id, field: "result" });
+/**
+ * How many results are encoded or decoded at once, by their size as sent:
+ * at most `budget` bytes together, and one larger than that alone. Each
+ * holds memory beyond its result while it is encoded or decoded (the
+ * serialization, its compression, the sealed copy), which the server's
+ * result budget does not count; this bounds it to what one result at the
+ * limit costs.
+ */
+export class CodecGate {
+  readonly #budget: number;
+  #used = 0;
+  #queue: { bytes: number; go: () => void }[] = [];
+
+  constructor(budget: number) {
+    this.#budget = budget;
+  }
+
+  /** Runs `work` once `bytes` fit, in order of arrival. */
+  async run<T>(bytes: number, work: () => Promise<T>): Promise<T> {
+    const wanted = Math.min(Math.max(0, bytes), this.#budget);
+    if (this.#queue.length > 0 || this.#used + wanted > this.#budget) {
+      await new Promise<void>((go) => this.#queue.push({ bytes: wanted, go }));
+    } else {
+      this.#used += wanted;
+    }
+    try {
+      return await work();
+    } finally {
+      this.#used -= wanted;
+      this.#admit();
+    }
+  }
+
+  #admit(): void {
+    while (this.#queue.length > 0) {
+      const next = this.#queue[0] as { bytes: number; go: () => void };
+      if (this.#used + next.bytes > this.#budget) return;
+      this.#queue.shift();
+      this.#used += next.bytes;
+      next.go();
+    }
+  }
+}
+
+/** Sealed for its entry alone, by id and key: bytes moved to another entry or key do not open. */
+const binding = (id: string, storedKey: string) => ({
+  entity: "stored-result",
+  id,
+  field: storedKey,
+});
 
 type EntryRow = {
   id: string;
-  key: string;
   kind: StoredEntry["kind"];
   datasourceId: string;
   computedAt: Date;
-  expiresAt: Date;
+  /** Milliseconds of its life left, by the database's clock. */
+  leftMs: number;
   resultBytes: number;
 };
 
 const entryColumns = {
   id: storedResults.id,
-  key: storedResults.key,
   kind: storedResults.kind,
   datasourceId: storedResults.datasourceId,
   computedAt: storedResults.computedAt,
-  expiresAt: storedResults.expiresAt,
+  leftMs: sql<number>`(extract(epoch from (${storedResults.expiresAt} - now())) * 1000)::float8`,
   resultBytes: storedResults.resultBytes,
 };
-
-const entryOf = (row: EntryRow, key: string): StoredEntry => ({
-  id: row.id,
-  key,
-  kind: row.kind,
-  datasourceId: row.datasourceId,
-  computedAt: row.computedAt.getTime(),
-  expiresAt: row.expiresAt.getTime(),
-  resultBytes: row.resultBytes,
-  inMemory: false,
-});
 
 export class DatabaseResultStore implements ResultStore {
   readonly shared = true;
@@ -118,10 +172,17 @@ export class DatabaseResultStore implements ResultStore {
   readonly #logger: Logger;
   readonly #clock: Clock;
   readonly #maxBytes: number;
+  readonly #codec: CodecGate;
+  #tidyTimer: NodeJS.Timeout | null = null;
+  #tidying: Promise<void> | null = null;
+  #lastTidy = Number.NEGATIVE_INFINITY;
+  #stopped = false;
 
   /**
    * `maxBytes`: bytes stored (sealed and compressed) at most, every server's
-   * entries together. Expiry is by `clock`, the clock entries' times come from.
+   * cached entries together. `codecBytes`: bytes of results (as sent)
+   * encoded or decoded at once. What is left of an entry's life is counted
+   * on `clock` once read.
    */
   constructor(deps: {
     db: Database;
@@ -129,12 +190,14 @@ export class DatabaseResultStore implements ResultStore {
     logger: Logger;
     clock: Clock;
     maxBytes: number;
+    codecBytes: number;
   }) {
     this.#db = deps.db;
     this.#secrets = deps.secrets;
     this.#logger = deps.logger;
     this.#clock = deps.clock;
     this.#maxBytes = deps.maxBytes;
+    this.#codec = new CodecGate(deps.codecBytes);
   }
 
   /** The key as stored: a keyed digest, the same on every server. */
@@ -142,7 +205,21 @@ export class DatabaseResultStore implements ResultStore {
     return this.#secrets.digest("result", key);
   }
 
-  async find(key: string, now: number): Promise<StoredEntry | null> {
+  #entryOf(row: EntryRow, key: string): StoredEntry {
+    return {
+      id: row.id,
+      key,
+      kind: row.kind,
+      datasourceId: row.datasourceId,
+      computedAt: row.computedAt.getTime(),
+      expiresAt: this.#clock.now().getTime() + Math.max(0, Number(row.leftMs)),
+      resultBytes: row.resultBytes,
+      inMemory: false,
+    };
+  }
+
+  /** The cached entry for `key` that has not expired by the database's clock; `now` is not used. */
+  async find(key: string, _now?: number): Promise<StoredEntry | null> {
     const [row] = await this.#db
       .select(entryColumns)
       .from(storedResults)
@@ -150,10 +227,10 @@ export class DatabaseResultStore implements ResultStore {
         and(
           eq(storedResults.key, this.storedKey(key)),
           eq(storedResults.kind, "cache"),
-          gt(storedResults.expiresAt, new Date(now)),
+          sql`${storedResults.expiresAt} > now()`,
         ),
       );
-    return row ? entryOf(row, key) : null;
+    return row ? this.#entryOf(row, key) : null;
   }
 
   async handed(id: string, key: string): Promise<StoredEntry | null> {
@@ -161,19 +238,13 @@ export class DatabaseResultStore implements ResultStore {
       .select(entryColumns)
       .from(storedResults)
       .where(and(eq(storedResults.id, id), eq(storedResults.key, this.storedKey(key))));
-    return row ? entryOf(row, key) : null;
+    return row ? this.#entryOf(row, key) : null;
   }
 
   async read(entry: StoredEntry): Promise<CachedResult | null> {
     try {
-      const chunks = await this.#db
-        .select({ data: storedResultChunks.data })
-        .from(storedResultChunks)
-        .where(eq(storedResultChunks.resultId, entry.id))
-        .orderBy(asc(storedResultChunks.seq));
-      if (chunks.length === 0) return null;
-      const sealed = Buffer.concat(chunks.map((chunk) => chunk.data));
-      const result = await decodeResult(this.#secrets.openBytes(sealed, binding(entry.id)));
+      // Fetching, opening, and decoding all hold copies of the result: one gate for all three.
+      const result = await this.#codec.run(entry.resultBytes, () => this.#open(entry));
       if (result === null) {
         await this.#db.delete(storedResults).where(eq(storedResults.id, entry.id));
         return null;
@@ -184,7 +255,7 @@ export class DatabaseResultStore implements ResultStore {
         .where(
           and(
             eq(storedResults.id, entry.id),
-            lt(storedResults.usedAt, sql`now() - make_interval(secs => ${USED_EVERY_MS / 1000})`),
+            sql`${storedResults.usedAt} < now() - make_interval(secs => ${USED_EVERY_MS / 1000})`,
           ),
         );
       return result;
@@ -197,6 +268,25 @@ export class DatabaseResultStore implements ResultStore {
     }
   }
 
+  /** An entry's result; null when its chunks are gone, its seal does not open here, or its encoding is not this release's. */
+  async #open(entry: StoredEntry): Promise<CachedResult | null> {
+    const chunks = await this.#db
+      .select({ data: storedResultChunks.data })
+      .from(storedResultChunks)
+      .where(eq(storedResultChunks.resultId, entry.id))
+      .orderBy(asc(storedResultChunks.seq));
+    if (chunks.length === 0) return null;
+    const sealed = Buffer.concat(chunks.map((chunk) => chunk.data));
+    let opened: Buffer;
+    try {
+      opened = this.#secrets.openBytes(sealed, binding(entry.id, this.storedKey(entry.key)));
+    } catch {
+      // Sealed for another entry or key, or with another key of the installation.
+      return null;
+    }
+    return decodeResult(opened);
+  }
+
   async write(
     key: string,
     result: CachedResult,
@@ -205,19 +295,20 @@ export class DatabaseResultStore implements ResultStore {
   ): Promise<StoredEntry | null> {
     const id = newId();
     const storedKey = this.storedKey(key);
+    let written: StoredEntry | null = null;
     try {
-      const sealed = this.#secrets.sealBytes(await encodeResult(result), binding(id));
+      const sealed = await this.#codec.run(result.collected.bytes, async () =>
+        this.#secrets.sealBytes(await encodeResult(result), binding(id, storedKey)),
+      );
       // A result waiters need is handed over however large; one only cached keeps within a quarter.
       if (meta.kind === "cache" && sealed.length > this.#maxBytes / 4) return null;
-      const expiresAt =
-        meta.kind === "handover"
-          ? new Date(this.#clock.now().getTime() + HANDOVER_MS)
-          : new Date(meta.expiresAt);
       const chunks: { resultId: string; seq: number; data: Buffer }[] = [];
       for (let at = 0, seq = 0; at < sealed.length; at += CHUNK_BYTES, seq++) {
         chunks.push({ resultId: id, seq, data: sealed.subarray(at, at + CHUNK_BYTES) });
       }
-      await this.#db.transaction(async (tx) => {
+      // How long ago it was computed, on this server's clock: the database counts its life from then.
+      const ageSeconds = Math.max(0, this.#clock.now().getTime() - result.computedAt) / 1000;
+      const leftMs = await this.#db.transaction(async (tx) => {
         // Only while its claim holds: a runner whose claim was taken over stores nothing.
         if (claim && !(await claim.holds(tx))) throw new ClaimLost();
         if (meta.kind === "cache") {
@@ -225,35 +316,35 @@ export class DatabaseResultStore implements ResultStore {
             .delete(storedResults)
             .where(and(eq(storedResults.key, storedKey), eq(storedResults.kind, "cache")));
         }
-        await tx.insert(storedResults).values({
+        const inserted = await this.#insert(tx, {
           id,
-          key: storedKey,
-          kind: meta.kind,
-          datasourceId: meta.datasourceId,
-          settingsVersion: meta.settingsVersion,
-          metadataGeneration: meta.metadataGeneration,
+          storedKey,
+          meta,
           resultBytes: result.collected.bytes,
           storedBytes: sealed.length,
           chunks: chunks.length,
           computedAt: new Date(result.computedAt),
-          expiresAt,
-          usedAt: sql`now()`,
+          ageSeconds,
         });
+        // The source no longer caches, or its connection or metadata moved on.
+        if (inserted === null) return null;
         for (const chunk of chunks) await tx.insert(storedResultChunks).values(chunk);
         await claim?.done(tx, id);
+        return inserted;
       });
-      await claim?.committed();
-      await this.#tidy(meta);
-      return {
-        id,
-        key,
-        datasourceId: meta.datasourceId,
-        computedAt: result.computedAt,
-        expiresAt: expiresAt.getTime(),
-        resultBytes: result.collected.bytes,
-        kind: meta.kind,
-        inMemory: false,
-      };
+      if (leftMs !== null) {
+        await claim?.committed();
+        written = {
+          id,
+          key,
+          datasourceId: meta.datasourceId,
+          computedAt: result.computedAt,
+          expiresAt: this.#clock.now().getTime() + Math.max(0, leftMs),
+          resultBytes: result.collected.bytes,
+          kind: meta.kind,
+          inMemory: false,
+        };
+      }
     } catch (error) {
       if (error instanceof ClaimLost) throw error;
       this.#logger.warn("A result could not be stored for other servers.", {
@@ -262,47 +353,132 @@ export class DatabaseResultStore implements ResultStore {
       });
       return null;
     }
+    this.#scheduleTidy();
+    return written;
   }
 
   /**
-   * After a write: removes entries of the source's older connection or
-   * metadata, entries that expired, and the least recently used past the bound.
+   * Inserts an entry's row; returns what is left of its life in
+   * milliseconds, or null when nothing was inserted. A cached entry lives
+   * its source's cache lifetime as the database holds it now (times its
+   * spread, from when it was computed), and is kept only while the source
+   * caches and its connection settings and metadata are those the result
+   * was computed with; a handed-over one lives `HANDOVER_MS`.
    */
-  async #tidy(meta: EntryMeta): Promise<void> {
-    await this.#db
-      .delete(storedResults)
-      .where(
-        and(
-          eq(storedResults.datasourceId, meta.datasourceId),
-          or(
-            ne(storedResults.settingsVersion, meta.settingsVersion),
-            ne(storedResults.metadataGeneration, meta.metadataGeneration),
-          ),
-        ),
-      );
-    await pruneStoredResults(this.#db, this.#maxBytes, this.#clock.now());
+  async #insert(
+    tx: Executor,
+    entry: {
+      id: string;
+      storedKey: string;
+      meta: EntryMeta;
+      resultBytes: number;
+      storedBytes: number;
+      chunks: number;
+      computedAt: Date;
+      ageSeconds: number;
+    },
+  ): Promise<number | null> {
+    const { meta } = entry;
+    const values = sql`${entry.id}::uuid, ${entry.storedKey}, ${meta.kind}, ${meta.datasourceId}::uuid,
+      ${meta.settingsVersion}::int, ${meta.metadataGeneration}::int, ${entry.resultBytes}::bigint,
+      ${entry.storedBytes}::bigint, ${entry.chunks}::int, ${entry.computedAt.toISOString()}::timestamptz`;
+    const columns = sql`(id, key, kind, datasource_id, settings_version, metadata_generation,
+      result_bytes, stored_bytes, chunks, computed_at, expires_at, used_at)`;
+    const left = sql`(extract(epoch from (expires_at - now())) * 1000)::float8 as left_ms`;
+    const result =
+      meta.kind === "handover"
+        ? await tx.execute(sql`insert into ${storedResults} ${columns}
+            values (${values}, now() + make_interval(secs => ${HANDOVER_MS / 1000}), now())
+            returning ${left}`)
+        : await tx.execute(sql`insert into ${storedResults} ${columns}
+            select ${values},
+              now() - make_interval(secs => ${entry.ageSeconds})
+                + make_interval(secs => ${dataSources.cacheTtlSeconds} * ${meta.spread}::float8),
+              now()
+            from ${dataSources}
+            where ${dataSources.id} = ${meta.datasourceId}
+              and ${dataSources.settingsVersion} = ${meta.settingsVersion}
+              and ${dataSources.metadataGeneration} = ${meta.metadataGeneration}
+              and ${dataSources.cacheTtlSeconds} > 0
+            -- A change of the source's lifetime (made under its row's lock) waits for this
+            -- write, whose entry it then removes, or this write waits for it, and reads it.
+            for key share
+            returning ${left}`);
+    const [row] = rowsOf(result);
+    return row === undefined ? null : Number(row.left_ms);
+  }
+
+  /** Tidies soon, in the background: at once if it has not for `TIDY_EVERY_MS`, else then. */
+  #scheduleTidy(): void {
+    if (this.#tidyTimer !== null || this.#tidying !== null || this.#stopped) return;
+    const wait = Math.max(0, this.#lastTidy + TIDY_EVERY_MS - performance.now());
+    this.#tidyTimer = setTimeout(() => {
+      this.#tidyTimer = null;
+      this.#lastTidy = performance.now();
+      this.#tidying = tidyStoredResults(this.#db, this.#maxBytes)
+        .catch((error: unknown) => {
+          this.#logger.warn("Tidying the stored results failed; the next write tries again.", {
+            error,
+          });
+        })
+        .finally(() => {
+          this.#tidying = null;
+        });
+    }, wait);
+    this.#tidyTimer.unref();
   }
 
   async forget(datasourceId: string): Promise<void> {
     await this.#db.delete(storedResults).where(eq(storedResults.datasourceId, datasourceId));
   }
+
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#tidyTimer !== null) clearTimeout(this.#tidyTimer);
+    await this.#tidying;
+  }
 }
 
 /**
- * Removes stored results that expired, and the least recently used past
- * `maxBytes` (as stored), at `now` (the clock entries' times come from).
- * Run after each write, and by the hourly prune.
+ * Removes stored results that expired, cached entries of an older
+ * connection or metadata of their source than the source has now, and,
+ * past `maxBytes` (as stored), the least recently used cached entries,
+ * every time compared by the database's clock. A handed-over result is
+ * never evicted for the bound: it is kept for its waiters until it expires.
+ * Run by each server after writes (at most every `TIDY_EVERY_MS`) and by
+ * the hourly prune. Costs a sum over the table, and reads only as many of
+ * the oldest entries as it removes.
  */
-export async function pruneStoredResults(db: Database, maxBytes: number, now: Date): Promise<void> {
-  await db.delete(storedResults).where(lt(storedResults.expiresAt, now));
+export async function tidyStoredResults(db: Database, maxBytes: number): Promise<void> {
+  await db.delete(storedResults).where(sql`${storedResults.expiresAt} < now()`);
   await db.execute(sql`
-    delete from ${storedResults} where ${storedResults.id} in (
-      select id from (
-        select id, sum(stored_bytes) over (order by used_at desc, id desc) as kept
-        from ${storedResults}
-      ) ranked
-      where kept > ${maxBytes}
-    )`);
+    delete from ${storedResults} using ${dataSources}
+    where ${storedResults.datasourceId} = ${dataSources.id}
+      and ${storedResults.kind} = 'cache'
+      and (${storedResults.settingsVersion} < ${dataSources.settingsVersion}
+        or ${storedResults.metadataGeneration} < ${dataSources.metadataGeneration})`);
+  const [total] = rowsOf(
+    await db.execute(
+      sql`select coalesce(sum(${storedResults.storedBytes}), 0)::float8 as bytes from ${storedResults} where ${storedResults.kind} = 'cache'`,
+    ),
+  );
+  let excess = Number(total?.bytes ?? 0) - maxBytes;
+  while (excess > 0) {
+    const oldest = await db
+      .select({ id: storedResults.id, bytes: storedResults.storedBytes })
+      .from(storedResults)
+      .where(eq(storedResults.kind, "cache"))
+      .orderBy(asc(storedResults.usedAt), asc(storedResults.id))
+      .limit(EVICT_BATCH);
+    if (oldest.length === 0) return;
+    const removed: string[] = [];
+    for (const row of oldest) {
+      if (excess <= 0) break;
+      removed.push(row.id);
+      excess -= row.bytes;
+    }
+    await db.delete(storedResults).where(inArray(storedResults.id, removed));
+  }
 }
 
 /**
@@ -331,7 +507,7 @@ export class TieredResultStore implements ResultStore {
     const local = this.#memory.peek(key, now);
     let shared: StoredEntry | null;
     try {
-      shared = await this.#database.find(key, now);
+      shared = await this.#database.find(key);
     } catch {
       return local?.entry ?? null;
     }
@@ -356,7 +532,7 @@ export class TieredResultStore implements ResultStore {
   ): Promise<StoredEntry | null> {
     const stored = await this.#database.write(key, result, meta, claim);
     if (stored !== null && meta.kind === "cache") {
-      this.#memory.keep(key, result, { ...meta, id: stored.id });
+      this.#memory.keep(key, result, stored);
     } else if (meta.kind === "cache") {
       this.#memory.delete(key);
     }
@@ -370,5 +546,9 @@ export class TieredResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     await this.#memory.forget(datasourceId);
     await this.#database.forget(datasourceId);
+  }
+
+  stop(): Promise<void> {
+    return this.#database.stop();
   }
 }

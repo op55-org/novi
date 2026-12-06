@@ -138,7 +138,11 @@ export function createPipeline(
     claims = new Claims(shared);
     cache = new TieredResultStore(
       new MemoryResultStore(resolved.cacheBytes, resolved.cacheBytes / SMALL_SHARE),
-      new DatabaseResultStore({ ...shared, maxBytes: resolved.sharedCacheBytes }),
+      new DatabaseResultStore({
+        ...shared,
+        maxBytes: resolved.sharedCacheBytes,
+        codecBytes: resolved.maxResultBytes,
+      }),
     );
   }
   const executions = new Executions(resolved.maxWaiters);
@@ -182,6 +186,7 @@ export function createPipeline(
       // Its statements are cancelled; their places are given back once they have ended.
       await claims?.stop();
       await places.stop(STOP_DRAIN_MS);
+      await cache.stop();
     },
   };
 }
