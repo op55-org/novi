@@ -69,6 +69,32 @@ describe("a dialog the person walked away from", () => {
     await tab.page().findByRole("heading", { name: "Second" });
   });
 
+  it("does not act either when it was closed while what it changed was read again", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+
+    let dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    // The server makes "First" at once; the reads that follow its answer are slow.
+    const reads = api.wire.hold("GET", /^\/api\/v1\/collections/);
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
+    reads.end();
+    await settle();
+
+    // The dialog is as the person left it, and the page has not moved to "First".
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Second")).toBeTruthy();
+    expect(tab.path()).toBe(`/collection/${sales}`);
+    expect(await screen.findByText("Created “First”")).toBeTruthy();
+  });
+
   it("acts on what was sent, and sends once however often it is pressed", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();

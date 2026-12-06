@@ -70,8 +70,8 @@ export function NewDashboardDialog({
       collectionId: collection,
     };
     void create.run(() => call(dashboardRoutes.create, { body }), {
-      done: async (dashboard) => {
-        await invalidateContent(queryClient);
+      settle: () => invalidateContent(queryClient),
+      done: (dashboard) => {
         close();
         onCreated?.(dashboard);
       },

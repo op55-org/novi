@@ -119,8 +119,8 @@ export function NewCollectionDialog({
       parentId: parent,
     };
     void create.run(() => call(collectionRoutes.create, { body }), {
-      done: async (collection) => {
-        await invalidateContent(queryClient);
+      settle: () => invalidateContent(queryClient),
+      done: (collection) => {
         close();
         onCreated?.(collection);
       },
@@ -240,8 +240,8 @@ export function RenameCollectionDialog({
           const id = collection.id;
           const body = { name: name.trim(), description: description.trim() || null };
           void save.run(() => call(collectionRoutes.update, { params: { id }, body }), {
-            done: async (saved) => {
-              await invalidateContent(queryClient);
+            settle: () => invalidateContent(queryClient),
+            done: (saved) => {
               close();
               onRenamed?.(saved);
             },
@@ -349,8 +349,8 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
           if (!target) return;
           const name = item.name;
           void move.run(() => send(target), {
-            done: async (to) => {
-              await invalidateContent(queryClient);
+            settle: () => invalidateContent(queryClient),
+            done: (to) => {
               close();
               onMoved?.(to);
             },

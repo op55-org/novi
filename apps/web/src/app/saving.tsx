@@ -79,8 +79,19 @@ export function useAttempts(): Attempts {
 
 /** What happens with a submission's answer. */
 export interface SubmitHandlers<T> {
-  /** The answer, while the dialog or form that asked is still open. */
-  done: (result: T) => void | Promise<void>;
+  /**
+   * What follows the answer while the person still waits: reading again
+   * what it changed. Whether the dialog or form is still open is decided
+   * after it, so closing during it counts as leaving; if it fails, the
+   * answer stands all the same.
+   */
+  settle?: (result: T) => Promise<void>;
+  /**
+   * The answer, while the dialog or form that asked is still open: it
+   * closes, navigates, or tells. It waits for nothing, so nothing can come
+   * between knowing the person is still there and acting.
+   */
+  done: (result: T) => void;
   /**
    * The answer after the person closed or left what asked: whatever it made
    * must not act on the screen; say in a line what was made, with a way to it.
@@ -130,11 +141,12 @@ export function useSubmit(): Submit {
       setError(null);
       try {
         const result = await work(attempt);
+        if (attempt.current() && handlers.settle) await handlers.settle(result).catch(() => {});
         if (!attempt.current()) {
           handlers.doneAfterLeaving?.(result);
           return;
         }
-        await handlers.done(result);
+        handlers.done(result);
       } catch (caught) {
         if (attempt.current() && !isAbort(caught)) setError(caught);
       } finally {
