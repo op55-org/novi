@@ -11,7 +11,14 @@ import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { decodeCursor, encodeCursor, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import {
+  cursorSeal,
+  decodeCursor,
+  encodeCursor,
+  type KeyPart,
+  likeLiteral,
+  readKeyed,
+} from "../db/pages.ts";
 import {
   collections,
   groups,
@@ -26,6 +33,7 @@ import { insertUser } from "./accounts.ts";
 import { issueLink } from "./links.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { endUserSessions } from "./sessions.ts";
+import type { Subject } from "./subject.ts";
 
 /**
  * People, for administrators: invite, change, deactivate and reactivate,
@@ -138,9 +146,11 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
 
 /** People by name, a part at a time; with `q`, those whose name, email, or group holds it. */
 export async function listUsers(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
+  reader: Subject,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {
+  const seal = cursorSeal(services.secrets, reader, "people");
   const parts: KeyPart[] = [
     { expr: sql`lower(${users.name}) collate "C"`, kind: "text", direction: "asc" },
     { expr: sql`lower(${users.email}) collate "C"`, kind: "text", direction: "asc" },
@@ -163,7 +173,7 @@ export async function listUsers(
     { id: users.id },
     parts,
     where,
-    decodeCursor(parts, input.cursor),
+    decodeCursor(parts, input.cursor, seal),
     limit + 1,
   );
   const part = read.slice(0, limit);
@@ -183,7 +193,7 @@ export async function listUsers(
   const last = part.at(-1);
   return {
     users: part.flatMap((entry) => described.get(entry.row.id) ?? []),
-    nextCursor: read.length > limit && last ? encodeCursor(last.key) : null,
+    nextCursor: read.length > limit && last ? encodeCursor(last.key, seal) : null,
     total: counted?.total ?? 0,
   };
 }

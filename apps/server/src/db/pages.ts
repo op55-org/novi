@@ -1,6 +1,7 @@
 import { NoviError } from "@novi/core";
 import { and, or, type SQL, sql } from "drizzle-orm";
 import type { PgTable, SelectedFields } from "drizzle-orm/pg-core";
+import type { SecretBox } from "../platform/secret-box.ts";
 import type { Executor } from "./database.ts";
 
 /**
@@ -8,6 +9,10 @@ import type { Executor } from "./database.ts";
  * the part before ended (keyset paging): a cursor is the key of the last
  * thing given, so things made or removed meanwhile never shift a list or
  * repeat what was given. Every cursor value is a bound parameter.
+ *
+ * A cursor leaves the server sealed (`CursorSeal`): the key it holds can be
+ * that of a thing the person may not see, and a list goes on only from a
+ * cursor it gave to that person.
  *
  * Lists of what a person may see judge access after reading: candidates
  * are read in batches in the key's order, judged, and the part ends when
@@ -79,34 +84,55 @@ export function compareKeys(
 }
 
 /**
- * A key as the cursor the client sends back. A list that comes in more
- * than one order names the order it was given in (`order`), so a cursor
- * goes on only in that order.
+ * What a list's cursors are sealed with. A cursor holds the key of the last
+ * candidate read, which can be a thing the reader may not see (its name,
+ * its id, when it changed), so it is encrypted with the installation's
+ * key; and it is bound to the list it came from and to the reader it was
+ * given to, so it goes on nowhere else and a changed one is refused.
  */
-export function encodeCursor(key: readonly KeyValue[], order?: string): string {
-  const named = order === undefined ? key : [order, ...key];
-  return Buffer.from(JSON.stringify(named), "utf8").toString("base64url");
+export interface CursorSeal {
+  secrets: Pick<SecretBox, "seal" | "open">;
+  /**
+   * The list, with everything its order depends on (whose items, the sort,
+   * the words a ranking reads): `items:<collection id>:name:asc`.
+   */
+  list: string;
+  /** Who the list is read for. */
+  reader: string;
 }
 
-/** The key a cursor names; refused when it is not one of this list's, in `order`. */
+/** The seal of the cursors of `list` as read by `reader`: a person, or the system. */
+export function cursorSeal(
+  secrets: CursorSeal["secrets"],
+  reader: { type: "user"; userId: string } | { type: "system" },
+  list: string,
+): CursorSeal {
+  return { secrets, list, reader: reader.type === "user" ? `user:${reader.userId}` : "system" };
+}
+
+const bindingOf = (seal: CursorSeal) => ({ entity: "cursor", id: seal.list, field: seal.reader });
+
+/** A key as the cursor the client sends back. */
+export function encodeCursor(key: readonly KeyValue[], seal: CursorSeal): string {
+  return seal.secrets.seal(JSON.stringify(key), bindingOf(seal));
+}
+
+/** The key a cursor names; refused when it is not one this list gave this reader. */
 export function decodeCursor(
   parts: readonly KeyPart[],
   cursor: string | undefined,
-  order?: string,
+  seal: CursorSeal,
 ): KeyValue[] | null {
   if (cursor === undefined) return null;
   const refused = () =>
     new NoviError("invalid-request", "This list cannot go on from there. Start it again.");
-  let read: unknown;
+  let key: unknown;
   try {
-    read = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    key = JSON.parse(seal.secrets.open(cursor, bindingOf(seal)));
   } catch {
     throw refused();
   }
-  if (!Array.isArray(read)) throw refused();
-  if (order !== undefined && read[0] !== order) throw refused();
-  const key: unknown[] = order === undefined ? read : read.slice(1);
-  if (key.length !== parts.length) throw refused();
+  if (!Array.isArray(key) || key.length !== parts.length) throw refused();
   return key.map((value: unknown, index) => {
     const kind = parts[index]?.kind;
     if (kind === "number" && typeof value === "number" && Number.isFinite(value)) return value;
@@ -140,11 +166,10 @@ export async function judgedPart<R, I>(input: {
   cursor: string | undefined;
   limit: number;
   judge: (rows: readonly R[]) => Promise<(I | null)[]>;
-  /** The order's name, for a list that comes in more than one: its cursors carry it. */
-  order?: string;
+  seal: CursorSeal;
 }): Promise<Part<I>> {
-  const { parts, sources, limit, order } = input;
-  let cursor = decodeCursor(parts, input.cursor, order);
+  const { parts, sources, limit, seal } = input;
+  let cursor = decodeCursor(parts, input.cursor, seal);
   const items: I[] = [];
   for (let round = 0; round < ROUNDS; round++) {
     const read = (await Promise.all(sources.map((source) => source(cursor, BATCH)))).flat();
@@ -160,12 +185,12 @@ export async function judgedPart<R, I>(input: {
       items.push(item);
       if (items.length === limit) {
         const last = exhausted && index === batch.length - 1;
-        return { items, nextCursor: last ? null : encodeCursor(candidate.key, order) };
+        return { items, nextCursor: last ? null : encodeCursor(candidate.key, seal) };
       }
     }
     if (exhausted) return { items, nextCursor: null };
   }
-  return { items, nextCursor: cursor === null ? null : encodeCursor(cursor, order) };
+  return { items, nextCursor: cursor === null ? null : encodeCursor(cursor, seal) };
 }
 
 /** A key part's value as the database gives it: numbers may come as text (a bigint). */

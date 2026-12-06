@@ -11,7 +11,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
-import { judgedPart, type KeyPart, type Part } from "../db/pages.ts";
+import { cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
 import { collections, dashboards, questions } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
@@ -257,7 +257,7 @@ export async function collectionItems(
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     judge: (rows) => judgeRows(services, checker, rows),
-    order: `${sort}:${direction}`,
+    seal: cursorSeal(services.secrets, checker.subject, `items:${id}:${sort}:${direction}`),
   });
 }
 

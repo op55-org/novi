@@ -6,6 +6,7 @@ import { canSeeData, queryAccess } from "../access/query-access.ts";
 import type { Executor } from "../db/database.ts";
 import {
   type CandidateSource,
+  cursorSeal,
   judgedPart,
   type KeyPart,
   type Part,
@@ -334,7 +335,7 @@ export async function recentItems(
  * tells them apart).
  */
 export async function trashItems(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<Part<Item>> {
@@ -357,6 +358,7 @@ export async function trashItems(
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.
     judge: (rows) => judgeRows(services, checker, rows, (entry) => entry.facts.level === "edit"),
+    seal: cursorSeal(services.secrets, checker.subject, "trash"),
   });
 }
 

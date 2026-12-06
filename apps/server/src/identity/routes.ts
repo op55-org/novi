@@ -205,7 +205,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   // -- People (administrators) ------------------------------------------------
 
-  router.route(userRoutes.list, async ({ query }) => listUsers(services, query));
+  router.route(userRoutes.list, async ({ query, subject }) => listUsers(services, subject, query));
   router.route(userRoutes.attributes, async () => ({ names: await attributeNames(services) }));
   router.route(userRoutes.get, async ({ params }) => getUser(services.db, params.id));
   router.route(userRoutes.create, async ({ body, actor }) => inviteUser(services, actor, body));

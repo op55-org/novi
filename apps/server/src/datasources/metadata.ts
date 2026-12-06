@@ -17,7 +17,7 @@ import {
 import { and, asc, eq, getTableColumns, ilike, inArray, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows } from "../access/checker.ts";
 import type { Executor } from "../db/database.ts";
-import { judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -179,7 +179,7 @@ async function seenAccess(
  * source of many tables costs the same per part.
  */
 export async function tableList(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   datasourceId: string,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
@@ -214,6 +214,7 @@ export async function tableList(
     ],
     cursor: input.cursor,
     limit: input.limit ?? 50,
+    seal: cursorSeal(services.secrets, checker.subject, `tables:${datasourceId}`),
     judge: async (rows) => {
       return Promise.all(
         rows.map(async (row) => {

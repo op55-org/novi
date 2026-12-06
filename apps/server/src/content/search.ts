@@ -1,7 +1,13 @@
 import type { Item } from "@novi/core";
 import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
-import { judgedPart, type KeyPart, likeLiteral as literal, type Part } from "../db/pages.ts";
+import {
+  cursorSeal,
+  judgedPart,
+  type KeyPart,
+  likeLiteral as literal,
+  type Part,
+} from "../db/pages.ts";
 import { collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts";
@@ -44,7 +50,7 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
 }
 
 export async function search(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   input: {
     q?: string | undefined;
@@ -81,5 +87,7 @@ export async function search(
     limit: input.limit ?? DEFAULT_PART,
     // What is in a trashed collection, or belongs to a trashed dashboard, is not found.
     judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
+    // The ranking reads the words, so a cursor goes on only under the words that gave it.
+    seal: cursorSeal(services.secrets, checker.subject, `search:${q ?? ""}`),
   });
 }

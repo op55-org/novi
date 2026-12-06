@@ -100,6 +100,49 @@ describe("lists read a part at a time", () => {
     expect(new Set(all.items.map((item) => item.id)).size).toBe(1103);
   });
 
+  it("gives a cursor that tells nothing of what it passed, good only in its list and for its person", async () => {
+    const first = await world.viewer.ok(searchRoutes.search, { query: { q: "Report", limit: 2 } });
+    // The part judged a thousand questions the viewer may not see, and found none of theirs.
+    expect(first.items).toEqual([]);
+    const cursor = first.nextCursor;
+    if (cursor === null) throw new Error("The list ended.");
+    // However it is read, it holds the name of nothing it passed.
+    const readings = [cursor, ...cursor.split(".")].flatMap((text) => [
+      text,
+      Buffer.from(text, "base64url").toString("latin1"),
+    ]);
+    for (const reading of readings) expect(reading.toLowerCase()).not.toContain("report");
+
+    // Nobody else goes on from it, it goes on in no other list, and a changed one is refused.
+    await world.analyst.fails(
+      searchRoutes.search,
+      { query: { q: "Report", cursor } },
+      "invalid-request",
+    );
+    await world.viewer.fails(
+      collectionRoutes.items,
+      { params: { id: world.ids.shared }, query: { cursor } },
+      "invalid-request",
+    );
+    await world.viewer.fails(
+      searchRoutes.search,
+      { query: { q: "Repor", cursor } },
+      "invalid-request",
+    );
+    const changed = `${cursor.slice(0, -2)}${cursor.endsWith("AA") ? "BB" : "AA"}`;
+    await world.viewer.fails(
+      searchRoutes.search,
+      { query: { q: "Report", cursor: changed } },
+      "invalid-request",
+    );
+
+    // The viewer goes on from it.
+    const next = await world.viewer.ok(searchRoutes.search, {
+      query: { q: "Report", limit: 2, cursor },
+    });
+    expect(next.items.map((item) => item.name)).toEqual(["Report zz one", "Report zz three"]);
+  });
+
   it("ranks the name that is the words first, then names starting with them", async () => {
     const { items } = await world.analyst.ok(searchRoutes.search, {
       query: { q: "report zz two", limit: 5 },
