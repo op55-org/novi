@@ -631,8 +631,8 @@ What Redshift taught, beside ClickHouse's answers:
 | Is a decimal cast to an integer rounded? | Truncated unless `enable_numeric_rounding` | Set on |
 | Are keys enforced? | Primary, unique, and foreign keys are declared only | `declaredPrimaryKey`, foreign keys `enforced: false` |
 | Is variance stable? | No promise; results vary between clusters | Not offered |
-| How many sort-based aggregates in a statement? | Only of one value (`ORDER BY` must match) | Explained when Redshift refuses |
-| How are rows streamed? | A cursor's whole result is gathered on the leader first | Read a few at a time through the protocol's cursor; reads bounded by type sizes |
+| How are rows streamed? | Amazon says a `DECLARE` cursor's whole result is gathered on the leader first; whether the protocol's portals do the same is not established | Read a few at a time through the protocol's portal; what the driver holds is bounded by the run's budget |
+| What may share a statement with a median? | Only sort-based aggregates of the same value, and no distinct count | Refused before it runs, naming both measures (`aggregateConflict`) |
 | How is a statement stopped? | The protocol's cancel request; `statement_timeout` counts queue time | Cancel request, waited on; `statement_timeout` above the run's limit |
 | How is a statement found? | `query_group`, as `query_label` | The run's label as its query group |
 | Which interface? | The PostgreSQL protocol, or the Data API (polled, capped, text parameters) | The protocol |

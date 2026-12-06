@@ -2,7 +2,7 @@ import type { ColumnInfo, Expr, Stage } from "@novi/core";
 import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, lex, redshift } from "../src/index.ts";
+import { compile, lex, redshift, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
 
@@ -170,7 +170,6 @@ describe("Redshift statements", () => {
         { name: "weeks", expr: text("time-part", [col("day")], { part: "week-of-year" }) },
       ],
       aggregations: [
-        { name: "median", expr: text("median", [col("amount")]) },
         { name: "approx", expr: text("approx-distinct", [col("label")]) },
         { name: "avg", expr: text("avg", [col("count")]) },
         { name: "lengths", expr: text("max", [text("length", [{ type: "custom", name: "a" }])]) },
@@ -195,17 +194,93 @@ describe("Redshift statements", () => {
     }
     // Redshift's own syntax, which PostgreSQL cannot parse and a cluster run verifies.
     expect(request.text).toContain('APPROXIMATE COUNT(DISTINCT t0."label")');
-    expect(request.text).toContain(
+    // A median is asked apart from a distinct count, which Redshift refuses beside it.
+    const median = compiled("events", {
+      aggregations: [{ name: "median", expr: text("median", [col("amount")]) }],
+    });
+    expect(median.text).toContain(
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CAST(t0."amount" AS DOUBLE PRECISION))',
     );
   });
 
-  it("match text with case by a case-sensitive collation, whatever the column's", () => {
-    const { where } = whereOf(
+  it("match text under one case-sensitive collation on both sides, whatever the column's", () => {
+    const exact = (text: string) => `COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+    // A needle that is itself a column gets the collation too.
+    const withCase = whereOf(
       "products",
-      call("contains", [col("title"), lit("Gizmo")], { caseSensitive: true }),
+      call("contains", [col("title"), col("category")], { caseSensitive: true }),
+    ).where;
+    expect(withCase).toContain(`(${exact('t0."title"')} LIKE COLLATE(CAST(('%' || `);
+    expect(withCase).toMatch(/t0\."category".* AS VARCHAR\(65535\)\), 'case_sensitive'\) ESCAPE/);
+    // Folded here, then compared with case, so the database folds nothing more.
+    const folded = whereOf("products", call("contains", [col("title"), col("category")])).where;
+    expect(folded).toMatch(
+      /^WHERE \(COLLATE\(CAST\(TRANSLATE\(t0\."title", .* LIKE COLLATE\(CAST\(TRANSLATE\(/,
     );
-    expect(where).toContain(`COLLATE(CAST(t0."title" AS VARCHAR(65535)), 'case_sensitive') LIKE`);
+    expect(folded.match(/'case_sensitive'/g)).toHaveLength(2);
+  });
+
+  it("refuse a median beside a distinct count before it runs, naming both", () => {
+    const attempt = (stage: Stage) =>
+      tryCompile(
+        resolve(tableQuery("redshift", "orders", stage), metadataFrom(relations("redshift"))),
+        redshift,
+        { reportTimeZone: NY, weekStart: 1 },
+      );
+    const together = attempt({
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [
+        { name: "middle", expr: call("median", [col("total")]) },
+        { name: "buyers", expr: call("count-distinct", [col("user_id")]) },
+      ],
+    });
+    expect(together.ok).toBe(false);
+    if (!together.ok) {
+      expect(together.diagnostics).toEqual([
+        {
+          path: "stages[0].aggregations",
+          code: "unsupported-function",
+          message: expect.stringMatching(
+            /^Amazon Redshift cannot compute “Median of Total” and “Distinct values of User.*” together\. Ask for them in two questions\.$/,
+          ),
+          severity: "error",
+        },
+      ]);
+    }
+    // Inside one measure too; and each alone, or beside other measures, runs.
+    const within = attempt({
+      aggregations: [
+        {
+          name: "ratio",
+          expr: call("/", [
+            call("percentile", [col("total")], { p: 0.9 }),
+            call("approx-distinct", [col("user_id")]),
+          ]),
+        },
+      ],
+    });
+    expect(within.ok).toBe(false);
+    for (const aggregations of [
+      [{ name: "middle", expr: call("median", [col("total")]) }],
+      [
+        { name: "buyers", expr: call("count-distinct", [col("user_id")]) },
+        { name: "sum", expr: call("sum", [col("total")]) },
+      ],
+    ]) {
+      expect(attempt({ aggregations }).ok).toBe(true);
+    }
+  });
+
+  it("bind exact numbers in a DECIMAL that holds them", () => {
+    const bound = (digits: string) => redshift.bind(1, digits, "exact").text;
+    expect(bound("12.50")).toBe("CAST($1 AS DECIMAL(4, 2))");
+    // 19 digits are a 64-bit whole number in Redshift, which these exceed.
+    expect(bound("9223372036854775807")).toBe("CAST($1 AS DECIMAL(19, 0))");
+    expect(bound("9223372036854775808")).toBe("CAST($1 AS DECIMAL(20, 0))");
+    expect(bound("-9999999999999999999")).toBe("CAST($1 AS DECIMAL(20, 0))");
+    expect(bound("9.999999999999999999")).toBe("CAST($1 AS DECIMAL(20, 18))");
+    expect(bound("0.9223372036854775807")).toBe("CAST($1 AS DECIMAL(19, 19))");
+    expect(bound("99999999999999999999")).toBe("CAST($1 AS DECIMAL(20, 0))");
   });
 
   it("write no backslash, which Redshift reads as an escape in every string", () => {

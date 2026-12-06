@@ -1,6 +1,7 @@
 import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
+  likePattern,
   roundDigits,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
@@ -16,7 +17,6 @@ import {
   extractPart,
   ISO_LOCAL,
   ISO_ZONED,
-  likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
@@ -143,15 +143,21 @@ const translate = (text: Sql, table: CharTable): Sql =>
 /** Unicode's simple case folding, by Node's tables (Redshift's own are not documented). */
 const fold = (text: Sql): Sql => translate(text, foldTable());
 
+/** Text as a case-sensitive `VARCHAR`, which drops the padding of a `CHAR`. */
+const caseSensitive = (text: Sql): Sql =>
+  sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
+
 /**
- * Whether `text` holds `needle` where asked. Matching with case compares
- * case-sensitively whatever the column's or database's collation; text is
- * made `VARCHAR` first, which drops the padding of a `CHAR`.
+ * Whether `text` holds `needle` where asked, compared case-sensitively
+ * whatever the column's or database's collation: both sides under the
+ * same collation (Redshift refuses to compare a case-sensitive operand
+ * with a case-insensitive one), and, when case is to be ignored, after
+ * both are folded here, so the database folds nothing of its own.
  */
-function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
-  if (!caseSensitive) return likeMatch(redshift, fold, text, needle, where, false);
-  const exact = sql`COLLATE(CAST(${text} AS VARCHAR(65535)), 'case_sensitive')`;
-  return likeMatch(redshift, (value) => value, exact, needle, where, true);
+function textMatch(text: Sql, needle: Compiled, where: TextMatch, withCase: boolean): Sql {
+  const side = withCase ? caseSensitive : (value: Sql) => caseSensitive(fold(value));
+  const pattern = likePattern(needle, where, redshift);
+  return sql`(${side(text)} LIKE ${side(pattern)} ESCAPE '!')`;
 }
 
 /** A value as text, as Redshift writes it; Redshift does not cast a boolean to text. */
@@ -310,13 +316,31 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** Aggregates Redshift computes by sorting the value (`WITHIN GROUP`). */
+const SORTED = ["median", "percentile"];
+/** Aggregates of distinct values. */
+const DISTINCT = ["count-distinct", "approx-distinct"];
+
+/** Redshift refuses a statement with a sorted aggregate and an aggregate of distinct values. */
+function aggregateConflict(functions: ReadonlySet<string>): [string, string] | undefined {
+  const sorted = SORTED.find((name) => functions.has(name));
+  const distinct = DISTINCT.find((name) => functions.has(name));
+  return sorted !== undefined && distinct !== undefined ? [sorted, distinct] : undefined;
+}
+
+/** The largest digits, without the point, a `DECIMAL` of 19 digits holds: Redshift keeps it in 64 bits. */
+const INT64_MAX = 9_223_372_036_854_775_807n;
+
 /** Digits as text (`-12.50`) as the precision and scale of the `DECIMAL` that holds them exactly. */
 function decimalOf(text: string): { precision: number; scale: number } | null {
   const match = /^[-+]?([0-9]+)(?:[.]([0-9]+))?$/.exec(text.trim());
   if (match === null) return null;
-  const whole = (match[1] as string).replace(/^0+/, "").length;
-  const scale = (match[2] ?? "").length;
-  const precision = Math.max(1, whole + scale);
+  const whole = (match[1] as string).replace(/^0+/, "");
+  const fraction = match[2] ?? "";
+  const scale = fraction.length;
+  let precision = Math.max(1, whole.length + scale);
+  // Up to 19 digits are a 64-bit whole number, which 19 digits can exceed.
+  if (precision === 19 && BigInt(whole + fraction) > INT64_MAX) precision = 20;
   // Redshift holds 38 digits, at most 37 of them after the point.
   return precision > 38 || scale > 37 ? null : { precision, scale };
 }
@@ -435,6 +459,7 @@ export const redshift: Dialect = {
     // Instants reach the driver as TIMESTAMPTZ, with their offset.
     output: (value, time) => (time === "instant" ? sql`CAST(${value} AS TIMESTAMPTZ)` : value),
   },
+  aggregateConflict,
   orderKey: nullsLast,
   divide: doubleDivide,
   // DIV() is not in Redshift; whole numbers divided are truncated toward zero.

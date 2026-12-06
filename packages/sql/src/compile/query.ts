@@ -143,6 +143,19 @@ function columnsUsed(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
   }
 }
 
+/** The registry names of the aggregates in an expression. */
+function aggregatesIn(expr: ResolvedExpr): Set<string> {
+  const names = new Set<string>();
+  const stack: ResolvedExpr[] = [expr];
+  while (stack.length > 0) {
+    const next = stack.pop() as ResolvedExpr;
+    if (next.kind !== "call") continue;
+    if (next.fn.kind === "aggregate") names.add(next.fn.name);
+    stack.push(...next.args);
+  }
+  return names;
+}
+
 const fromKey = (column: ScopeColumn): string =>
   column.from.kind === "source"
     ? "source"
@@ -374,6 +387,27 @@ export class QueryCompiler {
     };
   }
 
+  /** Refuses a step whose aggregates the dialect cannot compute together (`Dialect.aggregateConflict`). */
+  private checkAggregates(stage: ResolvedStage): void {
+    const { dialect } = this.statement;
+    if (dialect.aggregateConflict === undefined) return;
+    // Each aggregate function, with the first measure that uses it.
+    const measures = new Map<string, string>();
+    for (const output of stage.outputs) {
+      for (const name of aggregatesIn(output.expr)) {
+        if (!measures.has(name)) measures.set(name, output.column.displayName);
+      }
+    }
+    const conflict = dialect.aggregateConflict(new Set(measures.keys()));
+    if (conflict === undefined) return;
+    const [first, second] = conflict.map((name) => measures.get(name) ?? name);
+    this.statement.report(
+      `stages[${stage.index}].aggregations`,
+      "unsupported-function",
+      `${dialect.displayName} cannot compute “${first}” and “${second}” together. Ask for them in two questions.`,
+    );
+  }
+
   /** A table's column, read as it stores times. */
   private tableColumn(alias: string, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
@@ -395,6 +429,7 @@ export class QueryCompiler {
   ): CompiledSelect {
     const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
+    this.checkAggregates(stage);
     const items = new Map<string, FromItem>([["source", input]]);
     const joins: Sql[] = [];
 

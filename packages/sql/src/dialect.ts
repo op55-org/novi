@@ -250,6 +250,15 @@ export interface Dialect extends RenderTarget {
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
   functions: Readonly<Record<string, FunctionWriter>>;
   time: TimeDialect;
+  /**
+   * Aggregates the engine cannot compute together in one step of a
+   * question: given the registry names of every aggregate a step computes,
+   * two that cannot be asked together, or undefined. The step is refused
+   * before it runs, naming the two measures.
+   */
+  aggregateConflict?:
+    | ((functions: ReadonlySet<string>) => readonly [string, string] | undefined)
+    | undefined;
   /** A sort key with missing values last, in either direction. */
   orderKey(value: Sql, direction: "asc" | "desc"): Sql;
   /**
