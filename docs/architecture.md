@@ -178,7 +178,14 @@ The application database holds:
   has them, does not go into a personal collection (which is its owner's
   whatever the grants) until that sharing is removed. A collection's
   `personalOwnerId` is kept with it, so whose tree it is in is read
-  without walking up. A collection above one the
+  without walking up.
+- Content changes take their locks in one order (`db/transactions.ts`):
+  the collection tree's lock, then a dashboard's row, then its questions'
+  rows, then collections' own rows. A transaction the database gives up
+  for another (a deadlock, `40P01`, or a serialization failure, `40001`)
+  runs again from the start, up to four times in all, and is then
+  answered `unavailable`, "Someone else was changing the same things at
+  the same moment. Try again."; it is never a failure of the server. A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 

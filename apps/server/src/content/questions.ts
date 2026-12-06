@@ -24,6 +24,7 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -239,7 +240,7 @@ export async function createQuestion(
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
@@ -304,7 +305,8 @@ const STALE =
 
 /**
  * Runs one change to a question in its own transaction: the collection
- * tree's shared lock, the question's row (and its dashboard's) locked, the
+ * tree's shared lock, its dashboard's row (if it has one) and then its own
+ * locked, the
  * revision the client read checked, and the action decided on its place as
  * the transaction sees it. `change` returns what to write; the change
  * raises the revision and writes a snapshot of it.
@@ -322,12 +324,20 @@ async function changeQuestion(
     current: QuestionRow,
   ) => Promise<Partial<typeof questions.$inferInsert>>,
 ): Promise<ChangedQuestion> {
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
+    // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
+    // dashboard a question belongs to never changes, so it is read before either is locked.
+    const [placed] = await tx
+      .select({ dashboardId: questions.dashboardId })
+      .from(questions)
+      .where(eq(questions.id, id));
+    if (!placed) throw unseen("question");
+    const owners = await ownerDashboards(tx, [placed], true);
     const [current] = await tx.select().from(questions).where(eq(questions.id, id)).for("update");
     if (!current) throw unseen("question");
     const decide = accessFor({ db: tx }, checker.subject);
-    const owner = (await ownerDashboards(tx, [current], true)).get(current.dashboardId ?? "");
+    const owner = owners.get(current.dashboardId ?? "");
     const facts = await questionFacts(decide, current, owner);
     // Someone who may not change it is told so before anything of its state.
     if (!contentAllows(facts.level, "edit")) requireAction(facts, action);

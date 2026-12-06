@@ -16,6 +16,7 @@ import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -414,7 +415,7 @@ export async function createCollection(
 ): Promise<Collection> {
   const now = services.clock.now();
   const id = newId(now.getTime());
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     const decide = accessFor({ db: tx }, checker.subject);
     await requireWritableCollection(decide, input.parentId);
@@ -464,7 +465,7 @@ async function changeCollection(
     current: { parentId: string | null },
   ) => Promise<Record<string, unknown>>,
 ): Promise<Collection> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, tree);
     const [current] = await tx
       .select({ revision: collections.revision, parentId: collections.parentId })

@@ -24,6 +24,24 @@ export interface Gate {
    * transaction whose text matches, until released.
    */
   hold(point: { transaction: true } | { statement: RegExp }): Held;
+  /**
+   * Gives up the next `times` transactions that run a statement matching
+   * `statement`, as the database gives one up for another: each runs its
+   * work whole, is rolled back, and fails with SQLSTATE `state`.
+   */
+  giveUp(rule: { statement: RegExp; times: number; state: "40P01" | "40001" }): {
+    /** How many were given up so far. */
+    count(): number;
+  };
+  /** The statements of each transaction that ends from now on, failed or not, in the order they ran. */
+  record(): { transactions(): string[][] };
+}
+
+interface GiveUp {
+  statement: RegExp;
+  left: number;
+  state: string;
+  done: number;
 }
 
 interface Waiting {
@@ -35,6 +53,8 @@ interface Waiting {
 export async function openGatedDatabase(): Promise<{ database: DatabaseHandle; gate: Gate }> {
   const client = await PGlite.create();
   const waiting: Waiting[] = [];
+  const givingUp: GiveUp[] = [];
+  const records: string[][][] = [];
   const take = (kind: "transaction" | "statement", text: string): Promise<void> | null => {
     const index = waiting.findIndex(({ point }) =>
       "transaction" in point
@@ -56,10 +76,45 @@ export async function openGatedDatabase(): Promise<{ database: DatabaseHandle; g
         };
       }
       if (property === "transaction") {
-        return async (...args: unknown[]) => {
+        return async (work: (tx: unknown) => Promise<unknown>) => {
           const wait = take("transaction", "");
           if (wait) await wait;
-          return (target.transaction as (...args: unknown[]) => Promise<unknown>)(...args);
+          return target.transaction(async (tx) => {
+            const ran: string[] = [];
+            const watched = new Proxy(tx, {
+              get(inner, name) {
+                const value = Reflect.get(inner, name, inner) as unknown;
+                if (name !== "query" || typeof value !== "function") {
+                  return typeof value === "function" ? value.bind(inner) : value;
+                }
+                return (text: string, ...rest: unknown[]) => {
+                  ran.push(text);
+                  return (value as (...args: unknown[]) => Promise<unknown>).call(
+                    inner,
+                    text,
+                    ...rest,
+                  );
+                };
+              },
+            });
+            let answer: unknown;
+            try {
+              answer = await work(watched);
+            } finally {
+              for (const record of records) record.push(ran);
+            }
+            const rule = givingUp.find(
+              (each) => each.left > 0 && ran.some((text) => each.statement.test(text)),
+            );
+            if (rule) {
+              rule.left--;
+              rule.done++;
+              throw Object.assign(new Error("The transaction was given up for another."), {
+                code: rule.state,
+              });
+            }
+            return answer;
+          });
         };
       }
       const value = Reflect.get(target, property, target) as unknown;
@@ -78,6 +133,16 @@ export async function openGatedDatabase(): Promise<{ database: DatabaseHandle; g
       });
       waiting.push({ point, reached, released });
       return { reached: reachedPromise, release };
+    },
+    giveUp({ statement, times, state }) {
+      const rule: GiveUp = { statement, left: times, state, done: 0 };
+      givingUp.push(rule);
+      return { count: () => rule.done };
+    },
+    record() {
+      const record: string[][] = [];
+      records.push(record);
+      return { transactions: () => record };
     },
   };
   return { database: embeddedDatabase(gated), gate };

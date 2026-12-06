@@ -1,6 +1,9 @@
 import { call, col, dashboardRoutes, lit, newId, questionRoutes } from "@novi/core";
+import { and, asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { documentOf } from "./support/dashboards.ts";
+import { auditEvents, revisions } from "../src/db/schema.ts";
+import { TRANSACTION_TRIES } from "../src/db/transactions.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { buildWorld } from "./support/world.ts";
 
@@ -162,6 +165,117 @@ describe("a dashboard's save that waited while another dashboard took the same i
         expect(sellerNow.revision).toBe(sellerRead.revision);
         expect(sellerNow.cards).toEqual(sellerRead.cards);
       }
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("locks", () => {
+  it("are taken in one order: the tree, a dashboard, then its questions", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const world = await buildWorld({ database });
+    try {
+      const board = await world.analyst.ok(dashboardRoutes.create, {
+        body: { name: "Board", collectionId: world.ids.shared },
+      });
+      const own = await addOwnedQuestion(world.analyst, board.id, {
+        name: "Own",
+        query: world.orders(),
+      });
+      const order = (statements: string[]) =>
+        statements.flatMap((text) => {
+          if (/pg_advisory_xact_lock/.test(text)) return ["tree"];
+          if (!/for (update|share)/.test(text)) return [];
+          const table = /from "([a-z_]+)"/.exec(text)?.[1];
+          return table ? [table] : [];
+        });
+      const recording = gate.record();
+      // A save that changes its own question; a change to the question by its own route.
+      await world.analyst.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          ...documentOf(own.dashboard),
+          questions: own.dashboard.questions.map((question) => ({
+            ...question,
+            name: "Own, renamed",
+          })),
+        },
+      });
+      await world.analyst.fails(
+        questionRoutes.update,
+        { params: { id: own.id }, body: { revision: 2, name: "x" } },
+        "invalid-request",
+      );
+      const [save, change] = recording.transactions();
+      expect(order(save ?? [])).toEqual(["tree", "dashboards", "questions"]);
+      expect(order(change ?? [])).toEqual(["tree", "dashboards", "questions"]);
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("a change the database gives up for another", () => {
+  it("runs again from the start, and is made once", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const world = await buildWorld({ database });
+    try {
+      const made = await world.analyst.ok(questionRoutes.create, {
+        body: { name: "Orders", collectionId: world.ids.shared, query: world.orders() },
+      });
+      const givenUp = gate.giveUp({ statement: /^update "questions"/, times: 1, state: "40P01" });
+      const renamed = await world.analyst.ok(questionRoutes.update, {
+        params: { id: made.id },
+        body: { revision: made.revision, name: "Orders, renamed" },
+      });
+      expect(givenUp.count()).toBe(1);
+      expect(renamed.revision).toBe(made.revision + 1);
+      const db = world.server.services.db;
+      const events = await db
+        .select()
+        .from(auditEvents)
+        .where(and(eq(auditEvents.entityId, made.id), eq(auditEvents.action, "question.update")));
+      expect(events).toHaveLength(1);
+      const history = await db
+        .select({ revision: revisions.revision })
+        .from(revisions)
+        .where(eq(revisions.entityId, made.id))
+        .orderBy(asc(revisions.revision));
+      expect(history.map((row) => row.revision)).toEqual([1, 2]);
+    } finally {
+      await world.server.stop();
+    }
+  });
+
+  it("is answered as a moment to try again once it was given up every time", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const world = await buildWorld({ database });
+    try {
+      const made = await world.analyst.ok(questionRoutes.create, {
+        body: { name: "Orders", collectionId: world.ids.shared, query: world.orders() },
+      });
+      const givenUp = gate.giveUp({
+        statement: /^update "questions"/,
+        times: TRANSACTION_TRIES,
+        state: "40001",
+      });
+      const answer = await world.analyst.call(questionRoutes.update, {
+        params: { id: made.id },
+        body: { revision: made.revision, name: "Orders, renamed" },
+      });
+      expect(givenUp.count()).toBe(TRANSACTION_TRIES);
+      expect({ status: answer.status, body: answer.body }).toEqual({
+        status: 503,
+        body: {
+          error: {
+            code: "unavailable",
+            message: "Someone else was changing the same things at the same moment. Try again.",
+          },
+        },
+      });
+      const after = await world.analyst.ok(questionRoutes.get, { params: { id: made.id } });
+      expect(after).toMatchObject({ name: "Orders", revision: made.revision });
     } finally {
       await world.server.stop();
     }

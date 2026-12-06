@@ -26,6 +26,7 @@ import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
@@ -272,7 +273,7 @@ export async function createDashboard(
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), input.collectionId);
     const [inserted] = await tx
@@ -620,7 +621,7 @@ export async function saveDashboard(
   );
   await checkWiring(services, checker, current, document, rows, visible, storedById);
 
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
     await lockCollectionTree(tx, "shared");
     await requireCurrent(
@@ -887,7 +888,7 @@ async function changeDashboard(
     current: DashboardRow,
   ) => Promise<Partial<typeof dashboards.$inferInsert>>,
 ): Promise<Dashboard> {
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     const current = await lockDashboard(tx, id);
     const decide = accessFor({ db: tx }, checker.subject);
