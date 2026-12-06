@@ -44,7 +44,8 @@ export interface QuestionCardProps {
   onPlace: (id: string, box: Box) => void;
 }
 
-const WAITING: VisualizationRun = { status: "running" };
+/** A card not asked for yet: its skeleton, and nothing busy. */
+const WAITING: VisualizationRun = { status: "waiting" };
 
 /**
  * A card that shows a question: its title, its answer drawn as the

@@ -4,6 +4,8 @@ import type { ClickedValue, ResultSet } from "@novi/core";
  * What the page knows of a query's run, as a `Visualization` is given it.
  * The page runs queries; the visualization never fetches.
  *
+ * - `waiting`: nothing is asked for yet (a dashboard's card before its
+ *   turn): the skeleton of what will be drawn, and nothing busy.
  * - `running`: a run is under way. `result` is the last one, when there is
  *   one: it stays drawn, marked busy, so a dashboard that refreshes does
  *   not blank its cards.
@@ -11,6 +13,7 @@ import type { ClickedValue, ResultSet } from "@novi/core";
  * - `done`: the run's result.
  */
 export type VisualizationRun =
+  | { status: "waiting"; result?: undefined }
   | { status: "running"; result?: ResultSet | undefined }
   | { status: "failed"; error: unknown }
   | { status: "done"; result: ResultSet };

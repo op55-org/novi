@@ -1890,11 +1890,13 @@ Every response carries one (`apps/server/src/http/security.ts`).
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the
-  question page and on a dashboard's cards alike.
+  question page and on a dashboard's cards alike: a card not asked for yet
+  (far from the window) shows the skeleton of what it will draw, and
+  nothing says it is loading.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
-  it. It draws every state (loading, failed, no rows, cut short, a
-  visualization that does not fit), fills its container from a 240 by 160
+  it. It draws every state (waiting to be asked for, loading, failed, no
+  rows, cut short, a visualization that does not fit), fills its container from a 240 by 160
   card to a page, and reports clicks and brushes through one callback.
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and

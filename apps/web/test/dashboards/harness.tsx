@@ -527,10 +527,17 @@ export function stream(
   return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
 }
 
-/** Opens the app at `path` over `api`; every card counts as in view. */
-export function openDashboard(api: FakeDashboardApi, path = `/dashboard/${DASHBOARD_ID}`) {
+/**
+ * Opens the app at `path` over `api`. Every card counts as in view, unless
+ * the test gives the page its own `IntersectionObserver`.
+ */
+export function openDashboard(
+  api: FakeDashboardApi,
+  path = `/dashboard/${DASHBOARD_ID}`,
+  intersectionObserver: unknown = undefined,
+) {
   vi.stubGlobal("fetch", api.fetch);
-  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("IntersectionObserver", intersectionObserver);
   // An edit kept while a question was built for the dashboard belongs to that test alone.
   sessionStorage.clear();
   const app = createNoviApp({
