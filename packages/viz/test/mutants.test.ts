@@ -1,5 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import { bar, rule } from "herceg";
+import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
@@ -7,11 +8,14 @@ import {
   type ChartDrawing,
   chartTable,
   type Drawing,
+  drawWith,
+  resultStats,
+  type SettingsPanel,
   type VisualizationImplementation,
 } from "../src/index.ts";
 import { crossBases } from "./cross.ts";
-import { faultsOf } from "./every.ts";
-import { registry } from "./helpers.ts";
+import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
+import { registry, staticContext } from "./helpers.ts";
 
 /**
  * The suite's checker (`faultsOf`, as `every.ts` runs it) against charts
@@ -82,7 +86,9 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
+    // Read both ways: by the bars' lengths, and by what it hands Herceg.
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
+      expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -150,7 +156,9 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
+    // Read both ways: by the line's order, and by what it hands Herceg.
     expect(faultsOf(mutant, "line", result, {})).toEqual([
+      expect.stringContaining("line hands Herceg 3 rows the result does not hold"),
       "the line's values follow another order than the rows' along the axis",
     ]);
   });
@@ -194,5 +202,184 @@ describe("charts made to be wrong", () => {
       const own = (await registry.load(id)) as VisualizationImplementation;
       expect(faultsOf(own, id, result, {}), id).toEqual([]);
     }
+  });
+});
+
+/** A result with the numbers of its measures doubled, every column as it was described. */
+function doubled(result: ResultSet): ResultSet {
+  return {
+    ...result,
+    runId: `${result.runId}-doubled`,
+    data: result.data.map((data, index) => {
+      const column = result.columns[index];
+      if (column?.role !== "measure" || column.encoding !== "f64" || !Array.isArray(data)) {
+        return data;
+      }
+      return (data as (number | null)[]).map((value) => (value === null ? null : value * 2));
+    }),
+  };
+}
+
+/** Counts by team and region: East and West, each team in each. */
+const byTeamAndRegion = () => base("count by team and region");
+
+describe("the reviewer's charts made to be wrong", () => {
+  it("one that draws A's value on B, B's on C, and C's on A fails: a bar is not its row's", async () => {
+    const result = byTeam();
+    // Each band is named as the next: A's bar stands where the axis says B.
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const fields = [
+        ...((drawing.options.fields ?? []) as FieldRule[]),
+        {
+          match: "team",
+          mappings: [
+            { value: "A", text: "B" },
+            { value: "B", text: "C" },
+            { value: "C", text: "A" },
+          ],
+        },
+      ];
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(faultsOf(mutant, "bar", result, {})).toEqual([
+      expect.stringContaining("bars stand where the axis names another row"),
+    ]);
+  });
+
+  it("one that swaps the names of two series in its legend fails: a name is not its color's", async () => {
+    const result = byTeamAndRegion();
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const fields = [
+        ...((drawing.options.fields ?? []) as FieldRule[]),
+        {
+          match: "region",
+          mappings: [
+            { value: "East", text: "West" },
+            { value: "West", text: "East" },
+          ],
+        },
+      ];
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(faultsOf(mutant, "bar", result, { x: "team", series: "region" })).toEqual([
+      expect.stringMatching(/^its legend names #\w+ “West”; that color's series is “East”$/),
+      expect.stringMatching(/^its legend names #\w+ “East”; that color's series is “West”$/),
+    ]);
+  });
+
+  it("one that draws 100, 200, and 300 for 100.4, 200.4, and 300.4 fails: it hands Herceg other values", async () => {
+    const result = withRows(byTeam(), [
+      ["A", 100.4],
+      ["B", 200.4],
+      ["C", 300.4],
+    ]);
+    const mutant = await changed("bar", (input, build) =>
+      build(
+        over(
+          input,
+          withRows(result, [
+            ["A", 100],
+            ["B", 200],
+            ["C", 300],
+          ]),
+        ),
+      ),
+    );
+    expect(faultsOf(mutant, "bar", result, {})).toEqual([
+      expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
+    ]);
+  });
+
+  it("one that doubles every value and says a row is cut off fails: no end cuts one, and its bars are not the values", async () => {
+    const result = byTeam();
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(over(input, doubled(result))));
+      return {
+        ...drawing,
+        issues: [
+          {
+            rows: 1,
+            column: "count",
+            reason: "cut-off",
+            message: "1 row goes past the ends set for the axis and is cut off.",
+          },
+        ],
+      };
+    });
+    const faults = faultsOf(mutant, "bar", result, {});
+    expect(faults).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("its issues say 1 row is cut off; its ends cut off 0"),
+        expect.stringContaining("have no bar of their length"),
+      ]),
+    );
+  });
+
+  it("one that doubles its values only when the value axis is hidden fails: its bars are read all the same", async () => {
+    const result = byTeam();
+    const mutant = await changed("bar", (input, build) => {
+      const hidden = (input.settings as { showYAxis?: boolean }).showYAxis === false;
+      return build(hidden ? over(input, doubled(result)) : input);
+    });
+    expect(faultsOf(mutant, "bar", result, {})).toEqual([]);
+    expect(faultsOf(mutant, "bar", result, { showYAxis: false })).toEqual(
+      expect.arrayContaining([expect.stringContaining("have no bar of their length")]),
+    );
+  });
+
+  const unread: [string, () => ResultSet][] = [
+    ["heatmap", fixtures.ordersByWeekdayAndHour],
+    ["boxplot", () => fixtures.rawOrders(200)],
+    ["sankey", fixtures.ordersByChannelAndCategory],
+    ["radar", fixtures.revenueByCategoryAndYear],
+    ["map", fixtures.customersByCity],
+  ];
+  for (const [id, made] of unread) {
+    it(`a ${id} that doubles its values fails: it hands Herceg values the result does not hold`, async () => {
+      const result = made();
+      const mutant = await changed(id, (input, build) => build(over(input, doubled(result))));
+      expect(faultsOf(mutant, id, result, {})).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/hands Herceg \d+ rows the result does not hold/),
+        ]),
+      );
+    });
+  }
+});
+
+describe("a panel made to be untried", () => {
+  it("one with a control no setting tried sets fails: every control, each series' among them, is tried", async () => {
+    const own = (await registry.load("bar")) as VisualizationImplementation;
+    const result = byTeamAndRegion();
+    const stats = resultStats(result);
+    const first = drawWith(own, "bar", result, { x: "team", series: "region" }, staticContext());
+    const tried = settingsToTry(own, "bar", result, stats, first);
+    expect(untriedControls(own.panel, tried)).toEqual([]);
+    // A number of its own, and a toggle set for each series, that the suite has no setting for.
+    const panel: SettingsPanel = {
+      sections: [
+        ...own.panel.sections.map((section) => ({
+          ...section,
+          controls: section.controls.map((control) =>
+            control.kind === "per-series"
+              ? {
+                  ...control,
+                  controls: [
+                    ...control.controls,
+                    { kind: "number" as const, key: "width", label: "Width" },
+                  ],
+                }
+              : control,
+          ),
+        })),
+        {
+          title: "More",
+          controls: [{ kind: "number", key: "untried", label: "Untried" }],
+        },
+      ],
+    };
+    expect(untriedControls(panel, tried)).toEqual(["seriesSettings.width", "untried"]);
   });
 });

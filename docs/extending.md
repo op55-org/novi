@@ -324,24 +324,53 @@ its own: `describeEveryVisualization(registry)` in
 sample shop's results) and a cross of what goes wrong (`test/cross.ts`:
 names, times, numbers, and bins as groupings, alone and in pairs, two
 times among them; one or two measures, both adding up, one, or neither; a
-value missing in each column in turn; negative and zero values; a group
-on two rows; a row left out, so series do not cover the same positions;
-a period with no rows; a result cut short), for every result it says it
-fits, drawn with no settings, with each option of its panel's choices and
-toggles, and with each of its `variations`, a visualization:
+value missing in each column in turn; negative and zero values; both
+signs in every stack; a group on two rows; a row left out, so series do
+not cover the same positions; a period with no rows; a result cut short),
+for every result it says it fits, a visualization is drawn with no
+settings, with each option of its panel's choices and toggles, and with
+settings the suite makes from that drawing: text in every text setting; a
+title, a color of the suite's, and each option of each choice for every
+series; a title and a format for every column; every column it chose
+saved, with a title for each; for each picker it leaves empty, the first
+column the picker offers, and the settings for each series that choice
+draws. Then with each of its `variations`. Every control of its panel,
+those set for each series and column among them, is set by one of
+these, or the suite fails naming it. Drawn so, a visualization:
 
 - draws, as Herceg's static renderer (or its renderer's `toSVG`) accepts;
 - draws every row or counts it in its issues (`test/accounting.ts`, by
   what each mark hands Herceg and Herceg's documented rules);
+- hands Herceg the result's values exactly (`test/prepared.ts`): every
+  row of every data mark's table is a row of the result, each field the
+  mark reads holding its value digit for digit (pixels cannot tell 100
+  from 100.4). A row the drawing declares filled in holds no amount, a
+  pie's "Other" holds the sum of what it gathers, and a bin the query
+  made may stand anywhere in its bin. This holds for every mark, those
+  whose drawing is not read among them;
 - draws what the numbers are (`test/read.ts`): each mark is read back
   from the SVG Herceg draws (`test/drawn.ts`) and compared, row by row,
   with the result's own values, never with what the visualization
   computed. Each value not counted as left out has its mark with its
   value (a bar's length, a point's place, an area's thickness, a slice's
   share, a cell's text), nothing is drawn that stands for no value, no
-  bar covers another, nothing passes the plot unsaid, a line follows its
-  axis' order, every mark is declared, and each issue is in the chart's
-  description in the notice's words;
+  bar covers another, a line follows its axis' order, every mark is
+  declared, and each issue is in the chart's description in the notice's
+  words;
+- draws each row where it belongs (`test/placed.ts`): a bar in the band
+  the axis names for its place (by the name written there, or Herceg's
+  order where none is), from its bottom to its top in a stack; each
+  series' marks (bars, lines, areas, points, slices) in that series'
+  color; each legend entry naming the series drawn in its swatch's
+  color. The names are the suite's own, from the result and the settings
+  stored (titles, formats, missing text), never the drawing's. A color
+  saved for a series is the one it is drawn in, or a notice says why not;
+- says what a set end cuts off, counted by the suite's own arithmetic
+  (each row's reach along the value axis, a stack's layers in legend
+  order) against the count its issues give. A row cut off is still read
+  as far as the plot shows it: a cut never switches a comparison off;
+- is read the same with its value axis hidden: the marks are read
+  against the same chart drawn with the axis shown;
 - says each of its notices in its export too, and nothing that the table
   of notices (`test/notices.ts`) does not hold, each with a state that
   says it: a new notice is read before it ships;
@@ -359,7 +388,7 @@ declares:
 | Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description and the export |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Save each chosen column with a title and each series with a name, then take the column away |
-| `variations` covering every number of the panel | Draw each result with the settings that change it |
+| `variations` covering every number and band list of the panel, and a choice of a column that draws series where the suite's first choice cannot (a map colored by its one grouping) | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
@@ -376,7 +405,12 @@ for. A mark the accounting's rules do not cover fails until
 The checker is itself tested by charts made to be wrong
 (`test/mutants.test.ts`): one that scales its values, draws nothing,
 drops a row, covers a bar with another, draws its rows in another order,
-clips its bars unsaid, or draws a mark it does not declare. Each must
+clips its bars unsaid, or draws a mark it does not declare; one whose
+axis names A's bar B, B's C, and C's A; one whose legend swaps two
+series' names; one that hands Herceg 100 for 100.4; one that doubles its
+values and says a row is cut off; one that doubles them only with its
+value axis hidden; a heatmap, a box plot, a Sankey, a radar, and a map
+that double theirs; and a panel with a control no setting sets. Each must
 fail, for the reason it is wrong.
 
 A visualization registered from outside the package runs the suite in one

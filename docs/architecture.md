@@ -1463,11 +1463,12 @@ How each visualization draws a missing measure:
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
-Herceg's own rules, and `packages/viz/test/read.ts` the SVG Herceg draws
-of it against the result's values, row by row; every visualization in the
-registry is checked to account for every row and draw what the numbers
-are, over the fixtures and a cross of what goes wrong, under every setting
-worth trying ([Tests](extending.md#tests)).
+Herceg's own rules, `prepared.ts` that it holds the result's values
+exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
+the result's values, row by row, each where its place and series say;
+every visualization in the registry is checked to account for every row
+and draw what the numbers are, over the fixtures and a cross of what goes
+wrong, under every setting a person can set ([Tests](extending.md#tests)).
 
 | Group | Visualizations |
 | --- | --- |

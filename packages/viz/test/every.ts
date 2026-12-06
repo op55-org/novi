@@ -1,12 +1,17 @@
 import type { Json, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  accepts,
   type ColumnControl,
   type Drawn,
   drawingToSVG,
   drawsAsImage,
   drawWith,
+  family,
+  fieldKind,
+  isAdditive,
   noticeTexts,
+  type PanelControl,
   type ResultStats,
   resultStats,
   type SettingsPanel,
@@ -32,8 +37,11 @@ const said = new Set<string>();
  * The suite every visualization of a registry is held to, without a test
  * of its own. Over every fixture and every result of the cross
  * (`cross.ts`) it says it fits, drawn with no settings, with each option of
- * its panel's choices and toggles, and with each setting it declares worth
- * trying (`variations`), each visualization:
+ * its panel's choices and toggles, with text in every text setting, with a
+ * title, a color, and each option of each choice for every series it
+ * draws, with a title and a format for every column, saved as it draws
+ * (every column it chose, a title for each), and with each setting it
+ * declares worth trying (`variations`), each visualization:
  *
  * - draws, as Herceg's static renderer (or its own `toSVG`) accepts: no
  *   setting a person can choose makes it throw, or refuse a result it fits;
@@ -43,7 +51,9 @@ const said = new Set<string>();
  * - writes no key, such as `EMPTY`, as text.
  *
  * Its marks are read from its drawing, or it is named in `unread` with why
- * they cannot be; every number of its panel is among its variations.
+ * they cannot be; every control of its panel, those set for each series
+ * and each column among them, is set by some setting tried, and the
+ * numbers and bands, which only it knows the ranges of, by its variations.
  *
  * Saved with every column it chose, and a title written for each, then
  * drawn where one of those columns is gone, it is refused naming the
@@ -66,7 +76,10 @@ export interface SuiteOptions {
 /**
  * The built-in visualizations whose marks the suite does not read from
  * their drawing, and why. Their rows are still accounted for by Herceg's
- * rules of what each mark places (`account`).
+ * rules of what each mark places (`account`), and their values held by
+ * what each mark hands Herceg, digit for digit (`prepared.ts`): a cell's
+ * color, a box's values, a flow's amount, a spoke's value, and a point's
+ * place and size are the result's, though their pixels are not read.
  */
 export const UNREAD: Readonly<Record<string, string>> = {
   heatmap: "Herceg draws a heatmap's cells as one raster image in its SVG.",
@@ -92,17 +105,221 @@ export function panelVariations(implementation: VisualizationImplementation): St
   return tried;
 }
 
-/** Every setting a result is drawn with: none, the panel's, and those the visualization declares. */
+/** Text the suite writes into every text setting. */
+const SUITE_TEXT = "Written by the suite";
+
+/** Colors the suite gives series, one after another: none of the palette's. */
+const SUITE_COLORS = ["#7a3fb2", "#2b8a3e", "#b4541a", "#1c6e8c", "#8c1c4a", "#5c6b00"];
+
+/** The controls of a panel, those set for each series or column as `key.inner`. */
+function controlsOf(panel: SettingsPanel): { path: string; control: PanelControl }[] {
+  return panel.sections.flatMap((section) =>
+    section.controls.flatMap((control) =>
+      control.kind === "per-series" || control.kind === "per-column"
+        ? control.controls.map((inner) => ({ path: `${control.key}.${inner.key}`, control: inner }))
+        : [{ path: control.key, control }],
+    ),
+  );
+}
+
+/**
+ * Settings the suite makes for a result as a visualization drew it with
+ * none: text in every text setting; for every series drawn, a title and
+ * a color of the suite's own, and each option of each choice; for every
+ * column, a title and a format its kind takes; the settings saved as it
+ * draws (`savedWithEveryColumn`); and, for each picker it leaves empty,
+ * the first column the picker offers, with the settings for each series
+ * that choice draws.
+ */
+function madeSettings(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  first: Drawn | undefined,
+  depth = 0,
+): StoredSettings[] {
+  const { panel } = implementation;
+  const made: StoredSettings[] = [];
+  const pickers = panel.sections.flatMap((section) =>
+    section.controls.filter((control): control is ColumnControl => control.kind === "column"),
+  );
+  if (first !== undefined && depth === 0) {
+    const saved = savedWithEveryColumn(panel, pickers, first);
+    const drawnSettings = first.settings as Record<string, unknown>;
+    // Columns another picker of one column chose; a list (a table's order) may share them.
+    const chosen = new Set(
+      pickers.flatMap((picker) => {
+        const value = drawnSettings[picker.key];
+        return picker.max === 1 && typeof value === "string" ? [value] : [];
+      }),
+    );
+    for (const picker of pickers) {
+      const value = drawnSettings[picker.key];
+      if (value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+        continue;
+      }
+      const offered = result.columns.filter((one) =>
+        accepts(picker.accepts, {
+          role: one.role,
+          family: family(one),
+          semanticType: one.semanticType,
+          additive: isAdditive(one),
+        }),
+      );
+      const column = offered.find((one) => !chosen.has(one.name));
+      if (column === undefined) continue;
+      const choice: StoredSettings = {
+        ...saved,
+        [picker.key]: picker.max === 1 ? column.name : [column.name],
+      };
+      made.push(choice);
+      // What the choice draws, set for each series it draws.
+      let next: Drawn | undefined;
+      try {
+        next = drawWith(implementation, id, result, choice, staticContext());
+      } catch {
+        // Its failure is reported where it is tried.
+      }
+      if (next !== undefined) {
+        for (const more of madeSettings(implementation, id, result, next, depth + 1)) {
+          if (more.seriesSettings !== undefined) made.push({ ...choice, ...more });
+        }
+      }
+    }
+  }
+  const texts = controlsOf(panel).filter(
+    ({ path, control }) => !path.includes(".") && control.kind === "text",
+  );
+  if (texts.length > 0) {
+    made.push(Object.fromEntries(texts.map(({ control }) => [control.key, SUITE_TEXT])));
+  }
+  const series = first?.drawing.kind === "chart" ? first.drawing.series : [];
+  for (const section of panel.sections) {
+    for (const control of section.controls) {
+      if (control.kind === "per-series" && series.length > 0) {
+        const each = (own: (index: number) => Record<string, Json>) =>
+          Object.fromEntries(series.map((entry, index) => [entry.key, own(index)]));
+        made.push({
+          [control.key]: each((index) => ({
+            ...(control.controls.some((inner) => inner.kind === "text")
+              ? { title: `${SUITE_TEXT} ${index + 1}` }
+              : {}),
+            ...(control.controls.some((inner) => inner.kind === "color")
+              ? { color: SUITE_COLORS[index % SUITE_COLORS.length] ?? "" }
+              : {}),
+          })),
+        });
+        for (const inner of control.controls) {
+          if (inner.kind !== "choice") continue;
+          for (const option of inner.options) {
+            made.push({ [control.key]: each(() => ({ [inner.key]: option.value })) });
+          }
+        }
+      }
+      if (control.kind === "per-column") {
+        made.push({
+          [control.key]: Object.fromEntries(
+            result.columns.map((column) => [
+              column.name,
+              {
+                title: `${SUITE_TEXT}: ${column.displayName}`,
+                display: displayFor(fieldKind(column)),
+              },
+            ]),
+          ),
+        });
+      }
+    }
+  }
+  if (first !== undefined && depth === 0) made.push(savedWithEveryColumn(panel, pickers, first));
+  return made;
+}
+
+/** A display a column of a kind takes: a format and a missing text, or a missing text alone. */
+function displayFor(kind: "number" | "time" | "category"): Record<string, Json> {
+  switch (kind) {
+    case "number":
+      return { format: { maximumFractionDigits: 1 }, missing: "Not given" };
+    case "time":
+      return { format: { time: "%Y-%m-%d" }, missing: "Not given" };
+    case "category":
+      return { missing: "Not given" };
+  }
+}
+
+/**
+ * Every setting a result is drawn with: none, the panel's options, the
+ * suite's own (`madeSettings`, from the drawing with none), and those
+ * the visualization declares.
+ */
 export function settingsToTry(
   implementation: VisualizationImplementation,
+  id: string,
   result: ResultSet,
   stats: ResultStats,
+  first?: Drawn,
 ): StoredSettings[] {
+  const declared = implementation.variations?.(result.columns, stats) ?? [];
   return [
     {},
     ...panelVariations(implementation),
-    ...(implementation.variations?.(result.columns, stats) ?? []),
+    ...madeSettings(implementation, id, result, first),
+    ...declared,
+    ...declared.flatMap((variation) => seriesSettingsOf(implementation, id, result, variation)),
   ];
+}
+
+/**
+ * The settings for each series a declared variation draws, with it, where
+ * it chooses the column the series come from and draws with none.
+ */
+function seriesSettingsOf(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  variation: StoredSettings,
+): StoredSettings[] {
+  const owner = implementation.panel.sections.some((section) =>
+    section.controls.some(
+      (control) =>
+        control.kind === "column" &&
+        control.key in variation &&
+        (control.owns ?? []).includes("seriesSettings"),
+    ),
+  );
+  if (!owner || variation.seriesSettings !== undefined) return [];
+  let drawn: Drawn;
+  try {
+    drawn = drawWith(implementation, id, result, variation, staticContext());
+  } catch {
+    // Its failure is reported where it is tried.
+    return [];
+  }
+  return madeSettings(implementation, id, result, drawn, 1)
+    .filter((made) => made.seriesSettings !== undefined)
+    .map((made) => ({ ...variation, ...made }));
+}
+
+/**
+ * The controls of a panel no setting tried sets: by key, and those set
+ * for each series or column as `key.inner`, set where any series' or
+ * column's entry holds it. Every control a person can set is tried.
+ */
+export function untriedControls(panel: SettingsPanel, tried: readonly StoredSettings[]): string[] {
+  const set = new Set<string>();
+  for (const settings of tried) {
+    for (const [key, value] of Object.entries(settings)) {
+      set.add(key);
+      if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+      for (const entry of Object.values(value)) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+        for (const inner of Object.keys(entry)) set.add(`${key}.${inner}`);
+      }
+    }
+  }
+  return controlsOf(panel)
+    .map(({ path }) => path)
+    .filter((path) => !set.has(path));
 }
 
 /**
@@ -148,8 +365,37 @@ export function faultsOf(
       );
     }
   }
-  failures.push(...drawingFaults(drawing, result));
+  failures.push(...colorFaults(drawn, settings));
+  failures.push(...drawingFaults(drawing, result, settings));
   return failures;
+}
+
+/**
+ * A color saved for a series is the color it is drawn in (the chart's
+ * color scale, which its marks and its legend take), or a notice says it
+ * could not be used. Its marks' colors are read against that scale
+ * (`read.ts`).
+ */
+function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
+  const { drawing } = drawn;
+  const saved = stored.seriesSettings;
+  if (drawing.kind !== "chart" || saved === null || typeof saved !== "object") return [];
+  if (Array.isArray(saved)) return [];
+  const scale = drawing.options.scales?.color;
+  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const said = noticeTexts(drawn.notices).join(" ");
+  const faults: string[] = [];
+  for (const series of drawing.series) {
+    const own = saved[series.key];
+    const color =
+      own !== null && typeof own === "object" && !Array.isArray(own) ? own.color : undefined;
+    if (typeof color !== "string") continue;
+    const shown = String(map[series.key] ?? series.color).toLowerCase();
+    if (shown !== color.toLowerCase() && !said.includes(`Color of ${series.label}`)) {
+      faults.push(`${series.label} is drawn in ${shown}, not the ${color} saved for it`);
+    }
+  }
+  return faults;
 }
 
 /** Whether the suite reads a drawing's marks: tiles, tables, pivots, and charts of marks it reads. */
@@ -186,35 +432,47 @@ export function describeEveryVisualization(
       it(`${definition.id} draws every row or counts it, and draws what the numbers are`, async () => {
         const implementation = await definition.load();
         const failures: string[] = [];
-        const numbers = new Set<string>();
+        const tried: StoredSettings[] = [];
+        const declared: StoredSettings[] = [];
         let read = true;
         for (const { name, result } of results) {
           const stats = resultStats(result);
           if (!definition.suitability(result.columns, stats).fits) continue;
-          for (const settings of settingsToTry(implementation, result, stats)) {
-            for (const key of Object.keys(settings)) numbers.add(key);
+          let first: Drawn | undefined;
+          try {
+            first = drawWith(implementation, definition.id, result, {}, staticContext(), stats);
+            read &&= marksRead(first);
+          } catch {
+            // Its failure is reported below.
+          }
+          declared.push(...(implementation.variations?.(result.columns, stats) ?? []));
+          for (const settings of settingsToTry(
+            implementation,
+            definition.id,
+            result,
+            stats,
+            first,
+          )) {
+            tried.push(settings);
             const label =
               Object.keys(settings).length === 0 ? name : `${name} ${JSON.stringify(settings)}`;
             for (const fault of faultsOf(implementation, definition.id, result, settings, stats)) {
               failures.push(`${label}: ${fault}`);
             }
           }
-          try {
-            read &&= marksRead(
-              drawWith(implementation, definition.id, result, {}, staticContext(), stats),
-            );
-          } catch {
-            // Its failure is reported above.
-          }
         }
         expect(failures).toEqual([]);
-        // Every number a person can set is tried.
-        const unset = implementation.panel.sections.flatMap((section) =>
-          section.controls.flatMap((control) =>
-            control.kind === "number" && !numbers.has(control.key) ? [control.key] : [],
-          ),
+        // Every control a person can set is tried; numbers and bands by its variations.
+        const { panel } = implementation;
+        expect(untriedControls(panel, tried), "controls of the panel no setting sets").toEqual([]);
+        const ranged = controlsOf(panel).flatMap(({ path, control }) =>
+          control.kind === "number" || control.kind === "bands" ? [path] : [],
         );
-        expect(unset, "numbers of the panel no variation sets").toEqual([]);
+        const unset = untriedControls(
+          { sections: [{ title: "", controls: panel.sections.flatMap((one) => one.controls) }] },
+          declared,
+        ).filter((path) => ranged.includes(path));
+        expect(unset, "numbers and bands of the panel no variation sets").toEqual([]);
         // Its marks are read, or it is named with why not; never named once they are.
         if (read) {
           expect(unread[definition.id], "named as unread, yet its marks are read").toBeUndefined();

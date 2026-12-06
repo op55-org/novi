@@ -1,0 +1,548 @@
+import { type Json, type ResultSet, valueAt } from "@novi/core";
+import type { ChartConfig } from "herceg";
+import { displayOf } from "herceg/fields";
+import { missingText } from "../src/fields.ts";
+import {
+  type ChartDrawing,
+  type ColumnSettings,
+  chartToSVG,
+  columnNamed,
+  EMPTY,
+  fieldKind,
+  fieldRules,
+  type MarkInfo,
+  type StoredSettings,
+} from "../src/index.ts";
+import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
+
+/**
+ * Where a chart's marks stand, by the rows they stand for. The suite
+ * names the result's values itself, from the result and the settings
+ * stored (never from what the drawing wrote), and reads from the drawing:
+ * which band of a category or time axis each bar stands in, against the
+ * name the axis writes there; the color each row's mark is drawn in; the
+ * legend's names against its colors; the rows a set end cuts off, counted
+ * by the suite's own arithmetic; and a hidden value axis, read off the
+ * same chart drawn with that axis shown.
+ */
+
+/** A data mark of a chart: its spec, and what the drawing says it draws. */
+export interface DataMark {
+  spec: Spec;
+  info: MarkInfo;
+}
+
+/** A result's value of a column at a row: as it is, or null. */
+export function rowValue(
+  result: ResultSet,
+  name: string,
+  row: number,
+): string | number | boolean | null {
+  const data = result.data[result.columns.findIndex((column) => column.name === name)];
+  return data === undefined ? null : valueAt(data, row);
+}
+
+/** A value as a chart's table keys it: text, digits, `true` or `false`, or the empty group's key. */
+export function keyOf(value: string | number | boolean | null): string {
+  if (value === null || (typeof value === "number" && Number.isNaN(value))) return EMPTY;
+  return String(value);
+}
+
+/** Whether a result has a column. */
+export const hasColumn = (result: ResultSet, name: string) =>
+  result.columns.some((column) => column.name === name);
+
+/** An object stored under a key, or undefined. */
+function objectAt(value: Json | undefined): Record<string, Json> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+
+/** The column settings stored, as the suite reads them: titles that are text, displays that are objects. */
+function storedColumns(stored: StoredSettings): Record<string, ColumnSettings> {
+  const out: Record<string, ColumnSettings> = {};
+  for (const [name, value] of Object.entries(objectAt(stored.columns) ?? {})) {
+    const entry = objectAt(value);
+    if (entry === undefined) continue;
+    const own: ColumnSettings = {};
+    if (typeof entry.title === "string") own.title = entry.title;
+    const display = objectAt(entry.display);
+    if (display !== undefined) own.display = display;
+    out[name] = own;
+  }
+  return out;
+}
+
+/** A person's title for a series, where the settings stored give one. */
+function seriesTitle(stored: StoredSettings, key: string): string | undefined {
+  const title = objectAt(objectAt(stored.seriesSettings)?.[key])?.title;
+  return typeof title === "string" && title.trim() !== "" ? title : undefined;
+}
+
+/**
+ * The names a drawing should write for a result's values and measures:
+ * a value as its column's display writes it (its title, for a series,
+ * where one is stored), the empty group by the column's missing text or
+ * "(empty)", a measure by its series' or its column's title, else its
+ * display name.
+ */
+export interface Naming {
+  value(field: string, key: string, series?: boolean): string;
+  measure(name: string): string;
+}
+
+export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
+  const columns = storedColumns(stored);
+  const rules = fieldRules(result.columns, columns);
+  const where = { locale: "en-US", timeZone: result.timeZone ?? "UTC" };
+  return {
+    value(field, key, series = false) {
+      const titled = series ? seriesTitle(stored, key) : undefined;
+      if (titled !== undefined) return titled;
+      if (key === OTHER) return "Other";
+      const column = columnNamed(result.columns, field);
+      const kind = column === undefined ? "category" : fieldKind(column);
+      if (kind === "category") {
+        return displayOf(rules, { field, kind: "category" }, where).text(key);
+      }
+      // A number's or a time's empty group: its missing text, as a name.
+      if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
+      return displayOf(rules, { field, kind }, where).text(Number(key));
+    },
+    measure(name) {
+      const title = columns[name]?.title?.trim();
+      return (
+        seriesTitle(stored, name) ??
+        (title === undefined || title === "" ? undefined : title) ??
+        columnNamed(result.columns, name)?.displayName ??
+        name
+      );
+    },
+  };
+}
+
+/** The field whose values are a mark's series: its series, or the field its colors encode. */
+export function seriesField(spec: Spec): string | undefined {
+  const series = fieldOf(spec, "series");
+  if (series !== undefined) return series;
+  const encode = spec.encode;
+  if (encode !== null && typeof encode === "object" && "color" in encode) {
+    return fieldOf(encode as Spec, "color");
+  }
+  return undefined;
+}
+
+/** The fields whose values a mark draws along its value axis. */
+export function valueFields(spec: Spec): string[] {
+  return fieldsOf(spec, spec.orient === "y" ? "x" : "y");
+}
+
+/** A chart's color scale: its colors by key, and the keys in its order (the legend's). */
+function colorScaleOf(options: ChartConfig): { map: Record<string, string>; order: string[] } {
+  const scale = options.scales?.color;
+  const map: Record<string, string> = {};
+  const own = scale && "map" in scale && scale.map ? scale.map : {};
+  for (const [key, color] of Object.entries(own)) {
+    if (typeof color === "string") map[key] = color.toLowerCase();
+  }
+  const domain = scale && "domain" in scale && Array.isArray(scale.domain) ? scale.domain : [];
+  return { map, order: domain.map(String) };
+}
+
+/**
+ * The color a mark draws a row's value of a field in: its own color, else
+ * its series' color in the chart's color scale (a series of the result's
+ * values), else the field's. Undefined where the drawing's colors cannot
+ * be told from the result: a series of names the chart made.
+ */
+export function colorOf(
+  { spec }: DataMark,
+  options: ChartConfig,
+  result: ResultSet,
+  row: number,
+  field: string,
+): string | undefined {
+  if (typeof spec.color === "string") return spec.color.toLowerCase();
+  const { map } = colorScaleOf(options);
+  const series = seriesField(spec);
+  if (series !== undefined && !hasColumn(result, series)) return undefined;
+  return map[series === undefined ? field : keyOf(rowValue(result, series, row))];
+}
+
+/** A row's value of a field as a mark draws it: where along the value axis, and in what color. */
+export interface Placed {
+  row: number;
+  field: string;
+  /** Its place along the position axis, as the table keys it ("" where the mark has none). */
+  at: string;
+  value: number;
+  /** Where it reaches along the value axis: a bar's or a layer's bottom and top, a point's value at both. */
+  low: number;
+  high: number;
+  color: string | undefined;
+}
+
+/**
+ * Each row's value of each field a mark draws along its value axis, where
+ * the mark places it, by Herceg's rules (its guide "Marks", "Areas and
+ * stacks"): a category always has a place, a number or time where it is
+ * finite; a stack lays its layers in legend order (fields in the order
+ * given, series in the color scale's order), positive values up from zero
+ * and negative ones down, and "fill" takes shares of each place's
+ * positive total.
+ */
+export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet): Placed[] {
+  const { spec, info } = mark;
+  const horizontal = spec.orient === "y";
+  const position = fieldOf(spec, horizontal ? "y" : "x");
+  const fields = valueFields(spec).filter((field) => hasColumn(result, field));
+  const series = seriesField(spec);
+  const fill = spec.stack === "fill";
+  const stacked = spec.stack === true || fill;
+  const point = spec.type === "line" || spec.type === "point";
+  const { order } = colorScaleOf(options);
+  const kind = (field: string) => {
+    try {
+      return info.table.kind(field);
+    } catch {
+      return undefined;
+    }
+  };
+  const along = position !== undefined && kind(position) !== "category";
+  const out: (Placed & { layer: number })[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    const place = position === undefined ? null : rowValue(result, position, row);
+    if (along && !(typeof place === "number" && Number.isFinite(place))) continue;
+    fields.forEach((field, index) => {
+      const value = rowValue(result, field, row);
+      if (typeof value !== "number" || !Number.isFinite(value)) return;
+      const key =
+        series !== undefined && hasColumn(result, series)
+          ? keyOf(rowValue(result, series, row))
+          : undefined;
+      const layer = key === undefined ? index : order.indexOf(key);
+      out.push({
+        row,
+        field,
+        at: position === undefined ? "" : keyOf(place),
+        value,
+        low: point ? value : Math.min(0, value),
+        high: point ? value : Math.max(0, value),
+        color: colorOf(mark, options, result, row, field),
+        layer: layer < 0 ? order.length : layer,
+      });
+    });
+  }
+  if (!stacked) return out;
+  const wholes = new Map<string, number>();
+  if (fill) {
+    for (const { at, value } of out) if (value > 0) wholes.set(at, (wholes.get(at) ?? 0) + value);
+  }
+  const up = new Map<string, number>();
+  const down = new Map<string, number>();
+  for (const own of [...out].sort((a, b) => a.layer - b.layer || a.row - b.row)) {
+    const value = own.value / (fill ? wholes.get(own.at) || 1 : 1);
+    const map = value >= 0 ? up : down;
+    const base = map.get(own.at) ?? 0;
+    map.set(own.at, base + value);
+    own.low = Math.min(base, base + value);
+    own.high = Math.max(base, base + value);
+  }
+  return out;
+}
+
+/**
+ * A chart's bars by the place each stands at. Along a category axis,
+ * Herceg lays its places in even bands in its order (the axis' domain,
+ * else the first table's dictionary of the values its rows hold), and
+ * leaves a series' slot empty where a place lacks it: a bar stands at the
+ * name the axis writes nearest it where the axis names every place it
+ * draws, else in the band whose middle is nearest it. Along a number or
+ * time axis, the bars are split at the widest gaps (`bandsOf`), and take
+ * their places in ascending order. Undefined where the bands cannot be
+ * told apart.
+ */
+export function barsByPlace<B extends Rect>(
+  boxes: readonly B[],
+  read: DrawingRead,
+  mark: DataMark,
+  options: ChartConfig,
+  keys: ReadonlySet<string>,
+  naming: Naming,
+): Map<string, B[]> | undefined {
+  const horizontal = mark.spec.orient === "y";
+  const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
+  const table = mark.info.table;
+  const categorical = (() => {
+    try {
+      return table.kind(position) === "category";
+    } catch {
+      return false;
+    }
+  })();
+  const middle = (box: B) => (horizontal ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2);
+  const out = new Map<string, B[]>();
+  const add = (key: string, box: B) => out.set(key, [...(out.get(key) ?? []), box]);
+  const nearest = (centers: readonly { key: string; at: number }[], box: B) =>
+    centers.reduce((best, center) =>
+      Math.abs(center.at - middle(box)) < Math.abs(best.at - middle(box)) ? center : best,
+    ).key;
+  if (keys.size === 0) return out;
+  if (!categorical) {
+    const bands = bandsOf(boxes, horizontal, keys.size);
+    if (bands === undefined) return undefined;
+    const ordered = [...keys].sort((a, b) => Number(a) - Number(b));
+    bands.forEach((band, index) => {
+      for (const box of band) add(ordered[index] ?? "", box);
+    });
+    return out;
+  }
+  // The names the axis writes, where it names every place drawn once.
+  const named = new Map<string, number[]>();
+  for (const label of axisNames(read, horizontal, position, keys, naming)) {
+    for (const key of label.keys.length === 1 ? label.keys : []) {
+      named.set(key, [...(named.get(key) ?? []), label.at]);
+    }
+  }
+  if ([...keys].every((key) => named.get(key)?.length === 1)) {
+    const centers = [...named].map(([key, [at = 0]]) => ({ key, at }));
+    for (const box of boxes) add(nearest(centers, box), box);
+    return out;
+  }
+  // Even bands across the plot, in Herceg's order.
+  const plot = read.plots[0];
+  if (plot === undefined) return undefined;
+  const axis = horizontal ? options.y : options.x;
+  const places =
+    axis !== undefined && "domain" in axis && Array.isArray(axis.domain)
+      ? axis.domain.map(String)
+      : (() => {
+          const { codes, dictionary } = table.categories(position);
+          const used = new Set(codes);
+          return dictionary.filter((_, code) => used.has(code));
+        })();
+  const [from, to] = horizontal ? [plot.y0, plot.y1] : [plot.x0, plot.x1];
+  const step = (to - from) / Math.max(1, places.length);
+  const centers = places.map((key, index) => ({ key, at: from + (index + 0.5) * step }));
+  if (centers.length === 0) return undefined;
+  for (const box of boxes) add(nearest(centers, box), box);
+  return out;
+}
+
+/**
+ * The names a category axis writes beside the plot, less the legend's:
+ * where each stands along the axis, and the places whose name it is (a
+ * name cut short with "…" is every place's whose name it starts).
+ */
+function axisNames(
+  read: DrawingRead,
+  horizontal: boolean,
+  position: string,
+  keys: ReadonlySet<string>,
+  naming: Naming,
+): { at: number; keys: string[] }[] {
+  const plot = read.plots[0];
+  if (plot === undefined) return [];
+  const legend = new Set(read.legend.map((entry) => `${entry.x},${entry.y}`));
+  const byName = new Map<string, string[]>();
+  for (const key of keys) {
+    const name = naming.value(position, key);
+    byName.set(name, [...(byName.get(name) ?? []), key]);
+  }
+  return read.labels
+    .filter(
+      (label) =>
+        !legend.has(`${label.x},${label.y}`) &&
+        (horizontal ? label.x <= plot.x0 : label.y >= plot.y1),
+    )
+    .map((label) => {
+      const text = label.text;
+      const own = text.endsWith("…")
+        ? [...byName].flatMap(([name, each]) => (name.startsWith(text.slice(0, -1)) ? each : []))
+        : (byName.get(text) ?? []);
+      return { at: horizontal ? label.y : label.x, keys: own };
+    })
+    .filter((label) => label.keys.length > 0);
+}
+
+/**
+ * Boxes grouped into `count` bands along the axis across them: split at
+ * the widest gaps between one box's end and the next one's start, which
+ * are the gaps between bands (bars of one band stack, or stand side by
+ * side a few pixels apart). In the axis' order; undefined where there are
+ * fewer gaps than bands need.
+ */
+export function bandsOf<B extends Rect>(
+  boxes: readonly B[],
+  horizontal: boolean,
+  count: number,
+): B[][] | undefined {
+  const from = (box: B) => (horizontal ? box.y0 : box.x0);
+  const to = (box: B) => (horizontal ? box.y1 : box.x1);
+  const sorted = [...boxes].sort((a, b) => from(a) - from(b) || to(a) - to(b));
+  if (count === 0 || sorted.length < count) return undefined;
+  const gaps: { at: number; width: number }[] = [];
+  let end = Number.NEGATIVE_INFINITY;
+  sorted.forEach((box, index) => {
+    if (index > 0) gaps.push({ at: index, width: from(box) - end });
+    end = Math.max(end, to(box));
+  });
+  const cuts = gaps
+    .sort((a, b) => b.width - a.width)
+    .slice(0, count - 1)
+    .filter((gap) => gap.width > 0.6)
+    .map((gap) => gap.at)
+    .sort((a, b) => a - b);
+  if (cuts.length !== count - 1) return undefined;
+  const bands: B[][] = [];
+  let start = 0;
+  for (const cut of [...cuts, sorted.length]) {
+    bands.push(sorted.slice(start, cut));
+    start = cut;
+  }
+  return bands;
+}
+
+/**
+ * Faults of a chart's legend: each entry's name against the series drawn
+ * in its swatch's color, named as the result and the settings stored name
+ * it. An entry of a color no series is drawn in is a legend of something
+ * else (bubbles' sizes), and a series of names the chart made is not
+ * named from the result: neither is read.
+ */
+export function legendFaults(
+  read: DrawingRead,
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+): string[] {
+  const measures = new Set(marks.flatMap(({ spec }) => valueFields(spec)));
+  const fields = marks.map(({ spec }) => seriesField(spec) ?? fieldOf(spec, "category"));
+  const field = fields.find((each) => each !== undefined);
+  const faults: string[] = [];
+  for (const entry of read.legend) {
+    const fill = entry.fill.toLowerCase();
+    const series = drawing.series.filter((each) => each.color.toLowerCase() === fill);
+    if (series.length !== 1 || series[0] === undefined) continue;
+    const { key } = series[0];
+    const expected =
+      measures.has(key) && hasColumn(result, key)
+        ? naming.measure(key)
+        : field !== undefined && hasColumn(result, field)
+          ? naming.value(field, key, true)
+          : undefined;
+    if (expected === undefined) continue;
+    const shown = entry.text;
+    const fits = shown.endsWith("…") ? expected.startsWith(shown.slice(0, -1)) : shown === expected;
+    if (!fits) {
+      faults.push(`its legend names ${fill} “${shown}”; that color's series is “${expected}”`);
+    }
+  }
+  return faults;
+}
+
+/**
+ * Faults of the rows a chart says a set end cuts off, against the suite's
+ * own count: each row's reach along the value axis (`placedOf`), past the
+ * ends set for the axis, and a gauge's value past its dial's ends. A chart
+ * says what it cuts off, and nothing it does not.
+ */
+export function cutFaults(
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  result: ResultSet,
+): string[] {
+  const declared = (drawing.issues ?? [])
+    .filter((issue) => issue.reason === "cut-off")
+    .reduce((sum, issue) => sum + issue.rows, 0);
+  let counted = 0;
+  for (const { spec } of marks) {
+    if (spec.type !== "gauge") continue;
+    const field = fieldOf(spec, "value");
+    const value = field === undefined ? null : rowValue(result, field, 0);
+    const min = typeof spec.min === "number" ? spec.min : 0;
+    const max = typeof spec.max === "number" ? spec.max : 100;
+    // An endless value is drawn at the dial's end it passes.
+    if (typeof value === "number" && !Number.isNaN(value) && past(value, value, min, max)) {
+      counted++;
+    }
+  }
+  const along = marks.filter(
+    ({ spec }) =>
+      ["bar", "line", "area", "point"].includes(String(spec.type)) && spec.axis !== "right",
+  );
+  const horizontal = along.some(({ spec }) => spec.orient === "y");
+  const axis = horizontal ? drawing.options.x : drawing.options.y;
+  const domain = axis !== undefined && "domain" in axis ? axis.domain : undefined;
+  if (Array.isArray(domain) && typeof domain[0] === "number" && typeof domain[1] === "number") {
+    const [from, to] = [Math.min(domain[0], domain[1]), Math.max(domain[0], domain[1])];
+    // A row counts once, however many of its fields pass.
+    const rows = new Set<number>();
+    for (const mark of along) {
+      for (const own of placedOf(mark, drawing.options, result)) {
+        if (past(own.low, own.high, from, to)) rows.add(own.row);
+      }
+    }
+    counted += rows.size;
+  }
+  if (counted === declared) return [];
+  return [
+    `its issues say ${declared} ${declared === 1 ? "row is" : "rows are"} cut off; its ends cut off ${counted}`,
+  ];
+}
+
+/** Whether a reach passes ends, beyond a hair of their span. */
+function past(low: number, high: number, from: number, to: number): boolean {
+  const slack = Math.abs(to - from) * 1e-9;
+  return low < from - slack || high > to + slack;
+}
+
+/**
+ * A chart read with its hidden value axes read another way: each from the
+ * same chart drawn with that axis shown, the value at a pixel taken from
+ * the shown axis' ticks across the plot each draws. Showing an axis moves
+ * the plot's edges, not what the marks stand for, so a mark's place
+ * across its plot reads the same value in both; a chart that drew other
+ * values when its axis is hidden is read as drawing them.
+ */
+export function withHiddenAxesRead(
+  drawing: ChartDrawing,
+  read: DrawingRead,
+  size: { width: number; height: number },
+): DrawingRead {
+  const { options } = drawing;
+  const hidden = (axis: { show?: unknown } | undefined) => axis?.show === false;
+  const keys = (["x", "y"] as const).filter((key) => hidden(options[key]));
+  if (keys.length === 0) return read;
+  const shownOptions: ChartConfig = {
+    ...options,
+    ...(hidden(options.x) ? { x: { ...options.x, show: true } } : {}),
+    ...(hidden(options.y) ? { y: { ...options.y, show: true } } : {}),
+  };
+  const shown = readDrawing(chartToSVG({ ...drawing, options: shownOptions }, size));
+  const plot = read.plots[0];
+  const shownPlot = shown.plots[0];
+  if (plot === undefined || shownPlot === undefined) return read;
+  const sides = new Set<AxisSide>(keys.map((key) => (key === "x" ? "x" : "left")));
+  return {
+    ...read,
+    hidden: (side, log) => {
+      if (!sides.has(side)) return undefined;
+      const own = axisMap(shown, side, log);
+      if (own === undefined) return undefined;
+      return side === "x"
+        ? (pixel) =>
+            own(
+              shownPlot.x0 +
+                ((pixel - plot.x0) * (shownPlot.x1 - shownPlot.x0)) / (plot.x1 - plot.x0),
+            )
+        : (pixel) =>
+            own(
+              shownPlot.y0 +
+                ((pixel - plot.y0) * (shownPlot.y1 - shownPlot.y0)) / (plot.y1 - plot.y0),
+            );
+    },
+  };
+}

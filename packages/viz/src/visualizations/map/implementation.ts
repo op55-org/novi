@@ -25,7 +25,12 @@ import {
   isMeasure,
   type VizColumn,
 } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  ChartDrawing,
+  SeriesInfo,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
 import world from "../../maps/world.json" with { type: "json" };
 import {
@@ -181,6 +186,13 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       },
       issues: reader.issues,
     };
+  },
+
+  variations(columns): StoredSettings[] {
+    // Colored by a grouping it would not color by itself: one of many values,
+    // or the one it names its points by.
+    const grouping = columns.find(isNameGrouping);
+    return grouping ? [{ color: grouping.name }] : [];
   },
 
   build(input): ChartDrawing {
