@@ -484,8 +484,11 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       output: (value, time) =>
         time === "instant" ? sql`DATE_FORMAT(${value}, '%Y-%m-%dT%H:%i:%s.%fZ')` : value,
     },
+    // Both sort missing values first ascending and last descending, so a
+    // descending key needs no other term (an aggregate is then computed
+    // once more, not twice).
     orderKey: (value, direction) =>
-      sql`(${value} IS NULL), ${value} ${raw(direction === "asc" ? "ASC" : "DESC")}`,
+      direction === "desc" ? sql`${value} DESC` : sql`(${value} IS NULL), ${value} ASC`,
     // `(c0 IS NULL)` reads an input's column c0 before the select's alias, and
     // MariaDB refuses an aggregate's alias there.
     orderByOutputs: "expression",

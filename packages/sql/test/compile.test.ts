@@ -111,7 +111,8 @@ describe("the SQL each dialect writes", () => {
         "WHERE (t0.`status` = ? AND (CONVERT(t0.`status` USING utf8mb4) COLLATE utf8mb4_0900_bin) = ?) AND ((t0.`created_at` >= CAST(? AS DATETIME(6))))",
         "GROUP BY 1, 2",
         // Outputs by their expressions: inside one, an alias names an input's column first.
-        `ORDER BY (SUM(t0.\`total\`) IS NULL), SUM(t0.\`total\`) DESC, (MIN(${month}) IS NULL), MIN(${month}) ASC, (MIN(${category}) IS NULL), MIN(${category}) ASC`,
+        // Missing values sort last descending already.
+        `ORDER BY SUM(t0.\`total\`) DESC, (${month} IS NULL), ${month} ASC, (${category} IS NULL), ${category} ASC`,
         "LIMIT 10",
       ].join("\n"),
     );

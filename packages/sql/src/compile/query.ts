@@ -617,17 +617,16 @@ export class QueryCompiler {
     const compiled: Compiled[] = [];
     /**
      * An output as the order refers to it: its alias, or its expression
-     * where the dialect says (`Dialect.orderByOutputs`); a grouping's is
-     * the same for its whole group, and is taken as an aggregate (`MIN`),
-     * which every engine accepts after grouping.
+     * where the dialect says (`Dialect.orderByOutputs`). A grouping's
+     * expression is the one the statement groups by, which is computed
+     * once a group; an aggregate around it would be computed once a row.
      */
     const outputRef = (index: number): Sql => {
       const value = compiled[index];
       if (value === undefined || dialect.orderByOutputs !== "expression") {
         return raw(outputAliases[index] ?? "NULL");
       }
-      const grouping = stage.grouped && index < stage.breakouts.length;
-      return grouping ? sql`MIN(${value.sql})` : value.sql;
+      return value.sql;
     };
     const compiler = new ExprCompiler(this.statement, {
       ...reader,

@@ -306,10 +306,11 @@ export interface Dialect extends RenderTarget {
   orderKey(value: Sql, direction: "asc" | "desc"): Sql;
   /**
    * How `ORDER BY` refers to a column of the select: by its alias, or by
-   * its expression (a grouping as `MIN` of it), for an engine where an
-   * alias inside an expression there names a column of the input with the
-   * same name first (`orderKey` writes one, `(c0 IS NULL)`), or that
-   * refuses an aggregate's alias there. `alias` where absent.
+   * its expression (a grouping's being the one the statement groups by,
+   * which the engine must accept there), for an engine where an alias
+   * inside an expression there names a column of the input with the same
+   * name first (`orderKey` writes one, `(c0 IS NULL)`), or that refuses an
+   * aggregate's alias there. `alias` where absent.
    */
   orderByOutputs?: "alias" | "expression" | undefined;
   /**
