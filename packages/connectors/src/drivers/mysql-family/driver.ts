@@ -417,14 +417,22 @@ class MysqlFamilyConnection implements Connection {
     return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
   };
 
-  async #acquire(control?: RunControl): Promise<PoolConnection> {
+  /**
+   * A connection of the pool, waited for as long as `wait` waits (a run's
+   * stop or a listing's cancel ends it); one that arrives after the wait
+   * ended is given back.
+   */
+  async #acquire(
+    wait: (connecting: Promise<PoolConnection>) => Promise<PoolConnection> = (connecting) =>
+      connecting,
+  ): Promise<PoolConnection> {
     const connecting = new Promise<PoolConnection>((resolve, reject) => {
       this.#pool.getConnection((error, connection) =>
         error ? reject(error) : resolve(connection),
       );
     });
     try {
-      return control === undefined ? await connecting : await untilStopped(connecting, control);
+      return await wait(connecting);
     } catch (error) {
       connecting.then((late) => late.release(), ignore);
       throw this.#translate(error);
@@ -514,26 +522,34 @@ class MysqlFamilyConnection implements Connection {
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const signal = options.signal;
     const session = sessionStatement({}, this.#server.timeLimit(CATALOG_LIMIT_MS));
+    const cancelled = () => new NoviError("query-cancelled", "Reading the tables was cancelled.");
     yield* readCatalog(
       async (sql, values) => {
-        const connection = await this.#acquire();
+        // Waiting for a place in the pool ends with the cancel too.
+        const connection = await this.#acquire((connecting) =>
+          untilAborted(connecting, signal, cancelled),
+        );
+        if (signal?.aborted) {
+          connection.release();
+          throw cancelled();
+        }
         let stopped = false;
         let stop = ignore;
         const aborted = new Promise<never>((_, reject) => {
           stop = () => {
             stopped = true;
             this.#kill(connection, Date.now() + CATALOG_LIMIT_MS, undefined);
-            reject(new NoviError("query-cancelled", "Reading the tables was cancelled."));
+            reject(cancelled());
           };
         });
         aborted.catch(ignore);
-        if (signal?.aborted) stop();
         signal?.addEventListener("abort", stop, { once: true });
         try {
-          await Promise.race([ask(connection, session), aborted]);
-          return await Promise.race([ask(connection, sql, values), aborted]);
+          await Promise.race([aborted, ask(connection, session)]);
+          return await Promise.race([aborted, ask(connection, sql, values)]);
         } catch (error) {
-          throw this.#translate(error);
+          // A statement stopped by the cancel fails as it ends; the cancel is what happened.
+          throw stopped ? cancelled() : this.#translate(error);
         } finally {
           signal?.removeEventListener("abort", stop);
           if (!stopped) connection.release();
@@ -570,7 +586,7 @@ class MysqlFamilyConnection implements Connection {
     const ended = () => this.#runs.delete(control);
     let connection: PoolConnection;
     try {
-      connection = await this.#acquire(control);
+      connection = await this.#acquire((connecting) => untilStopped(connecting, control));
     } catch (error) {
       ended();
       control.dispose();
@@ -681,6 +697,34 @@ function handshakeMessage(error: unknown): string | undefined {
         ? "CERT_HAS_EXPIRED"
         : "ERR_SSL_HANDSHAKE";
   return tlsMessage({ code });
+}
+
+/**
+ * `work`, unless `signal` aborts first: then `error()` at once. The work
+ * goes on and settles by itself; its outcome is then ignored.
+ */
+function untilAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  error: () => unknown,
+): Promise<T> {
+  if (signal === undefined) return work;
+  work.catch(ignore);
+  if (signal.aborted) return Promise.reject(error());
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(error());
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (failure: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(failure);
+      },
+    );
+  });
 }
 
 function convert(row: unknown, readings: readonly Reading[]): DriverValue[] {
