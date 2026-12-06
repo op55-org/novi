@@ -73,9 +73,12 @@ const INFINITE_DAYS = 2_147_483_647;
  * `collect`; binary goes on as its length, read without its content.
  *
  * Text is measured where DuckDB keeps it (`stringLengths`) before it is
- * converted: a value longer than the meter lets a row take in
- * (`ByteMeter.rowLimit`) is never made into a string, and goes on as an
- * `OversizeValue`. Lists, structs, and maps are converted before they are
+ * converted, and a row's texts are counted together: one that would take
+ * the row past what the meter lets a row take in (`ByteMeter.rowLimit`) is
+ * never made into a string, and goes on as an `OversizeValue`, so a row of
+ * many texts that each fit is held no further than one that does. Each
+ * value is converted by itself, so a text is not made because a list
+ * stands beside it. Lists, structs, and maps are converted before they are
  * measured.
  */
 export function chunkRows(
@@ -84,25 +87,30 @@ export function chunkRows(
   from: number,
   meter: ByteMeter,
 ): { rows: DriverValue[][]; next: number } {
-  const nested = types.some((type) => isNested(type.typeId));
   const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
   const vectors = types.map((_, c) => chunk.getColumnVector(c));
   const rows: DriverValue[][] = [];
   meter.begin();
   let r = from;
   while (r < chunk.rowCount) {
-    const json = nested ? chunk.convertRowValues(r, JsonDuckDBValueConverter) : null;
+    /** Bytes of this row's texts taken in so far. */
+    let taken = 0;
     const row = types.map((type, c): DriverValue => {
       const length = lengths[c]?.(r);
       if (length === null) return null;
       if (length !== undefined) {
         if (type.typeId === DuckDBTypeId.BLOB) return { byteLength: length };
         // At least its bytes and its quotes, as `valueBytes` counts text.
-        if (length + 3 > meter.rowLimit) return { oversize: length + 3 };
+        if (taken + length + 3 > meter.rowLimit) return { oversize: length + 3 };
+        taken += length + 3;
       }
       const value = vectors[c]?.getItem(r) ?? null;
       if (value === null) return null;
-      if (isNested(type.typeId)) return JSON.stringify(json?.[c] ?? null);
+      if (isNested(type.typeId)) {
+        return JSON.stringify(
+          JsonDuckDBValueConverter(value, type, JsonDuckDBValueConverter) ?? null,
+        );
+      }
       return driverValue(value, type.typeId);
     });
     rows.push(row);

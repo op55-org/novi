@@ -157,6 +157,46 @@ describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
   });
 });
 
+describe("DuckDB's reading of a row of large values", { timeout: 30_000 }, () => {
+  /** Runs `text` with a budget of `maxBytes`; the rows, and the length of each string DuckDB was asked to make. */
+  async function read(text: string, maxBytes: number) {
+    const connection = await duckdbDriver().connect({ dataFiles: csv }, context);
+    const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
+    try {
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000, maxBytes },
+      );
+      const rows: unknown[][] = [];
+      for await (const batch of handle.batches) rows.push(...batch);
+      const lengths = made.mock.results.map((result) => String(result.value ?? "").length);
+      return { rows, lengths };
+    } finally {
+      made.mockRestore();
+      await connection.close();
+    }
+  }
+
+  it("does not make a large text because a list stands beside it", async () => {
+    const { rows, lengths } = await read(
+      "SELECT [1, 2] AS l, repeat('x', 16777216) AS b, {'k': 'v'} AS s",
+      1024,
+    );
+    expect(rows).toEqual([["[1,2]", { oversize: 16777219 }, '{"k":"v"}']]);
+    expect(Math.max(...lengths)).toBeLessThan(1024);
+  });
+
+  it("takes in no more of a row's texts than the row may hold, though each would fit alone", async () => {
+    const columns = Array.from({ length: 8 }, (_, c) => `repeat('a', 1048576) AS c${c}`);
+    const { rows, lengths } = await read(`SELECT ${columns.join(", ")}`, 1024 * 1024);
+    // The row is past the budget: it ends the result, and its texts were not all made on the way.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.some((value) => typeof value === "object" && value !== null)).toBe(true);
+    const total = lengths.reduce((sum, length) => sum + length, 0);
+    expect(total).toBeLessThanOrEqual(1024 * 1024 + 64 * 1024);
+  });
+});
+
 describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
   let connection: Connection;
   const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
