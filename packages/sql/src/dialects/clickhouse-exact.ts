@@ -330,14 +330,16 @@ export function exactWriters(options: {
       const value = first(context);
       if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
       const digits = isExact(value) ? digitsOf(value) : null;
-      if (digits === null) return (STANDARD_FUNCTIONS.bin as FunctionWriter)(context);
       const binning = context.call.binning;
-      if (
-        value.type === "decimal" &&
+      const whole =
         binning !== undefined &&
         Number.isSafeInteger(binning.width) &&
-        Number.isSafeInteger(binning.origin)
-      ) {
+        Number.isSafeInteger(binning.origin);
+      // Other bins are found in doubles, and are not exact numbers.
+      if (digits === null || binning === undefined || !whole) {
+        return (STANDARD_FUNCTIONS.bin as FunctionWriter)(context);
+      }
+      if (value.type === "decimal") {
         // ClickHouse's `%` is wrong for decimals, and dividing one keeps its
         // scale, cutting digits off: with 19 more places (as many as a width
         // may have) the quotient's floor is exact.
@@ -350,7 +352,7 @@ export function exactWriters(options: {
           sql: sql`(floor((toDecimal256(${value.sql}, ${raw(String(scale))}) - ${origin}) / ${width}) * ${width} + ${origin})`,
           type: context.call.type,
           digits: needed,
-          binned: { width: binning.width, origin: binning.origin, of: value },
+          binned: { width: binning.width, origin: binning.origin, of: value, exact: true },
         };
       }
       // The value less a remainder smaller than the width: one more digit holds it.

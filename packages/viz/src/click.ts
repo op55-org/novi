@@ -1,4 +1,4 @@
-import { bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
+import { binEnd, bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
 import type { ItemTarget, ProvenanceGroup } from "herceg";
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
@@ -230,7 +230,7 @@ export function fromValue(
     return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
   }
   if (typeof value === "number" && column.binning !== undefined) {
-    return { column: column.name, from: value, to: value + column.binning.width };
+    return { column: column.name, from: value, to: binEnd(value, column.binning) };
   }
   return { column: column.name, value };
 }
@@ -243,7 +243,7 @@ function fromGroup(
   if ("from" in group) {
     // An interval Herceg binned: the column's own bin where it was binned before.
     if (column.binning !== undefined) {
-      return { column: column.name, from: group.from, to: group.from + column.binning.width };
+      return { column: column.name, from: group.from, to: binEnd(group.from, column.binning) };
     }
     return { column: column.name, from: group.from, to: group.to };
   }

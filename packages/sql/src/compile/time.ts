@@ -1,5 +1,14 @@
 import type { TimePart, TimeUnit, WeekStart } from "@novi/core";
-import { formatDay, formatLocal, parseTime, shiftBucket, startOf, zoneOffset } from "@novi/core";
+import {
+  binEnd,
+  binStart,
+  formatDay,
+  formatLocal,
+  parseTime,
+  shiftBucket,
+  startOf,
+  zoneOffset,
+} from "@novi/core";
 import type {
   CallContext,
   Comparison,
@@ -350,18 +359,23 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   return { toInstant, toReportLocal, shown, compare, sortable };
 }
 
-/** Numbers put in bins compared with a constant, as a range of the numbers (`bin`). */
+/**
+ * Numbers put in bins compared with a constant, as a range of the numbers
+ * (`bin`) between edges of `@novi/core`'s bins, the edges the grouping
+ * compares with. Bins found in doubles are compared with the edges as
+ * doubles, as the grouping compares them; exact ones exactly.
+ */
 export function compareBinned(operator: Comparison, value: Compiled, at: number): Sql | undefined {
   const binned = value.binned;
   if (!binned) return undefined;
-  const { width, origin } = binned;
   const buckets: Buckets = {
-    start: (number) => Math.floor((number - origin) / width) * width + origin,
-    next: (start) => start + width,
+    start: (number) => binStart(number, binned),
+    next: (start) => binEnd(start, binned),
   };
   const condition = throughBuckets(conditionOf(operator, at), buckets);
+  const edge = (bound: number) => (binned.exact ? numberParam(bound) : param(bound, "number"));
   const compareNumber = (op: Comparison, subject: Compiled, bound: number) =>
-    sql`(${subject.sql} ${raw(op)} ${numberParam(bound)})`;
+    sql`(${subject.sql} ${raw(op)} ${edge(bound)})`;
   switch (condition.kind) {
     case "none":
       return FALSE();

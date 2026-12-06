@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  Binning,
   ColumnExpr,
   ColumnInfo,
   Expr,
@@ -99,11 +100,8 @@ export interface ResolvedLiteral extends Typed {
   as?: "date" | "datetime" | "number" | undefined;
 }
 
-/** How a `bin` call puts numbers in bins: each value becomes its bin's lower edge. */
-export interface Binning {
-  width: number;
-  origin: number;
-}
+/** How a `bin` call puts numbers in bins: each value becomes its bin's lower edge (`binStart`). */
+export type { Binning };
 
 export interface ResolvedCall extends Typed {
   kind: "call";

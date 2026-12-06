@@ -115,8 +115,12 @@ export interface Compiled {
    * truncated, so a comparison with a constant can be a range of that time.
    */
   bucket?: { unit: TimeUnit; of: Compiled } | undefined;
-  /** For a number put in bins (`bin`): the bins and the number, for the same reason. */
-  binned?: { width: number; origin: number; of: Compiled } | undefined;
+  /**
+   * For a number put in bins (`bin`): the bins and the number, for the same
+   * reason, and whether the bins were found exactly (a whole or exact number
+   * in whole-number bins) rather than in doubles.
+   */
+  binned?: { width: number; origin: number; of: Compiled; exact: boolean } | undefined;
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
 }

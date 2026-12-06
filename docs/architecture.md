@@ -245,6 +245,17 @@ rows, which an engine does by reading all of them. Value lists are the one
 exception: they ask for no order (`unordered`), so the engine can stop at
 the limit.
 
+**Bins.** `bin` puts a number in the bin whose lower edge is the largest
+edge not above it, and names the bin by that edge. Edge `k` is
+`(k × a + b) / p` in doubles, where `p` is a power of ten and `a` and `b`
+are the width and the origin times `p` (`binEdges` in `@novi/core`), so 0.6
+is the edge of the sixth bin of 0.1, not a number just short of it. Whole
+numbers and decimals in bins of a whole width from a whole origin are
+binned exactly; others in doubles, the number compared with the edges as it
+is stored. The grouping, the filter for a bin, and the range a click on it
+stands for (`binEnd`) all use these edges, so the rows a bin counts are the
+rows its filter selects.
+
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
 [Time](#time).

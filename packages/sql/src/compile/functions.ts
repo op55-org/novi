@@ -1,4 +1,4 @@
-import type { BaseType } from "@novi/core";
+import { type BaseType, type Binning, binEdges } from "@novi/core";
 import type {
   CallContext,
   Comparison,
@@ -274,14 +274,14 @@ export function widenedArithmetic(
 }
 
 /**
- * `bin` of a whole or exact number in bins of a whole-number width from a
- * whole-number origin, computed exactly: the value less how far it lies
- * past the start of its bin (a remainder made positive), so no division
- * through a double loses digits. `minus` writes a subtraction as the
- * dialect computes it exactly; `value` is the number as the dialect wants
- * it computed with; `exact` the kinds of number the engine's `%` keeps
- * exact. Other bins (a fractional width, a double) are the floor of a
- * division.
+ * `bin`: the lower edge of the bin a number is in, by the one definition of
+ * `@novi/core`'s bins. A whole or exact number in bins of a whole-number
+ * width from a whole-number origin is binned exactly: the value less how
+ * far it lies past the start of its bin (a remainder made positive), so no
+ * division through a double loses digits. `minus` writes a subtraction as
+ * the dialect computes it exactly; `value` is the number as the dialect
+ * wants it computed with; `exact` the kinds of number the engine's `%`
+ * keeps exact. Other bins are found in doubles (`binnedDouble`).
  */
 export function binWriter(
   minus: (left: Sql, right: Sql, context: CallContext) => Sql = (left, right) =>
@@ -293,11 +293,11 @@ export function binWriter(
     const [number] = context.args as [Compiled];
     const binning = context.call.binning;
     if (!binning) return context.unsupported("A bin needs a width.");
-    const binned = { width: binning.width, origin: binning.origin, of: number };
     const whole =
       exact.includes(number.type) &&
       Number.isSafeInteger(binning.width) &&
       Number.isSafeInteger(binning.origin);
+    const binned = { width: binning.width, origin: binning.origin, of: number, exact: whole };
     if (whole) {
       const x = value(number, context);
       const width = param(binning.width, "integer");
@@ -305,13 +305,37 @@ export function binWriter(
       const remainder = sql`(((${past} % ${width}) + ${width}) % ${width})`;
       return { sql: minus(x, remainder, context), type: context.call.type, binned };
     }
-    const toNumber = (amount: number) =>
-      param(amount, Number.isSafeInteger(amount) ? "integer" : "number");
-    const width = toNumber(binning.width);
-    const origin = toNumber(binning.origin);
-    const steps = sql`FLOOR(${context.dialect.divide(sql`(${number.sql} - ${origin})`, width)})`;
-    return { sql: sql`(${steps} * ${width} + ${origin})`, type: context.call.type, binned };
+    return {
+      sql: binnedDouble(context.dialect, number.sql, binning),
+      type: context.call.type,
+      binned,
+    };
   };
+}
+
+/**
+ * The lower edge of the bin `number` is in, in doubles, as `binIndex` and
+ * `binEdge` of `@novi/core` find it: the floor of the quotient, corrected
+ * by comparing the number as it is with the edges either side, each edge
+ * computed with the same operations as core's. A filter on the bin compares
+ * the number with those edges too (`compareBinned`), so it selects the rows
+ * the bin counts.
+ */
+export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): Sql {
+  const edges = binEdges(binning);
+  const constant = (value: number) =>
+    param(value, Number.isSafeInteger(value) ? "integer" : "number");
+  const edge = (index: Sql) => {
+    const scaled = sql`(${index} * ${constant(edges.a)} + ${constant(edges.b)})`;
+    return edges.p === 1 ? scaled : dialect.divide(scaled, constant(edges.p));
+  };
+  const quotient = dialect.divide(
+    sql`(${number} - ${constant(binning.origin)})`,
+    constant(binning.width),
+  );
+  const guess = sql`FLOOR(${quotient})`;
+  const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
+  return edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
 }
 
 /**
