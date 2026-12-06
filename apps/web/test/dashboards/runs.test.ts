@@ -187,6 +187,42 @@ describe("running a dashboard's cards", () => {
     expect(runs.snapshot("a").run).toMatchObject({ status: "done", result: { runId: "run-3" } });
   });
 
+  it("says a card is busy only while it is asked for: one a cancelled stream will not ask again now shows its answer", async () => {
+    const { runs, streams } = runner();
+    runs.plan(
+      [card("a", [{ id: "status", value: null }]), card("b", [{ id: "status", value: null }])],
+      {},
+    );
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("b", "visible");
+    await settle();
+    answerAll(streams[0]);
+    await settle();
+    runs.refresh();
+    await settle();
+    expect(runs.snapshot("b").run).toMatchObject({ status: "running" });
+    expect(runs.snapshot("b").startedAt).not.toBeNull();
+
+    // B is scrolled far away; then a filter changes: the stream is cancelled, and only A is asked again.
+    runs.setVisibility("b", "far");
+    runs.plan(
+      [card("a", [{ id: "status", value: "Paid" }]), card("b", [{ id: "status", value: "Paid" }])],
+      { status: "Paid" },
+    );
+    await settle();
+    expect(streams[1]?.aborted()).toBe(true);
+    expect(streams[2]?.body.cardIds).toEqual(["a"]);
+    expect(runs.snapshot("a").run).toMatchObject({ status: "running" });
+    expect(runs.snapshot("b").run).toMatchObject({ status: "done", result: { rowCount: 1 } });
+    expect(runs.snapshot("b").startedAt).toBeNull();
+
+    // Coming near again, it is asked for.
+    runs.setVisibility("b", "near");
+    answerAll(streams[2]);
+    await settle();
+    expect(streams[3]?.body.cardIds).toEqual(["b"]);
+  });
+
   it("keeps a stream whose cards are still current when another card changes", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a"), card("b", [{ id: "status", value: null }])], {});

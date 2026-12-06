@@ -1375,7 +1375,9 @@ scheduled reports use.
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
   kept; the saved question belongs to the dashboard and is placed on
-  return.
+  return. Coming back after someone else saved puts the draft on their
+  save by the same merge, which says the same of what it replaced. What
+  is kept belongs to the session, and is forgotten when it ends.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
   its question alone, and a filter added or rewired since then filters
@@ -1614,22 +1616,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at home for a new one. Tabs of a browser tell each other on a
   `BroadcastChannel`, or through a storage event where there is none.
 - Server state is cached by TanStack Query. An unsaved question, and
-  unsaved changes to a saved one, live in the URL (`?q=`: the query and
-  its visualization as a versioned draft, base64url), so drills, reloads,
-  and the back button work; an address of an unknown version is refused.
-  A draft past 4,000 characters, which servers and proxies may refuse in
-  an address, is kept in the browser tab (in memory and session storage)
-  under an id made from it, and the address carries `~` and that id;
-  opened where it is not kept, the page says the unsaved question is not
-  here.
+  unsaved changes to a saved one, are the person's own: each draft (the
+  query, its visualization, and the revision of the saved question it was
+  started from, as one versioned document) is kept in the browser tab's
+  store (`app/keep.ts`, in memory and session storage), and the address
+  carries `?q=~`, the store's scope, and the draft's key, so drills,
+  reloads, and the back button work while nothing of a draft can be read
+  from an address. The store belongs to the session: it is forgotten when
+  the session ends or changes, claimed for whoever the page finds signed
+  in, and its scope is new each time, so a draft of another session's is
+  not opened (the page shows the saved question, or a new one, and says
+  nothing of it). One of this session's that the tab does not keep says
+  so in a line. A link shared on purpose is a saved question; a new
+  question on a table holds nothing of anyone's and has an address of its
+  own (`?q=start.`) that opens anywhere. An address that holds a whole
+  draft, as earlier releases wrote, is not opened.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
-- A draft of a saved question remembers the revision it was started from
-  (in the address too), and saving sends that one: a newer version read in
-  the background changes nothing on screen while there are unsaved
-  changes, and saving then meets the server's conflict. With nothing
-  unsaved, the page takes the newer version. A rename changes the name
-  alone and goes on top of the version last read.
+- A draft of a saved question carries the revision it was started from
+  wherever it is kept or restored (the tab's store, each history entry,
+  undo and redo), and saving sends that one: a newer version read in the
+  background changes nothing on screen while there are unsaved changes,
+  and saving then meets the server's conflict. With nothing unsaved, the
+  page takes the newer version. Only the person's own save or rename
+  moves a draft to a newer revision, carrying what changed since it was
+  sent (`app/drafts.ts`). A rename changes the name alone and goes on top
+  of the version last read.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -1646,9 +1658,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   checks: permissions, people, settings, and a data source's connection.
   A data source's other properties carry no revision, so its form reads
   them again just before saving and compares. Each takes a save's answer
-  through one helper (`features/admin/people/drafts.ts`): what changed
-  since the save was sent, a field put back included, stays a change. A
-  save sends only what changed. A test and the save after it act on what
+  through one helper (`app/drafts.ts`), as the question page and the
+  dashboard's editor do: what changed since the save was sent, a field
+  put back included, stays a change. A save sends only what changed. On
+  the question page, a change sent from a dialog (save, save as, add to
+  a dashboard, move, the trash) cannot be taken back, so while it is on
+  its way the dialog stays, Cancel and Escape do nothing, and the page
+  beneath takes no edits; leaving the page first disowns its answer, and
+  a line says what was made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is
   sent ends that try.
 - The data model saves a property at a time through one store per data
@@ -1672,7 +1689,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   questions or is being worked on, with Cancel. Refresh asks past the
   cache (`fresh`). An answer carries the request it answers: one to what
   the sentence said before is dimmed and takes no clicks, and drills are
-  worked out from the answer's own question.
+  worked out from the answer's own question. Such an answer is in one of
+  four states, each with its way on: a run is on its way (Cancel), the
+  person stopped it (Run), it failed (why, and Retry), or it is from the
+  cache (Refresh). It is busy only while a run is on its way, on the
+  question page and on a dashboard's cards alike.
 - Results are drawn by one component, `Visualization` in
   `features/visualization`, with the picker and the settings panel beside
   it. It draws every state (loading, failed, no rows, cut short, a

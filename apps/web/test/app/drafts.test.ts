@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  keepChangesSince,
-  keepFieldChangesSince,
-} from "../../../src/features/admin/people/drafts.ts";
+import { keepChangesSince, keepFieldChangesSince, keptValue } from "../../src/app/drafts.ts";
 
 /**
  * What a form holds once its save is answered: the answer, with every part
@@ -53,5 +50,13 @@ describe("keepChangesSince", () => {
         ["sales", "view"],
       ].sort(),
     );
+  });
+});
+
+describe("keptValue", () => {
+  it("is what was held when it changed since it was sent, and what was saved otherwise", () => {
+    expect(keptValue("a", "b", "c")).toBe("b");
+    expect(keptValue("a", "a", "c")).toBe("c");
+    expect(keptValue({ x: 1, y: 2 }, { y: 2, x: 1 }, { x: 3 })).toEqual({ x: 3 });
   });
 });

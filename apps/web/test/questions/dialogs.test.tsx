@@ -1,0 +1,161 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * A change sent from a dialog cannot be taken back, so its dialog does not
+ * pretend it can: while it is on its way the dialog stays, Cancel and
+ * Escape do nothing, and the page beneath takes no edits. Its answer acts
+ * on what was sent, and what changed since stays a change; leaving the
+ * page first disowns it, so nothing moves.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const ORDERS = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
+const settle = () => act(() => new Promise((done) => setTimeout(done, 50)));
+
+function shop() {
+  const api = new FakeQuestionApi();
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
+  return api;
+}
+
+async function limitTo(user: ReturnType<typeof userEvent.setup>, rows: string) {
+  await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
+  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  await user.click(within(editor).getByRole("button", { name: `First ${rows} rows` }));
+  await screen.findByRole("button", { name: new RegExp(`^Row limit: .*${rows}`) });
+}
+
+/** Opens the save dialog and sends it, holding the answer. */
+async function sendSave(user: ReturnType<typeof userEvent.setup>, api: FakeQuestionApi) {
+  const created = api.wire.hold("POST", /^\/api\/v1\/questions$/);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const dialog = await screen.findByRole("dialog", { name: "Save question" });
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(created.count()).toBe(1));
+  return { created, dialog };
+}
+
+describe("a new question's save, sent from its dialog", () => {
+  useBoxes(1200, 800);
+
+  it("cannot be cancelled while it is on its way, and the page beneath takes no edits", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await limitTo(user, "10");
+    const { created, dialog } = await sendSave(user, api);
+
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.keyboard("{Control>}z{/Control}");
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Save question" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^Row limit: .*10/, hidden: true })).toBeDefined();
+
+    created.end();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
+    expect(await screen.findByRole("button", { name: /^Row limit: .*10/ })).toBeDefined();
+    expect(screen.queryByRole("dialog", { name: "Save question" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(api.created).toHaveLength(1);
+  });
+
+  it("acts on what was sent: what changed after it was sent stays a change of the new question", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await limitTo(user, "10");
+    const { created } = await sendSave(user, api);
+
+    // The browser goes back to the question before its limit while the save is on its way.
+    act(() => tab.app.router().history.back());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Row limit/, hidden: true })).toBeNull(),
+    );
+
+    created.end();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/question\/[0-9a-f-]{36}$/));
+    // Saved as sent, with its limit; the draft on screen is what came after, unsaved.
+    expect(api.created[0]?.query).toMatchObject({ stages: [{ limit: 10 }] });
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^Row limit/ })).toBeNull();
+  });
+
+  it("is disowned when the page is left first: nothing moves, and a line says it was saved", async () => {
+    const api = shop();
+    const tab = openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Limit the rows" });
+    const { created } = await sendSave(user, api);
+
+    await act(() => tab.app.router().navigate({ to: "/question/new", search: {} }));
+    await screen.findByRole("heading", { name: "New question" });
+    created.end();
+    expect(await screen.findByText("Saved “Orders”")).toBeDefined();
+    await settle();
+    expect(tab.app.location().pathname).toBe("/question/new");
+    expect(screen.getByRole("heading", { name: "New question" })).toBeDefined();
+  });
+});
+
+describe("a saved question's move and trash, sent from their dialogs", () => {
+  useBoxes(1200, 800);
+  const ID = "0193b000-0000-7000-8000-00000000b501";
+
+  function saved() {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Order count", ordersQuery()));
+    return api;
+  }
+
+  it("keeps the move dialog while its move is on its way", async () => {
+    const api = saved();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const moved = api.wire.hold("POST", /\/move$/);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(moved.count()).toBe(1));
+
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Move “Order count”" })).toBeDefined();
+    moved.end();
+    expect(await screen.findByText("Moved")).toBeDefined();
+    expect(api.questions.get(ID)?.collectionId).toBe(OTHER_COLLECTION_ID);
+  });
+
+  it("does not take the person anywhere when they left while it was moved to the trash", async () => {
+    const api = saved();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const trashed = api.wire.hold("POST", /\/trash$/);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "Move to trash" }));
+    await waitFor(() => expect(trashed.count()).toBe(1));
+
+    await act(() => tab.app.router().navigate({ to: "/question/new", search: {} }));
+    await screen.findByRole("heading", { name: "New question" });
+    trashed.end();
+    await settle();
+    expect(tab.app.location().pathname).toBe("/question/new");
+  });
+});

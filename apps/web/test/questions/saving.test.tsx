@@ -3,11 +3,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
-import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
+import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
 /**
  * Saving a question someone else saved since it was opened: the draft
@@ -93,7 +94,7 @@ describe("a question someone else saved since it was opened", () => {
     const { api, counted } = shop();
     api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
     const mine = { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] };
-    openQuestion(api, `/question/${ID}?q=${encodeDraft(draftOf(mine), 1)}`);
+    openQuestion(api, withDraft(`/question/${ID}`, { ...draftOf(mine), revision: 1 }));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(1));
@@ -101,6 +102,39 @@ describe("a question someone else saved since it was opened", () => {
     expect(
       await screen.findByText(/Someone saved this question after you opened it/),
     ).toBeDefined();
+  });
+
+  it("keeps the revision a draft was started from through back, someone else's save, a reload, and forward", async () => {
+    const { api, counted } = shop();
+    // At revision 2.
+    api.saveAsSomeoneElse(ID, { name: "Order count, revised" });
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const q = () => (app.router.state.location.search as { q?: string }).q;
+    await waitFor(() => expect(q()).toBeDefined());
+    const draft = q();
+
+    app.router.history.back();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+    // Someone saves a limit of 5: revision 3.
+    api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
+    // The page is reloaded, and the person goes forward to their draft.
+    app.unmount();
+    const again = openQuestion(api, ["/", `/question/${ID}`, `/question/${ID}?q=${draft}`], {
+      reload: true,
+      index: 1,
+    });
+    await screen.findByRole("button", { name: /^Row limit: .*5/ });
+    again.router.history.forward();
+    await screen.findByRole("button", { name: /^Row limit: .*10/ });
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).toMatchObject({ revision: 2 });
+    expect(
+      await screen.findByText(/Someone saved this question after you opened it/),
+    ).toBeDefined();
+    expect(api.questions.get(ID)?.query).toEqual(theirQuery(counted));
   });
 
   it("moves the draft onto my own rename, so my next save does not meet a conflict", async () => {
@@ -162,5 +196,48 @@ describe("renaming a question in place, by the keyboard", () => {
     await user.tab();
     await waitFor(() => expect(api.updates).toHaveLength(2));
     expect(api.updates[1]).toEqual({ revision: 2, name: "Orders counted, weekly" });
+  });
+
+  it("sends one rename however often Enter is pressed, or the field left, while it is on its way", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    const renamed = api.wire.hold("PATCH", new RegExp(`/api/v1/questions/${ID}$`));
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Renamed once{Enter}{Enter}");
+    await user.tab();
+    await waitFor(() => expect(renamed.count()).toBe(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([{ revision: 1, name: "Renamed once" }]);
+    renamed.end();
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(screen.queryByText(/Someone/)).toBeNull();
+  });
+
+  it("keeps what was typed when a rename fails, says why under it, and tries again from there", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    api.wire.interrupt("PATCH", new RegExp(`/api/v1/questions/${ID}$`), () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Weekly orders{Enter}");
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeDefined();
+    expect(title.value).toBe("Weekly orders");
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(api.questions.get(ID)?.name).toBe("Weekly orders");
+    expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull();
   });
 });

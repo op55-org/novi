@@ -11,6 +11,7 @@ import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
+import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -45,7 +46,6 @@ import {
   personQuery,
   statusOf,
 } from "./data.ts";
-import { keepFieldChangesSince } from "./drafts.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { isAdministrator, membershipsOf } from "./memberships.ts";

@@ -151,4 +151,43 @@ describe("an answer and the question that produced it", () => {
     api.runsGate.release();
     expect(api.runs).toHaveLength(2);
   });
+
+  it("says a stopped run is stopped, not busy, and offers Run", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    api.runsGate.close();
+    await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(editor).getByRole("option", { name: "Average" }));
+    await user.click(within(editor).getByRole("option", { name: "Total" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+
+    const answer = screen.getByRole("region", { name: "Answer" });
+    await user.click(await within(answer).findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(lastRunCancelled(api)).toBe(true));
+    // The answer before stays, out of date and still: nothing says it is busy, and it takes no clicks.
+    expect(
+      within(answer).getByText("Stopped: this answer is from before your last change."),
+    ).toBeDefined();
+    expect(answer.querySelector("[aria-busy=true]")).toBeNull();
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Run asks for the question as it stands.
+    api.runsGate.release();
+    await user.click(within(answer).getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(3));
+    expect(api.runs[2]?.query?.stages[0]?.aggregations?.[0]?.expr).toMatchObject({ fn: "avg" });
+    await waitFor(() =>
+      expect(
+        within(answer).queryByText("Stopped: this answer is from before your last change."),
+      ).toBeNull(),
+    );
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(await screen.findByRole("menu")).toBeDefined();
+  });
 });

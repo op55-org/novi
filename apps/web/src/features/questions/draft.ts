@@ -3,27 +3,42 @@ import {
   type Question,
   type StructuredQuery,
   structuredQuerySchema,
+  type TableMetadata,
   type Visualization,
   visualizationSchema,
 } from "@novi/core";
-import { sameExpr } from "@novi/query";
+import { newQuery, sameExpr } from "@novi/query";
 import type { KeptWork } from "../../app/keep.ts";
 import { t } from "../../i18n/index.ts";
 
 /**
- * A question as it is being edited: what it asks and how it is drawn. An
- * unsaved one lives in the page's address (`?q=`), so reloading, going
- * back and forward, and sharing the link all bring it back. One too large
- * for an address is kept in the browser tab, and the address names it
- * (`draftAddress`).
+ * A question as it is being edited: what it asks, how it is drawn, and,
+ * for a saved question, the revision it was started from. The three are
+ * one thing wherever a draft is kept or restored: the tab's store, each
+ * entry of the browser's history, undo and redo.
+ *
+ * A draft is the person's own and belongs to their session: it is kept in
+ * the tab's store (`KeptWork`), which the session forgets when it ends,
+ * and the address (`?q=`) carries only its key and the store's scope, so
+ * reloading, going back, and going forward bring it back, while another
+ * person on the same browser can neither read it from an address nor have
+ * it opened. A link shared on purpose is a saved question. A new question
+ * on a table, which holds nothing of anyone's, has an address of its own
+ * (`startAddress`) that opens anywhere.
  */
 export interface QuestionDraft {
   query: StructuredQuery;
   /** The stored visualization: a type ("auto" until someone picks one) and sparse settings. */
   visualization: Visualization;
+  /**
+   * The revision of the saved question the draft was started from, which
+   * saving it sends, so a save over someone else's newer one meets the
+   * server's conflict. Absent for a question not saved yet.
+   */
+  revision?: number | undefined;
 }
 
-/** The version of the draft documents this release writes into addresses. */
+/** The version of the kept draft documents this release writes. */
 const DRAFT_VERSION = 1;
 
 /** A new draft of a query, drawn as the visualization that fits. */
@@ -31,56 +46,46 @@ export function draftOf(query: StructuredQuery): QuestionDraft {
   return { query, visualization: AUTO_VISUALIZATION };
 }
 
-/** Whether two drafts ask the same and are drawn the same. */
-export function sameDraft(a: QuestionDraft, b: QuestionDraft): boolean {
+/** The draft a saved question is, as saved, at its revision. */
+export function savedDraft(question: Question): QuestionDraft | null {
+  return question.query.type === "structured"
+    ? { query: question.query, visualization: question.visualization, revision: question.revision }
+    : null;
+}
+
+/** Whether two drafts ask the same and are drawn the same, whatever they were started from. */
+export function sameContent(a: QuestionDraft, b: QuestionDraft): boolean {
   return sameExpr(a.query, b.query) && sameExpr(a.visualization, b.visualization);
 }
 
-/**
- * A draft as text for an address: versioned JSON in base64url. A draft of
- * a saved question carries the revision it was started from, which saving
- * sends, so a reload never puts it over someone else's newer save.
- */
-export function encodeDraft(draft: QuestionDraft, revision?: number): string {
-  const json = JSON.stringify({
+/** Whether two drafts are the same draft: the same content, started from the same revision. */
+export function sameDraft(a: QuestionDraft, b: QuestionDraft): boolean {
+  return a.revision === b.revision && sameContent(a, b);
+}
+
+/** A draft as it is kept: versioned, its revision with it. */
+function documentOf(draft: QuestionDraft): Record<string, unknown> {
+  return {
     version: DRAFT_VERSION,
     query: draft.query,
     visualization: draft.visualization,
-    ...(revision === undefined ? {} : { revision }),
-  });
-  const bytes = new TextEncoder().encode(json);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    ...(draft.revision === undefined ? {} : { revision: draft.revision }),
+  };
 }
 
 /**
- * The draft an address holds, or why it cannot be read: text that is not
- * a draft (a link cut short), or a draft of a version this release does
- * not know, which is refused rather than guessed at.
+ * The draft a kept document holds, or why it cannot be read: something
+ * that is not a draft, or one of a version this release does not know,
+ * which is refused rather than guessed at.
  */
-export function decodeDraft(
-  text: string,
-): (QuestionDraft & { revision?: number | undefined }) | { error: string } {
-  const broken = {
-    error: t(
-      "This link does not hold a whole question. It may have been cut short when it was copied.",
-    ),
-  };
-  let json: unknown;
-  try {
-    const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    return broken;
-  }
+export function readDraftDocument(json: unknown): QuestionDraft | { error: string } {
+  const broken = { error: t("This unsaved question cannot be read. Start a new question.") };
   if (typeof json !== "object" || json === null) return broken;
   const record = json as Record<string, unknown>;
   if (record.version !== DRAFT_VERSION) {
     return {
       error: t(
-        "This link was made by another version of Novi and cannot be opened here. Ask whoever sent it for a saved question instead.",
+        "This unsaved question was made by another version of Novi and cannot be opened here.",
       ),
     };
   }
@@ -98,56 +103,108 @@ export function decodeDraft(
   };
 }
 
-/**
- * The most a draft may take of an address, in characters. Servers and
- * proxies refuse a request whose address and headers are too long (Node's
- * default limit on headers is 16 KB, and some proxies stop at 8 KB), and
- * those count the rest of the address and the cookies too. 4,000 leaves
- * room for them; a draft that needs more is kept in the tab instead.
- */
-export const DRAFT_ADDRESS_BUDGET = 4_000;
-
-/** What starts a `q` that names a draft kept in the tab, rather than holding it. */
+/** What starts a `q` that names a draft kept in the tab. */
 const KEPT = "~";
+/** What starts a `q` that names the table a new question starts from. */
+const START = "start.";
 
 const keptKey = (id: string) => `question-draft.${id}`;
 
 /**
- * The text of the address's `q` for a draft: the draft itself when it fits
- * the budget; otherwise the draft is kept in this tab (in memory and in
- * session storage, so a reload finds it) and `q` is `~` and the id it is
- * kept under. The id is made from the draft, so the same draft always has
- * the same address.
+ * The text of the address's `q` for a draft: `~`, the store's scope, and
+ * the id the draft is kept under in this tab (in memory and in session
+ * storage, so a reload finds it). The id is made from the draft, so the
+ * same draft always has the same address.
  */
-export function draftAddress(keep: KeptWork, draft: QuestionDraft, revision?: number): string {
-  const text = encodeDraft(draft, revision);
-  if (text.length <= DRAFT_ADDRESS_BUDGET) return text;
+export function draftAddress(keep: KeptWork, draft: QuestionDraft): string {
+  const document = documentOf(draft);
+  const text = JSON.stringify(document);
   const base = hashText(text);
+  const scope = keep.scope();
   // Two drafts with one hash in a tab are near impossible; if they meet, the later one moves on.
   for (let attempt = 0; ; attempt++) {
     const id = attempt === 0 ? base : `${base}-${attempt}`;
     const kept = keep.get(keptKey(id));
-    if (kept === undefined || kept === text) {
-      keep.put(keptKey(id), text);
-      return `${KEPT}${id}`;
+    if (kept === undefined || JSON.stringify(kept) === text) {
+      keep.put(keptKey(id), document);
+      return `${KEPT}${scope}.${id}`;
     }
   }
 }
 
 /**
- * The draft an address's `q` holds or names, as `decodeDraft` reads it.
- * One kept in another tab, or no longer kept, is `missing`.
+ * The `q` of a new question on a table: the table's first rows, as a
+ * table. It holds nothing of anyone's work, so it opens in any tab, for
+ * anyone who may see the table.
  */
-export function readDraftAddress(
-  keep: KeptWork,
-  q: string,
-): (QuestionDraft & { revision?: number | undefined }) | { error: string; missing?: true } {
-  if (!q.startsWith(KEPT)) return decodeDraft(q);
-  const text = keep.get(keptKey(q.slice(KEPT.length)));
-  if (typeof text !== "string") {
-    return { error: t("This unsaved question is not here."), missing: true };
+export function startAddress(
+  datasourceId: string,
+  table: Pick<TableMetadata, "schema" | "name">,
+): string {
+  const json = JSON.stringify({ datasourceId, schema: table.schema, table: table.name });
+  const bytes = new TextEncoder().encode(json);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return START + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** What an address's `q` comes to. */
+export type DraftRead =
+  | { kind: "draft"; draft: QuestionDraft }
+  /** A draft of this session's that this tab does not keep (any more). */
+  | { kind: "missing" }
+  /** A draft that cannot be read, or an address that is not one. */
+  | { kind: "broken"; error: string }
+  /**
+   * Not this session's: a draft another session kept, or a whole draft
+   * written into an address by an older release. It is not opened, and
+   * nothing is said of it.
+   */
+  | { kind: "foreign" };
+
+/** The draft an address's `q` names, as `DraftRead` says. */
+export function readDraftAddress(keep: KeptWork, q: string): DraftRead {
+  if (q.startsWith(START)) return readStart(q.slice(START.length));
+  if (!q.startsWith(KEPT)) return { kind: "foreign" };
+  const dot = q.indexOf(".");
+  const scope = q.slice(KEPT.length, dot);
+  const id = q.slice(dot + 1);
+  if (dot === -1 || scope === "" || id === "") return { kind: "foreign" };
+  if (scope !== keep.scope()) return { kind: "foreign" };
+  const kept = keep.get(keptKey(id));
+  if (kept === undefined) return { kind: "missing" };
+  const draft = readDraftDocument(kept);
+  return "error" in draft ? { kind: "broken", error: draft.error } : { kind: "draft", draft };
+}
+
+function readStart(text: string): DraftRead {
+  const broken: DraftRead = {
+    kind: "broken",
+    error: t(
+      "This link does not name a whole table. It may have been cut short when it was copied.",
+    ),
+  };
+  let json: unknown;
+  try {
+    const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return broken;
   }
-  return decodeDraft(text);
+  if (typeof json !== "object" || json === null) return broken;
+  const { datasourceId, schema, table } = json as Record<string, unknown>;
+  if (
+    typeof datasourceId !== "string" ||
+    typeof table !== "string" ||
+    (schema !== null && typeof schema !== "string")
+  ) {
+    return broken;
+  }
+  const query = structuredQuerySchema.safeParse(
+    newQuery(datasourceId, { type: "table", schema, table }),
+  );
+  return query.success ? { kind: "draft", draft: draftOf(query.data) } : broken;
 }
 
 /** A short name for a text, from a 53-bit hash of it (cyrb53), in base 36. */
@@ -162,11 +219,4 @@ function hashText(text: string): string {
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
-
-/** The draft a saved question is, as saved. */
-export function savedDraft(question: Question): QuestionDraft | null {
-  return question.query.type === "structured"
-    ? { query: question.query, visualization: question.visualization }
-    : null;
 }

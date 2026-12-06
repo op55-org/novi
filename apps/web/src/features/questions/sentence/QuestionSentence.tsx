@@ -39,6 +39,11 @@ export interface QuestionSentenceProps {
   className?: string;
   /** The report's zone, the one its answers are in: dates and times are edited in it. */
   timeZone: string;
+  /**
+   * The id of the line that says why the question cannot run, where its
+   * answer would be: each part with a problem is described by it.
+   */
+  problemId?: string | undefined;
 }
 
 type Kind = Exclude<SentencePart["kind"], "text">;
@@ -95,6 +100,7 @@ export function QuestionSentence({
   as = "p",
   className,
   timeZone,
+  problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
     () => sentence(query, metadata.provider, { supports: metadata.supports }),
@@ -156,7 +162,12 @@ export function QuestionSentence({
             part.kind === "text" ? (
               <span key={index}> {part.text} </span>
             ) : (
-              <span key={index} className="question-sentence__read" data-severity={part.severity}>
+              <span
+                key={index}
+                className="question-sentence__read"
+                data-severity={part.severity}
+                aria-describedby={part.severity === "error" ? problemId : undefined}
+              >
                 {part.text}
               </span>
             ),
@@ -179,7 +190,14 @@ export function QuestionSentence({
           ))}
           {parts.map((part, index) => (
             <Fragment key={`${part.path ?? "text"}-${index}`}>
-              {part.kind === "text" ? <> {part.text} </> : <PartPhrase part={part} />}
+              {part.kind === "text" ? (
+                <> {part.text} </>
+              ) : (
+                <PartPhrase
+                  part={part}
+                  describedBy={part.severity === "error" ? problemId : undefined}
+                />
+              )}
               {(prompts.get(index) ?? []).map((prompt) => (
                 <PromptButton key={prompt.key} prompt={prompt} onApply={focusKind} />
               ))}
@@ -225,7 +243,14 @@ function PromptButton({ prompt, onApply }: { prompt: Prompt; onApply: (kind: str
 }
 
 /** One part of the sentence as a phrase, with its editor and its removal. */
-function PartPhrase({ part }: { part: SentencePart }) {
+function PartPhrase({
+  part,
+  describedBy,
+}: {
+  part: SentencePart;
+  /** The id of the line that says what is wrong with it. */
+  describedBy: string | undefined;
+}) {
   const environment = useSentenceEnvironment();
   const kind = part.kind as Kind;
   const stage = part.stage ?? 0;
@@ -289,6 +314,7 @@ function PartPhrase({ part }: { part: SentencePart }) {
       )}
       editor={editor}
       onRemove={remove ? () => environment.apply(remove) : undefined}
+      describedBy={describedBy}
     >
       {part.text}
     </Phrase>

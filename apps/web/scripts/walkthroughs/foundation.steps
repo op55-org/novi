@@ -1,6 +1,7 @@
 # Setting Novi up, signing out and in, collections made, renamed, moved,
-# trashed, and restored, the account, and signing out: walked through on a
-# new installation. Setting up works once, so each size and theme runs on an
+# trashed, and restored, the account, signing out, and an unsaved question
+# that ends with the session that made it: walked through on a new
+# installation. Setting up works once, so each size and theme runs on an
 # installation of its own: start the server on an empty NOVI_DATA_DIR, take
 # the token from the setup link it logs, and run
 #
@@ -68,3 +69,31 @@
   |click-if-visible=role=button[name="Open menu"]
   |click=role=button[name=/^Account menu for/]|click=role=menuitem[name="Sign out"]
   |expect=role=heading[name=/^Sign in to/]|shot=signed-out-again
+
+# An unsaved question belongs to the session that made it: Ada makes one and
+# signs out, someone else signs in on this browser and goes back to where it
+# was, and sees nothing of it, here or kept in the tab.
+/question/new|expect=role=heading[name=/^Sign in to/]
+  |fill=role=textbox[name="Email"]::${NOVI_WALKTHROUGH_EMAIL}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_PASSWORD}
+  |click=role=button[name="Sign in" s]|expect=role=option[name="Customers"]
+  |eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const made = await fetch("/api/v1/users", { method: "POST", headers, body: JSON.stringify({ email: "mia@example.com", name: "Mia Babić", groupIds: [] }) }); if (!made.ok) throw new Error(`Adding Mia: ${made.status}`); const token = new URL((await made.json()).invitation.url).hash.replace(/^#token=/, ""); const accepted = await fetch("/api/v1/auth/link/complete", { method: "POST", headers, credentials: "omit", body: JSON.stringify({ token, password: "walkthrough-member" }) }); if (!accepted.ok) throw new Error(`Accepting Mia's invitation: ${accepted.status}`); })()
+  |click=role=option[name="Customers"]|expect=css=.viz-grid
+  |click=role=button[name="Add a filter"]|click=role=option[name="Name" s]
+  |click=role=combobox[name="Type a value, then Enter"]|type=PRIVATE-ANA-PLAN|press=Enter
+  |click=role=button[name="Add filter"]|expect=role=button[name=/^Filter: Name is PRIVATE-ANA-PLAN/]
+  |wait=600|shot=private-draft
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=link[name="Home"]|expect=role=heading[name=/^Hello, Ada/]
+  |click-if-visible=role=button[name="Open menu"]
+  |click=role=button[name=/^Account menu for/]|click=role=menuitem[name="Sign out"]
+  |expect=role=heading[name=/^Sign in to/]
+  |fill=role=textbox[name="Email"]::mia@example.com
+  |fill=css=input[type="password"]::walkthrough-member
+  |click=role=button[name="Sign in" s]|expect=role=heading[name=/^Hello, Mia/]
+  |eval=history.back()
+  |wait=1500
+  |eval=(() => { if (location.pathname !== "/question/new") throw new Error(`Back went to ${location.pathname}`); if (new URLSearchParams(location.search).has("q")) throw new Error("The address still names the draft."); if (JSON.stringify(Object.entries(sessionStorage)).includes("PRIVATE-ANA-PLAN")) throw new Error("The tab still keeps the draft."); })()
+  |expect=role=heading[name="New question"]|expect-none=text=PRIVATE-ANA-PLAN
+  |expect-none=text=This unsaved question is not here.
+  |shot=back-after-sign-out

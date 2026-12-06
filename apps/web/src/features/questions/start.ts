@@ -1,17 +1,12 @@
 import type { TableMetadata } from "@novi/core";
-import { newQuery } from "@novi/query";
-import { draftOf, encodeDraft } from "./draft.ts";
+import { startAddress } from "./draft.ts";
 
 /** The address of a new question on a table (its search): the table's first rows, as a table. */
 export function newQuestionSearch(
   datasourceId: string,
   table: Pick<TableMetadata, "schema" | "name">,
 ): { q: string } {
-  return {
-    q: encodeDraft(
-      draftOf(newQuery(datasourceId, { type: "table", schema: table.schema, table: table.name })),
-    ),
-  };
+  return { q: startAddress(datasourceId, table) };
 }
 
 /** The tables a person may build questions on: the visible ones they have `query` on. */

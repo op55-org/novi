@@ -131,6 +131,31 @@ export function initialEditor(dashboard: Dashboard): EditorState {
   };
 }
 
+/**
+ * The editor on the changes kept while a question was built for the
+ * dashboard (`stash.ts`): the draft at the revision it was made on, put on
+ * a newer save by the same merge as a conflict (`rebase`), which says
+ * what of theirs it replaced. Undo goes back to the dashboard as it was.
+ */
+export function restoredEditor(
+  kept: { revision: number; base: DashboardDraft; draft: DashboardDraft },
+  read: Dashboard,
+): EditorState {
+  const restored: EditorState = {
+    saved: kept.base,
+    revision: kept.revision,
+    past: [kept.base],
+    present: kept.draft,
+    future: [],
+    merging: null,
+    packed: packedDraft(kept.base),
+    replaced: [],
+  };
+  return read.revision > kept.revision
+    ? editorReducer(restored, { type: "rebase", dashboard: read })
+    : restored;
+}
+
 /** Whether every tab's cards are packed to the top. */
 export function packedDraft(draft: DashboardDraft): boolean {
   return tabGroups(draft.cards).every((cards) => isPacked(cards));
@@ -434,7 +459,8 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       const sent = action.sent;
       if (sent === undefined || sameDraft(state.present, sent))
         return initialEditor(action.dashboard);
-      return carriedOnto(state, action.dashboard, sent).state;
+      const { state: next, replaced } = carriedOnto(state, action.dashboard, sent);
+      return replaced.length > 0 ? { ...next, replaced } : next;
     }
     case "rebase": {
       const { state: next, replaced } = carriedOnto(state, action.dashboard, state.saved);

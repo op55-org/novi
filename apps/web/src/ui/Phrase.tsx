@@ -58,6 +58,8 @@ export interface PhraseProps {
   onRemove?: () => void;
   /** A part not chosen yet: shown as a quieter slot. */
   placeholder?: boolean;
+  /** The id of text that describes the part besides its hint, such as what is wrong with it. */
+  describedBy?: string | undefined;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -79,6 +81,7 @@ export function Phrase({
   editor,
   onRemove,
   placeholder = false,
+  describedBy,
   open: controlled,
   onOpenChange,
   className,
@@ -120,7 +123,7 @@ export function Phrase({
               ? t("{kind}: {text}", { kind, text: children })
               : undefined)
           }
-          aria-describedby={hintId}
+          aria-describedby={describedBy ? `${describedBy} ${hintId}` : hintId}
           aria-keyshortcuts={onRemove ? "Delete" : undefined}
           onKeyDown={onKeyDown}
         >

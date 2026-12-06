@@ -1,13 +1,13 @@
 import { call, col, type StructuredQuery } from "@novi/core";
 import { builtinFunctions } from "@novi/query";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
+import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { datasource, ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion } from "./harness.tsx";
+import { FakeQuestionApi, openQuestion, withDraft } from "./harness.tsx";
 
 /**
  * The data source's description says which functions its engine runs:
@@ -37,7 +37,7 @@ describe("functions the data source's engine cannot run", () => {
   useBoxes(1200, 800);
 
   it("are not offered among the summaries", async () => {
-    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(ordersQuery()))}`);
+    openQuestion(shop(), withDraft("/question/new", draftOf(ordersQuery())));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Add a measure" }));
     const popover = await screen.findByRole("dialog");
@@ -46,14 +46,24 @@ describe("functions the data source's engine cannot run", () => {
     expect(within(popover).queryByRole("option", { name: /^Approximate/ })).toBeNull();
   });
 
-  it("are named in a question that uses one", async () => {
+  it("are named in a question that uses one, once, where its answer would be", async () => {
     const median: StructuredQuery = {
       ...ordersQuery(),
       stages: [{ aggregations: [{ name: "median", expr: call("median", [col("total")]) }] }],
     };
-    openQuestion(shop(), `/question/new?q=${encodeDraft(draftOf(median))}`);
-    expect(await screen.findAllByText(/This data source cannot compute Median/)).not.toHaveLength(
-      0,
-    );
+    const api = shop();
+    openQuestion(api, withDraft("/question/new", draftOf(median)));
+    const answer = await screen.findByRole("region", { name: "Answer" });
+    const line = await within(answer).findByText("This data source cannot compute Median.");
+    // One line: no heading, no instruction, said once.
+    expect(within(answer).queryByRole("heading")).toBeNull();
+    expect(within(answer).getAllByText(/cannot compute Median/)).toHaveLength(1);
+    expect(answer.textContent).not.toMatch(/cannot run yet|Fix or remove/);
+    // The part stays marked in the sentence, and the line is its description.
+    const part = screen.getByRole("button", { name: /^Measure: Median of Total, has a problem/ });
+    expect(part.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
+    // The page says so itself: it asks the server for no run (which would refuse it with the same words).
+    await act(() => new Promise((done) => setTimeout(done, 300)));
+    expect(api.runs).toEqual([]);
   });
 });

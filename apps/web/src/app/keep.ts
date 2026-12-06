@@ -9,8 +9,11 @@ import { useRouter } from "@tanstack/react-router";
  * it as any outside input.
  *
  * It belongs to the person signed in: the session forgets it all when they
- * sign out or someone else signs in. One store per app: the router's
- * context carries it.
+ * sign out or someone else signs in, and claims it for whoever it finds
+ * signed in, so a tab restored with someone else's work forgets it too.
+ * What it keeps is named in addresses with its `scope`, which the next
+ * person's store does not share. One store per app: the router's context
+ * carries it.
  */
 export class KeptWork {
   readonly #memory = new Map<string, { text: string; at: number }>();
@@ -18,6 +21,42 @@ export class KeptWork {
 
   constructor(prefix = "novi.") {
     this.#prefix = prefix;
+  }
+
+  /**
+   * Makes the store `person`'s: what it holds for anyone else is forgotten
+   * first. Called whenever the session learns whose things the page holds.
+   */
+  claim(person: string): void {
+    const owner = this.#owner();
+    if (owner?.person === person) return;
+    this.clear();
+    this.put(OWNER, { person, scope: newScope() });
+  }
+
+  /**
+   * A token for addresses that name what is kept here: random, made when
+   * the store is claimed, and forgotten with everything else. An address
+   * of another session's carries another, which tells the page the work it
+   * names is not this session's, without anything that would let anyone
+   * read it.
+   */
+  scope(): string {
+    const owner = this.#owner();
+    if (owner) return owner.scope;
+    const scope = newScope();
+    this.put(OWNER, { person: null, scope });
+    return scope;
+  }
+
+  #owner(): { person: string | null; scope: string } | undefined {
+    const value = this.get(OWNER);
+    if (typeof value !== "object" || value === null) return undefined;
+    const { person, scope } = value as Record<string, unknown>;
+    if (typeof scope !== "string" || (person !== null && typeof person !== "string")) {
+      return undefined;
+    }
+    return { person, scope };
   }
 
   /**
@@ -95,6 +134,15 @@ export class KeptWork {
       return undefined;
     }
   }
+}
+
+/** Where the store records whose it is. */
+const OWNER = "owner";
+
+/** A random token of 64 bits, in base 36. */
+function newScope(): string {
+  const bytes = crypto.getRandomValues(new Uint32Array(2));
+  return Array.from(bytes, (part) => part.toString(36)).join("");
 }
 
 /** The app's store of kept work. */

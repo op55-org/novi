@@ -1,7 +1,8 @@
 # Building a dashboard from nothing on the sample data, in a browser: nine
 # questions, a heading, a text, three filters wired to the questions, a
-# card dragged, then viewing, filtering, clicking, and a save that someone
-# else's save got ahead of. Each state is shot.
+# card dragged, then viewing, filtering, clicking, a save that someone
+# else's save got ahead of, and someone else's save while a new question
+# is built for it. Each state is shot.
 #
 # Prepare the server with dashboard-prepare.mjs (it saves the questions),
 # then, signed in as an administrator (see the header of screenshot.mjs):
@@ -148,3 +149,25 @@
   expect=role=button[name="Edit"]
   wait=1500
   shot=16-saved-again
+  # Someone else saves while this person builds a new question for it: coming
+  # back puts this person's draft on top of their save, and says what of
+  # theirs it replaced. First someone shortens its name, and the page reads it.
+  eval=(async () => { const id = location.pathname.split("/").pop(); sessionStorage.setItem("walkthrough.dashboard", id); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview", description: read.description, parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; const saved = await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
+  wait=1000
+  click=role=button[name="Edit"]
+  fill=role=textbox[name="Name" s]::Shop overview, weekly
+  click=role=button[name="Add" s]
+  click=role=menuitem[name="New question"]
+  expect=role=heading[name="New question"]
+  eval=(async () => { const id = sessionStorage.getItem("walkthrough.dashboard"); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); const document = { revision: read.revision, name: "Shop overview (theirs again)", description: "Their description", parameters: read.parameters, tabs: read.tabs, cards: read.cards.map(({ question, ...card }) => card) }; const saved = await fetch(`/api/v1/dashboards/${id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); setTimeout(() => location.reload(), 0); })()
+  wait=1000
+  expect=role=heading[name="New question"]
+  eval=history.back()
+  expect=text=Yours replaced their changes to the name
+  wait=600
+  shot=17-back-after-their-save
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  eval=(async () => { const id = sessionStorage.getItem("walkthrough.dashboard"); const read = await (await fetch(`/api/v1/dashboards/${id}`)).json(); if (read.name !== "Shop overview, weekly") throw new Error(`Saved name: ${read.name}`); if (read.description !== "Their description") throw new Error(`Their description was lost: ${read.description}`); })()
+  wait=1500
+  shot=18-saved-on-theirs

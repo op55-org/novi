@@ -1,0 +1,11 @@
+/* A save of text edited in place that failed: why, and Retry, under the field. */
+.ui-inline-field__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  max-width: 75ch;
+  margin-top: var(--space-1);
+  color: var(--danger);
+  font: var(--text-small);
+}

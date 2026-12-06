@@ -24,6 +24,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
@@ -31,12 +32,12 @@ import {
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
+import { useLeaveSignal } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
-  EmptyState,
   ErrorState,
   errorMessage,
   IconButton,
@@ -45,7 +46,6 @@ import {
   Loading,
   Menu,
   type MenuEntry,
-  NoAccess,
   Notice,
   Skeleton,
   useToast,
@@ -61,10 +61,11 @@ import {
   draftOf,
   type QuestionDraft,
   readDraftAddress,
+  sameContent,
   sameDraft,
   savedDraft,
 } from "./draft.ts";
-import { type EditNotice, editorReducer, initialEditor } from "./history.ts";
+import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
@@ -73,15 +74,14 @@ import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { TitleField } from "./TitleField.tsx";
 
 export interface QuestionEditorProps {
-  /** The draft to start from: the address's, the saved question's, or a new one on a table. */
+  /**
+   * The draft to start from: the address's, the saved question's, or a new
+   * one on a table. A saved question's carries the revision it was started
+   * from, which saving sends.
+   */
   initial: QuestionDraft;
   /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
-  /**
-   * The revision of the saved question the draft was started from, when
-   * the address says; the question's own otherwise.
-   */
-  baseRevision?: number | undefined;
   /**
    * The dashboard a new question is built for: saving puts it on that
    * dashboard, and the page goes back to it with the question placed.
@@ -96,16 +96,11 @@ const isTyping = (target: EventTarget | null) =>
 /**
  * A question being asked: its sentence, edited part by part with undo and
  * redo; its answer, run again as the sentence changes; and saving. The
- * unsaved draft lives in the address (`?q=`), so reload, back, forward,
- * and a shared link all bring it back; leaving a saved question with
+ * unsaved draft is kept in the tab and named in the address (`?q=`), so
+ * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({
-  initial,
-  question,
-  baseRevision,
-  forDashboard,
-}: QuestionEditorProps) {
+export function QuestionEditor({ initial, question, forDashboard }: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -114,24 +109,28 @@ export function QuestionEditor({
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
   const query = present.query;
+  const latestPresent = useRef(present);
+  latestPresent.current = present;
 
-  // The saved question the draft was started from: what saving sends, until a save of the
-  // person's own succeeds or a newer version is taken while nothing is unsaved.
-  const [base, setBase] = useState<{ revision: number; draft: QuestionDraft } | null>(() => {
-    const draft = question ? savedDraft(question) : null;
-    return question && draft ? { revision: baseRevision ?? question.revision, draft } : null;
-  });
-  useEffect(() => {
-    if (!question || !base || question.revision <= base.revision) return;
-    const draft = savedDraft(question);
-    if (!draft || !sameDraft(present, base.draft)) return;
-    setBase({ revision: question.revision, draft });
-    if (!sameDraft(present, draft)) dispatch({ type: "reset", draft });
-  }, [question, present, base]);
-
-  const saved = base?.draft ?? null;
-  const dirty = saved === null || !sameDraft(present, saved);
+  // The saved question at each revision this page has read: a draft is compared with the one it
+  // was started from. A draft started from a revision the page never read has unsaved changes.
+  const known = useRef(new Map<number, QuestionDraft>());
+  const latest = useMemo(() => (question ? savedDraft(question) : null), [question]);
+  if (question && latest) known.current.set(question.revision, latest);
+  const saved =
+    question === null || present.revision === undefined
+      ? undefined
+      : known.current.get(present.revision);
+  const dirty = saved === undefined || !sameContent(present, saved);
   const changed = question !== null && dirty;
+
+  // A newer version read in the background is taken only when nothing is unsaved; otherwise the
+  // draft keeps its revision, and saving meets the server's conflict.
+  useEffect(() => {
+    if (!question || !latest || present.revision === undefined) return;
+    if (question.revision <= present.revision || saved === undefined) return;
+    if (sameContent(present, saved)) dispatch({ type: "reset", draft: latest });
+  }, [question, latest, present, saved]);
 
   // Herceg arrives while the first run goes.
   useEffect(() => {
@@ -147,20 +146,20 @@ export function QuestionEditor({
   const canChangeChart = canQuery || question?.canEdit === true;
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
+  // A draft and its revision travel together: each entry of the history names both.
   const seen = useRef(search.q);
   const replaceNext = useRef(false);
   useEffect(() => {
     const q = search.q;
     let holds: boolean;
-    const revision = base?.revision;
     if (!changed && question !== null) holds = q === undefined;
     else if (q === undefined) holds = false;
     else {
       const read = readDraftAddress(keep, q);
-      holds = !("error" in read) && sameDraft(read, present) && read.revision === revision;
+      holds = read.kind === "draft" && sameDraft(read.draft, present);
     }
     if (holds || q !== seen.current) return;
-    const next = question !== null && !changed ? undefined : draftAddress(keep, present, revision);
+    const next = question !== null && !changed ? undefined : draftAddress(keep, present);
     seen.current = next;
     void navigate({
       to: ".",
@@ -168,13 +167,26 @@ export function QuestionEditor({
       replace: replaceNext.current,
     });
     replaceNext.current = false;
-  }, [present, changed, base?.revision]);
+  }, [present, changed]);
   useEffect(() => {
     if (search.q === seen.current) return;
     seen.current = search.q;
-    const next = search.q === undefined ? saved : readDraftAddress(keep, search.q);
-    if (next === null || "error" in next) return;
-    if (!sameDraft(next, present)) dispatch({ type: "replace", draft: next });
+    if (search.q === undefined && latest === null) return;
+    const read = search.q === undefined ? undefined : readDraftAddress(keep, search.q);
+    const next = read === undefined ? latest : read.kind === "draft" ? read.draft : null;
+    if (next === null) {
+      // An address naming nothing this page may open never takes the draft away: it is made to
+      // name the draft on screen instead.
+      const own = question !== null && !changed ? undefined : draftAddress(keep, present);
+      seen.current = own;
+      void navigate({
+        to: ".",
+        search: (previous: Record<string, unknown>) => ({ ...previous, q: own }),
+        replace: true,
+      });
+      return;
+    }
+    if (next && !sameDraft(next, present)) dispatch({ type: "replace", draft: next });
   }, [search.q]);
 
   // -- Leaving a saved question with unsaved changes asks first --
@@ -199,8 +211,11 @@ export function QuestionEditor({
   );
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
+  // While a dialog is open (one whose save is on its way included), the page beneath takes no edits.
+  const covered = useRef(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (covered.current) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
@@ -233,19 +248,26 @@ export function QuestionEditor({
     [query, metadata],
   );
   const broken = hasErrors(problems);
-  const asSaved = question !== null && base !== null && sameExpr(query, base.draft.query);
+  const problemId = useId();
+  // The saved question runs by its route only as the page last read it: the route runs what the
+  // server has now, which a draft of an older revision does not ask.
+  const asSaved =
+    question !== null &&
+    saved !== undefined &&
+    present.revision === question.revision &&
+    sameExpr(query, saved.query);
   const request = useMemo<RunRequest | null>(() => {
-    if (question !== null && base !== null && asSaved) {
+    if (question !== null && saved !== undefined && asSaved) {
       return {
         kind: "question",
         questionId: question.id,
-        revision: base.revision,
-        query: base.draft.query,
+        revision: question.revision,
+        query: saved.query,
       };
     }
     if (!metadata || broken || !canQuery) return null;
     return { kind: "query", query };
-  }, [question, base, asSaved, metadata, broken, canQuery, query]);
+  }, [question, saved, asSaved, metadata, broken, canQuery, query]);
   const { runner, snapshot } = useQuestionRun(request);
   // Dates and times in filters are the report's, the zone its answers are in.
   const timeZone = useReportZone(
@@ -287,17 +309,24 @@ export function QuestionEditor({
     [request, name, toast],
   );
   const [dialog, setDialog] = useState<"save" | "save-as" | "sql" | "move" | "trash" | null>(null);
-  const saveChanges = useSaveChanges(question, (next) => {
+  covered.current = dialog !== null || blocker.status === "blocked";
+  const leaving = useLeaveSignal();
+  // A save's answer acts on what was sent: what changed since stays a change, on the new revision.
+  const saveChanges = useSaveChanges(question, (next, sent) => {
     const draft = savedDraft(next);
-    if (draft) setBase({ revision: next.revision, draft });
+    if (!draft) return;
+    known.current.set(next.revision, draft);
     replaceNext.current = true;
+    dispatch({ type: "carried", from: sent.revision, sent: sent.draft, saved: draft });
     toast({ title: t("Saved"), tone: "success" });
   });
-  // A rename from the revision the draft started from is the person's own: the draft moves onto it.
+  // A rename from the revision a draft started from is the person's own: the draft moves onto it.
   const onRenamed = useCallback((next: Question, sent: number) => {
-    setBase((current) =>
-      current && current.revision === sent ? { ...current, revision: next.revision } : current,
-    );
+    const draft = savedDraft(next);
+    if (!draft) return;
+    known.current.set(next.revision, draft);
+    replaceNext.current = true;
+    dispatch({ type: "carried", from: sent, sent: draft, saved: draft });
   }, []);
   const trash = useMutation({
     mutationFn: () => {
@@ -404,7 +433,7 @@ export function QuestionEditor({
               loading={saveChanges.isPending}
               onClick={() =>
                 saveChanges.mutate(
-                  { draft: present, metadata, revision: base?.revision ?? question.revision },
+                  { draft: present, metadata, revision: present.revision ?? question.revision },
                   {
                     onError: (error) =>
                       toast({
@@ -444,6 +473,7 @@ export function QuestionEditor({
       query={query}
       metadata={metadata}
       timeZone={timeZone}
+      problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
     />
@@ -453,28 +483,28 @@ export function QuestionEditor({
     </Loading>
   );
 
-  // A draft that is not the saved question as saved runs as a query: one reading a table the
-  // person may not build on cannot, and says which and who can change that.
+  // A draft that cannot run says why in one line where its answer would be: a part the data
+  // source cannot run (marked in the sentence, which takes this line as its description), or a
+  // table the person may not build on, and who can change that.
   const blocked =
     metadata && !broken && !canQuery && !asSaved ? blockedTable(query, metadata) : undefined;
   let stageNotice: ReactNode;
   if (blocked !== undefined) {
     stageNotice = (
-      <NoAccess
-        size="compact"
-        what={t("build questions on {table}", { table: blocked })}
-        headingLevel={2}
-      />
+      <p className="question-problem">
+        {t(
+          "You don't have access to build questions on {table}. An administrator can give you access.",
+          {
+            table: blocked,
+          },
+        )}
+      </p>
     );
   } else if (metadata && broken) {
     stageNotice = (
-      <EmptyState
-        size="compact"
-        title={t("This question cannot run yet")}
-        description={t("Fix or remove the marked part: {problem}", {
-          problem: problems.find((problem) => problem.severity === "error")?.message ?? "",
-        })}
-      />
+      <p className="question-problem" id={problemId}>
+        {problems.find((problem) => problem.severity === "error")?.message ?? ""}
+      </p>
     );
   }
 
@@ -545,7 +575,7 @@ export function QuestionEditor({
           collectionId={question?.collectionId ?? null}
           dashboardId={question === null ? forDashboard : undefined}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
-          onSaved={(created) => {
+          onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
             if (created.dashboardId && question === null) {
               void navigate({
@@ -556,10 +586,19 @@ export function QuestionEditor({
               });
               return;
             }
+            // The answer acts on what was sent: what changed since, by any path, stays a change of
+            // the new question.
+            const savedAs = savedDraft(created);
+            const kept = savedAs ? carry(sent, latestPresent.current, savedAs) : null;
             void navigate({
               to: "/question/$id",
               params: { id: created.id },
-              search: { q: undefined },
+              search: {
+                q:
+                  kept && savedAs && !sameContent(kept, savedAs)
+                    ? draftAddress(keep, kept)
+                    : undefined,
+              },
               replace: question === null,
               ignoreBlocker: true,
             });
@@ -596,8 +635,11 @@ export function QuestionEditor({
           confirmLabel={t("Move to trash")}
           tone="danger"
           onConfirm={async () => {
+            const left = leaving();
             await trash.mutateAsync();
             toast({ title: t("Moved to the trash"), tone: "success" });
+            // Left while it was on its way: nothing moves the person now.
+            if (left.aborted) return;
             if (question.collectionId) {
               void navigate({
                 to: "/collection/$id",

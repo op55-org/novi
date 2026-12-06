@@ -7,8 +7,10 @@ import {
 } from "@novi/core";
 import { describe as describeQuery } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiKey, call, useMe } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -20,9 +22,10 @@ import {
   SkeletonText,
   TextArea,
   TextField,
+  useToast,
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
-import { invalidateContent } from "../collections/dialogs.tsx";
+import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
@@ -39,10 +42,18 @@ export interface SaveDialogProps {
   dashboardId?: string | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
-  onSaved: (question: Question) => void;
+  /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
+  onSaved: (question: Question, sent: QuestionDraft) => void;
 }
 
-/** Saves the question as a new one: a name (the sentence by default), a description, and a collection. */
+/**
+ * Saves the question as a new one: a name (the sentence by default), a
+ * description, and a collection. A save that was sent cannot be taken
+ * back, so the dialog does not pretend it can: while it is on its way the
+ * dialog stays, and Cancel, Escape, and its close button do nothing. Its
+ * answer acts on the draft that was sent; when the page is left before
+ * it comes, nothing moves, and a line says what was saved.
+ */
 export function SaveDialog({
   open,
   onOpenChange,
@@ -56,6 +67,11 @@ export function SaveDialog({
 }: SaveDialogProps) {
   const me = useMe();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const save = useSubmit();
+  // Decided at the press, not at the next render: a save on its way holds the dialog open.
+  const sending = useRef(false);
   const [name, setName] = useState(suggestedName);
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(null);
@@ -70,24 +86,11 @@ export function SaveDialog({
     }
   }, [open, suggestedName, collectionId, me.user.personalCollectionId]);
 
-  const save = useMutation({
-    mutationFn: (input: { name: string; description: string; collectionId: string }) =>
-      call(questionRoutes.create, {
-        body: {
-          name: input.name,
-          description: input.description || null,
-          ...(dashboardId ? { dashboardId } : { collectionId: input.collectionId }),
-          query: draft.query,
-          visualization: draft.visualization,
-          resultColumns: describeQuery(draft.query, metadata.provider),
-        },
-      }),
-    onSuccess: async (question) => {
-      await invalidateContent(queryClient);
-      onOpenChange(false);
-      onSaved(question);
-    },
-  });
+  const close = () => {
+    if (sending.current) return;
+    save.end();
+    onOpenChange(false);
+  };
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
   const collectionError =
@@ -95,21 +98,52 @@ export function SaveDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || (collection === null && !dashboardId)) return;
-    save.mutate({
+    if (sending.current || name.trim() === "" || (collection === null && !dashboardId)) return;
+    const sent = draft;
+    const body = {
       name: name.trim(),
-      description: description.trim(),
-      collectionId: collection ?? "",
-    });
+      description: description.trim() || null,
+      ...(dashboardId ? { dashboardId } : { collectionId: collection ?? "" }),
+      query: sent.query,
+      visualization: sent.visualization,
+      resultColumns: describeQuery(sent.query, metadata.provider),
+    };
+    sending.current = true;
+    void save.run(
+      () =>
+        call(questionRoutes.create, { body }).finally(() => {
+          sending.current = false;
+        }),
+      {
+        done: async (question) => {
+          await invalidateContent(queryClient);
+          close();
+          onSaved(question, sent);
+        },
+        doneAfterLeaving: (question) => {
+          void invalidateContent(queryClient);
+          toast({
+            tone: "success",
+            title: t("Saved “{name}”", { name: question.name }),
+            action: {
+              label: t("Open"),
+              onAction: () =>
+                void navigate({
+                  to: "/question/$id",
+                  params: { id: question.id },
+                  search: { q: undefined },
+                }),
+            },
+          });
+        },
+      },
+    );
   };
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) save.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={title}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
@@ -133,10 +167,12 @@ export function SaveDialog({
             <CollectionPicker value={collection} onValueChange={setCollection} />
           </Field>
         )}
-        <DialogError error={save.isError ? save.error : null} />
+        <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
-          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={save.isPending}>
+          <Button disabled={save.busy} onClick={close}>
+            {t("Cancel")}
+          </Button>
+          <Button type="submit" variant="primary" loading={save.busy}>
             {dashboardId ? t("Add to dashboard") : t("Save")}
           </Button>
         </DialogFooter>
@@ -149,7 +185,10 @@ export function SaveDialog({
  * Saves changes to a saved question, sending the revision the draft was
  * started from: refused when someone saved it since.
  */
-export function useSaveChanges(question: Question | null, onSaved: (question: Question) => void) {
+export function useSaveChanges(
+  question: Question | null,
+  onSaved: (question: Question, sent: { draft: QuestionDraft; revision: number }) => void,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
@@ -164,10 +203,10 @@ export function useSaveChanges(question: Question | null, onSaved: (question: Qu
         },
       });
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, sent) => {
       queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
       await invalidateContent(queryClient);
-      onSaved(saved);
+      onSaved(saved, sent);
     },
   });
 }

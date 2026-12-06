@@ -2,11 +2,11 @@ import type { StructuredQuery, TableMetadata } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftOf, encodeDraft } from "../../src/features/questions/draft.ts";
+import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { customers, orders, ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
 /**
  * What a person may choose is what they may run. With leave to build on
@@ -51,7 +51,7 @@ describe("building with less access", () => {
 
   it("offers no column of a table the person may only see", async () => {
     const api = shop();
-    openQuestion(api, `/question/new?q=${encodeDraft(draftOf(ordersQuery()))}`);
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Add a grouping" }));
     const picker = await screen.findByRole("dialog", { name: "Group by" });
@@ -72,12 +72,13 @@ describe("building with less access", () => {
     await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
     const limit = await screen.findByRole("dialog", { name: "Row limit" });
     await user.click(within(limit).getByRole("button", { name: "First 10 rows" }));
+    const answer = screen.getByRole("region", { name: "Answer" });
     expect(
-      await screen.findByRole("heading", {
-        name: "You don't have access to build questions on Customers",
-      }),
+      await within(answer).findByText(
+        "You don't have access to build questions on Customers. An administrator can give you access.",
+      ),
     ).toBeDefined();
-    expect(screen.getByText("An administrator can give you access.")).toBeDefined();
+    expect(within(answer).queryByRole("heading")).toBeNull();
     expect(api.runs).toHaveLength(1);
 
     // The sentence keeps its controls: the grouping that reads Customers is removed.

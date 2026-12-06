@@ -5,27 +5,32 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeptWork } from "../../src/app/keep.ts";
 import {
-  DRAFT_ADDRESS_BUDGET,
   draftAddress,
   draftOf,
-  encodeDraft,
   readDraftAddress,
+  startAddress,
 } from "../../src/features/questions/draft.ts";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { metadata, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, metadata, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
- * An unsaved question in the address: within the budget it travels in
- * `?q=`; a larger one is kept in the tab under a short id the address
- * carries, so the address can always be opened, and reload, back, and
- * forward bring the draft back. Where it is not kept, the page says so.
+ * An unsaved question is the person's own: it is kept in the tab, and the
+ * address names it by a key and the session's scope, whatever its size, so
+ * reload, back, and forward bring it back while nothing of it can be read
+ * from the address. Where this session does not keep it, the page says so;
+ * a draft of another session's is not opened. A new question on a table
+ * holds nothing of anyone's and opens anywhere.
  */
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const ANA = "01a24000-0000-7000-8000-000000000001";
+const MIA = "01a24000-0000-7000-8000-0000000000a2";
 
 /** Orders whose status is a text of `length` characters: a draft of a size to choose. */
 const sized = (length: number) =>
@@ -35,36 +40,60 @@ const sized = (length: number) =>
     }).query,
   );
 
-/** The longest status whose draft still fits the budget. */
-function largestFitting(): number {
-  let length = 0;
-  while (encodeDraft(sized(length + 1)).length <= DRAFT_ADDRESS_BUDGET) length += 1;
-  return length;
-}
-
 describe("a draft's address", () => {
-  it("holds a draft up to the budget, and names one past it, kept in the tab", () => {
+  it("names every draft by a key in the tab's store, never by what it holds", () => {
     sessionStorage.clear();
     const keep = new KeptWork();
-    const fits = largestFitting();
-    const within = draftAddress(keep, sized(fits));
-    expect(within).toBe(encodeDraft(sized(fits)));
-    expect(within.length).toBeLessThanOrEqual(DRAFT_ADDRESS_BUDGET);
+    keep.claim(ANA);
+    for (const draft of [sized(1), sized(20_000)]) {
+      const address = draftAddress(keep, draft);
+      expect(address).toMatch(/^~[0-9a-z]+\.[0-9a-z-]+$/);
+      expect(address.length).toBeLessThan(40);
+      expect(readDraftAddress(keep, address)).toEqual({ kind: "draft", draft });
+      // The same draft has the same address; a reload finds it.
+      expect(draftAddress(keep, draft)).toBe(address);
+      const reloaded = new KeptWork();
+      reloaded.claim(ANA);
+      expect(readDraftAddress(reloaded, address)).toEqual({ kind: "draft", draft });
+    }
+  });
 
-    const past = draftAddress(keep, sized(fits + 1));
-    expect(past).toMatch(/^~[0-9a-z]+$/);
-    expect(readDraftAddress(keep, past)).toEqual(sized(fits + 1));
-    // The same draft has the same address.
-    expect(draftAddress(keep, sized(fits + 1))).toBe(past);
-
-    // A reload finds it; a tab that never kept it does not.
-    expect(readDraftAddress(new KeptWork(), past)).toEqual(sized(fits + 1));
+  it("keeps a draft with the revision it was started from", () => {
     sessionStorage.clear();
-    expect(readDraftAddress(new KeptWork(), past)).toMatchObject({ missing: true });
+    const keep = new KeptWork();
+    keep.claim(ANA);
+    const draft = { ...sized(3), revision: 2 };
+    const read = readDraftAddress(keep, draftAddress(keep, draft));
+    expect(read).toEqual({ kind: "draft", draft });
+    expect(readDraftAddress(keep, draftAddress(keep, sized(3)))).not.toEqual(read);
+  });
+
+  it("does not open another session's draft, nor a whole draft an older release wrote", () => {
+    sessionStorage.clear();
+    const keep = new KeptWork();
+    keep.claim(ANA);
+    const address = draftAddress(keep, sized(4));
+    keep.claim(MIA);
+    expect(readDraftAddress(keep, address)).toEqual({ kind: "foreign" });
+    // What Ana kept is gone from the store too.
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain("xxxx");
+    const whole = btoa(JSON.stringify({ version: 1, ...sized(4) }));
+    expect(readDraftAddress(keep, whole)).toEqual({ kind: "foreign" });
+    // One of this session's that the tab does not keep is missing, not someone else's.
+    expect(readDraftAddress(keep, `~${keep.scope()}.abc123`)).toEqual({ kind: "missing" });
+  });
+
+  it("opens a new question on a table anywhere", () => {
+    sessionStorage.clear();
+    const address = startAddress(DATASOURCE, { schema: null, name: "orders" });
+    expect(readDraftAddress(new KeptWork(), address)).toEqual({
+      kind: "draft",
+      draft: draftOf(ordersQuery()),
+    });
   });
 });
 
-describe("a question too large for its address", () => {
+describe("a draft in the tab", () => {
   useBoxes(1200, 800);
 
   function shop() {
@@ -73,10 +102,10 @@ describe("a question too large for its address", () => {
     return api;
   }
 
-  it("is kept in the tab as it grows past the budget, and comes back on reload, back, and forward", async () => {
+  it("comes back on reload, back, and forward", async () => {
     const api = shop();
-    const start = sized(largestFitting());
-    const app = openQuestion(api, `/question/new?q=${encodeDraft(start)}`);
+    const start = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
+    const app = openQuestion(api, start);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
     const editor = await screen.findByRole("dialog", { name: "Row limit" });
@@ -85,11 +114,10 @@ describe("a question too large for its address", () => {
     const q = () => (app.router.state.location.search as { q?: string }).q ?? "";
     await waitFor(() => expect(q()).toMatch(/^~/));
     const kept = q();
-    expect(app.router.state.location.href.length).toBeLessThan(DRAFT_ADDRESS_BUDGET);
 
-    // Back is the draft before the limit; forward is the one with it.
+    // Back is the table as it started; forward is the draft with the limit.
     app.router.history.back();
-    await waitFor(() => expect(q()).toBe(encodeDraft(start)));
+    await waitFor(() => expect(q()).toMatch(/^start\./));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Row limit/ })).toBeNull());
     app.router.history.forward();
     await waitFor(() => expect(q()).toBe(kept));
@@ -101,12 +129,24 @@ describe("a question too large for its address", () => {
     expect(await screen.findByRole("button", { name: /^Row limit/ })).toBeDefined();
   });
 
-  it("says in a line that it is not here where it was not kept, and offers a new question", async () => {
-    openQuestion(shop(), "/question/new?q=~abc123");
+  it("says in a line that it is not here where this session does not keep it, and offers a new question", async () => {
+    openQuestion(shop(), (keep) => `/question/new?q=~${keep.scope()}.abc123`);
     expect(
       await screen.findByRole("heading", { level: 1, name: "This unsaved question is not here." }),
     ).toBeDefined();
     expect(screen.getByRole("link", { name: "Start a new question" })).toBeDefined();
+  });
+
+  it("opens a saved question as saved from the line that says its draft is not here", async () => {
+    const api = shop();
+    const id = "0193b000-0000-7000-8000-00000000b402";
+    api.questions.set(id, savedQuestion(id, "Order count", ordersQuery()));
+    const app = openQuestion(api, (keep) => `/question/${id}?q=~${keep.scope()}.abc123`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Open the question as saved" }));
+    expect(await screen.findByRole("textbox", { name: "Question name" })).toBeDefined();
+    expect(screen.queryByText("This unsaved question is not here.")).toBeNull();
+    expect((app.router.state.location.search as { q?: string }).q).toBeUndefined();
   });
 });
 

@@ -1,5 +1,5 @@
 import type { ContentGrant, ContentLevel, DataGrant, DataLevel, DataScope } from "@novi/core";
-import { sameValue } from "../people/drafts.ts";
+import { sameValue } from "../../../app/drafts.ts";
 
 /**
  * Grants being changed on a permissions screen: what was read, what the
