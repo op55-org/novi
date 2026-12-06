@@ -1477,7 +1477,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   chooses whose changes stay. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
-  checks.
+  checks. Each takes a save's answer through one helper
+  (`features/admin/people/drafts.ts`): what changed since the save was
+  sent, a field put back included, stays a change.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:

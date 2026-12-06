@@ -43,6 +43,7 @@ import {
   personQuery,
   statusOf,
 } from "./data.ts";
+import { keepFieldChangesSince } from "./drafts.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { isAdministrator, membershipsOf } from "./memberships.ts";
@@ -223,7 +224,10 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           },
           { signal },
         );
-        moveTo(from, cache(saved));
+        // What was sent is saved; what changed since it was sent stays a change.
+        const now = cache(saved);
+        setBase(now);
+        setDraft((current) => keepFieldChangesSince(sent, current, draftOf(now)));
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
         if (isAbort(caught)) return;

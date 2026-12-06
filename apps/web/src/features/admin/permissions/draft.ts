@@ -1,4 +1,5 @@
 import type { ContentGrant, ContentLevel, DataGrant, DataLevel, DataScope } from "@novi/core";
+import { sameValue } from "../people/drafts.ts";
 
 /**
  * Grants being changed on a permissions screen: what was read, what the
@@ -7,20 +8,9 @@ import type { ContentGrant, ContentLevel, DataGrant, DataLevel, DataScope } from
  * combining rules are `@novi/core`'s, which the screens use to explain.
  */
 
-/** A value as JSON with its objects' keys sorted, so equal values are equal text. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_, inner: unknown) =>
-    inner !== null && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : inner,
-  );
-}
-
 /** Whether two grants say the same, whatever order their properties were written in. */
 export function sameGrant(a: unknown, b: unknown): boolean {
-  return canonical(a) === canonical(b);
+  return sameValue(a, b);
 }
 
 /** A set of grants by key: one grant per group and thing. */

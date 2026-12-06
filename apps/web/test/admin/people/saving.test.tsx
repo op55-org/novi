@@ -314,6 +314,53 @@ describe("what was confirmed is what is done", () => {
     expect(save.disabled).toBe(false);
   });
 
+  it("keeps putting a person's field back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const patches = api.hold("PATCH", /\/users\//);
+    openApp(`/admin/people/${mia.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches.count()).toBe(1));
+
+    // Put back while the save is on its way: the answer must not undo that.
+    await user.clear(field("Name"));
+    await user.type(field("Name"), "Mia Horvat");
+    act(() => patches.end());
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(mia.name).toBe("Mia Horvat Novak");
+    expect(field("Name").value).toBe("Mia Horvat");
+    const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    await waitFor(() => expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(2));
+    expect(api.callsTo("PATCH", /\/users\//)[1]?.body).toEqual({
+      revision: 2,
+      name: "Mia Horvat",
+    });
+  });
+
+  it("keeps putting a setting back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const patches = api.hold("PATCH", /settings/);
+    openApp("/admin/settings", api);
+    await user.clear(await screen.findByRole("textbox", { name: "Site name" }));
+    await user.type(field("Site name"), "Adriatic BI");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches.count()).toBe(1));
+    await user.clear(field("Site name"));
+    await user.type(field("Site name"), "Novi");
+    act(() => patches.end());
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.settings.siteName).toBe("Adriatic BI");
+    expect(field("Site name").value).toBe("Novi");
+    expect(
+      (screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it("sends nothing more once the person chose to leave", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

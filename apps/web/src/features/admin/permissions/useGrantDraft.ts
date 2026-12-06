@@ -1,7 +1,15 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { keepChangesSince } from "../people/drafts.ts";
 import { useLeaveSignal } from "../people/saving.tsx";
-import { changesBetween, type GrantChange, type GrantMap, grantMap, rebase } from "./draft.ts";
+import {
+  changesBetween,
+  type GrantChange,
+  type GrantMap,
+  grantMap,
+  rebase,
+  sameGrant,
+} from "./draft.ts";
 
 /** Grants as the server holds them, with the revision a replace must name. */
 export interface GrantsRead<G> {
@@ -95,8 +103,7 @@ export function useGrantDraft<G, R extends GrantsRead<G>>({
       queryClient.setQueryData(queryKey, saved);
       setState((current) => {
         const next = fromRead(saved);
-        const since = changesBetween(sent.held, current.held);
-        return since.length > 0 ? { ...next, held: rebase(next.read, since) } : next;
+        return { ...next, held: keepChangesSince(sent.held, current.held, next.read, sameGrant) };
       });
     },
     discard: () => {

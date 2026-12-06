@@ -29,6 +29,7 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
+import { keepFieldChangesSince } from "../people/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../people/saving.tsx";
 
 /** The instance's settings: its name, the time zone reports are computed in, and the day weeks start. */
@@ -161,7 +162,10 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
         queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
           status ? { ...status, siteName: next.siteName } : status,
         );
-        moveTo(from, cache(next));
+        // What was sent is saved; what changed since it was sent stays a change.
+        const now = cache(next);
+        setBase(now);
+        setDraft((current) => keepFieldChangesSince(sent, current, fieldsOf(now)));
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
         if (isAbort(caught)) return;
