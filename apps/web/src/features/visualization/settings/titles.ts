@@ -5,14 +5,20 @@ import { resolvedAt } from "./context.ts";
 
 /**
  * Stored settings after a change at `path`, with titles kept with the
- * columns they were written for (`ColumnControl.titles`): choosing another
- * column in a picker removes the titles written for the one before, and
- * writing a title while its picker chooses automatically stores the column
- * it chose, so the title never passes to another column. `resolved` are
- * the complete settings before the change.
+ * columns they were written for (`ColumnControl.titles`): choosing a
+ * column in a picker removes the titles stored with the column it held
+ * before, and writing a title while its picker chooses automatically
+ * stores the column it chose, so a title never passes to another column.
+ *
+ * Which column a title was written for is what `before` stores, never
+ * what the settings resolved to: where the stored column is gone, the
+ * resolved one is a stand-in, and choosing it is choosing another column.
+ * `resolved` are the complete settings before the change, read only to
+ * store the column a title is written for.
  */
 export function keepTitlesWithColumns(
   panel: SettingsPanel,
+  before: StoredSettings,
   after: StoredSettings,
   path: SettingPath,
   resolved: unknown,
@@ -29,8 +35,8 @@ export function keepTitlesWithColumns(
   const picker = pickers.find((control) => control.key === key);
   if (picker) {
     const chosen = storedAt(after, [key]);
-    const before = resolvedAt(resolved, [key]);
-    if (chosen === undefined || JSON.stringify(chosen) !== JSON.stringify(before)) {
+    const held = storedAt(before, [key]);
+    if (chosen === undefined || JSON.stringify(chosen) !== JSON.stringify(held)) {
       for (const title of picker.titles ?? []) next = removeAt(next, [title]);
     }
     return next;

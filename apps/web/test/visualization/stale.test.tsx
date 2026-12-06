@@ -3,8 +3,9 @@ import type { StoredSettings } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Visualization } from "../../src/features/visualization/index.ts";
+import { Visualization, VisualizationSettings } from "../../src/features/visualization/index.ts";
 import { keepTitlesWithColumns } from "../../src/features/visualization/settings/titles.ts";
 import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
 
@@ -47,6 +48,38 @@ describe("a visualization saved with a column that is gone", () => {
     await screen.findByText("Y axis: “sum_total” is no longer in the results.");
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("takes no title of the column gone to the one chosen again", async () => {
+    const result = fixtures.ordersByStatus();
+    let kept: StoredSettings = saved;
+    function Page() {
+      const [settings, setSettings] = useState<StoredSettings>(saved);
+      kept = settings;
+      return (
+        <>
+          <Visualization run={{ status: "done", result }} type="bar" settings={settings} />
+          <VisualizationSettings
+            result={result}
+            type="bar"
+            settings={settings}
+            onChange={setSettings}
+          />
+        </>
+      );
+    }
+    const { unmount } = renderWithRegistry(<Page />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a column to Y axis" }));
+    await user.click(await screen.findByRole("option", { name: "Count" }));
+    await waitFor(() => expect(kept).toEqual({ y: ["count"] }));
+    unmount();
+
+    // Saved, and read again: the bars of counts, under no title of revenue.
+    const { container } = shown(result, "bar", kept);
+    await waitFor(() => expect(container.querySelector("[role=figure] svg")).not.toBeNull());
+    expect(container.textContent).toContain("Count");
+    expect(container.textContent).not.toContain("Revenue");
+  });
 });
 
 describe("what a visualization draws otherwise than set", () => {
@@ -76,6 +109,7 @@ describe("a title written for a column", () => {
     const before = { y: ["sum_total"], yTitle: "Revenue" };
     const after = keepTitlesWithColumns(
       await panelOf("bar"),
+      before,
       { ...before, y: ["count"] },
       ["y"],
       await resolvedOf("bar", result, before),
@@ -89,6 +123,7 @@ describe("a title written for a column", () => {
     const after = keepTitlesWithColumns(
       await panelOf("bar"),
       before,
+      before,
       ["y"],
       await resolvedOf("bar", result, before),
     );
@@ -99,6 +134,7 @@ describe("a title written for a column", () => {
     const result = fixtures.revenueByMonth();
     const after = keepTitlesWithColumns(
       await panelOf("bar"),
+      {},
       { yTitle: "Revenue" },
       ["yTitle"],
       await resolvedOf("bar", result, {}),
@@ -110,6 +146,7 @@ describe("a title written for a column", () => {
     const result = fixtures.totalRevenue();
     const after = keepTitlesWithColumns(
       await panelOf("number"),
+      {},
       { label: "Revenue" },
       ["label"],
       await resolvedOf("number", result, {}),
