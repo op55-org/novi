@@ -14,10 +14,9 @@ import {
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
-  userRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { TestClient } from "./support/server.ts";
+import { changePerson, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -503,7 +502,7 @@ describe("data permissions", () => {
       groupIds: [world.ids.analysts],
     });
     const id = (await pat.me()).user.id;
-    await world.admin.ok(userRoutes.update, { params: { id }, body: { active: false } });
+    await changePerson(world.admin, id, { active: false });
     const explained = await world.admin.ok(permissionRoutes.explain, {
       params: { id: world.ids.source, userId: id },
     });

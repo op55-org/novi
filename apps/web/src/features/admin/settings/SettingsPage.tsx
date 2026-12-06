@@ -1,5 +1,11 @@
 import "./settings.css";
-import { type InstanceSettings, isNoviError, settingsRoutes, type WeekStart } from "@novi/core";
+import {
+  type InstanceSettings,
+  isNoviError,
+  type SettingsRead,
+  settingsRoutes,
+  type WeekStart,
+} from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
@@ -100,23 +106,28 @@ function rebaseSettings(
   };
 }
 
+/** The settings a form edits, without the revision they were read at. */
+function fieldsOf({ revision: _, ...settings }: SettingsRead): InstanceSettings {
+  return settings;
+}
+
 /**
- * The settings as a form. While it holds changes it keeps the settings it
- * was started from; the server keeps no revision of them, so saving first
- * reads them again, and when someone else changed them meanwhile the
- * person chooses whose changes to keep.
+ * The settings as a form. While it holds changes it keeps the read it was
+ * started from, and saving names that read's revision: when someone else
+ * changed the settings since, the server refuses, and the person chooses
+ * whose changes to keep.
  */
-function SettingsForm({ saved }: { saved: InstanceSettings }) {
+function SettingsForm({ saved }: { saved: SettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const leaving = useLeaveSignal();
   const once = useOneAtATime<"save">();
   const saving = once.isPending("save");
   const [base, setBase] = useState(saved);
-  const [draft, setDraft] = useState(saved);
+  const [draft, setDraft] = useState(() => fieldsOf(saved));
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [theirs, setTheirs] = useState<InstanceSettings | null>(null);
+  const [theirs, setTheirs] = useState<SettingsRead | null>(null);
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
   const changes = changesOf(base, draft);
@@ -127,31 +138,42 @@ function SettingsForm({ saved }: { saved: InstanceSettings }) {
   }
 
   const key = apiQuery(settingsRoutes.get).queryKey;
-  const moveTo = (from: InstanceSettings, next: InstanceSettings) => {
+  /** Puts an answer in the page's cache and gives the cached copy. */
+  const cache = (read: SettingsRead) => {
+    queryClient.setQueryData(key, read);
+    return queryClient.getQueryData(key) ?? read;
+  };
+  const moveTo = (from: SettingsRead, next: SettingsRead) => {
     setBase(next);
     setDraft((current) => rebaseSettings(from, current, next));
   };
-  const save = (from: InstanceSettings, sent: InstanceSettings) =>
+  const save = (from: SettingsRead, sent: InstanceSettings) =>
     once.run("save", async () => {
       setError(null);
       const signal = leaving();
       try {
-        const now = await call(settingsRoutes.get, undefined, { signal });
-        queryClient.setQueryData(key, now);
-        if (Object.keys(changesOf(from, now)).length > 0) {
-          setTheirs(queryClient.getQueryData(key) ?? now);
-          return;
-        }
-        const next = await call(settingsRoutes.update, { body: changesOf(from, sent) }, { signal });
-        queryClient.setQueryData(key, next);
+        const next = await call(
+          settingsRoutes.update,
+          { body: { revision: from.revision, ...changesOf(from, sent) } },
+          { signal },
+        );
         // The site's name is in every page's title, read from the sign-in status.
         queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
           status ? { ...status, siteName: next.siteName } : status,
         );
-        moveTo(from, queryClient.getQueryData(key) ?? next);
+        moveTo(from, cache(next));
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
-        if (!isAbort(caught)) setError(caught);
+        if (isAbort(caught)) return;
+        if (isNoviError(caught) && caught.code === "conflict") {
+          const now = await call(settingsRoutes.get, undefined, { signal }).catch(() => null);
+          if (signal.aborted) return;
+          if (now) {
+            setTheirs(cache(now));
+            return;
+          }
+        }
+        setError(caught);
       }
     });
   const server =
@@ -214,7 +236,7 @@ function SettingsForm({ saved }: { saved: InstanceSettings }) {
         onTakeTheirs={() => {
           if (!theirs) return;
           setBase(theirs);
-          setDraft(theirs);
+          setDraft(fieldsOf(theirs));
         }}
         onKeepMine={() => {
           if (theirs) moveTo(base, theirs);

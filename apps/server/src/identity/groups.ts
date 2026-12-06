@@ -14,7 +14,7 @@ import { groups, MANUAL_ORIGIN, memberships, signInProviders, users } from "../d
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
-import { assertAnotherAdmin } from "./people.ts";
+import { assertAnotherAdmin, raisePersonRevision } from "./people.ts";
 
 /**
  * Groups and their members, for administrators. Everyone and
@@ -144,6 +144,15 @@ export async function deleteGroup(services: Services, actor: Actor, id: string):
   }
   await services.db.transaction(async (tx) => {
     const group = await getGroup(tx, id);
+    // Its members' groups change with it.
+    const members = await tx
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(eq(memberships.groupId, id));
+    await raisePersonRevision(
+      tx,
+      members.map((row) => row.userId),
+    );
     await tx.delete(groups).where(eq(groups.id, id));
     await audit(services, tx, actor, {
       action: "group.delete",
@@ -224,6 +233,7 @@ export async function addMember(
       .onConflictDoNothing()
       .returning({ userId: memberships.userId });
     if (inserted.length > 0) {
+      await raisePersonRevision(tx, [userId]);
       await audit(services, tx, actor, {
         action: "group.add-member",
         entityType: "group",
@@ -273,6 +283,7 @@ export async function removeMember(
       )
       .returning({ userId: memberships.userId });
     if (removed.length === 0) return;
+    await raisePersonRevision(tx, [userId]);
     await audit(services, tx, actor, {
       action: "group.remove-member",
       entityType: "group",

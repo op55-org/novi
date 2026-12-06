@@ -103,7 +103,7 @@ The application database holds:
 
 | Entity | Holds |
 | --- | --- |
-| User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag. |
+| User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag, and a revision number raised by every change to what an administrator edits: name, email, attributes, groups, active. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
@@ -126,8 +126,13 @@ The application database holds:
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
+  person, to the instance settings (a counter kept with them), or to grants,
+  each of which writes only the properties it names; and a change to a
   data source's connection (its `settingsVersion`); any other change to a
   data source writes only the fields it names.
+- A change to a person is one request in one transaction: their details
+  and the groups an administrator chose for them (replacing those, and
+  leaving what a sign-in provider gives) succeed or fail together.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
 
 ## Queries
@@ -1471,9 +1476,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   the screen goes away; and when someone else saved first, the person
   chooses whose changes stay. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
-  has no changes. Permissions are saved with that read's revision, which
-  the server checks; people and settings carry no revision, so their
-  forms read them again just before saving and compare.
+  has no changes; it is saved with that read's revision, which the server
+  checks.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:

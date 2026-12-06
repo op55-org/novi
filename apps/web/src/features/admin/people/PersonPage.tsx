@@ -45,18 +45,10 @@ import {
 } from "./data.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
-import { addMembership, isAdministrator, membershipsOf, removeMembership } from "./memberships.ts";
+import { isAdministrator, membershipsOf } from "./memberships.ts";
 import { statusWords } from "./PeoplePage.tsx";
 import { usePersonActions } from "./personActions.tsx";
-import {
-  changedBetween,
-  changesOf,
-  draftOf,
-  hasChanges,
-  type PersonChanges,
-  type PersonDraft,
-  rebaseDraft,
-} from "./personDraft.ts";
+import { changesOf, draftOf, hasChanges, type PersonDraft, rebaseDraft } from "./personDraft.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** One person: what is known of them in the title row, their details as a form, and what can be done to them. */
@@ -125,7 +117,7 @@ export function PersonPage() {
 
 /** The person's name, what is known of them, and their actions. */
 function PersonHeader({ person }: { person: UserDetail }) {
-  const actions = usePersonActions({ includeLink: false });
+  const actions = usePersonActions({ includeLink: false, people: [person] });
   const status = statusOf(person);
   const facts = [
     isAdministrator(person) ? t("Administrator") : null,
@@ -169,32 +161,18 @@ function PersonHeader({ person }: { person: UserDetail }) {
   );
 }
 
-/** Sends what a draft changes, one request at a time; nothing more once `signal` aborts. */
-async function sendChanges(id: string, changes: PersonChanges, signal: AbortSignal) {
-  if (Object.keys(changes.update).length > 0) {
-    await call(userRoutes.update, { params: { id }, body: changes.update }, { signal });
-  }
-  for (const groupId of changes.add) {
-    signal.throwIfAborted();
-    await addMembership(groupId, id, signal);
-  }
-  for (const groupId of changes.remove) {
-    signal.throwIfAborted();
-    await removeMembership(groupId, id, signal);
-  }
-}
-
 /**
  * A person's name, email, whether they administer Novi, their groups, and
- * their attributes, saved together. Being an administrator is offered
- * neither for oneself nor for the last administrator.
+ * their attributes, saved together in one request that succeeds or fails
+ * whole. Being an administrator is offered neither for oneself nor for the
+ * last administrator.
  *
  * The form keeps the read of the person it was started from while it holds
- * changes; without changes it follows newer reads. Saving first reads the
- * person again: when someone else changed them meanwhile, the person
- * chooses whose changes to keep. What is saved is what was sent; changes
- * made while it was on its way stay changes, and leaving ends what is not
- * sent yet.
+ * changes; without changes it follows newer reads. Saving names that read's
+ * revision: when someone else changed the person since, the server refuses,
+ * and the person chooses whose changes to keep. What is saved is what was
+ * sent; changes made while it was on its way stay changes, and leaving ends
+ * a save not answered yet.
  */
 function PersonForm({ person, groups }: { person: UserDetail; groups: readonly GroupDetail[] }) {
   const me = useMe();
@@ -220,10 +198,9 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
-  /** Reads the person again, into the page's cache, and gives the cached copy. */
-  const readPerson = async (signal: AbortSignal) => {
-    const key = personQuery(person.id).queryKey;
-    const read = await call(userRoutes.get, { params: { id: person.id } }, { signal });
+  const key = personQuery(person.id).queryKey;
+  /** Puts an answer in the page's cache and gives the cached copy. */
+  const cache = (read: UserDetail) => {
     queryClient.setQueryData(key, read);
     return queryClient.getQueryData(key) ?? read;
   };
@@ -238,20 +215,31 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       setError(null);
       const signal = leaving();
       try {
-        const now = await readPerson(signal);
-        if (changedBetween(from, now)) {
-          setTheirs(now);
-          return;
-        }
-        await sendChanges(person.id, changesOf(from, sent), signal);
-        moveTo(from, await readPerson(signal));
+        const saved = await call(
+          userRoutes.update,
+          {
+            params: { id: person.id },
+            body: { revision: from.revision, ...changesOf(from, sent) },
+          },
+          { signal },
+        );
+        moveTo(from, cache(saved));
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
         if (isAbort(caught)) return;
+        // A conflict is someone else's save when the person is at a newer revision now;
+        // otherwise it is about this change (an email in use, the last administrator).
+        if (isNoviError(caught) && caught.code === "conflict") {
+          const now = await call(userRoutes.get, { params: { id: person.id } }, { signal }).catch(
+            () => null,
+          );
+          if (signal.aborted) return;
+          if (now && now.revision !== from.revision) {
+            setTheirs(cache(now));
+            return;
+          }
+        }
         setError(caught);
-        // Part of it may have been saved: what was not stays a change.
-        const after = await readPerson(signal).catch(() => null);
-        if (after) moveTo(from, after);
       } finally {
         if (!signal.aborted) void invalidatePeople(queryClient);
       }
@@ -262,7 +250,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       ? serverFieldErrors(error.details, "body")
       : {};
   const emailTaken =
-    isNoviError(error) && error.code === "conflict" && changes.update.email !== undefined
+    isNoviError(error) && error.code === "conflict" && changes.email !== undefined
       ? error.message
       : undefined;
   const nameError = tried && nameMissing ? t("A name is needed.") : server.name;

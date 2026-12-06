@@ -12,7 +12,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { memberships, signInProviders } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
 import { countSessions } from "../src/identity/sessions.ts";
-import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+import {
+  changePerson,
+  createTestServer,
+  makeGroup,
+  type TestClient,
+  type TestServer,
+} from "./support/server.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -350,16 +356,15 @@ describe("people", () => {
     await member.fails(groupRoutes.list, {}, "forbidden");
     await member.fails(
       userRoutes.update,
-      { params: { id: memberId }, body: { attributes: { region: "EMEA" } } },
+      { params: { id: memberId }, body: { revision: 1, attributes: { region: "EMEA" } } },
       "forbidden",
     );
     await server.client().fails(userRoutes.list, {}, "unauthenticated");
   });
 
   it("lets administrators set attributes, which people cannot set themselves", async () => {
-    const updated = await admin.ok(userRoutes.update, {
-      params: { id: memberId },
-      body: { attributes: { region: "EMEA", accounts: [1, 2] } },
+    const updated = await changePerson(admin, memberId, {
+      attributes: { region: "EMEA", accounts: [1, 2] },
     });
     expect(updated.attributes).toEqual({ region: "EMEA", accounts: [1, 2] });
     expect((await member.me()).user.attributes).toEqual({ region: "EMEA", accounts: [1, 2] });
@@ -374,7 +379,7 @@ describe("people", () => {
   it("ends a person's sessions and refuses sign-in when deactivated, and lets them back when reactivated", async () => {
     const user = await server.addUser(admin, { email: "dee@example.com", name: "Dee" });
     const id = (await user.me()).user.id;
-    await admin.ok(userRoutes.update, { params: { id }, body: { active: false } });
+    await changePerson(admin, id, { active: false });
     await user.fails(meRoutes.get, {}, "unauthenticated");
     expect(await countSessions(server.services.db, id)).toBe(0);
     await server
@@ -384,7 +389,7 @@ describe("people", () => {
         { body: { email: "dee@example.com", password: "a good password" } },
         "unauthenticated",
       );
-    await admin.ok(userRoutes.update, { params: { id }, body: { active: true } });
+    await changePerson(admin, id, { active: true });
     await server
       .client()
       .ok(authRoutes.signIn, { body: { email: "dee@example.com", password: "a good password" } });
@@ -581,9 +586,10 @@ describe("groups", () => {
       { params: { id: ADMIN_GROUP_ID, userId: adminId } },
       "conflict",
     );
+    const read = await admin.ok(userRoutes.get, { params: { id: adminId } });
     await admin.fails(
       userRoutes.update,
-      { params: { id: adminId }, body: { active: false } },
+      { params: { id: adminId }, body: { revision: read.revision, active: false } },
       "conflict",
     );
     const detail = await admin.ok(userRoutes.get, { params: { id: adminId } });
@@ -602,6 +608,118 @@ describe("groups", () => {
       "conflict",
     );
     await second.ok(groupRoutes.addMember, { params: { id: ADMIN_GROUP_ID, userId: adminId } });
+  });
+});
+
+describe("a person's revision", () => {
+  it("refuses a change started from an older read, so an attribute someone removed stays removed", async () => {
+    const user = await server.addUser(admin, { email: "rev@example.com", name: "Rev" });
+    const id = (await user.me()).user.id;
+    const set = await changePerson(admin, id, { attributes: { region: "EMEA", team: "North" } });
+    // Two administrators read the person; one removes an attribute.
+    const removed = await admin.ok(userRoutes.update, {
+      params: { id },
+      body: { revision: set.revision, attributes: { region: "EMEA" } },
+    });
+    expect(removed.revision).toBe(set.revision + 1);
+    // The other, from the older read, saves its attributes whole: refused, not put back.
+    const error = await admin.fails(
+      userRoutes.update,
+      {
+        params: { id },
+        body: { revision: set.revision, attributes: { region: "APAC", team: "North" } },
+      },
+      "conflict",
+    );
+    expect(error.message).toBe(
+      "Someone changed Rev while you were editing. Reload them and make your changes again.",
+    );
+    expect((await admin.ok(userRoutes.get, { params: { id } })).attributes).toEqual({
+      region: "EMEA",
+    });
+  });
+
+  it("changes only what is sent, groups among it, in one step that cannot half succeed", async () => {
+    const support = await makeGroup(admin, "Support desk");
+    const finance = await makeGroup(admin, "Finance desk");
+    const user = await server.addUser(admin, {
+      email: "onestep@example.com",
+      name: "One Step",
+      groupIds: [support],
+    });
+    const id = (await user.me()).user.id;
+    const providerId = await addProvider("Desk sign-in");
+    await server.services.db.insert(memberships).values({
+      groupId: support,
+      userId: id,
+      origin: providerId,
+      providerId,
+      createdAt: server.clock.now(),
+    });
+    const read = await admin.ok(userRoutes.get, { params: { id } });
+
+    // A group that does not exist refuses the whole change: the name stays.
+    await admin.fails(
+      userRoutes.update,
+      { params: { id }, body: { revision: read.revision, name: "Two Steps", groupIds: [newId()] } },
+      "invalid-request",
+    );
+    const unchanged = await admin.ok(userRoutes.get, { params: { id } });
+    expect(unchanged).toMatchObject({ name: "One Step", revision: read.revision });
+
+    // The administrator's Support goes, the provider's stays; Finance comes; the email is kept.
+    const saved = await admin.ok(userRoutes.update, {
+      params: { id },
+      body: { revision: read.revision, name: "Two Steps", groupIds: [finance] },
+    });
+    expect(saved).toMatchObject({
+      name: "Two Steps",
+      email: "onestep@example.com",
+      revision: read.revision + 1,
+    });
+    expect(saved.groups.map((group) => [group.name, group.origins.map((o) => o.kind)])).toEqual([
+      ["Finance desk", ["manual"]],
+      ["Support desk", ["provider"]],
+    ]);
+    await admin.fails(
+      userRoutes.update,
+      { params: { id }, body: { revision: saved.revision, groupIds: [EVERYONE_GROUP_ID] } },
+      "invalid-request",
+    );
+  });
+
+  it("is raised by every other way a person's groups, name, or status change", async () => {
+    const group = await makeGroup(admin, "Raised");
+    const user = await server.addUser(admin, { email: "raise@example.com", name: "Raise" });
+    const id = (await user.me()).user.id;
+    const revision = async () => (await admin.ok(userRoutes.get, { params: { id } })).revision;
+    const first = await revision();
+    await admin.ok(groupRoutes.addMember, { params: { id: group, userId: id } });
+    expect(await revision()).toBe(first + 1);
+    await admin.ok(groupRoutes.removeMember, { params: { id: group, userId: id } });
+    expect(await revision()).toBe(first + 2);
+    await user.ok(meRoutes.update, { body: { name: "Raised Up" } });
+    expect(await revision()).toBe(first + 3);
+    await admin.ok(groupRoutes.addMember, { params: { id: group, userId: id } });
+    await admin.ok(groupRoutes.delete, { params: { id: group } });
+    expect(await revision()).toBe(first + 5);
+  });
+
+  it("keeps the last active administrator in Administrators when their groups are saved", async () => {
+    const solo = await createTestServer();
+    try {
+      const only = await solo.setupAdmin();
+      const me = await only.me();
+      const read = await only.ok(userRoutes.get, { params: { id: me.user.id } });
+      await only.fails(
+        userRoutes.update,
+        { params: { id: me.user.id }, body: { revision: read.revision, groupIds: [] } },
+        "conflict",
+      );
+      expect((await only.ok(userRoutes.get, { params: { id: me.user.id } })).isAdmin).toBe(true);
+    } finally {
+      await solo.stop();
+    }
   });
 });
 

@@ -16,6 +16,10 @@ import { isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
  * and deactivating or reactivating them. Nobody is offered deactivating
  * themselves or the last administrator; the server refuses both too, and
  * its refusal shows in the confirmation if it comes anyway.
+ *
+ * Deactivating and reactivating name the revision of the person as the
+ * page read them; when someone changed them since, the server refuses,
+ * the page reads them again, and the action can be taken again on that.
  */
 
 /** The dialogs a person's actions open. */
@@ -29,7 +33,13 @@ export interface PersonDialogState {
 }
 
 /** A person's actions, as a menu's entries, and the dialogs they open. */
-export function usePersonActions(options: { includeLink?: boolean } = {}) {
+export function usePersonActions(
+  options: {
+    includeLink?: boolean;
+    /** The people as the page reads them now, so an open dialog acts on the newest read. */
+    people?: readonly UserDetail[];
+  } = {},
+) {
   const me = useMe();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -39,15 +49,23 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
   const once = useOneAtATime();
   const [open, setOpen] = useState<PersonDialogState | null>(null);
 
+  /** Sets whether a person is active, naming the revision read; a refusal reads them again. */
+  const setActive = async (person: UserDetail, active: boolean) => {
+    try {
+      await call(
+        userRoutes.update,
+        { params: { id: person.id }, body: { revision: person.revision, active } },
+        { signal: leaving() },
+      );
+    } finally {
+      await invalidatePeople(queryClient);
+    }
+  };
+
   const reactivate = (person: UserDetail) =>
     void once.run(person.id, async () => {
       try {
-        await call(
-          userRoutes.update,
-          { params: { id: person.id }, body: { active: true } },
-          { signal: leaving() },
-        );
-        await invalidatePeople(queryClient);
+        await setActive(person, true);
         toast({ tone: "success", title: t("Reactivated {name}", { name: person.name }) });
       } catch (error) {
         if (isAbort(error)) return;
@@ -105,58 +123,56 @@ export function usePersonActions(options: { includeLink?: boolean } = {}) {
   const close = (next: boolean) => {
     if (!next) setOpen((current) => (current ? { ...current, dialog: null } : null));
   };
-  const person = open?.person;
-  const dialogs = person ? (
-    <>
-      <LinkDialog
-        person={person}
-        kind={linkKindFor(person)}
-        open={open.dialog === "link"}
-        onOpenChange={close}
-      />
-      <ConfirmDialog
-        open={open.dialog === "sign-out"}
-        onOpenChange={close}
-        title={t("Sign {name} out everywhere?", { name: person.name })}
-        description={t("They will need to sign in again on every device.")}
-        confirmLabel={t("Sign out everywhere")}
-        onConfirm={() =>
-          once.run(`sign-out:${person.id}`, async () => {
-            await call(
-              userRoutes.signOutEverywhere,
-              { params: { id: person.id } },
-              { signal: leaving() },
-            );
-            toast({
-              tone: "success",
-              title: t("Signed {name} out everywhere", { name: person.name }),
-            });
-          })
-        }
-      />
-      <ConfirmDialog
-        open={open.dialog === "deactivate"}
-        onOpenChange={close}
-        title={t("Deactivate {name}?", { name: person.name })}
-        description={t(
-          "They can no longer sign in, and are signed out everywhere. What they made stays, and they can be reactivated.",
-        )}
-        confirmLabel={t("Deactivate")}
-        tone="danger"
-        onConfirm={() =>
-          once.run(person.id, async () => {
-            await call(
-              userRoutes.update,
-              { params: { id: person.id }, body: { active: false } },
-              { signal: leaving() },
-            );
-            await invalidatePeople(queryClient);
-            toast({ tone: "success", title: t("Deactivated {name}", { name: person.name }) });
-          })
-        }
-      />
-    </>
-  ) : null;
+  const person = open
+    ? (options.people?.find((each) => each.id === open.person.id) ?? open.person)
+    : undefined;
+  const dialogs =
+    open && person ? (
+      <>
+        <LinkDialog
+          person={person}
+          kind={linkKindFor(person)}
+          open={open.dialog === "link"}
+          onOpenChange={close}
+        />
+        <ConfirmDialog
+          open={open.dialog === "sign-out"}
+          onOpenChange={close}
+          title={t("Sign {name} out everywhere?", { name: person.name })}
+          description={t("They will need to sign in again on every device.")}
+          confirmLabel={t("Sign out everywhere")}
+          onConfirm={() =>
+            once.run(`sign-out:${person.id}`, async () => {
+              await call(
+                userRoutes.signOutEverywhere,
+                { params: { id: person.id } },
+                { signal: leaving() },
+              );
+              toast({
+                tone: "success",
+                title: t("Signed {name} out everywhere", { name: person.name }),
+              });
+            })
+          }
+        />
+        <ConfirmDialog
+          open={open.dialog === "deactivate"}
+          onOpenChange={close}
+          title={t("Deactivate {name}?", { name: person.name })}
+          description={t(
+            "They can no longer sign in, and are signed out everywhere. What they made stays, and they can be reactivated.",
+          )}
+          confirmLabel={t("Deactivate")}
+          tone="danger"
+          onConfirm={() =>
+            once.run(person.id, async () => {
+              await setActive(person, false);
+              toast({ tone: "success", title: t("Deactivated {name}", { name: person.name }) });
+            })
+          }
+        />
+      </>
+    ) : null;
 
   return {
     entries,

@@ -1,5 +1,5 @@
 import { ADMIN_GROUP_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
@@ -106,17 +106,18 @@ describe("people", () => {
     await user.click(save);
 
     expect(await screen.findByText("Saved")).toBeTruthy();
+    // One request, with the revision read: it is saved whole or not at all.
+    expect(api.callsTo("PATCH", /^\/api\/v1\/users\//)).toHaveLength(1);
     expect(api.callsTo("PATCH", /^\/api\/v1\/users\//).at(-1)?.body).toEqual({
+      revision: 1,
       name: "Lena Kovač Rossi",
       attributes: { accounts: [12, "040"], country: ["Italy", "Austria"], level: 3 },
+      groupIds: [finance.id, ADMIN_GROUP_ID],
     });
-    expect(api.callsTo("PUT", /\/members\//).map((call) => call.path)).toEqual([
-      `/api/v1/groups/${finance.id}/members/${lena.id}`,
-      `/api/v1/groups/${ADMIN_GROUP_ID}/members/${lena.id}`,
-    ]);
-    expect(api.callsTo("DELETE", /\/members\//).map((call) => call.path)).toEqual([
-      `/api/v1/groups/${support.id}/members/${lena.id}`,
-    ]);
+    expect(api.callsTo("PUT", /\/members\//)).toHaveLength(0);
+    expect(api.callsTo("DELETE", /\/members\//)).toHaveLength(0);
+    expect(lena.revision).toBe(2);
+    expect(support).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Lena Kovač Rossi", level: 1 })).toBeTruthy();
     expect(screen.getByText("Administrator", { selector: ".people-facts span" })).toBeTruthy();
   });
@@ -159,12 +160,48 @@ describe("people", () => {
     const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Mia Horvat?" });
     await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Deactivated")).toBeTruthy());
-    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({ active: false });
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({
+      revision: 1,
+      active: false,
+    });
 
     await user.click(screen.getByRole("button", { name: "Actions for Mia Horvat" }));
     await user.click(await screen.findByRole("menuitem", { name: "Reactivate" }));
     await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Active")).toBeTruthy());
-    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({ active: true });
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).at(-1)?.body).toEqual({
+      revision: 2,
+      active: true,
+    });
+  });
+
+  it("deactivates someone changed since the list was read only on the newer read", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Deactivate Mia Horvat?" });
+    api.changePerson(mia, { email: "mia.horvat@example.com" });
+    const reads = api.callsTo("GET", /^\/api\/v1\/users$/).length;
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+    expect(
+      await within(confirm).findByText(
+        "Someone changed Mia Horvat while you were editing. Reload them and make your changes again.",
+      ),
+    ).toBeTruthy();
+    expect(mia.active).toBe(true);
+    // The list is read again; the same confirmation now names the newer revision.
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/users$/).length).toBeGreaterThan(reads),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => expect(within(rowOf("Mia Horvat")).getByText("Deactivated")).toBeTruthy());
+    expect(api.callsTo("PATCH", new RegExp(mia.id)).map((call) => call.body)).toEqual([
+      { revision: 1, active: false },
+      { revision: 2, active: false },
+    ]);
   });
 
   it("never offers deactivating oneself or the last administrator", async () => {

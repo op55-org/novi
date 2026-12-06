@@ -250,6 +250,19 @@ export class TestClient {
   }
 }
 
+/**
+ * Changes a person as an administrator's form does: reads them, then sends
+ * the changes with the revision read.
+ */
+export async function changePerson(
+  admin: TestClient,
+  id: string,
+  changes: Omit<RouteInput<typeof userRoutes.update>["body"], "revision">,
+) {
+  const { revision } = await admin.ok(userRoutes.get, { params: { id } });
+  return admin.ok(userRoutes.update, { params: { id }, body: { revision, ...changes } });
+}
+
 /** Makes a group as `admin` and returns its id. */
 export async function makeGroup(admin: TestClient, name: string): Promise<string> {
   return (await admin.ok(groupRoutes.create, { body: { name } })).id;

@@ -293,11 +293,12 @@ sampled yet is sampled after the next sync, if sampling is on.
   it is changed in the provider, not here. *Added, and from Okta* means an
   administrator added them too; removing them here removes only that.
 - A person's page saves their name, email, groups, attributes, and whether
-  they are an administrator together, with **Save changes**. If someone
-  else changed the person since the page was opened, saving asks first:
-  keep yours on top of theirs, or discard yours and see theirs.
-- Leaving a page while it saves stops what it has not sent yet; changes it
-  could not save stay on the page as changes.
+  they are an administrator together, with **Save changes**: all of it is
+  saved, or none. If someone else changed the person since the page was
+  opened, Novi refuses the save and asks: keep yours on top of theirs, or
+  discard yours and see theirs.
+- Changes a save could not make stay on the page as changes. Leaving a
+  page while it saves ends the save.
 
 ## Groups
 
@@ -363,7 +364,7 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Weeks start on**: the first day of a week, when questions group by
   week.
 - If someone else changed the settings since the page was opened, saving
-  asks first, as a person's page does.
+  is refused and asks, as a person's page does.
 
 ## Planned screens
 

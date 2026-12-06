@@ -31,6 +31,7 @@ describe("settings", () => {
 
     expect(await screen.findByText("Saved")).toBeTruthy();
     expect(api.callsTo("PATCH", /^\/api\/v1\/settings$/).at(-1)?.body).toEqual({
+      revision: 0,
       siteName: "Adriatic BI",
       reportTimeZone: "Europe/Podgorica",
       weekStart: 0,

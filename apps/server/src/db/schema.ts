@@ -75,6 +75,12 @@ export const users = pgTable("users", {
   /** What row policies read. Only administrators change them. */
   attributes: document(userAttributesSchema, "user's attributes")("attributes").notNull(),
   active: boolean("active").notNull().default(true),
+  /**
+   * Raised by every change to what an administrator edits on a person: name,
+   * email, attributes, groups, and whether they are active. An update names
+   * the revision it read and is refused over a newer one.
+   */
+  revision: integer("revision").notNull().default(1),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   lastSignInAt: at("last_sign_in_at"),

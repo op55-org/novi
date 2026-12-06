@@ -20,8 +20,9 @@ import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx
  * Novi's people, groups, permissions, and settings in memory, answering as
  * the server does: the last active administrator cannot leave or be
  * deactivated, a membership a sign-in provider ("Okta") gives cannot be
- * removed, built-in groups cannot be removed, grants carry a revision
- * that a replace must name, and a person's access is worked out with the
+ * removed, built-in groups cannot be removed, grants, people, and the
+ * settings carry a revision that a change must name (any change to a
+ * person's groups raises theirs), and a person's access is worked out with the
  * same rules the server uses. Every answer passes the real contracts (the
  * client checks each one).
  */
@@ -45,6 +46,8 @@ export interface Person {
   hasPassword: boolean;
   attributes: Record<string, AttributeValue>;
   lastSignInAt: string | null;
+  /** Raised by every change to what an administrator edits, as the server does. */
+  revision: number;
 }
 
 interface Group {
@@ -80,6 +83,7 @@ export class FakePeopleNovi {
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
+  settingsRevision = 0;
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
@@ -101,6 +105,7 @@ export class FakePeopleNovi {
       hasPassword: true,
       attributes: {},
       lastSignInAt: LAST_WEEK,
+      revision: 1,
       ...person,
     };
     this.people.set(full.id, full);
@@ -108,6 +113,18 @@ export class FakePeopleNovi {
       this.memberships.push({ groupId: this.group(name).id, userId: full.id, source });
     }
     return full;
+  }
+
+  /** Someone else changes a person, as a save from another window does. */
+  changePerson(person: Person, changes: Partial<Omit<Person, "id" | "revision">>): void {
+    Object.assign(person, changes);
+    person.revision++;
+  }
+
+  /** Someone else changes the settings, as a save from another window does. */
+  changeSettings(changes: Partial<InstanceSettings>): void {
+    this.settings = { ...this.settings, ...changes };
+    this.settingsRevision++;
   }
 
   /** A group by name, made when missing. */
@@ -257,6 +274,7 @@ export class FakePeopleNovi {
       hasPassword: person.hasPassword,
       isAdmin: this.isAdmin(person.id),
       attributes: person.attributes,
+      revision: person.revision,
       groups: [
         ...new Set(
           this.memberships.filter((row) => row.userId === person.id).map((row) => row.groupId),
@@ -459,6 +477,7 @@ export class FakePeopleNovi {
           );
         }
         this.groups.delete(found.id);
+        for (const row of this.memberships) if (row.groupId === found.id) this.raise(row.userId);
         this.memberships = this.memberships.filter((row) => row.groupId !== found.id);
         this.content.grants = this.content.grants.filter((grant) => grant.groupId !== found.id);
         for (const held of this.dataGrants.values()) {
@@ -500,10 +519,20 @@ export class FakePeopleNovi {
         return ok(this.dataPermissions(data[1]));
       }
     }
-    if (route === "GET /api/v1/settings") return ok(this.settings);
+    if (route === "GET /api/v1/settings") {
+      return ok({ ...this.settings, revision: this.settingsRevision });
+    }
     if (route === "PATCH /api/v1/settings") {
-      this.settings = { ...this.settings, ...(body as Partial<InstanceSettings>) };
-      return ok(this.settings);
+      const { revision, ...changes } = body;
+      if (revision !== this.settingsRevision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed the settings while you were editing. Reload them and make your changes again.",
+        );
+      }
+      this.changeSettings(changes as Partial<InstanceSettings>);
+      return ok({ ...this.settings, revision: this.settingsRevision });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }
@@ -541,14 +570,54 @@ export class FakePeopleNovi {
   }
 
   private updatePerson(person: Person, body: Record<string, unknown>): Answer {
+    if (body.revision !== person.revision) {
+      return refuse(
+        409,
+        "conflict",
+        `Someone changed ${person.name} while you were editing. Reload them and make your changes again.`,
+      );
+    }
     if (body.active === false && this.isAdmin(person.id) && this.activeAdmins() === 1) {
       return refuse(409, "conflict", `${person.name} is the last active administrator.`);
     }
+    const groupIds = body.groupIds as string[] | undefined;
+    if (groupIds !== undefined) {
+      if (groupIds.includes(EVERYONE_GROUP_ID) || groupIds.some((id) => !this.groups.has(id))) {
+        return refuse(400, "invalid-request", "One of the chosen groups does not exist.");
+      }
+      const leavesAdmin =
+        !groupIds.includes(ADMIN_GROUP_ID) &&
+        !this.memberships.some(
+          (row) =>
+            row.userId === person.id && row.groupId === ADMIN_GROUP_ID && row.source === "provider",
+        );
+      if (leavesAdmin && this.isAdmin(person.id) && this.activeAdmins() === 1) {
+        return refuse(409, "conflict", `${person.name} is the last active administrator.`);
+      }
+    }
+    // Checked first, then done whole, as one transaction is.
     if (typeof body.name === "string") person.name = body.name;
     if (typeof body.email === "string") person.email = body.email.toLowerCase();
     if (body.attributes !== undefined) person.attributes = body.attributes as Person["attributes"];
     if (typeof body.active === "boolean") person.active = body.active;
+    if (groupIds !== undefined) {
+      this.memberships = [
+        ...this.memberships.filter((row) => !(row.userId === person.id && row.source === "person")),
+        ...[...new Set(groupIds)].map((groupId) => ({
+          groupId,
+          userId: person.id,
+          source: "person" as const,
+        })),
+      ];
+    }
+    person.revision++;
     return ok(this.detail(person));
+  }
+
+  /** Raises a person's revision, as a change to their groups does on the server. */
+  private raise(userId: string): void {
+    const person = this.people.get(userId);
+    if (person) person.revision++;
   }
 
   private makeGroup(body: Record<string, unknown>): Answer {
@@ -594,7 +663,10 @@ export class FakePeopleNovi {
       const exists = this.memberships.some(
         (row) => row.groupId === groupId && row.userId === userId && row.source === "person",
       );
-      if (!exists) this.memberships.push({ groupId, userId, source: "person" });
+      if (!exists) {
+        this.memberships.push({ groupId, userId, source: "person" });
+        this.raise(userId);
+      }
       return ok({ ok: true });
     }
     if (method === "DELETE") {
@@ -618,6 +690,7 @@ export class FakePeopleNovi {
           "The last active administrator cannot leave Administrators.",
         );
       }
+      if (manual) this.raise(userId);
       this.memberships = this.memberships.filter(
         (row) => !(row.groupId === groupId && row.userId === userId && row.source === "person"),
       );

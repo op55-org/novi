@@ -183,7 +183,7 @@ export function ListSkeleton({ label }: { label: string }) {
 }
 
 function PeopleTable({ people }: { people: UserDetail[] }) {
-  const actions = usePersonActions();
+  const actions = usePersonActions({ people });
   const columns: TableColumn<UserDetail>[] = [
     {
       key: "name",
