@@ -1,7 +1,7 @@
 import { type FormValue, type SessionNeeds, valueAt } from "@novi/core";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { GATE_SQL_MODE } from "../src/drivers/mysql-family/driver.ts";
+import { GATE_SQL_MODE, PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
   type Connection,
   collect,
@@ -377,6 +377,26 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
 
     it("names its product and version", async () => {
       expect((await connection.test()).version).toMatch(new RegExp(`^${target.name} \\d+\\.\\d+`));
+    });
+
+    it("answers its own product's probe, and not the other's", async () => {
+      const admin = await administer(target);
+      try {
+        const answer = async (product: "MySQL" | "MariaDB") => {
+          try {
+            const [rows] = await admin.query({ sql: PROBES[product].sql, rowsAsArray: true });
+            return PROBES[product].answer((rows as unknown[][])[0] ?? []);
+          } catch (error) {
+            return `refused: ${(error as { errno?: number }).errno}`;
+          }
+        };
+        const own = target.name;
+        const other = own === "MariaDB" ? "MySQL" : "MariaDB";
+        expect(await answer(own)).toBe("yes");
+        expect(await answer(other)).toMatch(/^refused: \d+$/);
+      } finally {
+        await admin.end();
+      }
     });
 
     it("reads a date that names no day as missing, never as another day, by the column's type, and leaves text alone", async () => {

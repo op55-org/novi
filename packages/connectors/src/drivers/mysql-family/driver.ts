@@ -82,15 +82,13 @@ export interface MysqlFamilyServer {
   id: string;
   /** Its name in the list of engines. */
   displayName: string;
-  /** The product's name, as messages say it. */
-  product: string;
+  /** The product, as messages name it and as the connection test tells it (`PROBES`). */
+  product: Product;
   /**
-   * Why a server whose `VERSION()` is this is the other product's, with
-   * which engine to choose instead; null for one of this product's.
+   * The oldest version the dialect's SQL runs on, and what arrived in it,
+   * where the product's probe does not already ask the server for it.
    */
-  otherProduct(version: string): string | null;
-  /** The oldest version the dialect's SQL runs on, and what arrived in it. */
-  minimum: { version: readonly [number, number, number]; because: string };
+  minimum: { version: readonly [number, number, number]; because: string } | null;
   /** The session setting that limits a statement's time, and its value for `ms` milliseconds. */
   timeLimit(ms: number): [name: string, value: number];
   /** The error numbers of a statement its time limit stopped. */
@@ -188,34 +186,127 @@ export function sessionStatement(
 /** A probe of the named time zones: without them it returns missing. */
 const ZONE_PROBE = "CONVERT_TZ('2026-01-01 00:00:00', 'UTC', 'America/New_York')";
 
+/** The products of the family. */
+export type Product = "MySQL" | "MariaDB";
+
+/** What a server answered to one product's probe. */
+export type ProbeAnswer = "no" | "yes" | "too old";
+
+/**
+ * Probes that only one product answers, each asking for what that
+ * product's dialect writes, so the connection test decides by what a
+ * server can do rather than by what its version calls it. A probe that
+ * fails (an unknown function or collation) is "no".
+ */
+export const PROBES: Record<
+  Product,
+  { sql: string; answer(row: readonly unknown[]): ProbeAnswer }
+> = {
+  // Only MySQL has ICU_VERSION() (its regular expressions are ICU's), and
+  // REGEXP_LIKE with `c`, which its dialect writes. CONVERT_TZ past 2038
+  // arrived in 8.0.28 on 64-bit servers, the minimum its dialect's range of
+  // times needs: asked of the server, not of its version.
+  MySQL: {
+    sql: "SELECT ICU_VERSION(), REGEXP_LIKE('a', 'A', 'c'), CONVERT_TZ('2999-01-01 00:00:00', '+00:00', '+01:00')",
+    answer: (row) =>
+      typeof row[0] !== "string" || Number(row[1]) !== 0
+        ? "no"
+        : String(row[2]).startsWith("2999-01-01 01:00:00")
+          ? "yes"
+          : "too old",
+  },
+  // Only MariaDB has dynamic columns (COLUMN_CREATE, COLUMN_JSON) and the
+  // `_nopad_bin` collations; its dialect writes utf8mb4_nopad_bin, and
+  // PCRE's `(?-i)` to keep case.
+  MariaDB: {
+    sql: "SELECT COLUMN_JSON(COLUMN_CREATE('a', 1)), _utf8mb4'A' COLLATE utf8mb4_nopad_bin REGEXP '(?-i)a'",
+    answer: (row) => (String(row[0]) === '{"a":1}' && Number(row[1]) === 0 ? "yes" : "no"),
+  },
+};
+
+/** What the connection test found of a server: its version as it reports it, and its answers to `PROBES`. */
+export interface ServerFound {
+  version: string;
+  answers: Record<Product, ProbeAnswer>;
+}
+
 /** A version's first three numbers; a MariaDB server may put `5.5.5-` before its own. */
 function versionParts(version: string): number[] {
   return /^(?:5\.5\.5-)?(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number) ?? [];
 }
 
+/** The minimums the family's dialects need, as a person reads them. */
+const NEEDS = "MySQL 8.0.28 or later on a 64-bit server, or MariaDB 10.6 or later";
+
 /**
- * Refuses a server the driver's dialect cannot run on: the other product's,
- * one older than `server.minimum`, or one whose named time zones are not
- * loaded (`zoneProbe` is what `ZONE_PROBE` returned). Returns the version
- * as shown to the person.
+ * The product a version names: MariaDB's say so, or start with the `5.5.5-`
+ * it puts before its own for old clients; others name none (MySQL's, a
+ * fork's, or a proxy's look alike).
+ */
+const namedIn = (version: string): Product | null =>
+  /mariadb/i.test(version) || /^5\.5\.5-/.test(version) ? "MariaDB" : null;
+
+/**
+ * The product a server is, from its answers to `PROBES`, with its version
+ * as a second opinion (`namedIn`): one product's probe answered and the
+ * other's not decides it, unless the version names the other product;
+ * where both answered, only a version that names one decides. Null where
+ * neither product can vouch for the server.
+ */
+function productOf(found: ServerFound): Product | null {
+  const named = namedIn(found.version);
+  const mysql = found.answers.MySQL !== "no";
+  const mariadb = found.answers.MariaDB !== "no";
+  if (mysql && !mariadb) return named === null ? "MySQL" : null;
+  if (mariadb && !mysql) return "MariaDB";
+  return mysql && mariadb ? named : null;
+}
+
+/**
+ * Refuses a server the driver's dialect cannot run on: one neither product
+ * vouches for (saying what it found), the other product's (naming the
+ * engine to choose), one older than the product needs, or one whose named
+ * time zones are not loaded (`zoneProbe` is what `ZONE_PROBE` returned).
+ * Returns the version as shown to the person.
  */
 export function checkServer(
   server: MysqlFamilyServer,
-  version: string,
+  found: ServerFound,
   zoneProbe: unknown,
 ): string {
-  const other = server.otherProduct(version);
-  if (other !== null) throw new NoviError("unsupported", other);
-  const parts = versionParts(version);
-  const need = server.minimum.version;
-  for (let index = 0; parts.length === 3 && index < 3; index++) {
+  const version = found.version.trim();
+  const reported = version === "" ? "reports no version" : `reports its version as "${version}"`;
+  const product = productOf(found);
+  if (product === null) {
+    throw new NoviError(
+      "unsupported",
+      `Novi cannot tell this server for MySQL or MariaDB: it ${reported}, and does not answer as ${NEEDS} does. Novi reads only those.`,
+    );
+  }
+  const shown = version === "" ? product : `${product} ${version}`;
+  if (product !== server.product) {
+    throw new NoviError(
+      "unsupported",
+      `This server runs ${shown}, not ${server.product}, which Novi reads as an engine of its own. Choose ${product} as this data source's engine.`,
+    );
+  }
+  if (found.answers[product] === "too old") {
+    throw new NoviError(
+      "unsupported",
+      `This server runs ${shown}, which does not convert times between zones past 2038. Novi needs ${server.product} 8.0.28 or later on a 64-bit server.`,
+    );
+  }
+  // Only a version that is the product's own says how old it is.
+  const parts = namedIn(version) === product ? versionParts(version) : [];
+  const need = server.minimum;
+  for (let index = 0; need !== null && parts.length === 3 && index < 3; index++) {
     const has = parts[index] ?? 0;
-    const wanted = need[index] ?? 0;
+    const wanted = need.version[index] ?? 0;
     if (has > wanted) break;
     if (has < wanted) {
       throw new NoviError(
         "unsupported",
-        `This server runs ${server.product} ${version}. Novi needs ${server.product} ${need.join(".")} or later (${server.minimum.because}).`,
+        `This server runs ${shown}. Novi needs ${server.product} ${need.version.join(".")} or later (${need.because}).`,
       );
     }
   }
@@ -225,7 +316,7 @@ export function checkServer(
       `This server does not know named time zones such as America/New_York, which Novi needs to read times in a report's time zone. An administrator of the server can load them (for example: ${server.loadZones}), then restart it.`,
     );
   }
-  return `${server.product} ${version}`;
+  return shown;
 }
 
 /** The driver of one product of the family. */
@@ -447,7 +538,18 @@ class MysqlFamilyConnection implements Connection {
   async #check(connection: PoolConnection): Promise<string> {
     if (this.#checked !== null) return this.#checked;
     const rows = await ask(connection, `SELECT VERSION(), ${ZONE_PROBE}`);
-    this.#checked = checkServer(this.#server, String(rows[0]?.[0] ?? ""), rows[0]?.[1] ?? null);
+    const answers = { MySQL: "no", MariaDB: "no" } as Record<Product, ProbeAnswer>;
+    for (const product of ["MySQL", "MariaDB"] as const) {
+      const probe = PROBES[product];
+      try {
+        answers[product] = probe.answer((await ask(connection, probe.sql))[0] ?? []);
+      } catch (error) {
+        // The server refused the probe (a function or collation it lacks); anything else is a failure.
+        if (errorField(error, "sqlState") === undefined) throw error;
+      }
+    }
+    const found = { version: String(rows[0]?.[0] ?? ""), answers };
+    this.#checked = checkServer(this.#server, found, rows[0]?.[1] ?? null);
     return this.#checked;
   }
 

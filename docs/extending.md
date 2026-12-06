@@ -850,6 +850,7 @@ What MySQL and MariaDB taught, first run against a server:
 | Ask | MySQL, MariaDB | Novi |
 | --- | --- | --- |
 | Is one dialect enough for two products on one protocol? | No: functions (`REGEXP_LIKE`), limits (a `DECIMAL`'s 30 or 38 places), case tables, the range of `CONVERT_TZ`, and error numbers differ | One family module; each product its own file, dialect, and driver; the connection test refuses the other product's server |
+| Does a version string say which product it is? | Not always: a proxy may report none or its own, a build may leave "MariaDB" out, and forks look like MySQL | Probes only one product answers, of what its dialect writes; the version only as a second opinion |
 | Where may an alias appear in `ORDER BY`? | MariaDB reads an alias inside an expression (`(c0 IS NULL)`) as the input's column of that name, and refuses an aggregate's | Outputs by their expressions (`orderByOutputs`) |
 | What does a pattern's `$` match? | The end, or just before a final newline (PCRE, ICU) | `(?!(?s:.))` in its place |
 | Does a regular expression keep case? | MariaDB's follows the collation | `(?-i)` before the pattern |

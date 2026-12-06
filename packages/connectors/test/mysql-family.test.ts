@@ -7,6 +7,7 @@ import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
 import {
   checkServer,
   GATE_SQL_MODE,
+  PROBES,
   sessionStatement,
 } from "../src/drivers/mysql-family/driver.ts";
 import { READ_AHEAD_ROWS, RowQueue, readRows } from "../src/drivers/mysql-family/rows.ts";
@@ -167,28 +168,94 @@ describe("the session", () => {
     refused({ functions: ["regexp_like"] });
   });
 
-  it("refuses the other product's servers, older servers, and servers without named time zones", () => {
+  /**
+   * What servers answer to the connection test's probes (`PROBES`):
+   * MariaDB's as MariaDB 10.6 answered here, MySQL's as its manual gives
+   * them. A probe the server refuses (a function or collation it lacks) is
+   * missing.
+   */
+  const MYSQL_ANSWER = ["73.2", 0, "2999-01-01 01:00:00"];
+  /** Before 8.0.28, or on a 32-bit server, CONVERT_TZ leaves a time past 2038 as it is. */
+  const OLD_MYSQL_ANSWER = ["69.1", 0, "2999-01-01 00:00:00"];
+  const MARIADB_ANSWER = ['{"a":1}', 0];
+  const found = (
+    version: string,
+    answers: { mysql?: readonly unknown[]; mariadb?: readonly unknown[] },
+  ) => ({
+    version,
+    answers: {
+      MySQL: answers.mysql === undefined ? ("no" as const) : PROBES.MySQL.answer(answers.mysql),
+      MariaDB:
+        answers.mariadb === undefined ? ("no" as const) : PROBES.MariaDB.answer(answers.mariadb),
+    },
+  });
+  const mysqlServer = (version: string) => found(version, { mysql: MYSQL_ANSWER });
+  const mariadbServer = (version: string) => found(version, { mariadb: MARIADB_ANSWER });
+  const refusal = (words: string) =>
+    expect.objectContaining({ code: "unsupported", message: expect.stringContaining(words) });
+
+  it("tells the products apart by what each answers, and takes the version as a second opinion", () => {
     const zone = "2025-12-31 19:00:00";
-    expect(checkServer(MYSQL_SERVER, "8.0.28", zone)).toBe("MySQL 8.0.28");
-    expect(checkServer(MYSQL_SERVER, "8.4.3-log", zone)).toBe("MySQL 8.4.3-log");
-    expect(checkServer(MARIADB_SERVER, "10.6.28-MariaDB", zone)).toBe("MariaDB 10.6.28-MariaDB");
-    expect(checkServer(MARIADB_SERVER, "11.8.2-MariaDB-log", zone)).toBe(
+    expect(checkServer(MYSQL_SERVER, mysqlServer("8.0.28"), zone)).toBe("MySQL 8.0.28");
+    expect(checkServer(MYSQL_SERVER, mysqlServer("8.4.3-log"), zone)).toBe("MySQL 8.4.3-log");
+    expect(checkServer(MARIADB_SERVER, mariadbServer("10.6.28-MariaDB"), zone)).toBe(
+      "MariaDB 10.6.28-MariaDB",
+    );
+    expect(checkServer(MARIADB_SERVER, mariadbServer("11.8.2-MariaDB-log"), zone)).toBe(
       "MariaDB 11.8.2-MariaDB-log",
     );
-    const refusal = (words: string) =>
-      expect.objectContaining({ code: "unsupported", message: expect.stringContaining(words) });
-    expect(() => checkServer(MYSQL_SERVER, "10.11.6-MariaDB", zone)).toThrow(
-      refusal("Choose MariaDB"),
+    // A MariaDB whose version does not say so, or behind a proxy that reports none or MySQL's.
+    for (const version of ["10.11.6", "", "8.0.36", "5.5.5-10.6.28"]) {
+      expect(checkServer(MARIADB_SERVER, mariadbServer(version), zone)).toMatch(/^MariaDB\b/);
+      expect(() => checkServer(MYSQL_SERVER, mariadbServer(version), zone)).toThrow(
+        refusal("Choose MariaDB"),
+      );
+    }
+    // MySQL behind a proxy that reports no version.
+    expect(checkServer(MYSQL_SERVER, mysqlServer(""), zone)).toBe("MySQL");
+    expect(() => checkServer(MARIADB_SERVER, mysqlServer("8.0.36"), zone)).toThrow(
+      refusal("Choose MySQL"),
     );
-    expect(() => checkServer(MARIADB_SERVER, "8.0.36", zone)).toThrow(refusal("Choose MySQL"));
-    for (const old of ["8.0.27", "5.7.44", "8.0.4-rc"]) {
-      expect(() => checkServer(MYSQL_SERVER, old, zone)).toThrow(refusal("8.0.28"));
+    // A server that answers as neither, whatever its version says: a fork, MySQL 5.7, a proxy.
+    for (const version of ["8.0.11-TiDB-v7.5.0", "5.7.44", "8.0.36", "", "10.11.6-MariaDB"]) {
+      for (const server of [MYSQL_SERVER, MARIADB_SERVER]) {
+        expect(() => checkServer(server, found(version, {}), zone)).toThrow(
+          refusal(
+            `Novi cannot tell this server for MySQL or MariaDB: it ${version === "" ? "reports no version" : `reports its version as "${version}"`}`,
+          ),
+        );
+      }
+    }
+    // MySQL's answers from a server whose version names MariaDB: neither vouches for it.
+    expect(() => checkServer(MYSQL_SERVER, mysqlServer("10.6.28-MariaDB"), zone)).toThrow(
+      refusal("cannot tell"),
+    );
+    // Both answered: only a version that names MariaDB decides.
+    const both = (version: string) =>
+      found(version, { mysql: MYSQL_ANSWER, mariadb: MARIADB_ANSWER });
+    expect(checkServer(MARIADB_SERVER, both("11.8.2-MariaDB"), zone)).toBe(
+      "MariaDB 11.8.2-MariaDB",
+    );
+    expect(() => checkServer(MYSQL_SERVER, both("8.0.36"), zone)).toThrow(refusal("cannot tell"));
+  });
+
+  it("refuses older servers, and servers without named time zones", () => {
+    const zone = "2025-12-31 19:00:00";
+    // MySQL before 8.0.28, or on 32 bits, whatever its version says.
+    for (const version of ["8.0.27", "8.0.36", ""]) {
+      expect(() =>
+        checkServer(MYSQL_SERVER, found(version, { mysql: OLD_MYSQL_ANSWER }), zone),
+      ).toThrow(refusal("8.0.28 or later on a 64-bit server"));
     }
     for (const old of ["10.5.27-MariaDB", "5.5.5-10.4.1-MariaDB"]) {
-      expect(() => checkServer(MARIADB_SERVER, old, zone)).toThrow(refusal("10.6.0"));
+      expect(() => checkServer(MARIADB_SERVER, mariadbServer(old), zone)).toThrow(
+        refusal("10.6.0"),
+      );
     }
-    expect(() => checkServer(MYSQL_SERVER, "8.0.36", null)).toThrow(refusal("mysql_tzinfo_to_sql"));
-    expect(() => checkServer(MARIADB_SERVER, "10.11.6-MariaDB", null)).toThrow(
+    expect(() => checkServer(MYSQL_SERVER, mysqlServer("8.0.36"), null)).toThrow(
+      refusal("mysql_tzinfo_to_sql"),
+    );
+    expect(() => checkServer(MARIADB_SERVER, mariadbServer("10.11.6-MariaDB"), null)).toThrow(
       refusal("mariadb-tzinfo-to-sql"),
     );
   });

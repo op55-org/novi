@@ -236,8 +236,12 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
 ### MySQL and MariaDB
 
 Two engines: choose MySQL for a MySQL server, MariaDB for a MariaDB
-server. Testing the connection with the other one says which to choose.
-The form is PostgreSQL's, with port 3306.
+server. Testing the connection with the other one says which to choose:
+Novi asks the server things only one product answers, so a proxy that
+hides the version, or a MariaDB whose version does not say so, is still
+told apart. A server that answers as neither (a fork, an older MySQL) is
+refused, with the version it reported. The form is PostgreSQL's, with
+port 3306.
 
 | | MySQL | MariaDB |
 | --- | --- | --- |
