@@ -10,6 +10,7 @@ import {
   type Parameter,
   type ParameterValue,
   type Question,
+  questionRoutes,
   type ResultColumn,
   routeUrl,
   runRoutes,
@@ -247,7 +248,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
 
   // -- Running --
-  const [runner] = useState(() => new DashboardRunner(dashboard.id));
+  // An answer for another revision of a card's question than it shows: the question is read again.
+  const otherRevision = useRef<(cardId: string) => void>(() => undefined);
+  const [runner] = useState(
+    () =>
+      new DashboardRunner(dashboard.id, {
+        onOtherRevision: (cardId) => otherRevision.current(cardId),
+      }),
+  );
   const [tracker] = useState(
     () => new VisibilityTracker((id, visibility) => runner.setVisibility(id, visibility)),
   );
@@ -314,7 +322,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         parameters: dashboard.parameters,
         values: runValues,
       });
-      planned.push({ id: card.id, route, key });
+      const revision =
+        route.kind !== "query" && keyed.question.available ? keyed.question.revision : undefined;
+      planned.push({ id: card.id, route, key, revision });
     }
     return planned;
   }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
@@ -498,22 +508,41 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       });
       return;
     }
-    const { question } = added;
-    await place(
-      added,
-      {
-        available: true,
-        name: question.name,
-        description: question.description,
-        queryType: question.query.type,
-        datasourceId: question.datasourceId,
-        visualization: question.visualization,
-        resultColumns: question.resultColumns,
-        ownedByDashboard: question.dashboardId === dashboard.id,
-        canEdit: question.actions.edit,
-      },
-      replacing === undefined ? {} : { replacing },
-    );
+    await place(added, shownOf(added.question), replacing === undefined ? {} : { replacing });
+  };
+
+  /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
+  const shownOf = (question: Question): ShownQuestion => ({
+    available: true,
+    name: question.name,
+    description: question.description,
+    queryType: question.query.type,
+    datasourceId: question.datasourceId,
+    visualization: question.visualization,
+    resultColumns: question.resultColumns,
+    ownedByDashboard: question.dashboardId === dashboard.id,
+    canEdit: question.dashboardId === dashboard.id ? dashboard.actions.edit : question.actions.edit,
+    revision: question.revision,
+  });
+
+  // A card answered for another revision of its question: the dashboard and the question are read
+  // again, so its cards show the question as it is and run for it.
+  otherRevision.current = (cardId) => {
+    const card = latestState.current.present.cards.find((each) => each.id === cardId);
+    if (card?.kind !== "question") return;
+    void queryClient.invalidateQueries({
+      queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+    });
+    const read = apiQuery(questionRoutes.get, { params: { id: card.questionId } });
+    void queryClient
+      .invalidateQueries({ queryKey: read.queryKey })
+      .then(() => queryClient.fetchQuery(read))
+      .then(
+        (question) =>
+          dispatch({ type: "question-read", questionId: question.id, question: shownOf(question) }),
+        // Unread, the card keeps its answer marked out of date.
+        () => undefined,
+      );
   };
 
   /**
@@ -618,6 +647,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       resultColumns: returned.resultColumns,
       ownedByDashboard: true,
       canEdit: true,
+      // Not saved yet, it runs as its query, which no revision is asked of.
+      revision: owned.revision ?? 1,
     };
     const showing = latestState.current.present.cards.filter(
       (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,

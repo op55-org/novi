@@ -162,9 +162,12 @@ export class FakeQuestionApi {
       }
       const events = (): RunEvent[] => {
         const answered = this.answer(run);
-        return "code" in answered
-          ? [{ type: "error", error: answered }]
-          : [{ type: "result", result: answered }];
+        if ("code" in answered) return [{ type: "error", error: answered }];
+        // A saved question's answer says which revision of it ran, as the server's does.
+        const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+        return [
+          { type: "result", result: answered, ...(saved ? { revision: saved.revision } : {}) },
+        ];
       };
       return stream(events, this.runsGate, signal, [
         { type: "started", runId: `run-${this.runs.length}` },

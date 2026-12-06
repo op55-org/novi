@@ -60,6 +60,8 @@ export interface PlannedCard {
   /** What its answer depends on; an answer for another key is stale. */
   key: string;
   route: CardRoute;
+  /** The revision of the saved question the card shows; an answer for another is out of date. */
+  revision?: number | undefined;
 }
 
 /** How near the window a card is: in it, near enough to run ahead, or far. */
@@ -79,6 +81,12 @@ export interface CardRunState {
    * or the server refused it as a whole), not for anything about the card.
    */
   failedWithStream: boolean;
+  /**
+   * The answer is to another revision of the question than the card shows:
+   * drawn as out of date, taking no clicks, until the page reads the
+   * question again and the card runs for it.
+   */
+  outOfDate: boolean;
 }
 
 const IDLE: CardRunState = {
@@ -87,6 +95,7 @@ const IDLE: CardRunState = {
   startedAt: null,
   finishedAt: null,
   failedWithStream: false,
+  outOfDate: false,
 };
 
 /** A card's state once a run of it is let go: the answer it had, or none. */
@@ -113,6 +122,7 @@ interface Entry {
   id: string;
   key: string;
   route: CardRoute;
+  revision: number | undefined;
   visibility: Visibility;
   /** The key (with the refresh it belongs to) of the answer or failure shown. */
   doneKey: string | null;
@@ -141,6 +151,11 @@ export interface DashboardRunnerOptions {
   stream?: Stream;
   /** How many cards near the window, not in it, are asked for in one stream. */
   nearBatch?: number;
+  /**
+   * A card was answered for another revision of its question than it
+   * shows: the page reads the question again.
+   */
+  onOtherRevision?: (cardId: string) => void;
 }
 
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
@@ -148,6 +163,7 @@ export class DashboardRunner {
   readonly #dashboardId: string;
   readonly #stream: Stream;
   readonly #nearBatch: number;
+  readonly #onOtherRevision: ((cardId: string) => void) | undefined;
   #entries = new Map<string, Entry>();
   #values: ParameterValues = {};
   /** Raised by each refresh: every answer from before it is stale, and asked for afresh. */
@@ -166,6 +182,7 @@ export class DashboardRunner {
     this.#dashboardId = dashboardId;
     this.#stream = options.stream ?? runStream;
     this.#nearBatch = options.nearBatch ?? 4;
+    this.#onOtherRevision = options.onOtherRevision;
   }
 
   // -- What cards read -----------------------------------------------------
@@ -222,6 +239,7 @@ export class DashboardRunner {
       const entry = this.#entry(card.id);
       entry.key = card.key;
       entry.route = card.route;
+      entry.revision = card.revision;
     }
     const keep = new Set(kept);
     for (const id of [...this.#entries.keys()]) {
@@ -306,6 +324,7 @@ export class DashboardRunner {
         id,
         key: "",
         route: { kind: "card" },
+        revision: undefined,
         visibility: "far",
         doneKey: null,
         doneAt: -1,
@@ -496,13 +515,24 @@ export class DashboardRunner {
         const key = "key" in event ? event.key : undefined;
         const id = key ?? single?.id;
         switch (event.type) {
-          case "result":
-            if (id)
-              settle(id, { run: { status: "done", result: event.result }, finishedAt: Date.now() });
+          case "result": {
+            if (!id) break;
+            const expected = this.#entries.get(id)?.revision;
+            const outOfDate =
+              expected !== undefined && event.revision !== undefined && event.revision !== expected;
+            settle(id, {
+              run: { status: "done", result: event.result },
+              finishedAt: Date.now(),
+              outOfDate,
+            });
+            if (outOfDate) this.#onOtherRevision?.(id);
             break;
+          }
           case "error":
             if (key === undefined && !single) failAll(runError(event));
-            else if (id) settle(id, { run: { status: "failed", error: runError(event) } });
+            else if (id) {
+              settle(id, { run: { status: "failed", error: runError(event) }, outOfDate: false });
+            }
             break;
           case "heartbeat": {
             const waiting = event.waiting ? new Set(event.waiting) : null;
@@ -566,9 +596,9 @@ export type KeyedCard = Pick<
  * question's words and drawing; a filter's name, address name, list of
  * values, and whether it must have a value (a card without its required
  * value is not run). So a property added to any of them decides the answer
- * until it is said here that it does not. The question carries no revision
- * on a dashboard: a change to it that leaves its columns as they were is
- * seen at the next refresh.
+ * until it is said here that it does not. The question's revision is part
+ * of it: a question changed under a card, once read again, runs the card
+ * again.
  */
 export function cardKey(input: {
   route: CardRoute;

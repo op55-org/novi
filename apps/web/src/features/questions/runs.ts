@@ -87,6 +87,12 @@ export class QuestionRunner {
   #listeners = new Set<() => void>();
   #controller: AbortController | null = null;
   #last: { request: RunRequest; fresh: boolean } | null = null;
+  /**
+   * Called when a saved question's run answered for another revision than
+   * it asked about: the page reads the question again. The answer is kept,
+   * answering no request, so it is shown as out of date.
+   */
+  onOtherRevision: ((revision: number) => void) | null = null;
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -121,15 +127,20 @@ export class QuestionRunner {
         if (!live()) return;
         if (event.type === "result") {
           this.#controller = null;
+          const other =
+            request.kind === "question" &&
+            event.revision !== undefined &&
+            event.revision !== request.revision;
           this.#set({
             run: { status: "done", result: event.result },
             result: event.result,
-            answers: request,
+            answers: other ? null : request,
             finishedAt: Date.now(),
             busy: false,
             startedAt: null,
             phase: null,
           });
+          if (other && event.revision !== undefined) this.onOtherRevision?.(event.revision);
         } else if (event.type === "error") {
           this.#controller = null;
           this.#set({
@@ -205,13 +216,18 @@ export class QuestionRunner {
  * so quick successive edits run once), cancels on leaving, and gives the
  * runner and its snapshot. Every change of what should run, to nothing
  * included, stops the run under way at once: its answer would be to a
- * question the page no longer asks.
+ * question the page no longer asks. `onOtherRevision` is called when a
+ * saved question's answer is for another revision than the one asked about.
  */
-export function useQuestionRun(request: RunRequest | null): {
+export function useQuestionRun(
+  request: RunRequest | null,
+  onOtherRevision?: (revision: number) => void,
+): {
   runner: QuestionRunner;
   snapshot: RunSnapshot;
 } {
   const [runner] = useState(() => new QuestionRunner());
+  runner.onOtherRevision = onOtherRevision ?? null;
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot);
   const key = request === null ? null : requestKey(request);
   useEffect(() => () => runner.dispose(), [runner]);

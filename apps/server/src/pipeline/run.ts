@@ -307,6 +307,8 @@ async function runPhases(context: RunContext, from: PhaseName, until: PhaseName)
 /** A run's result, and the share of the server's result memory it holds until it is written. */
 export interface HeldResult {
   result: ResultSet;
+  /** The revision of the saved question that ran; null for a query the client composed. */
+  questionRevision: number | null;
   /** Gives the memory back; call it once the result has been written (or dropped). */
   release(): void;
 }
@@ -322,7 +324,9 @@ export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldR
   try {
     await runPhases(context, "load", "normalize");
     const release = context.release ?? (() => undefined);
-    return { result: need(context.result, "normalize"), release };
+    const questionRevision =
+      spec.source.type === "question" ? (context.question?.revision ?? null) : null;
+    return { result: need(context.result, "normalize"), questionRevision, release };
   } catch (error) {
     context.release?.();
     context.error = await publicError(context, error);

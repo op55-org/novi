@@ -96,6 +96,12 @@ export type EditorAction =
       shown: CardQuestion;
       wiring: ReadonlyMap<string, CardWiring[]>;
     }
+  /**
+   * A question read again (it changed under its cards): every card that
+   * shows it shows it as read now, in every draft of the history and in
+   * what is saved. Not a change of the person's, so not a step of undo.
+   */
+  | { type: "question-read"; questionId: string; question: CardQuestion }
   | { type: "duplicate-card"; id: string; newId: string }
   | { type: "remove-card"; id: string }
   | { type: "add-tab"; id: string; name: string; firstName: string }
@@ -351,6 +357,21 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
             : card,
         ).cards,
       });
+    }
+    case "question-read": {
+      const read = (each: DashboardDraft): DashboardDraft =>
+        mapCards(each, (card) =>
+          card.kind === "question" && card.questionId === action.questionId
+            ? { ...card, question: action.question }
+            : card,
+        );
+      return {
+        ...state,
+        saved: read(state.saved),
+        past: state.past.map(read),
+        present: read(state.present),
+        future: state.future.map(read),
+      };
     }
     case "duplicate-card": {
       const card = draft.cards.find((candidate) => candidate.id === action.id);

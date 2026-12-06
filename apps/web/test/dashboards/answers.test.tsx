@@ -141,3 +141,52 @@ describe("a card's answer after a save", () => {
     await waitFor(() => expect(within(replaced).getByText("75")).toBeDefined());
   });
 });
+
+describe("a card answered for another revision of its question", () => {
+  useBoxes(1200, 800);
+
+  it("is out of date until the dashboard and the question are read again, then runs for it", async () => {
+    const api = new FakeDashboardApi();
+    const saved = QUESTIONS.orders.question;
+    api.board = dashboard({
+      cards: [
+        questionCard(
+          shownOf(saved),
+          { x: 0, y: 0, w: 6, h: 4 },
+          { id: ORDERS_CARD, questionId: saved.id },
+        ),
+      ],
+    });
+    api.answer = () => QUESTIONS.orders.answer(5);
+    // Someone changes the question after the page read the dashboard, before the card's answer.
+    api.runsGate.close();
+    openDashboard(api);
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    const changed = { ...saved, revision: 2, name: "Orders, all of them" };
+    api.questions.set(saved.id, changed);
+    api.board = dashboard({
+      cards: [
+        questionCard(
+          shownOf(changed),
+          { x: 0, y: 0, w: 6, h: 4 },
+          { id: ORDERS_CARD, questionId: saved.id },
+        ),
+      ],
+    });
+    api.runsGate.release();
+    // The run for the revision read again is slow to come.
+    api.runsGate.close();
+
+    const card = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(card).getByText("5")).toBeDefined());
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(api.callsTo("GET", new RegExp(`/questions/${saved.id}$`)).length).toBeGreaterThan(0);
+    // Read again, the card is called as the question now is.
+    const renamed = await screen.findByRole("region", { name: "Orders, all of them" });
+
+    api.answer = () => QUESTIONS.orders.answer(6);
+    api.runsGate.release();
+    await waitFor(() => expect(within(renamed).getByText("6")).toBeDefined());
+    expect(renamed.querySelector("[data-stale]")).toBeNull();
+  });
+});

@@ -138,6 +138,7 @@ function describeCard(
       resultColumns: row.resultColumns,
       ownedByDashboard: row.dashboardId === dashboardId,
       canEdit,
+      revision: row.revision,
     },
     overrides: card.overrides,
     wiring: card.wiring,

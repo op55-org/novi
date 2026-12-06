@@ -1421,8 +1421,12 @@ scheduled reports use.
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
   many statements from one browser. An answer is current for everything
-  that decided it: the card as saved, its question, and each wire's
-  target with its filter's condition and value. Only the cards of the tab
+  that decided it: the card as saved, its question at its revision, and
+  each wire's target with its filter's condition and value. A card's
+  question carries its revision, and a saved question's answer (on its
+  page or as a card) says which revision ran; an answer for another
+  revision than the page shows is out of date, taking no clicks, and the
+  page reads the question (and the dashboard) again and runs it for that. Only the cards of the tab
   shown run, and none while a required filter is empty; other tabs'
   answers are kept, and shown again without a run when their tab comes
   back. Scrolling never runs a card again; a filter change runs again

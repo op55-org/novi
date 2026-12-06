@@ -103,6 +103,8 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     /** Whether it belongs to this dashboard rather than to a collection. */
     ownedByDashboard: z.boolean(),
     canEdit: z.boolean(),
+    /** The question's revision: a card's answer for another revision is out of date. */
+    revision: z.number().int().min(1),
   }),
   z.strictObject({ available: z.literal(false) }),
 ]);

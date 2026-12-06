@@ -219,7 +219,17 @@ export const runEventSchema = z.discriminatedUnion("type", [
     waiting: z.array(z.string()).optional(),
   }),
   resultValuesEventSchema,
-  z.object({ type: z.literal("result"), key: z.string().optional(), result: resultSetSchema }),
+  z.object({
+    type: z.literal("result"),
+    key: z.string().optional(),
+    result: resultSetSchema,
+    /**
+     * For a run of a saved question (on its page, or as a dashboard's
+     * card): the revision of the question that ran. An answer for another
+     * revision than the one shown is out of date.
+     */
+    revision: z.number().int().min(1).optional(),
+  }),
   z.object({
     type: z.literal("error"),
     key: z.string().optional(),

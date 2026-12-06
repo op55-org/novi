@@ -41,6 +41,7 @@ export function shown(
     resultColumns: options.columns ?? [],
     ownedByDashboard: false,
     canEdit: true,
+    revision: 1,
   };
 }
 

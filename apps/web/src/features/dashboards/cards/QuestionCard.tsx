@@ -117,6 +117,8 @@ export const QuestionCard = memo(function QuestionCard({
       ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
+  // An answer to another revision of the question takes no clicks until it is run again.
+  const outOfDate = state.outOfDate && run.status === "done";
   const refused = isNoviError(failure) && failure.code === "forbidden";
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
@@ -252,9 +254,9 @@ export const QuestionCard = memo(function QuestionCard({
         settings={visualization.settings}
         showTable={table}
         label={title}
-        onClick={editing ? undefined : onClick}
+        onClick={editing || outOfDate ? undefined : onClick}
         onRetry={onRetry}
-        onDownload={saved && !editing ? onDownload : undefined}
+        onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
       />
@@ -278,6 +280,7 @@ export const QuestionCard = memo(function QuestionCard({
         min={min}
         onPlace={place}
         status={status}
+        stale={outOfDate}
       >
         {body}
       </CardShell>

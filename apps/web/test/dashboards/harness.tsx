@@ -171,6 +171,7 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
     ownedByDashboard: saved.dashboardId !== null,
     // The dashboard's own question may be changed by whoever may edit the dashboard.
     canEdit: saved.dashboardId !== null || saved.actions.edit,
+    revision: saved.revision,
   };
 }
 
@@ -292,7 +293,7 @@ export class FakeDashboardApi {
     if (questionRun?.[1]) {
       const id = questionRun[1];
       this.questionRuns.push(id);
-      return stream(() => [this.event(id, undefined, {}), { type: "done" }], this.runsGate, signal);
+      return stream(() => [this.event(id, undefined, {})], this.runsGate, signal);
     }
     if (route === "POST /api/v1/queries/run") {
       const query = body?.query as Query;
@@ -319,7 +320,14 @@ export class FakeDashboardApi {
   ): RunEvent {
     const answered = this.answer(questionId, parameters, card);
     if ("code" in answered) return { type: "error", ...(key ? { key } : {}), error: answered };
-    return { type: "result", ...(key ? { key } : {}), result: answered };
+    // A saved question's answer says which revision of it ran, as the server's does.
+    const revision = this.questions.get(questionId)?.revision;
+    return {
+      type: "result",
+      ...(key ? { key } : {}),
+      result: answered,
+      ...(revision === undefined ? {} : { revision }),
+    };
   }
 
   private streamCards(body: Record<string, unknown>, signal: AbortSignal | null): Response {

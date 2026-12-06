@@ -25,6 +25,8 @@ export interface CardFrameProps {
   onPlace?: ((box: Box) => void) | undefined;
   /** Shown over the bottom of the body: a run under way. */
   status?: ReactNode;
+  /** The answer shown is out of date: drawn quieter. */
+  stale?: boolean;
   /** Whether it is in view, near, or far: given for cards that run. */
   observed?: boolean;
   className?: string;
@@ -50,6 +52,7 @@ export function CardFrame({
   min,
   onPlace,
   status,
+  stale,
   observed,
   className,
   children,
@@ -136,7 +139,7 @@ export function CardFrame({
         </header>
       ) : null}
       {children !== undefined ? (
-        <div className="dash-card__body" data-card-body="">
+        <div className="dash-card__body" data-card-body="" data-stale={stale ? "" : undefined}>
           {children}
         </div>
       ) : null}

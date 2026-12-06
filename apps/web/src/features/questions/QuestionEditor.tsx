@@ -281,7 +281,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     if (!metadata || broken || !canQuery) return null;
     return { kind: "query", query };
   }, [question, saved, asSaved, metadata, broken, canQuery, query]);
-  const { runner, snapshot } = useQuestionRun(request);
+  // An answer for another revision than the page shows: the question is read again.
+  const { runner, snapshot } = useQuestionRun(request, () => {
+    if (question) {
+      void queryClient.invalidateQueries({
+        queryKey: apiKey(questionRoutes.get, { params: { id: question.id } }),
+      });
+    }
+  });
   // Dates and times in filters are the report's, the zone its answers are in.
   const timeZone = useReportZone(
     snapshot.result?.timeZone,
