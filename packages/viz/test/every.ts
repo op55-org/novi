@@ -4,24 +4,34 @@ import {
   type ColumnControl,
   type Drawn,
   drawWith,
+  type ResultStats,
   resultStats,
+  type StoredSettings,
   staleSettings,
+  type VisualizationImplementation,
   type VisualizationRegistry,
 } from "../src/index.ts";
-import { account, drawnFaults, PRIVATE_KEY, readText } from "./accounting.ts";
+import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
+import { drawingFaults, MARKS_READ } from "./read.ts";
 
 /**
  * The suite every visualization of a registry is held to, without a test
  * of its own. Over every fixture and every result of the cross
- * (`cross.ts`) it says it fits, each visualization:
+ * (`cross.ts`) it says it fits, drawn with no settings, with each option of
+ * its panel's choices and toggles, and with each setting it declares worth
+ * trying (`variations`), each visualization:
  *
- * - draws, as Herceg's static renderer (or its own `toSVG`) accepts;
+ * - draws, as Herceg's static renderer (or its own `toSVG`) accepts: no
+ *   setting a person can choose makes it throw, or refuse a result it fits;
  * - draws every row, or counts it as not drawn (`account`);
- * - draws what the numbers are, read from the SVG Herceg draws
- *   (`drawnFaults`);
+ * - draws what the numbers are, read from what Herceg draws against the
+ *   result's values (`read.ts`), and no mark it does not declare;
  * - writes no key, such as `EMPTY`, as text.
+ *
+ * Its marks are read from its drawing, or it is named in `unread` with why
+ * they cannot be; every number of its panel is among its variations.
  *
  * Saved with every column it chose, and a title written for each, then
  * drawn where one of those columns is gone, it is refused naming the
@@ -29,19 +39,121 @@ import { fixtureResults, render, staticContext } from "./helpers.ts";
  * rest: never with another column in its place, or under the title
  * written for the one that is gone.
  *
- * And every result draws as its automatic choice. `ids` limits the suite
- * to some of the registry's visualizations.
+ * And every result draws as its automatic choice.
  */
+export interface SuiteOptions {
+  /** Hold only these of the registry's visualizations to the suite. */
+  only?: readonly string[];
+  /**
+   * The visualizations whose marks the suite cannot read from their
+   * drawing, each with why; the built-in ones' are `UNREAD`.
+   */
+  unread?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The built-in visualizations whose marks the suite does not read from
+ * their drawing, and why. Their rows are still accounted for by Herceg's
+ * rules of what each mark places (`account`).
+ */
+export const UNREAD: Readonly<Record<string, string>> = {
+  heatmap: "Herceg draws a heatmap's cells as one raster image in its SVG.",
+  boxplot:
+    "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
+  candlestick:
+    "A candle is a body and a wick of four prices, which the reader does not yet tell apart.",
+  sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
+  radar: "A radar's points lie on spokes about a center the reader does not yet find.",
+  map: "Points stand on a projection of the earth the reader does not invert.",
+};
+
+/** One setting of each option of the panel's choices and toggles, as the suite tries them. */
+export function panelVariations(implementation: VisualizationImplementation): StoredSettings[] {
+  const tried: StoredSettings[] = [];
+  for (const section of implementation.panel.sections) {
+    for (const control of section.controls) {
+      if (control.kind === "choice") {
+        for (const option of control.options) tried.push({ [control.key]: option.value });
+      } else if (control.kind === "toggle") {
+        tried.push({ [control.key]: true }, { [control.key]: false });
+      }
+    }
+  }
+  return tried;
+}
+
+/** Every setting a result is drawn with: none, the panel's, and those the visualization declares. */
+export function settingsToTry(
+  implementation: VisualizationImplementation,
+  result: ResultSet,
+  stats: ResultStats,
+): StoredSettings[] {
+  return [
+    {},
+    ...panelVariations(implementation),
+    ...(implementation.variations?.(result.columns, stats) ?? []),
+  ];
+}
+
+/**
+ * What is wrong with a visualization drawn: that it throws, writes a key
+ * as text, leaves a row out unsaid, or draws what is not the numbers.
+ */
+export function faultsOf(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  stats: ResultStats = resultStats(result),
+): string[] {
+  const failures: string[] = [];
+  let drawn: Drawn;
+  try {
+    drawn = drawWith(implementation, id, result, settings, staticContext(), stats);
+    const shown = readText(render(drawn.drawing, result, drawn.settings));
+    if (PRIVATE_KEY.test(shown)) failures.push("a key is written as text");
+  } catch (error) {
+    return [error instanceof Error ? error.message : String(error)];
+  }
+  const { drawing } = drawn;
+  if (drawing.truncated !== result.truncated) failures.push("cut short unsaid");
+  const { rows, shown } = account(drawing, result);
+  for (const mark of shown) {
+    if (mark.rows + mark.left !== rows) {
+      failures.push(
+        `${mark.mark} shows ${mark.rows} of ${rows} rows; the issues count ${mark.left}`,
+      );
+    }
+  }
+  failures.push(...drawingFaults(drawing, result));
+  return failures;
+}
+
+/** Whether the suite reads a drawing's marks: tiles, tables, pivots, and charts of marks it reads. */
+function marksRead(drawn: Drawn): boolean {
+  const { drawing } = drawn;
+  if (drawing.kind === "element") return false;
+  if (drawing.kind !== "chart") return true;
+  const annotations = new Set(drawing.annotations ?? []);
+  return drawing.options.marks.every((mark) => {
+    const spec = specOf(mark);
+    const id = typeof spec?.id === "string" ? spec.id : undefined;
+    return (id !== undefined && annotations.has(id)) || MARKS_READ.has(String(spec?.type));
+  });
+}
+
 export function describeEveryVisualization(
   registry: VisualizationRegistry,
-  ids?: readonly string[],
+  options: SuiteOptions = {},
 ): void {
+  const { only } = options;
+  const unread = options.unread ?? UNREAD;
   const definitions = registry
     .list()
-    .filter((definition) => ids === undefined || ids.includes(definition.id));
+    .filter((definition) => only === undefined || only.includes(definition.id));
   const results = [...fixtureResults(), ...crossResults()];
 
-  describe("every visualization, over every result it fits", () => {
+  describe("every visualization, over every result it fits, with every setting worth trying", () => {
     it("has results to draw", () => {
       expect(fixtureResults().length).toBeGreaterThan(20);
       expect(crossResults().length).toBeGreaterThan(100);
@@ -51,35 +163,47 @@ export function describeEveryVisualization(
       it(`${definition.id} draws every row or counts it, and draws what the numbers are`, async () => {
         const implementation = await definition.load();
         const failures: string[] = [];
+        const numbers = new Set<string>();
+        let read = true;
         for (const { name, result } of results) {
           const stats = resultStats(result);
           if (!definition.suitability(result.columns, stats).fits) continue;
-          let drawn: Drawn;
-          try {
-            drawn = drawWith(implementation, definition.id, result, {}, staticContext(), stats);
-            const shown = readText(render(drawn.drawing, result, drawn.settings));
-            if (PRIVATE_KEY.test(shown)) failures.push(`${name}: a key is written as text`);
-          } catch (error) {
-            failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
-            continue;
-          }
-          const { drawing } = drawn;
-          if (drawing.truncated !== result.truncated) failures.push(`${name}: cut short unsaid`);
-          const { rows, shown } = account(drawing, result);
-          for (const mark of shown) {
-            if (mark.rows + mark.left !== rows) {
-              failures.push(
-                `${name}: ${mark.mark} shows ${mark.rows} of ${rows} rows; the issues count ${mark.left}`,
-              );
+          for (const settings of settingsToTry(implementation, result, stats)) {
+            for (const key of Object.keys(settings)) numbers.add(key);
+            const label =
+              Object.keys(settings).length === 0 ? name : `${name} ${JSON.stringify(settings)}`;
+            for (const fault of faultsOf(implementation, definition.id, result, settings, stats)) {
+              failures.push(`${label}: ${fault}`);
             }
           }
-          for (const fault of drawnFaults(drawing, result)) failures.push(`${name}: ${fault}`);
+          try {
+            read &&= marksRead(
+              drawWith(implementation, definition.id, result, {}, staticContext(), stats),
+            );
+          } catch {
+            // Its failure is reported above.
+          }
         }
         expect(failures).toEqual([]);
-      });
+        // Every number a person can set is tried.
+        const unset = implementation.panel.sections.flatMap((section) =>
+          section.controls.flatMap((control) =>
+            control.kind === "number" && !numbers.has(control.key) ? [control.key] : [],
+          ),
+        );
+        expect(unset, "numbers of the panel no variation sets").toEqual([]);
+        // Its marks are read, or it is named with why not; never named once they are.
+        if (read) {
+          expect(unread[definition.id], "named as unread, yet its marks are read").toBeUndefined();
+        } else {
+          expect(unread[definition.id], "its marks are not read, and it is not named").toBeTypeOf(
+            "string",
+          );
+        }
+      }, 300_000);
     }
 
-    if (ids === undefined) {
+    if (only === undefined) {
       it("draws every result as its automatic choice", async () => {
         const failures: string[] = [];
         for (const { name, result } of results) {

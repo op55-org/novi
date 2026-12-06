@@ -9,10 +9,11 @@ import {
   withLabel,
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
-import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
+import { spanOf } from "../../variations.ts";
 
 /** A number on a dial from a least to a greatest value, with colored bands. */
 export interface GaugeSettings extends SingleSettings {
@@ -71,6 +72,20 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
       }
     }
     return { settings: { ...single, min, max, bands }, issues: reader.issues };
+  },
+
+  variations(columns, stats): StoredSettings[] {
+    // A dial that ends inside the values, starts past them, both, and ends
+    // that do not rise; bands to its end.
+    const value = columns.find((column) => column.role === "measure")?.name;
+    const { high, mid } = spanOf(stats, value) ?? { high: 1, mid: 0.5 };
+    return [
+      { max: mid },
+      { min: high + Math.abs(high) + 1 },
+      { min: 0, max: mid },
+      { min: high, max: 0 },
+      { bands: [{ to: mid }, { to: high * 2 + 1, color: "#e0464f" }] },
+    ];
   },
 
   build(input): ChartDrawing {

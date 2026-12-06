@@ -33,6 +33,7 @@ import type {
   MarkInfo,
   Resolved,
   SeriesInfo,
+  SettingIssue,
   StoredSettings,
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
@@ -68,6 +69,7 @@ import {
 } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
+import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
 import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
   axisTitle,
@@ -119,11 +121,23 @@ export const MAX_SERIES = 20;
 const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(column);
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
+/**
+ * A chart's settings along an axis, read from what is stored.
+ * `seriesDefaults` gives each measure drawn what is not stored for it (a
+ * combo's display and axis), saying in `issues` what it could not keep,
+ * before the value axis is settled: a measure drawn from zero, as bars or
+ * an area, keeps that axis linear.
+ */
 export function resolveCartesian(
   kind: CartesianKind,
   columns: readonly VizColumn[],
   stats: ResultStats,
   stored: StoredSettings,
+  seriesDefaults?: (
+    y: readonly string[],
+    own: Record<string, SeriesSettings>,
+    issues: SettingIssue[],
+  ) => Record<string, SeriesSettings>,
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
   const common = readCommon(reader);
@@ -213,12 +227,27 @@ export function resolveCartesian(
     kind === "row"
       ? readAxes(reader, { xTitle: yTitle, yTitle: "" })
       : readAxes(reader, { xTitle, yTitle });
+  const ownSeries = readSeriesSettings(reader);
+  const seriesSettings = seriesDefaults
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues)
+    : ownSeries;
   if (axes.yScale === "log") {
-    const nonPositive = yDrawn.some((name) => {
+    // The log axis is the left one; a measure on the right is drawn on a linear axis.
+    const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
+    const nonPositive = onLog.some((name) => {
       const { min } = statsOf(stats, name);
       return typeof min === "number" && min <= 0;
     });
-    if (nonPositive || stack !== "none" || kind === "bar" || kind === "row" || kind === "area") {
+    // Bars and areas are drawn from zero, which a logarithmic axis does not have.
+    const fromZero =
+      kind === "bar" ||
+      kind === "row" ||
+      kind === "area" ||
+      onLog.some((name) => {
+        const display = seriesSettings[name]?.display;
+        return display === "bar" || display === "area";
+      });
+    if (nonPositive || stack !== "none" || fromZero) {
       reader.issues.push({
         key: "yScale",
         message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
@@ -262,7 +291,7 @@ export function resolveCartesian(
       ["data", "descending", "ascending"] as const,
       kind === "row" && !stacking && yDrawn.length === 1 && !timeX ? "descending" : "data",
     ),
-    seriesSettings: readSeriesSettings(reader),
+    seriesSettings,
   };
   return { settings, issues: reader.issues };
 }
@@ -271,6 +300,52 @@ export function resolveCartesian(
 function nonNegativeStats(stats: ResultStats, name: string): boolean {
   const { min } = statsOf(stats, name);
   return min === null || typeof min !== "number" || min >= 0;
+}
+
+/**
+ * The settings a chart along an axis is worth drawing with besides its
+ * panel's choices (`VisualizationImplementation.variations`): its value
+ * axis' ends and scale, a goal, each stack with each way to treat missing
+ * periods, and a combo's measures as bars, areas, and on the right axis.
+ */
+export function cartesianVariations(
+  kind: CartesianKind,
+): (columns: readonly VizColumn[], stats: ResultStats) => StoredSettings[] {
+  return (columns, stats) => {
+    const measure = firstMeasure(columns);
+    const span = spanOf(stats, measure);
+    const tried: StoredSettings[] = [
+      ...endsToTry(span, kind === "line" || kind === "combo"),
+      { goal: span?.mid ?? 1 },
+    ];
+    if (kind === "area" || kind === "bar" || kind === "row") {
+      for (const stack of ["stacked", "normalized"]) {
+        tried.push({ stack, yMin: span?.mid ?? 0 });
+        if (kind === "area") {
+          for (const missing of ["gap", "zero", "connect"]) tried.push({ stack, missing });
+        }
+      }
+    }
+    if (kind === "line" || kind === "combo") {
+      tried.push({ missing: "zero", curve: "step" }, { missing: "connect", markers: true });
+    }
+    if (kind === "combo") {
+      const names = columns
+        .filter((column) => isNumber(column) && !isDimension(column))
+        .map((column) => column.name);
+      const [first, second] = names;
+      if (first !== undefined && second !== undefined) {
+        tried.push(
+          { seriesSettings: { [second]: { display: "area" } } },
+          { seriesSettings: { [second]: { display: "bar" } } },
+          { seriesSettings: { [second]: { axis: "right" } } },
+          { seriesSettings: { [second]: { display: "bar", axis: "right" } } },
+          { seriesSettings: { [first]: { display: "line" }, [second]: { display: "area" } } },
+        );
+      }
+    }
+    return tried;
+  };
 }
 
 export function cartesianPanel(kind: CartesianKind): SettingsPanel {
@@ -940,31 +1015,65 @@ export function buildCartesian(
   }
 
   // Values written on lines and areas: text at each point.
+  // The empty group's values are written at its band's index: Herceg's
+  // text alternative names a text's band placed by index through the
+  // field's text, and one placed by its key by the key. The bands are then
+  // the axis' domain, so the index is the band's.
+  const emptyBand = categoryX ? bands.indexOf(EMPTY) : -1;
+  let labelBands = false;
   if (settings.labels && (kind === "line" || kind === "area") && !isSmall(context)) {
-    // Rows filled in are no rows of the result: no value is written there.
-    const written = filled
-      ? keptRows(
+    const fields = [...dimensions, ...yNames];
+    const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
+    if (filled) {
+      // Rows filled in are no rows of the result: no value is written there.
+      groups.push({
+        rows: keptRows(
           data,
           filled.map((flag) => 1 - flag),
-          [...dimensions, ...yNames],
-        )
-      : data;
-    for (const name of yNames) {
-      drawn.marks.push(
-        text(written, {
-          x: x.name,
-          y: { field: name, offset: -10 },
-          label: {
-            field: name,
-            overlap: "hide",
-            ...(valueFormat !== undefined && typeof valueFormat !== "function"
-              ? { format: valueFormat }
-              : {}),
-          },
-          pick: false,
-          inspect: false,
-        }),
+          fields,
+        ),
+        at: x.name,
+        id: "",
+      });
+    } else if (emptyBand >= 0) {
+      const { codes, dictionary } = data.categories(x.name);
+      const code = dictionary.indexOf(EMPTY);
+      const empty = Uint8Array.from(codes, (each) => (each === code ? 1 : 0));
+      groups.push(
+        {
+          rows: keptRows(
+            data,
+            empty.map((flag) => 1 - flag),
+            fields,
+          ),
+          at: x.name,
+          id: "",
+        },
+        { rows: keptRows(data, empty, fields), at: { data: emptyBand }, id: "-empty" },
       );
+      labelBands = true;
+    } else {
+      groups.push({ rows: data, at: x.name, id: "" });
+    }
+    for (const name of yNames) {
+      for (const group of groups) {
+        drawn.marks.push(
+          text(group.rows, {
+            id: `values-${name}${group.id}`,
+            x: group.at,
+            y: { field: name, offset: -10 },
+            label: {
+              field: name,
+              overlap: "hide",
+              ...(valueFormat !== undefined && typeof valueFormat !== "function"
+                ? { format: valueFormat }
+                : {}),
+            },
+            pick: false,
+            inspect: false,
+          }),
+        );
+      }
     }
   }
 
@@ -973,6 +1082,7 @@ export function buildCartesian(
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({
+        id: "goal",
         ...along,
         dash: "--",
         contributeDomain: true,
@@ -1006,6 +1116,8 @@ export function buildCartesian(
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
+  } else if (labelBands) {
+    groupAxis.domain = bands;
   }
 
   const legend = legendOption(settings.legend, seriesKeys.length, context);
@@ -1054,6 +1166,10 @@ export function buildCartesian(
     options,
     series: seriesInfo,
     marks: drawn.info,
+    annotations: drawn.marks.flatMap((mark) => {
+      const id = "spec" in mark ? mark.spec.id : undefined;
+      return typeof id === "string" && drawn.info[id] === undefined ? [id] : [];
+    }),
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,

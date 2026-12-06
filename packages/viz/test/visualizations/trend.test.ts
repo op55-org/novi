@@ -47,6 +47,16 @@ describe("a trend's periods", () => {
   });
 });
 
+describe("a trend without its line", () => {
+  it("says how many earlier periods it does not show", async () => {
+    const result = fixtures.revenueTrend();
+    const drawn = await draw("trend", result, { sparkline: false });
+    expect(drawn.drawing.issues?.map((issue) => issue.message)).toEqual([
+      `${result.rowCount - 2} earlier periods are not shown.`,
+    ]);
+  });
+});
+
 describe("a trend's line", () => {
   it("runs through the periods in time order, whatever the rows' order", async () => {
     const [jan, feb, mar] = fixtures.periods({ year: 2026, month: 1 }, 3, "month");

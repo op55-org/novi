@@ -168,7 +168,19 @@ title, description, and per-column settings every visualization has.
 formats), the statistics, the resolved settings, and the context (size,
 locale, `mode` interactive or static, `theme`, `translate`). It throws a
 `NoviError` `"unsupported"` only where this result cannot be drawn this
-way; the app shows that as the visualization not fitting.
+way; the app shows that as the visualization not fitting. Every Herceg
+mark of a chart has an `id`: one drawn of the result's rows is in `marks`
+with its table; any other (a goal line, values written on marks, a
+donut's total) is named in `annotations`, since it stands for no row.
+
+**`variations(columns, stats)`** (optional) lists settings worth drawing
+a result with besides the panel's choices and toggles, which the
+[suite](#tests) tries on its own: each number of the panel with values
+that fit the result (an end inside its values, one past them all, one its
+scale cannot have; `endsToTry` and `spanOf` make these), and settings that
+change one another (a stack with each way to treat missing periods, a
+measure moved to the other axis). Every number of the panel must be in
+one of them.
 
 **Every row is drawn, or the drawing says how many are not and why**
 ([Missing values](architecture.md#missing-values)). Most of it comes with
@@ -190,11 +202,13 @@ the input:
   `issues: issues.issues` with the drawing. Give the list to
   `baseOptions(input, settings, { issues })` so the description says it
   too. The page shows the issues under the drawing.
-- Only measures that add up (sums and counts) are added in the browser:
-  stacked, taken as shares, binned, totalled, or summed where several
-  rows meet. Offer only those (`accepts: { additive: true }`,
+- The browser never combines rows of a measure that does not add up: no
+  sum, share of a whole, stack, "Other", or total. Offer such a part only
+  for measures that add up (`accepts: { additive: true }`,
   `isAdditiveMeasure`), and refuse others in `build` (`"unsupported"`
-  with `NEEDS_ADDITIVE`). Draw a measure that does not add up side by side.
+  with `NEEDS_ADDITIVE`); draw them side by side. Comparing two values of
+  one measure combines nothing and is allowed for any measure: the change
+  between two periods, a value against a goal.
 - No mark covers another: rows that would share a place are refused
   with the reason `covering` gives, or stacked where they add up.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
@@ -286,19 +300,27 @@ Every visualization in a registry is held to one suite without a test of
 its own: `describeEveryVisualization(registry)` in
 `packages/viz/test/every.ts`. Over the fixtures (`@novi/viz/fixtures`, the
 sample shop's results) and a cross of what goes wrong (`test/cross.ts`:
-names, times, numbers, and bins as groupings, alone and in pairs; one or
-two measures that add up or not; a value missing in each column in turn;
-negative and zero values; a group on two rows; a result cut short), for
-every result it says it fits, a visualization:
+names, times, numbers, and bins as groupings, alone and in pairs, two
+times among them; one or two measures, both adding up, one, or neither; a
+value missing in each column in turn; negative and zero values; a group
+on two rows; a row left out, so series do not cover the same positions;
+a period with no rows; a result cut short), for every result it says it
+fits, drawn with no settings, with each option of its panel's choices and
+toggles, and with each of its `variations`, a visualization:
 
 - draws, as Herceg's static renderer (or its renderer's `toSVG`) accepts;
 - draws every row or counts it in its issues (`test/accounting.ts`, by
   what each mark hands Herceg and Herceg's documented rules);
-- draws what the numbers are, read from the SVG Herceg draws
-  (`test/drawn.ts`): one bar for each value, their sum along the value
-  axis where the measure adds up, no bar over another or past the plot,
-  no line running back along its axis, each slice its share, and each
-  issue in the chart's description in the notice's words;
+- draws what the numbers are (`test/read.ts`): each mark is read back
+  from the SVG Herceg draws (`test/drawn.ts`) and compared, row by row,
+  with the result's own values, never with what the visualization
+  computed. Each value not counted as left out has its mark with its
+  value (a bar's length, a point's place, an area's thickness, a slice's
+  share, a cell's text), nothing is drawn that stands for no value, no
+  bar covers another, nothing passes the plot unsaid, a line follows its
+  axis' order, every mark is declared, and each issue is in the chart's
+  description in the notice's words;
+- writes no key, such as the empty group's, as text;
 - is refused naming the column, or drawn without it in a list, when a
   column it was saved with is gone; never drawn with another, or under a
   title written for the one gone.
@@ -308,18 +330,37 @@ declares:
 
 | Declare | So the suite can |
 | --- | --- |
-| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures` | Read what each mark draws, and of which rows |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
 | Rows left out, in `issues` (`IssueList`), and `baseOptions(input, settings, { issues })` | Count them, and find them in the description |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with `titles` | Save each chosen column with a title, then take it away |
+| `variations` covering every number of the panel | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
-A mark the accounting's rules do not cover fails until `accounting.ts`
-learns what it draws. A visualization registered from outside the package
-runs the suite in one line, as `test/extending.test.ts` does:
+The suite reads Herceg's bars, histograms, lines, areas, points, pies,
+funnels, treemaps, sunbursts, and gauges, and tiles, tables, and pivots.
+A visualization drawn with other marks is named, with why, in the
+`unread` list the suite is given (`UNREAD` for the built-in ones: a
+heatmap's cells are one raster image, a box plot's quartiles need
+Herceg's method, and so on); one named there whose marks are read fails,
+as does one not named whose marks are not. Its rows are still accounted
+for. A mark the accounting's rules do not cover fails until
+`accounting.ts` learns what it draws.
+
+The checker is itself tested by charts made to be wrong
+(`test/mutants.test.ts`): one that scales its values, draws nothing,
+drops a row, covers a bar with another, draws its rows in another order,
+clips its bars unsaid, or draws a mark it does not declare. Each must
+fail, for the reason it is wrong.
+
+A visualization registered from outside the package runs the suite in one
+line, as `test/extending.test.ts` does:
 
 ```ts
-describeEveryVisualization(registry, ["ranked-list"]);
+describeEveryVisualization(registry, {
+  only: ["ranked-list"],
+  unread: { "ranked-list": "It draws itself; the tests below read what it draws." },
+});
 ```
 
 Each built-in visualization also has a case for the conformance tests

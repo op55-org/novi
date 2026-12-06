@@ -2,6 +2,7 @@ import {
   buildCartesian,
   type CartesianSettings,
   cartesianPanel,
+  cartesianVariations,
   resolveCartesian,
 } from "../../charts/cartesian.ts";
 import type { VisualizationImplementation } from "../../contracts.ts";
@@ -11,4 +12,5 @@ export const implementation: VisualizationImplementation<CartesianSettings> = {
   panel: cartesianPanel("area"),
   resolve: (columns, stats, stored) => resolveCartesian("area", columns, stats, stored),
   build: (input) => buildCartesian("area", input),
+  variations: cartesianVariations("area"),
 };

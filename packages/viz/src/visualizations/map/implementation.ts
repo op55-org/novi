@@ -243,6 +243,8 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       kind: "chart",
       options,
       series,
+      // The countries are the ground the points stand on, no row of the result.
+      annotations: ["countries"],
       marks: {
         points: {
           table,

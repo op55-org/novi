@@ -148,6 +148,8 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
           }).format(change);
 
     let sparkline: ChartConfig | null = null;
+    // Without the line, the tile shows the two periods it compares.
+    if (!settings.sparkline) issues.add("earlier", x.name, Math.max(0, rows.length - 2));
     if (settings.sparkline && rows.length >= 2) {
       sparkline = {
         theme: themeFor(context.theme),

@@ -14,7 +14,12 @@ import {
 } from "../../charts/common.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import { columnNamed, isDimension, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  ChartDrawing,
+  SeriesInfo,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type AxesSettings,
@@ -38,6 +43,7 @@ import {
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
+import { endsToTry, spanOf } from "../../variations.ts";
 
 /**
  * Scatter and bubble: a point per row at two numbers, sized by a third
@@ -203,6 +209,16 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     };
   },
 
+  variations(columns, stats): StoredSettings[] {
+    // The y axis' ends against the second number (the y the scatter takes),
+    // and a goal among its values.
+    const numbers = columns.filter(numeric);
+    const measures = numbers.filter(isMeasure);
+    const y = (measures.length >= 2 ? measures : numbers)[1]?.name;
+    const span = spanOf(stats, y);
+    return [...endsToTry(span, true), { goal: span?.mid ?? 1 }, { xScale: "log", yScale: "log" }];
+  },
+
   build(input): ChartDrawing {
     const { result, settings, stats, context, table } = input;
     const x = requireColumn(result.columns, settings.x, "a number for the x axis");
@@ -271,6 +287,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     if (settings.goal !== null) {
       marks.push(
         rule({
+          id: "goal",
           y: settings.goal,
           dash: "--",
           contributeDomain: true,
@@ -333,6 +350,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       kind: "chart",
       options,
       series,
+      ...(settings.goal !== null ? { annotations: ["goal"] } : {}),
       marks: {
         points: {
           table: rows,

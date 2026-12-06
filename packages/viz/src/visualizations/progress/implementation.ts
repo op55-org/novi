@@ -8,12 +8,13 @@ import {
   singleControls,
   writeValue,
 } from "../../charts/single.ts";
-import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import type { StoredSettings, TileDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { fieldKind } from "../../fields.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { paletteColor } from "../../theme.ts";
+import { spanOf } from "../../variations.ts";
 
 /** A number against a goal: how far along, as a bar and a share. */
 export interface ProgressSettings extends SingleSettings {
@@ -55,6 +56,13 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
       settings: { ...single, goal, goalIsDefault: storedGoal === null || storedGoal <= 0 },
       issues: reader.issues,
     };
+  },
+
+  variations(columns, stats): StoredSettings[] {
+    // A goal past the value, short of it, and none a goal can be.
+    const value = columns.find((column) => column.role === "measure")?.name;
+    const { high, mid } = spanOf(stats, value) ?? { high: 1, mid: 0.5 };
+    return [{ goal: high * 2 + 1 }, { goal: mid > 0 ? mid : 1 }, { goal: 0 }, { goal: -1 }];
   },
 
   build(input): TileDrawing {

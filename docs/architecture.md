@@ -1103,7 +1103,8 @@ says how.
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
+| `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
@@ -1125,10 +1126,14 @@ says how.
   dropped and the rest kept. A title written for a column goes
   with it (`ColumnControl.titles`). Any other setting drawn otherwise than
   set is said beside the drawing.
-- **The browser adds up only measures that add up**: sums and counts
-  (`isAdditive`). Stacks, shares (pie, funnel, treemap, sunburst, Sankey),
-  a histogram's bins, a pivot's totals and its cells of several rows, and
-  a sort by total take only those. A measure that does not add up (an
+- **The browser never combines rows of a measure that does not add up:
+  no sum, share of a whole, stack, "Other", or total.** Comparing two
+  values of one measure combines nothing and is allowed for any measure:
+  the change between two periods, a value against a goal. Measures that
+  add up are sums and counts (`isAdditive`). Stacks, shares (pie, funnel,
+  treemap, sunburst, Sankey), a pie's "Other", a histogram's bins, a
+  pivot's totals and its cells of several rows, a table's totals, and a
+  sort by total take only those. A measure that does not add up (an
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
   ("Needs a number that adds up").
@@ -1138,7 +1143,10 @@ says how.
   says why, and the automatic choice draws a pivot or a table. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow.
+  closest times allow. A combo's bars on its right axis would cover those
+  on its left: they are drawn as a line, and the settings say so. Bars and
+  areas start at zero, which a logarithmic axis does not have: an axis
+  with either on it stays linear, and the settings say so.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -1194,7 +1202,7 @@ How each visualization draws a missing measure:
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, counted |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
-| Trend | A gap in its line; a row with no period is counted |
+| Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
 | Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
 
@@ -1202,10 +1210,11 @@ How each visualization draws a missing measure:
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
-Herceg's own rules, and the SVG Herceg draws of it, and checks every
-visualization in the registry accounts for every row and draws what the
-numbers are, over the fixtures and a cross of what goes wrong
-([Tests](extending.md#tests)).
+Herceg's own rules, and `packages/viz/test/read.ts` the SVG Herceg draws
+of it against the result's values, row by row; every visualization in the
+registry is checked to account for every row and draw what the numbers
+are, over the fixtures and a cross of what goes wrong, under every setting
+worth trying ([Tests](extending.md#tests)).
 
 | Group | Visualizations |
 | --- | --- |

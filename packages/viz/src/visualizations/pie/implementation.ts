@@ -25,7 +25,12 @@ import {
 } from "../../charts/parts.ts";
 import { writeValue } from "../../charts/single.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  ChartDrawing,
+  SeriesInfo,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -172,6 +177,14 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     };
   },
 
+  variations: (): StoredSettings[] => [
+    // Slices gathered into one beyond a few, or beyond a share, and none.
+    { maxSlices: 2 },
+    { maxSlices: 50 },
+    { minShare: 0.2 },
+    { minShare: 0, maxSlices: 3 },
+  ],
+
   build(input): ChartDrawing {
     const { result, settings, context } = input;
     const dimension = requireColumn(
@@ -257,6 +270,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       const total = written.text.length > 9 ? written.compact : written.text;
       marks.push(
         text({
+          id: "total",
           at: { x: { fraction: 0.5 }, y: { fraction: 0.5 } },
           label: {
             text: total,
@@ -287,6 +301,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       kind: "chart",
       options,
       series,
+      ...(marks.length > 1 ? { annotations: ["total"] } : {}),
       marks: {
         pie: {
           table: slices,
