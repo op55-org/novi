@@ -11,13 +11,17 @@
 //   --sizes <list>    desktop, narrow, phone, small (default: desktop,phone)
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
-//   --strict          console errors and warnings fail the run, as page errors do
+//   --strict          console errors and warnings fail the run, as page errors do,
+//                     except those about requests the steps fail on purpose
+//                     (see api-fail= and expect-error=)
 //   --script <file>   read routes and their steps from a file as well (see
 //                     below), after any given on the command line
 //
 // A route may carry steps after `|`, run in order before the shot:
 //   "/dev/ui|click=text=Open a menu|wait=300"
 //   steps: click=<selector>, hover=<selector>, focus=<selector>,
+//          click-if-visible=<selector> (clicks it only if it shows at this
+//            size: the menu button a phone has and a desktop hides),
 //          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
 //          expect=<selector> (waits until it is on the page),
 //          expect-none=<selector> (waits until nothing matches it),
@@ -39,6 +43,10 @@
 //            answer, to shoot a page loading), delay=<glob>=<ms> (they wait
 //            that long first), online=<glob> (undoes one of these for that
 //            glob), api-reset (undoes them all),
+//          expect-error=<glob> (the browser's console errors about requests
+//            whose URL matches are expected until the route ends: a failure
+//            the walkthrough stages, such as a save someone else got ahead
+//            of; errors about requests api-fail= fails are expected too),
 //          sign-in=<email>::<password> (signs in as someone else from here on)
 //
 // A script file holds routes and steps for long walkthroughs. A line that is
@@ -202,6 +210,21 @@ async function expectNone(page, selector) {
   }
 }
 
+/** A URL glob as Playwright reads one (`**` any text, `*` any text without `/`, `?` one character). */
+function globPattern(glob) {
+  let pattern = "";
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i];
+    if (char === "*" && glob[i + 1] === "*") {
+      pattern += ".*";
+      i++;
+    } else if (char === "*") pattern += "[^/]*";
+    else if (char === "?") pattern += ".";
+    else pattern += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${pattern}$`);
+}
+
 /** Splits `a::b` into its two parts. */
 function pair(value, step) {
   const at = value.indexOf("::");
@@ -213,7 +236,7 @@ function pair(value, step) {
  * Runs a route's steps; returns the selector of the element to shoot, if a
  * step names one. `shoot(label)` takes a picture of the page as it is.
  */
-async function runSteps(page, steps, { base, shoot }) {
+async function runSteps(page, steps, { base, shoot, expected }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
@@ -227,14 +250,20 @@ async function runSteps(page, steps, { base, shoot }) {
     else if (name === "fill") {
       const [selector, text] = pair(value, "fill");
       await page.locator(selector).first().fill(text.replaceAll("\\n", "\n"));
-    } else if (name === "api-fail") await page.route(value, (route) => route.abort("failed"));
+    } else if (name === "api-fail") {
+      expected.push(globPattern(value));
+      await page.route(value, (route) => route.abort("failed"));
+    } else if (name === "expect-error") expected.push(globPattern(value));
     else if (name === "api-hold") await page.route(value, () => {});
     else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
     else if (name === "sign-in") {
       const [email, password] = pair(value, "sign-in");
       await signInAs(page.context(), base, email, password);
     } else if (name === "click") await page.locator(value).first().click();
-    else if (name === "hover") await page.locator(value).first().hover();
+    else if (name === "click-if-visible") {
+      const target = page.locator(value).first();
+      if (await target.isVisible()) await target.click();
+    } else if (name === "hover") await page.locator(value).first().hover();
     else if (name === "focus") await page.locator(value).first().focus();
     else if (name === "scroll") await page.locator(value).first().scrollIntoViewIfNeeded();
     else if (name === "press") await page.keyboard.press(value);
@@ -351,9 +380,16 @@ async function main() {
         });
         await signIn(context, base);
         const page = await context.newPage();
+        /** URL patterns of requests the route's steps fail on purpose. */
+        const expected = [];
         page.on("console", (message) => {
           const type = message.type();
           if (type !== "error" && type !== "warning") return;
+          const url = message.location().url ?? "";
+          if (type === "error" && expected.some((pattern) => pattern.test(url))) {
+            console.log(`  console error, expected: ${message.text()}`);
+            return;
+          }
           if (options.strict) failures++;
           console.log(`  console ${type}: ${message.text()}`);
         });
@@ -380,8 +416,9 @@ async function main() {
             await page.screenshot({ path, fullPage: options.fullPage });
             console.log(path);
           };
-          const element = await runSteps(page, steps, { base, shoot });
+          const element = await runSteps(page, steps, { base, shoot, expected });
           await page.unrouteAll({ behavior: "ignoreErrors" });
+          expected.length = 0;
           if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
           const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
