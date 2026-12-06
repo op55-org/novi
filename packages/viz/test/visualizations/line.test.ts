@@ -5,7 +5,12 @@ import { describeVisualization, GONE, namesOnly } from "../conformance.ts";
 describeVisualization(line, {
   fits: () => fixtures.revenueByMonthAndCategory(),
   misfits: { result: namesOnly, reason: /Needs a number/ },
-  stored: { x: "created_at_month", y: ["sum_total"], series: null, curve: "monotone" },
-  resolvesTo: { x: "created_at_month", y: ["sum_total"], series: null },
+  stored: {
+    x: "created_at_month",
+    y: ["sum_total"],
+    series: "product__category",
+    curve: "monotone",
+  },
+  resolvesTo: { x: "created_at_month", y: ["sum_total"], series: "product__category" },
   gone: { y: [GONE] },
 });

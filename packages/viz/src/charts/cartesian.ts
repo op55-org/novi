@@ -23,7 +23,6 @@ import {
   isMeasure,
   isNumber,
   isTemporal,
-  isTimeDimension,
   type VizColumn,
 } from "../columns.ts";
 import type {
@@ -58,7 +57,7 @@ import {
   titleSection,
 } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
-import { nestedNames } from "../suitability.ts";
+import { axisGrouping, covering, nestedNames, ONE_ROW_PER_PLACE } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import {
@@ -111,25 +110,6 @@ export const MAX_SERIES = 20;
 const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(column);
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
-/** The default x: a time grouping, else the first grouping, else the first time column. */
-function defaultX(
-  columns: readonly VizColumn[],
-  stats: ResultStats,
-  kind: CartesianKind,
-): string | null {
-  const dimensions = columns.filter(isDimension);
-  // Products within their categories: a bar per product.
-  const nested = kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
-  if (nested) return nested.inner.name;
-  if (kind !== "row") {
-    const timeDimension = dimensions.find(isTimeDimension);
-    if (timeDimension) return timeDimension.name;
-  }
-  const categorical = dimensions.find((column) => !isTemporal(column));
-  if (kind === "row" && categorical) return categorical.name;
-  return dimensions[0]?.name ?? columns.find(isTemporal)?.name ?? null;
-}
-
 export function resolveCartesian(
   kind: CartesianKind,
   columns: readonly VizColumn[],
@@ -138,7 +118,7 @@ export function resolveCartesian(
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
   const common = readCommon(reader);
-  const x = reader.column("x", xCandidate, () => defaultX(columns, stats, kind));
+  const x = reader.column("x", xCandidate, () => axisGrouping(columns, stats, kind)?.name ?? null);
   const measures = columns.filter((column) => yCandidate(column) && column.name !== x);
   const y = reader.columnList(
     "y",
@@ -461,6 +441,27 @@ export function fillPeriods(
   return table(columns, { origin: source });
 }
 
+/** Why a chart whose rows share places, and that could split them, does not draw them. */
+const SPLIT_THEM =
+  "Its rows share places along the axis and would be drawn over each other: split them by a grouping in its settings.";
+
+/**
+ * Whether two rows drawn share a place: a value along the axis (a missing
+ * one too, on a category axis, where it is the empty group), and a series.
+ */
+function sharePlaces(source: HercegTable, x: string, series: string | undefined): boolean {
+  const seen = new Set<string>();
+  const category = source.kind(x) === "category";
+  for (let row = 0; row < source.length; row++) {
+    const at = source.value(x, row);
+    if (!category && (typeof at !== "number" || !Number.isFinite(at))) continue;
+    const key = JSON.stringify([at, series === undefined ? null : source.value(series, row)]);
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
 /** Whether some value of a field is on more than one row. */
 function repeats(source: HercegTable, field: string): boolean {
   const seen = new Set<string | number | null>();
@@ -599,6 +600,18 @@ export function buildCartesian(
         result.timeZone,
         issues,
       ) ?? source;
+  }
+  // Rows sharing a place along the axis (and a series) would be drawn over
+  // each other, unless they stack: then they add up, as they may.
+  if (settings.stack === "none" || kind === "line" || kind === "combo") {
+    if (sharePlaces(data, x.name, seriesColumn?.name)) {
+      const split =
+        seriesColumn === undefined && columns.some((column) => isDimension(column) && column !== x);
+      throw new NoviError(
+        "unsupported",
+        split ? SPLIT_THEM : (covering(columns, stats, x, kind !== "combo") ?? ONE_ROW_PER_PLACE),
+      );
+    }
   }
   const continuity =
     timeX && settings.missing === "gap" && x.unit !== undefined

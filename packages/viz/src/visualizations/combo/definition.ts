@@ -6,7 +6,7 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import type { ResultStats } from "../../stats.ts";
-import { fit, misfit, NEEDS_GROUPING, shapeOf } from "../../suitability.ts";
+import { covering, fit, misfit, NEEDS_GROUPING, shapeOf } from "../../suitability.ts";
 
 /** How well it fits a result. */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
@@ -17,6 +17,8 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   if (!x) return misfit(NEEDS_GROUPING);
   if (shape.dimensions.length > 1)
     return misfit("Needs one grouping: each number is drawn once per value.");
+  const covers = covering(columns, stats, x, false);
+  if (covers) return misfit(covers);
   return fit(isTemporal(x) ? 0.7 : 0.5);
 }
 
