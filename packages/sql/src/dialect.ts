@@ -305,6 +305,14 @@ export interface Dialect extends RenderTarget {
   /** A sort key with missing values last, in either direction. */
   orderKey(value: Sql, direction: "asc" | "desc"): Sql;
   /**
+   * How `ORDER BY` refers to a column of the select: by its alias, or by
+   * its expression (a grouping as `MIN` of it), for an engine where an
+   * alias inside an expression there names a column of the input with the
+   * same name first (`orderKey` writes one, `(c0 IS NULL)`), or that
+   * refuses an aggregate's alias there. `alias` where absent.
+   */
+  orderByOutputs?: "alias" | "expression" | undefined;
+  /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
    * by its bits, and the engine's text functions may refuse either), read

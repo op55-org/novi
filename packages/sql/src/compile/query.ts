@@ -615,11 +615,25 @@ export class QueryCompiler {
 
     const outputAliases = stage.outputs.map((_, index) => `c${index}`);
     const compiled: Compiled[] = [];
+    /**
+     * An output as the order refers to it: its alias, or its expression
+     * where the dialect says (`Dialect.orderByOutputs`); a grouping's is
+     * the same for its whole group, and is taken as an aggregate (`MIN`),
+     * which every engine accepts after grouping.
+     */
+    const outputRef = (index: number): Sql => {
+      const value = compiled[index];
+      if (value === undefined || dialect.orderByOutputs !== "expression") {
+        return raw(outputAliases[index] ?? "NULL");
+      }
+      const grouping = stage.grouped && index < stage.breakouts.length;
+      return grouping ? sql`MIN(${value.sql})` : value.sql;
+    };
     const compiler = new ExprCompiler(this.statement, {
       ...reader,
       output: (index) => {
         const value = compiled[index];
-        const name = raw(outputAliases[index] ?? "NULL");
+        const name = outputRef(index);
         return value === undefined
           ? { sql: name, type: "unknown" }
           : { sql: name, ...carried(value) };
@@ -646,9 +660,7 @@ export class QueryCompiler {
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
       const written = compiled[index] as Compiled;
       const sorted = this.statement.time.sortable(written);
-      if (sorted === written) {
-        return { value: raw(outputAliases[index] as string), direction, output: index };
-      }
+      if (sorted === written) return { value: outputRef(index), direction, output: index };
       // Times sort in time order, which readings near a skipped hour are not in;
       // an output sorted another way is sorted by its expression, not its alias.
       // Of a grouping, that expression is the same for the whole group, and is
