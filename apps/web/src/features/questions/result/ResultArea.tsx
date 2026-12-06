@@ -208,8 +208,9 @@ export function ResultArea({
       </div>
     ) : null;
   } else {
-    // An answer to what the page asked before is shown as out of date, as one being run again is.
-    const shown = current || run.status === "running" || result === null ? run : outOfDate(result);
+    // An answer to what the page asked before is shown as out of date, as one being run again
+    // is; a run that failed says so, whatever answered before it.
+    const shown = current || run.status !== "done" || result === null ? run : outOfDate(result);
     stage = (
       <Visualization
         run={shown}

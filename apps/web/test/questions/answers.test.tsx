@@ -108,6 +108,25 @@ describe("an answer and the question that produced it", () => {
     expect(await screen.findByRole("menu")).toBeDefined();
   });
 
+  it("says a run of the question as it stands failed, not the answer before it", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await chart();
+    const plain = api.answer;
+    api.answer = (run) =>
+      run.query
+        ? { code: "unavailable", message: "The data source could not be reached." }
+        : plain(run);
+    await user.click(screen.getByRole("button", { name: /^Measure: Count/ }));
+    const editor = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(editor).getByRole("option", { name: "Average" }));
+    await user.click(within(editor).getByRole("option", { name: "Total" }));
+    const answer = screen.getByRole("region", { name: "Answer" });
+    expect(await within(answer).findByText("This question could not run")).toBeDefined();
+    expect(within(answer).queryByRole("figure")).toBeNull();
+  });
+
   it("stops the run going when the draft can no longer run", async () => {
     const api = shop();
     const app = openQuestion(api, `/question/${ID}`);
