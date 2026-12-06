@@ -1145,7 +1145,10 @@ scheduled reports use.
   and wires it at once to every card that has that field or reaches it one
   foreign key away; a field another filter of the kind already filters
   comes last. A card that reaches the field by two keys equally near (a
-  shipping and a billing address) is left for the person to wire. A click
+  shipping and a billing address) is left for the person to wire. A
+  question added later, or replacing a card's, is fetched with its
+  metadata and wired to each filter the same way before its card is
+  placed, in the one step Undo takes back. A click
   on a value sets the filters wired to that column reached the same way,
   never one wired through another key to the same table; the query
   library decides what is the same field (`sameField`). Lists of values

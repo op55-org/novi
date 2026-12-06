@@ -3,7 +3,14 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DASHBOARD_ID, dashboard, questionCard, textCard } from "./fixtures.ts";
+import {
+  columnTarget,
+  DASHBOARD_ID,
+  dashboard,
+  parameter,
+  questionCard,
+  textCard,
+} from "./fixtures.ts";
 import {
   column,
   FakeDashboardApi,
@@ -356,5 +363,83 @@ describe("editing a dashboard", () => {
     await user.click(screen.getByRole("menuitem", { name: "Remove" }));
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(await screen.findByRole("region", { name: "Orders" })).toBeDefined();
+  });
+});
+
+describe("placing a question on a dashboard that has filters", () => {
+  useBoxes(1200, 800);
+
+  const status = parameter("Status", "text", { id: "status" });
+  /** A question of orders that is on no card yet. */
+  const revenue = {
+    ...question("0193b000-0000-7000-8000-00000000a010", "Revenue", QUESTIONS.orders.question.query),
+    resultColumns: [column("sum_total", "Sum of Total", "aggregation", "decimal")],
+  };
+
+  /** Orders, wired to Status by its column. */
+  function filtered() {
+    const api = new FakeDashboardApi();
+    api.questions.set(revenue.id, revenue);
+    api.board = dashboard({
+      parameters: [status],
+      cards: [
+        questionCard(
+          shownOf(QUESTIONS.orders.question),
+          { x: 0, y: 0, w: 6, h: 4 },
+          {
+            id: ORDERS,
+            questionId: QUESTIONS.orders.question.id,
+            wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+          },
+        ),
+      ],
+    });
+    return api;
+  }
+
+  async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
+    const picker = await screen.findByRole("dialog");
+    await user.type(within(picker).getByRole("combobox", { name: "Search questions" }), name);
+    await user.click(await within(picker).findByRole("option", { name: new RegExp(name) }));
+  }
+
+  it("wires a question added to the filters at once, and Undo takes back the card and its wires", async () => {
+    const api = filtered();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    await choose(user, "Revenue");
+    expect(await screen.findByRole("region", { name: "Revenue" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.queryByRole("region", { name: "Revenue" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    expect(await screen.findByRole("region", { name: "Revenue" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const added = saved(api).cards.find(
+      (card) => "questionId" in card && card.questionId === revenue.id,
+    );
+    expect(added).toMatchObject({
+      wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+    });
+  });
+
+  it("wires a question that replaces a card's to the filters the card had", async () => {
+    const api = filtered();
+    const { user } = await editing(api);
+    const card = screen.getByRole("region", { name: "Orders" });
+    await user.click(within(card).getByRole("button", { name: "Options for Orders" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Replace question" }));
+    await choose(user, "Revenue");
+    expect(await screen.findByRole("region", { name: "Revenue" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(cardIn(saved(api).cards, ORDERS)).toMatchObject({
+      questionId: revenue.id,
+      wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+    });
   });
 });

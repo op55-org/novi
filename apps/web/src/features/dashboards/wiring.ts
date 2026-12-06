@@ -1,4 +1,5 @@
 import type {
+  CardWiring,
   ClickedValue,
   FieldOrigin,
   Parameter,
@@ -12,6 +13,7 @@ import { filterTargets, sameExpr, sameField, sameTableColumn } from "@novi/query
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
+import type { CardQuestion } from "./questions.ts";
 
 /**
  * What a filter can be wired to on each card, read from the query library
@@ -199,6 +201,37 @@ export function autoWire(
     if (chosen) wiring.set(card.cardId, chosen.target);
   }
   return { name: columnName(best.label), wiring };
+}
+
+/**
+ * The wires a question gets as it is placed on a dashboard (added, or
+ * replacing a card's question): to each filter wired on another card, or
+ * on the card it replaces, to a field this question offers too
+ * (`targetFor`), or to a SQL variable of the same name.
+ */
+export function wiringForQuestion(
+  added: CardQuestion,
+  parameters: readonly Parameter[],
+  wired: readonly { entry: CardQuestion; wiring: readonly CardWiring[] }[],
+): CardWiring[] {
+  const wires: CardWiring[] = [];
+  for (const parameter of parameters) {
+    const likes = wired.flatMap(({ entry, wiring }): { field?: FieldOrigin; tag?: string }[] => {
+      const wire = wiring.find((each) => each.parameterId === parameter.id);
+      if (!wire) return [];
+      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find((each) =>
+        sameTarget(each.target, wire.target),
+      );
+      if (choice?.field) return [{ field: choice.field }];
+      return choice?.target.type === "tag" ? [{ tag: choice.target.name }] : [];
+    });
+    const offered = targetsFor(added.question, added.metadata, parameter.type);
+    const mine = likes
+      .map((like) => targetFor(offered, like))
+      .find((choice) => choice !== undefined);
+    if (mine) wires.push({ parameterId: parameter.id, target: mine.target });
+  }
+  return wires;
 }
 
 /** A target's label without the path to it: "Product → Category" is "Category". */

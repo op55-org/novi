@@ -7,7 +7,6 @@ import {
   newId,
   type Parameter,
   type ParameterValue,
-  questionRoutes,
   type ResultColumn,
   runRoutes,
 } from "@novi/core";
@@ -112,12 +111,18 @@ import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import { mergeDrafts, type ReplacedThing } from "./merge.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
-import { canExplore, useCardQuestions } from "./questions.ts";
+import { canExplore, fetchCardQuestion, useCardQuestions } from "./questions.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import { clearStashedEdit, peekStashedEdit, stashEdit } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
-import { autoWire, clickFilters, type TargetChoice, targetFor, targetsFor } from "./wiring.ts";
+import {
+  autoWire,
+  clickFilters,
+  type TargetChoice,
+  targetsFor,
+  wiringForQuestion,
+} from "./wiring.ts";
 
 /** The editor's grid, with its library: loaded when Edit is near (hovered or focused), not for viewing. */
 const loadEditGrid = () => import("./grid/EditGrid.tsx");
@@ -433,38 +438,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setPanel({ kind: "filter", id: parameter.id });
   };
 
-  /** The filters a new question card is wired to: each wired elsewhere to a field this question offers too. */
-  const wiringForNew = (
-    questionId: string,
-  ): { parameterId: string; target: TargetChoice["target"] }[] => {
-    const entry = cardQuestions.byId.get(questionId);
-    if (!entry) return [];
-    const wires: { parameterId: string; target: TargetChoice["target"] }[] = [];
-    for (const parameter of draft.parameters) {
-      const fields = questionCards.flatMap((card) => {
-        const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-        const other = cardQuestions.byId.get(card.questionId);
-        if (!wire || !other) return [];
-        const choice = targetsFor(other.question, other.metadata, parameter.type).find(
-          (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
-        );
-        return choice?.field ? [choice.field] : [];
-      });
-      const offered = targetsFor(entry.question, entry.metadata, parameter.type);
-      const mine = fields
-        .map((field) => targetFor(offered, { field }))
-        .find((choice) => choice !== undefined);
-      if (mine) wires.push({ parameterId: parameter.id, target: mine.target });
-    }
-    return wires;
-  };
-
+  /**
+   * Places a question: added as a new card, or replacing a card's question.
+   * It is fetched with its metadata first, so it is wired to the filters
+   * at once, in the one step Undo takes back.
+   */
   const addQuestion = async (item: Pick<Item, "id">, replacing?: string) => {
-    let question: Awaited<ReturnType<typeof call<typeof questionRoutes.get>>>;
+    let added: Awaited<ReturnType<typeof fetchCardQuestion>>;
     try {
-      question = await queryClient.fetchQuery(
-        apiQuery(questionRoutes.get, { params: { id: item.id } }),
-      );
+      added = await fetchCardQuestion(queryClient, item.id);
     } catch (error) {
       toast({
         title: t("Novi could not add that question"),
@@ -472,6 +454,30 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tone: "error",
       });
       return;
+    }
+    const { question } = added;
+    // The dashboard as it is now: the person may have gone on editing while the question came.
+    const present = latestState.current.present;
+    const wiredCards = present.cards.filter(
+      (card): card is QuestionCardData => card.kind === "question" && card.wiring.length > 0,
+    );
+    const wired = (
+      await Promise.all(
+        wiredCards.map(async (card) => {
+          const entry =
+            cardQuestions.byId.get(card.questionId) ??
+            (await fetchCardQuestion(queryClient, card.questionId).catch(() => undefined));
+          return entry ? [{ entry, wiring: card.wiring }] : [];
+        }),
+      )
+    ).flat();
+    const wiring = wiringForQuestion(added, present.parameters, wired);
+    if (added.failed !== undefined && present.parameters.length > 0) {
+      toast({
+        title: t("Novi could not wire this question to the filters"),
+        description: messageOf(added.failed),
+        tone: "error",
+      });
     }
     const shownQuestion = {
       available: true as const,
@@ -484,7 +490,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       ownedByDashboard: question.dashboardId === dashboard.id,
       canEdit: question.canEdit,
     };
-    const wiring = wiringForNew(question.id);
     if (replacing) {
       dispatch({
         type: "replace-question",
