@@ -55,17 +55,6 @@ const MESSAGES: Record<DrawingIssueReason, string> = {
 };
 
 /**
- * Reasons for rows that are drawn, but otherwise than as they are: as
- * zero, cut off at an end a person set, or in a cell whose value they
- * share. The rest are reasons for rows not drawn.
- */
-export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
-  "shown-as-zero",
-  "cut-off",
-  "shared",
-]);
-
-/**
  * The issues of one drawing, as they are found: rows counted by reason and
  * column, written in the context's words with the columns' labels.
  */
@@ -89,10 +78,11 @@ export class IssueList {
     else this.#found.push({ reason, column, rows });
   }
 
-  /** How many rows are counted as not drawn: those drawn otherwise (`DRAWN_OTHERWISE`) aside. */
+  /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
   get left(): number {
     return this.#found.reduce(
-      (sum, entry) => sum + (DRAWN_OTHERWISE.has(entry.reason) ? 0 : entry.rows),
+      (sum, entry) =>
+        sum + (entry.reason === "shown-as-zero" || entry.reason === "cut-off" ? 0 : entry.rows),
       0,
     );
   }

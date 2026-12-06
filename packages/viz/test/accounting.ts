@@ -301,20 +301,54 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
   return shown;
 }
 
+/** How many rows share their values of `groupings` with another row. */
+function rowsSharingCells(result: ResultSet, groupings: readonly string[]): number {
+  const data = groupings.map(
+    (name) => result.data[result.columns.findIndex((column) => column.name === name)],
+  );
+  const cells = new Map<string, number>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const key = JSON.stringify(data.map((column) => (column ? valueAt(column, row) : null)));
+    cells.set(key, (cells.get(key) ?? 0) + 1);
+  }
+  let shared = 0;
+  for (const count of cells.values()) if (count > 1) shared += count;
+  return shared;
+}
+
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
-  // Rows drawn as zero, cut off at an end a person set, or in a cell whose
-  // value they share, are drawn.
-  const otherwise = new Set(["shown-as-zero", "cut-off", "shared"]);
-  const issues = (drawing.issues ?? []).filter((issue) => !otherwise.has(issue.reason ?? ""));
+  // Rows drawn as zero, or cut off at an end a person set, are drawn.
+  const issues = (drawing.issues ?? []).filter(
+    (issue) => issue.reason !== "shown-as-zero" && issue.reason !== "cut-off",
+  );
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;
   switch (drawing.kind) {
     case "grid":
-    case "pivot":
-      // Every row is a row of the grid, or a cell of the pivot (a missing
-      // key is a row or column of its own).
-      return { rows, shown: [{ mark: drawing.kind, rows, left }] };
+      // Every row is a row of the grid.
+      return { rows, shown: [{ mark: "grid", rows, left }] };
+    case "pivot": {
+      // Every row is in a cell (a missing key is a row or column of its
+      // own). A cell shows the sum of its rows' values of a measure that
+      // adds up; of one that does not, only a cell of one row shows its
+      // value, and the rows sharing a cell are not shown.
+      const shared = rowsSharingCells(result, [drawing.rows, drawing.pivot]);
+      return {
+        rows,
+        shown: drawing.measures.map(({ column }) => {
+          const found = columnNamed(result.columns, column);
+          const own = issues
+            .filter(
+              (issue) =>
+                issue.column === column || !drawing.measures.some((m) => m.column === issue.column),
+            )
+            .reduce((sum, issue) => sum + issue.rows, 0);
+          const adds = found !== undefined && isAdditive(found);
+          return { mark: `pivot of ${column}`, rows: adds ? rows : rows - shared, left: own };
+        }),
+      };
+    }
     case "element":
       // A self-drawn visualization counts for itself.
       return { rows, shown: [{ mark: "element", rows: rows - left, left }] };
