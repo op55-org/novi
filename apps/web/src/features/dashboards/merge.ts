@@ -1,7 +1,7 @@
 import type { CardWiring, ParameterTarget } from "@novi/core";
 import { sameExpr } from "@novi/query";
 import { keptValue } from "../../app/drafts.ts";
-import { cardTitle, type DashboardDraft, type DraftCard } from "./document.ts";
+import { cardTitle, type DashboardDraft, type DraftCard, type QuestionCard } from "./document.ts";
 import { withoutOverlaps } from "./layout.ts";
 
 /**
@@ -24,6 +24,10 @@ import { withoutOverlaps } from "./layout.ts";
  *
  * The dashboard's own questions merge the same way, each property apart,
  * at the revision theirs has: a save then changes the question as it now is.
+ * A card and its own question are one thing: one of us changing either
+ * while the other removed the card is one conflict about it, kept with
+ * mine (the card with my question, or neither when I removed it) and
+ * said once, by the card's name.
  *
  * Cards on a tab that is gone go to the first tab; cards that came to
  * overlap are moved down.
@@ -72,16 +76,25 @@ export function mergeDrafts(
   const cards = mergeList(base.cards, mine.cards, theirs.cards, {
     merge: mergeCard,
     keepRemoved: () => false,
+    changedWith: (id, side) => ownQuestionChanged(base, side === "mine" ? mine : theirs, id),
     label: (card) => ({ kind: "card", label: cardLabel(card) }),
     order: null,
     report,
   });
+  const shownOn = (questionId: string) =>
+    [...cards, ...base.cards].find(
+      (card): card is QuestionCard => card.kind === "question" && card.questionId === questionId,
+    );
   const questions = mergeList(base.questions, mine.questions, theirs.questions, {
     merge: (b, m, th, conflict) =>
       mergeObject(b, m, th, { nested: { revision: (_b, _m, revision) => revision } }, conflict),
     // A question one of us still shows stays: the save trashes only what no card shows.
     keepRemoved: (id) => cards.some((card) => card.kind === "question" && card.questionId === id),
-    label: (question) => ({ kind: "card", label: question.name }),
+    // Said as its card is, so a card and its own question are one thing to the person.
+    label: (question) => ({
+      kind: "card",
+      label: shownOn(question.id)?.overrides.title?.trim() || question.name,
+    }),
     order: null,
     report,
   });
@@ -231,6 +244,18 @@ function mergeWiring(
   return wires;
 }
 
+/**
+ * Whether `side` changed the dashboard's own question that the card `id`
+ * showed in the base. A question gone with its card is not a change.
+ */
+function ownQuestionChanged(base: DashboardDraft, side: DashboardDraft, id: string): boolean {
+  const card = base.cards.find((each) => each.id === id);
+  if (card?.kind !== "question") return false;
+  const before = base.questions.find((question) => question.id === card.questionId);
+  const after = side.questions.find((question) => question.id === card.questionId);
+  return before !== undefined && after !== undefined && !sameExpr(before, after);
+}
+
 /** The filters whose wires `side` added or changed on some card since the base. */
 function changedWires(base: DashboardDraft, side: DashboardDraft): Set<string> {
   const found = new Set<string>();
@@ -258,6 +283,8 @@ function mergeList<T extends { id: string }>(
     merge: (base: T, mine: T, theirs: T, conflict: () => void) => T;
     /** Whether an entry `side` removed stays because the other side needs it. */
     keepRemoved: (id: string, side: "mine" | "theirs") => boolean;
+    /** Whether `side` changed something of the entry kept outside it (a card's own question). */
+    changedWith?: (id: string, side: "mine" | "theirs") => boolean;
     label: (entry: T) => ReplacedThing;
     /** The list's name, when its order counts; null for a list whose order means nothing. */
     order: "tabs" | "filters" | null;
@@ -282,14 +309,16 @@ function mergeList<T extends { id: string }>(
       continue;
     }
     if (m === undefined && th === undefined) continue;
+    const changed = (entry: T, side: "mine" | "theirs") =>
+      !sameExpr(entry, b) || (rules.changedWith?.(id, side) ?? false);
     if (m === undefined && th !== undefined) {
-      // I removed it: gone, unless they changed it, which is theirs replaced by my removal.
-      if (!sameExpr(th, b)) rules.report(rules.label(th));
+      // I removed it: gone, and if they changed it, theirs is replaced by my removal.
+      if (changed(th, "theirs")) rules.report(rules.label(th));
       continue;
     }
     if (th === undefined && m !== undefined) {
       // They removed it: gone, unless I changed it or need it, which keeps it.
-      if (sameExpr(m, b) && !rules.keepRemoved(id, "theirs")) continue;
+      if (!changed(m, "mine") && !rules.keepRemoved(id, "theirs")) continue;
       rules.report(rules.label(m));
       merged.set(id, m);
       continue;

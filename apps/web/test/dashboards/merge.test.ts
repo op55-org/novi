@@ -563,6 +563,105 @@ describe("the dashboard's own questions, merged", () => {
     expect(merged.replaced).toEqual([{ kind: "card", label: "Mine" }]);
   });
 
+  it("takes a card and its own question as one thing, for every pairing of our edits, as the save reads it", () => {
+    type Edit = "untouched" | "card" | "question" | "removed";
+    const EDITS: Edit[] = ["untouched", "card", "question", "removed"];
+    const NEW_CARD = "0193b000-0000-7000-8000-0000000f0201";
+    const NEW_QUESTION = "0193b000-0000-7000-8000-0000000f0202";
+    const [card] = base.cards;
+    const [question] = base.questions;
+    if (card?.kind !== "question" || !question) throw new Error("The board has no card.");
+    /** What one side did: mine and theirs change other properties, so only a removal conflicts. */
+    const edited = (edit: Edit, side: "mine" | "theirs"): DashboardDraft => {
+      switch (edit) {
+        case "untouched":
+          return base;
+        case "card":
+          return {
+            ...base,
+            cards: [
+              side === "mine" ? { ...card, overrides: { title: "My weekly" } } : { ...card, x: 6 },
+            ],
+          };
+        case "question":
+          return {
+            ...base,
+            questions: [
+              side === "mine"
+                ? { ...question, query: { ...query("orders"), stages: [{ limit: 10 }] } }
+                : { ...question, name: "Their weekly", revision: 3 },
+            ],
+          };
+        case "removed":
+          // My draft keeps the question for Undo; their save put it in the trash.
+          return side === "mine" ? { ...base, cards: [] } : { ...base, cards: [], questions: [] };
+      }
+    };
+    /** A side that also added a card with a question of its own. */
+    const adding = (draft: DashboardDraft): DashboardDraft => ({
+      ...draft,
+      cards: [
+        ...draft.cards,
+        { ...card, id: NEW_CARD, questionId: NEW_QUESTION, y: 8, overrides: {}, wiring: [] },
+      ],
+      questions: [...draft.questions, { ...question, id: NEW_QUESTION, name: "New" }],
+    });
+
+    for (const mine of EDITS) {
+      for (const theirs of EDITS) {
+        for (const adder of ["nobody", "mine", "theirs"] as const) {
+          const name = `mine ${mine}, theirs ${theirs}, added by ${adder}`;
+          const myDraft = adder === "mine" ? adding(edited(mine, "mine")) : edited(mine, "mine");
+          const theirDraft =
+            adder === "theirs" ? adding(edited(theirs, "theirs")) : edited(theirs, "theirs");
+          const merged = mergeDrafts(base, myDraft, theirDraft);
+          const saved = documentOf(merged.draft, 9);
+          const savedCard = saved.cards.find((each) => each.id === card.id);
+          const savedQuestion = saved.questions?.find((each) => each.id === OWNED);
+
+          // Kept whole or gone whole: never a card without its question, nor the other way.
+          expect.soft(savedQuestion !== undefined, name).toBe(savedCard !== undefined);
+          // A removal against a change is one conflict about one thing: mine wins, and it is said.
+          const removal = mine === "removed" || theirs === "removed";
+          const changed =
+            (mine !== "untouched" && mine !== "removed") ||
+            (theirs !== "untouched" && theirs !== "removed");
+          const kept =
+            mine === "removed" ? false : theirs === "removed" ? mine !== "untouched" : true;
+          expect.soft(savedCard !== undefined, name).toBe(kept);
+          const said = removal && changed && !(mine === "removed" && theirs === "removed");
+          expect
+            .soft(merged.replaced, name)
+            .toEqual(said ? [{ kind: "card", label: expect.any(String) }] : []);
+
+          if (savedCard?.kind === "question" && savedQuestion) {
+            // Each of our changes is in what is saved: mine, and theirs unless they removed it.
+            expect(savedCard.overrides?.title, name).toBe(
+              mine === "card" ? "My weekly" : undefined,
+            );
+            expect(savedCard.x, name).toBe(theirs === "card" ? 6 : 0);
+            expect(
+              savedQuestion.query.type === "structured" && savedQuestion.query.stages,
+              name,
+            ).toEqual(mine === "question" ? [{ limit: 10 }] : [{}]);
+            expect(savedQuestion.name, name).toBe(
+              theirs === "question" ? "Their weekly" : "Weekly",
+            );
+          }
+          // A card added on either side is saved with its question.
+          const added = adder !== "nobody";
+          expect(
+            saved.cards.some((each) => each.id === NEW_CARD),
+            name,
+          ).toBe(added);
+          expect(saved.questions?.some((each) => each.id === NEW_QUESTION) ?? false, name).toBe(
+            added,
+          );
+        }
+      }
+    }
+  });
+
   it("drops one they took off the dashboard, unless my card still shows it", () => {
     const theirs: DashboardDraft = { ...base, cards: [], questions: [] };
     expect(mergeDrafts(base, base, theirs).draft.questions).toEqual([]);

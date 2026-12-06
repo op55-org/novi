@@ -1,10 +1,11 @@
 import type { OwnedQuestion, StructuredQuery } from "@novi/core";
+import { describe as describeQuery } from "@novi/query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { returnQuestion } from "../../src/features/dashboards/stash.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
-import { DATASOURCE } from "../questions/fixtures.tsx";
+import { DATASOURCE, metadata } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, ownedQuestion, QUESTIONS, shownOf } from "./harness.tsx";
@@ -32,7 +33,11 @@ function shop(withOwned: boolean) {
   const api = new FakeDashboardApi();
   api.answer = () => QUESTIONS.orders.answer(5);
   if (withOwned) {
-    const stored = ownedQuestion(weekly, 3);
+    // Stored with the columns its query gives, as the server describes them.
+    const stored = {
+      ...ownedQuestion(weekly, 3),
+      resultColumns: describeQuery(weekly.query as StructuredQuery, metadata.provider),
+    };
     api.questions.set(OWNED, stored);
     api.board = dashboard({
       cards: [
@@ -199,6 +204,57 @@ describe("one of the dashboard's own questions", () => {
     ]);
     expect(api.questions.get(OWNED)).toMatchObject({ name: "Orders this week", revision: 4 });
     expect(creates(api)).toHaveLength(0);
+  });
+
+  it("kept on top of a save that removed its card, keeps the card with it, and the save says so", async () => {
+    const api = shop(true);
+    // Only the question's row limit changes: its card reads as it did.
+    const { app, user } = await editing(api, "Weekly orders");
+    await user.click(screen.getByRole("button", { name: "Options for Weekly orders" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit question" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows" }, { timeout: 5000 }),
+    );
+    const limit = await screen.findByRole("dialog", { name: "Row limit" });
+    await user.click(within(limit).getByRole("button", { name: "First 10 rows" }));
+    await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
+    const apply = await screen.findByRole("dialog", { name: "Apply to dashboard" });
+    await user.click(within(apply).getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+    );
+    await screen.findByRole("region", { name: "Weekly orders" });
+
+    // Someone else removes its card and saves: their save puts the question in the trash.
+    const stored = api.questions.get(OWNED);
+    if (!stored) throw new Error("The question is not stored.");
+    api.questions.set(OWNED, { ...stored, archived: true, revision: stored.revision + 1 });
+    api.theirs = { ...api.board, revision: api.board.revision + 1, cards: [], questions: [] };
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else saved this dashboard",
+    });
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByText("Yours replaced their changes to “Weekly orders”"),
+    ).toBeDefined();
+    expect(screen.getByRole("region", { name: "Weekly orders" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const document = api.saves.at(-1);
+    expect(document?.cards.map((card) => card.kind === "question" && card.questionId)).toEqual([
+      OWNED,
+    ]);
+    const [saved] = document?.questions ?? [];
+    expect(saved?.query.type === "structured" && saved.query.stages.at(-1)?.limit).toBe(10);
+    expect(api.questions.get(OWNED)).toMatchObject({ name: "Weekly orders", archived: false });
+    expect(await screen.findByRole("region", { name: "Weekly orders" })).toBeDefined();
   });
 
   it("is put back as it was when the draft is discarded", async () => {

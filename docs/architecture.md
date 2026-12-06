@@ -1538,7 +1538,11 @@ scheduled reports use.
   the order of the tabs and of the filters, as whoever reordered them
   left it. A property only one of them changed is that one's; one both
   changed is the person's own, and the page says once which of theirs it
-  replaced. Every step of undo and redo is carried over the same way, so
+  replaced. A card and the dashboard's own question it shows are one
+  thing: one of them changing either while the other removed the card is
+  one conflict, kept as the person left it (the card with their question,
+  or neither when they removed it) and said once by the card's name.
+  Every step of undo and redo is carried over the same way, so
   undo takes back only the person's own steps. Changes made while a save
   is on its way are carried onto what was saved and stay unsaved; "Saved"
   is said when nothing is left to save. Building a new question from the

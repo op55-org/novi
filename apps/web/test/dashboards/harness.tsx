@@ -445,12 +445,14 @@ export class FakeDashboardApi {
         continue;
       }
       const same =
+        !stored.archived &&
         stored.name === input.name &&
         stored.description === input.description &&
         JSON.stringify(stored.query) === JSON.stringify(input.query) &&
         JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
       if (same) continue;
-      if (input.revision !== stored.revision) {
+      // Nothing changes a question in the trash, so one coming back takes what is sent.
+      if (!stored.archived && input.revision !== stored.revision) {
         return refuse(409, "conflict", `Someone changed the question “${input.name}”.`);
       }
       owned.set(input.id, ownedQuestion(input, stored.revision + 1));
