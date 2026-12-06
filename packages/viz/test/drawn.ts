@@ -77,7 +77,7 @@ const attribute = (attributes: string, name: string): string | undefined =>
 const number = (attributes: string, name: string): number =>
   Number(attribute(attributes, name) ?? Number.NaN);
 
-const unescape = (text: string): string =>
+const decoded = (text: string): string =>
   text
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
@@ -108,9 +108,9 @@ export function readDrawing(svg: string): DrawingRead {
     sectors: [],
     dots: [],
     images: 0,
-    description: unescape(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
+    description: decoded(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
-      unescape(match[1] ?? ""),
+      decoded(match[1] ?? ""),
     ),
   };
   // Groups open and close around the shapes: what each is clipped to and filled with.

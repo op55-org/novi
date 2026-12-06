@@ -1,10 +1,17 @@
 import { NoviError } from "@novi/core";
-import type { ChartConfig, Format } from "herceg";
+import {
+  type ChartConfig,
+  type ColumnInput,
+  encodedCategory,
+  type Format,
+  table,
+  time,
+} from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, VizContext } from "../contracts.ts";
-import { formatOf } from "../fields.ts";
+import { formatOf, missingText, valueWriter } from "../fields.ts";
 import type { IssueList } from "../issues.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
@@ -227,4 +234,86 @@ export function legendOption(
   if (place === "right") return { place: { side: "right" } };
   if (place === "bottom") return { place: { side: "bottom" } };
   return { place: { side: "top" } };
+}
+
+/**
+ * The chart's table with `column`, a number or a time, holding its values
+ * as names, so it can split series or color marks (Herceg splits by
+ * categories only): each value's key is its digits (a time's epoch
+ * milliseconds), a missing one the empty group's key, last; `titles`
+ * writes each key as the column's display writes the value. A click on
+ * one stands for the value, not the key (see `clickedValues`). The table
+ * as it is where the column is already a category.
+ */
+export function withNames(
+  input: Pick<BuildInput<unknown>, "fields" | "context" | "result">,
+  source: HercegTable,
+  column: VizColumn,
+): { table: HercegTable; fields: FieldRule[]; titles: Record<string, string> } {
+  if (source.kind(column.name) === "category") {
+    return { table: source, fields: [...input.fields], titles: {} };
+  }
+  const values = source.numbers(column.name);
+  const write = valueWriter(input.fields, column, {
+    locale: input.context.locale,
+    timeZone: input.result.timeZone,
+  });
+  const dictionary: string[] = [];
+  const index = new Map<string, number>();
+  const titles: Record<string, string> = {};
+  const codes = new Int32Array(source.length);
+  let empty = false;
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (!Number.isFinite(value)) {
+      codes[row] = -2;
+      empty = true;
+      continue;
+    }
+    const key = String(value);
+    let code = index.get(key);
+    if (code === undefined) {
+      code = dictionary.length;
+      dictionary.push(key);
+      index.set(key, code);
+      titles[key] = write.text(value);
+    }
+    codes[row] = code;
+  }
+  if (empty) {
+    const code = dictionary.length;
+    dictionary.push(EMPTY);
+    for (let row = 0; row < codes.length; row++) if (codes[row] === -2) codes[row] = code;
+  }
+  const columns: Record<string, ColumnInput> = {};
+  for (const { name } of input.result.columns) {
+    if (name === column.name) {
+      columns[name] = encodedCategory(codes, dictionary);
+      continue;
+    }
+    const kind = source.kind(name);
+    if (kind === "category") {
+      const own = source.categories(name);
+      columns[name] = encodedCategory(Int32Array.from(own.codes), [...own.dictionary]);
+    } else {
+      const numbers = Float64Array.from(source.numbers(name));
+      columns[name] = kind === "time" ? time(numbers) : numbers;
+    }
+  }
+  // The column's rules keep what a category takes: its name, missing text, and link.
+  const fields: FieldRule[] = input.fields.map((rule) => {
+    if (rule.match !== column.name) return rule;
+    const {
+      format: _format,
+      min: _min,
+      max: _max,
+      thresholds: _thresholds,
+      mappings: _mappings,
+      ...kept
+    } = rule;
+    return kept;
+  });
+  const missing = missingText(input.fields, column.name) ?? wordsOf(input.context)("(empty)");
+  fields.push({ match: column.name, mappings: [{ value: EMPTY, text: missing }] });
+  return { table: table(columns, { origin: source }), fields, titles };
 }

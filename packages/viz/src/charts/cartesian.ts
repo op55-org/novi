@@ -70,6 +70,7 @@ import {
   valueAxisFormat,
   valueNames,
   withMeasureTitles,
+  withNames,
   withSeriesTitles,
 } from "./common.ts";
 
@@ -512,19 +513,25 @@ export function buildCartesian(
   const timeX = isTemporal(x);
   const categoryX = family(x) === "string" || family(x) === "boolean";
 
-  // Series: a grouping's values, or the measures themselves.
+  // Series: a grouping's values (a number's or a time's as names), or the
+  // measures themselves.
+  const named = seriesColumn
+    ? withNames(input, input.table, seriesColumn)
+    : { table: input.table, fields: input.fields, titles: {} };
+  const source = named.table;
   const seriesKeys = seriesColumn
-    ? categoryValues(input.table, seriesColumn.name)
+    ? categoryValues(source, seriesColumn.name)
     : measures.map((column) => column.name);
   const overrides: Record<string, string | undefined> = {};
   const titles: Record<string, string> = {};
   for (const key of seriesKeys) {
     const own = settings.seriesSettings[key];
     if (own?.color) overrides[key] = own.color;
-    if (own?.title) titles[key] = own.title;
+    const title = own?.title ?? named.titles[key];
+    if (title !== undefined) titles[key] = title;
   }
   const fields = seriesColumn
-    ? withSeriesTitles(input.fields, seriesColumn.name, titles)
+    ? withSeriesTitles(named.fields, seriesColumn.name, titles)
     : withMeasureTitles(input.fields, titles);
   const single = !seriesColumn && measures.length === 1;
   const scale = colorScale(seriesKeys, context.theme, overrides);
@@ -544,10 +551,10 @@ export function buildCartesian(
   const needs: Needed[] = [];
   if (!categoryX) needs.push({ column: x.name, need: "value" });
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
-  rowsMeeting(input.table, needs, issues);
+  rowsMeeting(source, needs, issues);
 
   // Rows: missing periods filled where asked, along a time grouping.
-  let data = input.table;
+  let data = source;
   if (
     timeX &&
     settings.missing === "zero" &&
@@ -555,14 +562,14 @@ export function buildCartesian(
   ) {
     data =
       fillPeriods(
-        input.table,
+        source,
         x,
         seriesColumn?.name ?? null,
         measures.map((column) => column.name),
         0,
         result.timeZone,
         issues,
-      ) ?? input.table;
+      ) ?? source;
   }
   const continuity =
     timeX && settings.missing === "gap" && x.unit !== undefined

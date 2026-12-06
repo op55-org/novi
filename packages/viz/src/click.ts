@@ -1,6 +1,6 @@
 import { bucketEnd, type ClickedValue, type ResultSet, valueAt } from "@novi/core";
 import type { ItemTarget, ProvenanceGroup } from "herceg";
-import { columnNamed, type VizColumn } from "./columns.ts";
+import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
 import { FALSE_LABEL, type HercegTable, isEmptyKey, TRUE_LABEL } from "./table.ts";
 
@@ -206,6 +206,11 @@ function resultValue(
   value: string | number | null,
 ): string | number | boolean | null {
   if (value === null || isEmptyKey(value)) return null;
+  // A number or time a chart drew as names (`withNames`) is keyed by its digits.
+  if (typeof value === "string" && (isNumber(column) || isTemporal(column))) {
+    const number = Number(value);
+    return value.trim() !== "" && Number.isFinite(number) ? number : value;
+  }
   if (column.baseType === "boolean") {
     if (value === TRUE_LABEL) return true;
     if (value === FALSE_LABEL) return false;
