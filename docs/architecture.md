@@ -829,6 +829,10 @@ rows it wrote.
   (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
   included. A list out of time is not an error: it says `timedOut`, and
   the widget becomes a search box.
+- A value typed in that box is kept exactly as typed, blanks too; only
+  numbers and the search's words are trimmed. Where a value is shown (a
+  chip, the sentence, a dashboard's filter), a blank at either end is
+  written `␣`, so one typed by accident is seen.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.

@@ -6,7 +6,7 @@ import {
   parseTime,
   startOf,
 } from "@novi/core";
-import { hasValue, relativeText } from "@novi/query";
+import { hasValue, markBlanks, relativeText } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 import { pickPeriods, rangeDays, samePeriod } from "../../filters/index.ts";
 
@@ -61,6 +61,9 @@ export function rangeWords(from: string | null, to: string | null, timeZone: str
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const valueText = (value: unknown) =>
+  typeof value === "string" ? markBlanks(value) : String(value);
+
 /**
  * A filter's value in a few words, for its place in the bar; empty when it
  * has none. Times are written in `timeZone`, the report's.
@@ -81,10 +84,11 @@ export function valueWords(parameter: Parameter, value: ParameterValue, timeZone
   if (parameter.type === "boolean") return value === true ? t("Yes") : t("No");
   if (parameter.type === "date" && typeof value === "string") return dayWords(value);
   const list = Array.isArray(value) ? value : [value];
-  const first = String(list[0] ?? "");
+  // Text shows its blanks at either end, so one typed by accident is seen.
+  const first = valueText(list[0] ?? "");
   const operator = parameter.operator ?? "equals";
   if (operator === "between" && list.length === 2) {
-    return t("{from} – {to}", { from: first, to: String(list[1]) });
+    return t("{from} – {to}", { from: first, to: valueText(list[1] ?? "") });
   }
   const shown =
     operator === "greater-than"
