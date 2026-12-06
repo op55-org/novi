@@ -67,6 +67,13 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "content",
+    script: "content.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "content-prepare.mjs" },
+  },
+  {
     name: "admin-data",
     script: "admin-data.steps",
     sizes: "desktop",

@@ -122,8 +122,8 @@
   |fill=role=textbox[name="Site name"]::Novi|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
 
 # Loading and failing.
-/admin/people|api-hold=**/api/v1/users|goto=/admin/people|wait=600|shot=loading
-/admin/people|api-fail=**/api/v1/users|goto=/admin/people|expect=text=Retry|shot=error
+/admin/people|api-hold=**/api/v1/users*|goto=/admin/people|wait=600|shot=loading
+/admin/people|api-fail=**/api/v1/users*|goto=/admin/people|expect=text=Retry|shot=error
 /admin/permissions|api-fail=**/api/v1/permissions/**|goto=/admin/permissions|expect=text=Retry|shot=error
 
 # Someone who is not an administrator opening these addresses. Last: it signs them in.

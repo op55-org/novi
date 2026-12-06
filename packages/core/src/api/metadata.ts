@@ -14,7 +14,13 @@ import {
 } from "../metadata.ts";
 import { defineRoute } from "../route.ts";
 import { fieldDisplaySchema, semanticTypeSchema } from "../types.ts";
-import { descriptionSchema, entityNameSchema, idParamsSchema } from "./common.ts";
+import {
+  descriptionSchema,
+  entityNameSchema,
+  idParamsSchema,
+  partQueryShape,
+  partShape,
+} from "./common.ts";
 
 /**
  * The tables and fields of a data source, limited to those a person's data
@@ -31,6 +37,10 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
   }),
 });
 export type TableMetadata = z.infer<typeof tableMetadataSchema>;
+
+/** A table as a list of tables shows it: without its fields. */
+export const tableSummarySchema = tableMetadataSchema.omit({ fields: true });
+export type TableSummary = z.infer<typeof tableSummarySchema>;
 
 /**
  * What `@novi/query` needs of a table, from the metadata API's form: its
@@ -81,7 +91,36 @@ export const metadataRoutes = {
     params: idParamsSchema,
     response: z.strictObject({ datasourceId: idSchema, tables: z.array(tableMetadataSchema) }),
     summary:
-      "The active tables of a data source that the person may see (`view` or more), with their fields.",
+      "The active tables of a data source that the person may see (`view` or more), with their fields, all at once. Lists read `tableList`, and one table `table`.",
+  }),
+  tableList: defineRoute({
+    method: "GET",
+    path: "/api/v1/datasources/:id/table-list",
+    params: idParamsSchema,
+    query: z.strictObject({
+      /** Words to find in a table's name or display name, ignoring case. */
+      q: z.string().trim().min(1).max(200).optional(),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({ tables: z.array(tableSummarySchema), ...partShape }),
+    summary:
+      "The active tables of a data source that the person may see, without their fields, by schema and name, a part at a time.",
+  }),
+  table: defineRoute({
+    method: "GET",
+    path: "/api/v1/tables/:id",
+    params: idParamsSchema,
+    response: tableMetadataSchema,
+    summary: "One active table the person may see, with its fields.",
+  }),
+  tableFields: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/tables/fields",
+    params: idParamsSchema,
+    body: z.strictObject({ tableIds: z.array(idSchema).min(1).max(100) }),
+    response: z.strictObject({ tables: z.array(tableMetadataSchema) }),
+    summary:
+      "Several tables of a data source with their fields: those of `tableIds` that are active and that the person may see.",
   }),
   updateTable: defineRoute({
     method: "PATCH",

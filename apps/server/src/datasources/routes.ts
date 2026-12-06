@@ -13,7 +13,14 @@ import {
   testSettings,
   updateDatasource,
 } from "./datasources.ts";
-import { sourceMetadata, updateField, updateTable } from "./metadata.ts";
+import {
+  sourceMetadata,
+  tableList,
+  tablesWithFields,
+  tableWithFields,
+  updateField,
+  updateTable,
+} from "./metadata.ts";
 
 /** Engines, data sources, connection tests, sync, and metadata. */
 export function registerDatasourceRoutes(router: Router, services: Services): void {
@@ -43,6 +50,20 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   router.route(metadataRoutes.tables, async ({ subject, params }) => ({
     datasourceId: params.id,
     tables: await sourceMetadata(services, accessFor(services, subject), params.id),
+  }));
+  router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
+    tableList(services, accessFor(services, subject), params.id, query),
+  );
+  router.route(metadataRoutes.table, async ({ subject, params }) =>
+    tableWithFields(services, accessFor(services, subject), params.id),
+  );
+  router.route(metadataRoutes.tableFields, async ({ subject, params, body }) => ({
+    tables: await tablesWithFields(
+      services,
+      accessFor(services, subject),
+      params.id,
+      body.tableIds,
+    ),
   }));
   router.route(metadataRoutes.updateTable, async ({ subject, actor, params, body }) =>
     updateTable(services, accessFor(services, subject), actor, params.id, body),

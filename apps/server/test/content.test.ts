@@ -16,9 +16,13 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, revisions } from "../src/db/schema.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { revisionOf } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
+const rev = (kind: "collection" | "question" | "dashboard", id: string) =>
+  revisionOf(world.server, kind, id);
 
 beforeAll(async () => {
   world = await buildWorld();
@@ -35,16 +39,15 @@ describe("collections", () => {
     });
     expect(child.path.map((step) => step.name)).toEqual(["Our analytics", "Shared", "Marketing"]);
     expect(child).toMatchObject({
-      canEdit: true,
-      canManage: true,
+      actions: { rename: true, edit: true, move: true, trash: true, restore: false },
       archived: false,
       personalOwnerId: null,
     });
     const renamed = await world.analyst.ok(collectionRoutes.update, {
       params: { id: child.id },
-      body: { name: "Paid media", description: "" },
+      body: { revision: child.revision, name: "Paid media", description: "" },
     });
-    expect(renamed).toMatchObject({ name: "Paid media", description: null });
+    expect(renamed).toMatchObject({ name: "Paid media", description: null, revision: 2 });
     const tree = await world.analyst.ok(collectionRoutes.tree, {});
     expect(tree.collections.map((node) => node.name)).toEqual(
       expect.arrayContaining([
@@ -60,6 +63,48 @@ describe("collections", () => {
     );
   });
 
+  it("refuses a change over one its author did not read, and writes only what is sent", async () => {
+    const made = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Forecasts", description: "Next quarter", parentId: world.ids.shared },
+    });
+    // Someone else changes the description first.
+    const theirs = await world.admin.ok(collectionRoutes.update, {
+      params: { id: made.id },
+      body: { revision: made.revision, description: "Next two quarters" },
+    });
+    expect(theirs.revision).toBe(made.revision + 1);
+    const late = await world.analyst.fails(
+      collectionRoutes.update,
+      { params: { id: made.id }, body: { revision: made.revision, name: "Projections" } },
+      "conflict",
+    );
+    expect(late.message).toMatch(/since you opened it/);
+    expect(await world.analyst.ok(collectionRoutes.get, { params: { id: made.id } })).toMatchObject(
+      { name: "Forecasts", description: "Next two quarters" },
+    );
+    // Sent again over their revision, the name is written and their description kept.
+    const renamed = await world.analyst.ok(collectionRoutes.update, {
+      params: { id: made.id },
+      body: { revision: theirs.revision, name: "Projections" },
+    });
+    expect(renamed).toMatchObject({
+      name: "Projections",
+      description: "Next two quarters",
+      revision: theirs.revision + 1,
+    });
+    // Moving it raises the revision too, so a rename read before the move is refused.
+    const moved = await world.analyst.ok(collectionRoutes.move, {
+      params: { id: made.id },
+      body: { revision: await rev("collection", made.id), parentId: world.ids.salesTeam },
+    });
+    expect(moved.revision).toBe(renamed.revision + 1);
+    await world.analyst.fails(
+      collectionRoutes.update,
+      { params: { id: made.id }, body: { revision: renamed.revision, name: "Late" } },
+      "conflict",
+    );
+  });
+
   it("moves only with edit at both ends, never into itself", async () => {
     const a = await world.analyst.ok(collectionRoutes.create, {
       body: { name: "A", parentId: world.ids.shared },
@@ -69,29 +114,35 @@ describe("collections", () => {
     });
     await world.analyst.fails(
       collectionRoutes.move,
-      { params: { id: a.id }, body: { parentId: b.id } },
+      { params: { id: a.id }, body: { revision: await rev("collection", a.id), parentId: b.id } },
       "invalid-request",
     );
     await world.analyst.fails(
       collectionRoutes.move,
-      { params: { id: a.id }, body: { parentId: a.id } },
+      { params: { id: a.id }, body: { revision: await rev("collection", a.id), parentId: a.id } },
       "invalid-request",
     );
     // Finance is view-only for analysts.
     await world.analyst.fails(
       collectionRoutes.move,
-      { params: { id: b.id }, body: { parentId: world.ids.finance } },
+      {
+        params: { id: b.id },
+        body: { revision: await rev("collection", b.id), parentId: world.ids.finance },
+      },
       "forbidden",
     );
     const moved = await world.analyst.ok(collectionRoutes.move, {
       params: { id: b.id },
-      body: { parentId: world.ids.shared },
+      body: { revision: await rev("collection", b.id), parentId: world.ids.shared },
     });
     expect(moved.parentId).toBe(world.ids.shared);
     // The seller may edit Sales team but not Shared, where B is.
     await world.seller.fails(
       collectionRoutes.move,
-      { params: { id: b.id }, body: { parentId: world.ids.salesTeam } },
+      {
+        params: { id: b.id },
+        body: { revision: await rev("collection", b.id), parentId: world.ids.salesTeam },
+      },
       "forbidden",
     );
   });
@@ -99,22 +150,31 @@ describe("collections", () => {
   it("keeps the root and personal collections in place", async () => {
     await world.admin.fails(
       collectionRoutes.move,
-      { params: { id: ROOT_COLLECTION_ID }, body: { parentId: world.ids.shared } },
+      {
+        params: { id: ROOT_COLLECTION_ID },
+        body: { revision: await rev("collection", ROOT_COLLECTION_ID), parentId: world.ids.shared },
+      },
       "forbidden",
     );
     await world.admin.fails(
       collectionRoutes.trash,
-      { params: { id: ROOT_COLLECTION_ID } },
+      {
+        params: { id: ROOT_COLLECTION_ID },
+        body: { revision: await rev("collection", ROOT_COLLECTION_ID) },
+      },
       "forbidden",
     );
     await world.viewer.fails(
       collectionRoutes.trash,
-      { params: { id: world.ids.viewerPersonal } },
+      {
+        params: { id: world.ids.viewerPersonal },
+        body: { revision: await rev("collection", world.ids.viewerPersonal) },
+      },
       "forbidden",
     );
     await world.viewer.fails(
       collectionRoutes.update,
-      { params: { id: world.ids.viewerPersonal }, body: { name: "Mine" } },
+      { params: { id: world.ids.viewerPersonal }, body: { revision: 1, name: "Mine" } },
       "forbidden",
     );
     const personal = await world.viewer.ok(collectionRoutes.get, {
@@ -122,8 +182,7 @@ describe("collections", () => {
     });
     expect(personal).toMatchObject({
       personalOwnerId: world.ids.viewer,
-      canEdit: true,
-      canManage: false,
+      actions: { rename: false, edit: true, move: false, trash: false, restore: false },
       parentId: null,
     });
   });
@@ -138,7 +197,10 @@ describe("collections", () => {
     const question = await world.analyst.ok(questionRoutes.create, {
       body: { name: "Stale numbers", collectionId: inner.id, query: world.orders() },
     });
-    await world.analyst.ok(collectionRoutes.trash, { params: { id: box.id } });
+    await world.analyst.ok(collectionRoutes.trash, {
+      params: { id: box.id },
+      body: { revision: await rev("collection", box.id) },
+    });
     expect(
       (await world.analyst.ok(questionRoutes.get, { params: { id: question.id } })).archived,
     ).toBe(true);
@@ -158,10 +220,49 @@ describe("collections", () => {
       { body: { name: "Into the bin", collectionId: inner.id, query: world.orders() } },
       "conflict",
     );
-    await world.analyst.ok(collectionRoutes.trash, { params: { id: inner.id } });
-    await world.analyst.fails(collectionRoutes.restore, { params: { id: inner.id } }, "conflict");
-    await world.analyst.ok(collectionRoutes.restore, { params: { id: box.id } });
-    await world.analyst.ok(collectionRoutes.restore, { params: { id: inner.id } });
+    // What is in the trash with its collection is not put there again.
+    await world.analyst.fails(
+      collectionRoutes.trash,
+      { params: { id: inner.id }, body: { revision: await rev("collection", inner.id) } },
+      "conflict",
+    );
+    await world.analyst.ok(collectionRoutes.restore, {
+      params: { id: box.id },
+      body: { revision: await rev("collection", box.id) },
+    });
+    // Put there first, it waits in the trash for its collection.
+    await world.analyst.ok(collectionRoutes.trash, {
+      params: { id: inner.id },
+      body: { revision: await rev("collection", inner.id) },
+    });
+    await world.analyst.ok(collectionRoutes.trash, {
+      params: { id: box.id },
+      body: { revision: await rev("collection", box.id) },
+    });
+    const both = await world.analyst.ok(trashRoutes.list, {});
+    expect(
+      both.items
+        .filter((item) => item.name.startsWith("Old"))
+        .map((item) => [item.name, item.actions.restore])
+        .sort(),
+    ).toEqual([
+      ["Old reports", true],
+      ["Older", false],
+    ]);
+    const first = await world.analyst.fails(
+      collectionRoutes.restore,
+      { params: { id: inner.id }, body: { revision: await rev("collection", inner.id) } },
+      "conflict",
+    );
+    expect(first.message).toMatch(/Restore that collection first/);
+    await world.analyst.ok(collectionRoutes.restore, {
+      params: { id: box.id },
+      body: { revision: await rev("collection", box.id) },
+    });
+    await world.analyst.ok(collectionRoutes.restore, {
+      params: { id: inner.id },
+      body: { revision: await rev("collection", inner.id) },
+    });
     expect(
       (await world.analyst.ok(questionRoutes.get, { params: { id: question.id } })).archived,
     ).toBe(false);
@@ -251,12 +352,15 @@ describe("questions", () => {
     });
     await world.analyst.fails(
       questionRoutes.move,
-      { params: { id: question.id }, body: { collectionId: world.ids.finance } },
+      {
+        params: { id: question.id },
+        body: { revision: await rev("question", question.id), collectionId: world.ids.finance },
+      },
       "forbidden",
     );
     const moved = await world.analyst.ok(questionRoutes.move, {
       params: { id: question.id },
-      body: { collectionId: world.ids.salesTeam },
+      body: { revision: await rev("question", question.id), collectionId: world.ids.salesTeam },
     });
     expect(moved.collectionId).toBe(world.ids.salesTeam);
   });
@@ -265,13 +369,21 @@ describe("questions", () => {
     const question = await world.analyst.ok(questionRoutes.create, {
       body: { name: "Disposable", collectionId: world.ids.shared, query: world.orders() },
     });
-    await world.viewer.fails(questionRoutes.trash, { params: { id: question.id } }, "forbidden");
-    await world.analyst.ok(questionRoutes.trash, { params: { id: question.id } });
+    await world.viewer.fails(
+      questionRoutes.trash,
+      { params: { id: question.id }, body: { revision: await rev("question", question.id) } },
+      "forbidden",
+    );
+    await world.analyst.ok(questionRoutes.trash, {
+      params: { id: question.id },
+      body: { revision: await rev("question", question.id) },
+    });
     expect((await world.analyst.ok(trashRoutes.list, {})).items.map((item) => item.id)).toContain(
       question.id,
     );
     const restored = await world.analyst.ok(questionRoutes.restore, {
       params: { id: question.id },
+      body: { revision: await rev("question", question.id) },
     });
     expect(restored.archived).toBe(false);
   });
@@ -298,7 +410,7 @@ describe("dashboards", () => {
       cards: [],
       tabs: [],
       parameters: [],
-      canEdit: true,
+      actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     });
     const tab = { id: newId(), name: "Summary" };
     const second = { id: newId(), name: "Details" };
@@ -503,26 +615,52 @@ describe("dashboards", () => {
     );
   });
 
-  it("owns questions made on it, and trashes them when no card shows them", async () => {
+  it("owns questions made on it, changed only by its save, which trashes them when no card shows them", async () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Owned", collectionId: world.ids.shared },
     });
-    const own = await world.analyst.ok(questionRoutes.create, {
-      body: { name: "Only here", dashboardId: board.id, query: world.orders() },
-    });
-    expect(own).toMatchObject({ collectionId: null, dashboardId: board.id, canEdit: true });
-    await world.analyst.fails(
-      questionRoutes.move,
-      { params: { id: own.id }, body: { collectionId: world.ids.shared } },
+    // Made only by the dashboard's save; the question route points there.
+    const refused = await world.analyst.fails(
+      questionRoutes.create,
+      { body: { name: "Only here", dashboardId: board.id, query: world.orders() } },
       "invalid-request",
     );
-    const withCard = await world.analyst.ok(dashboardRoutes.save, {
-      params: { id: board.id },
-      body: makeDocument({ revision: 1, name: "Owned", cards: [card(own.id)] }),
+    expect(refused.message).toMatch(/made on the dashboard/);
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Only here",
+      query: world.orders(),
     });
-    expect(withCard.cards[0]).toMatchObject({
+    const read = await world.analyst.ok(questionRoutes.get, { params: { id: own.id } });
+    expect(read).toMatchObject({
+      collectionId: null,
+      dashboardId: board.id,
+      revision: 1,
+      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    });
+    for (const [route, body] of [
+      [questionRoutes.update, { revision: 1, name: "Renamed" }],
+      [questionRoutes.move, { revision: 1, collectionId: world.ids.shared }],
+      [questionRoutes.trash, { revision: 1 }],
+    ] as const) {
+      await world.analyst.fails(
+        route as typeof questionRoutes.trash,
+        { params: { id: own.id }, body: body as { revision: number } },
+        "invalid-request",
+      );
+    }
+    expect(own.dashboard.cards[0]).toMatchObject({
       question: { available: true, ownedByDashboard: true },
     });
+    expect(own.dashboard.questions).toEqual([
+      {
+        id: own.id,
+        name: "Only here",
+        description: null,
+        query: world.orders(),
+        visualization: { type: "auto", settings: {} },
+        revision: 1,
+      },
+    ]);
     // Another dashboard cannot show it.
     const other = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Thief", collectionId: world.ids.shared },
@@ -536,16 +674,19 @@ describe("dashboards", () => {
     await world.viewer.ok(questionRoutes.get, { params: { id: own.id } });
     await world.analyst.ok(dashboardRoutes.save, {
       params: { id: board.id },
-      body: makeDocument({ revision: 2, name: "Owned", cards: [] }),
+      body: { ...documentOf(own.dashboard), cards: [], questions: [] },
     });
     expect((await world.analyst.ok(questionRoutes.get, { params: { id: own.id } })).archived).toBe(
       true,
     );
     // Moving the dashboard moves the question's access with it.
-    await world.analyst.ok(questionRoutes.restore, { params: { id: own.id } });
+    await world.analyst.ok(questionRoutes.restore, {
+      params: { id: own.id },
+      body: { revision: await rev("question", own.id) },
+    });
     await world.admin.ok(dashboardRoutes.move, {
       params: { id: board.id },
-      body: { collectionId: world.ids.finance },
+      body: { revision: await rev("dashboard", board.id), collectionId: world.ids.finance },
     });
     await world.viewer.fails(questionRoutes.get, { params: { id: own.id } }, "forbidden");
   });
@@ -554,13 +695,19 @@ describe("dashboards", () => {
     const board = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Temporary", collectionId: world.ids.shared },
     });
-    await world.analyst.ok(dashboardRoutes.trash, { params: { id: board.id } });
+    await world.analyst.ok(dashboardRoutes.trash, {
+      params: { id: board.id },
+      body: { revision: await rev("dashboard", board.id) },
+    });
     await world.analyst.fails(
       dashboardRoutes.save,
       { params: { id: board.id }, body: makeDocument({ revision: 1 }) },
       "conflict",
     );
-    const restored = await world.analyst.ok(dashboardRoutes.restore, { params: { id: board.id } });
+    const restored = await world.analyst.ok(dashboardRoutes.restore, {
+      params: { id: board.id },
+      body: { revision: await rev("dashboard", board.id) },
+    });
     expect(restored.archived).toBe(false);
   });
 });
@@ -725,3 +872,95 @@ function makeDocument(parts: { revision?: number; name?: string; cards?: CardInp
     cards: parts.cards ?? [],
   };
 }
+
+describe("a filter removed by someone who cannot see every card wired to it", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("takes its wires off the cards they cannot see, and keeps their other wires", async () => {
+    // Editors may edit Shared, but read data as Everyone does: not salaries.
+    const editors = await world.admin.ok(groupRoutes.create, { body: { name: "Editors" } });
+    const editor = await world.server.addUser(world.admin, {
+      email: "editor@example.com",
+      name: "Eddie Editor",
+      groupIds: [editors.id],
+    });
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          { groupId: editors.id, collectionId: world.ids.shared, level: "edit" },
+        ],
+      },
+    });
+    // The salaries card is wired to both filters.
+    const before = await world.admin.ok(dashboardRoutes.get, {
+      params: { id: world.ids.dashboard },
+    });
+    const salaries = before.cards.find(
+      (card) => card.kind === "question" && card.questionId === world.ids.salariesQuestion,
+    );
+    if (salaries?.kind !== "question") throw new Error("No salaries card.");
+    const amountWire = salaries.wiring[0];
+    const gradeWire = {
+      parameterId: "grade",
+      target: { type: "column" as const, stage: 0, column: col("id") },
+    };
+    const wired = await world.admin.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: {
+        ...documentOf(before),
+        parameters: [
+          ...before.parameters,
+          { id: "grade", name: "Grade", slug: "grade", type: "number" },
+        ],
+        cards: documentOf(before).cards.map((card) =>
+          card.id === salaries.id && card.kind === "question"
+            ? { ...card, wiring: [...(card.wiring ?? []), gradeWire] }
+            : card,
+        ),
+      },
+    });
+
+    const seen = await editor.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } });
+    expect(seen.cards.find((card) => card.id === salaries.id)).toMatchObject({
+      question: { available: false },
+    });
+    const document = documentOf(seen);
+    await editor.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: {
+        ...document,
+        parameters: document.parameters.filter((parameter) => parameter.id !== "amount"),
+        cards: document.cards.map((card) =>
+          card.kind === "question"
+            ? {
+                ...card,
+                wiring: (card.wiring ?? []).filter((wire) => wire.parameterId !== "amount"),
+              }
+            : card,
+        ),
+      },
+    });
+    expect(wired.revision).toBe(seen.revision);
+
+    const after = await world.admin.ok(dashboardRoutes.get, {
+      params: { id: world.ids.dashboard },
+    });
+    expect(after.parameters.map((parameter) => parameter.id)).toEqual(["region", "grade"]);
+    expect(after.cards.find((card) => card.id === salaries.id)).toMatchObject({
+      wiring: [gradeWire],
+    });
+    expect(amountWire?.parameterId).toBe("amount");
+    // What is stored reads back as a document the dashboard's own save accepts.
+    await world.admin.ok(dashboardRoutes.save, {
+      params: { id: world.ids.dashboard },
+      body: documentOf(after),
+    });
+  });
+});

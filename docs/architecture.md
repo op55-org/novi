@@ -110,13 +110,13 @@ The application database holds:
 | Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
-| Collection | A folder of questions and dashboards; nested under one root; each user has a personal one. |
+| Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, locale, session lifetimes. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
-| Revision | A snapshot of a question or dashboard at each save, with who saved it. |
+| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). |
 | Audit event | Who did what to which entity, when, from where. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
@@ -127,7 +127,8 @@ The application database holds:
   not know is refused, and upgrades are functions with tests.
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
-  person, to the instance settings (a counter kept with them), or to grants,
+  collection, a person, the instance settings (a counter kept with them), or
+  grants,
   each of which writes only the properties it names; and a change to a
   data source's connection (its `settingsVersion`); any other change to a
   data source writes only the fields it names.
@@ -135,6 +136,26 @@ The application database holds:
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
+  Something is in the trash when it was put there, or when a collection it
+  is in, or the dashboard it belongs to, is; listings, search, recent
+  items, pages, and runs all decide it in one place
+  (`content/placement.ts`). Something in the trash is not changed, moved,
+  or put there again; it comes back only when what holds it is not in the
+  trash, and the refusal says to restore that first.
+- Every change to a collection, question, or dashboard (a save, a rename,
+  a move, the trash, a restore) sends the revision it read, raises it, and
+  answers with the thing. It is decided inside its own transaction, on the
+  thing's row locked against that revision and on its place as the
+  transaction sees it, so a save authorized for a place it has since left
+  is refused. A change to a question answers with the question only to
+  someone who may see it; someone who may change it but not read its data
+  gets its outline (where it is, its revision, what they may do).
+- Changes to where a collection is are decided inside their own
+  transaction under one lock on the collection tree, so moves made at once
+  cannot leave a cycle. A collection whose path does not reach the root or
+  a personal collection is refused to everyone. A collection above one the
+  person may see, but that they may not see themselves, is in its path
+  without its name: the web app shows it as a restricted collection.
 
 ## Queries
 
@@ -1224,6 +1245,8 @@ bounded.
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Queued or running, heartbeat, and cancellation exist; what a run read, its id in the engine, and what a driver says of cancelling come with the warehouse engines |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
+| Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
+| Documents are bounded | A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### What the server and the browser hold
@@ -1439,8 +1462,18 @@ scheduled reports use.
 - **Layout.** A 24-column grid of cards with drag, resize, and tabs,
   stored in Novi's own layout schema. A card is a question, text
   (Markdown), a heading, or a link. A card may override its question's
-  title and visualization settings. A question made on a dashboard belongs
-  to it and is shared with it.
+  title and visualization settings.
+- **The dashboard's own questions.** A question made on a dashboard
+  belongs to it, travels in its document (`questions`), and is made,
+  changed, and put in the trash only by the dashboard's save, in the save's
+  own transaction: one listed is made or changed (each authorized as a
+  query the saver composed, a change sent with the revision read), one
+  left out is kept as it is, and one that a card showed at the revision
+  read and no card shows now goes to the trash. Nothing else changes it:
+  creating a question on a dashboard, or renaming, moving, or trashing one
+  that belongs to a dashboard, is refused and says to do it on the
+  dashboard. The document read lists those the person may see. Discarding
+  the dashboard's draft discards its changes to them.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -1464,7 +1497,9 @@ scheduled reports use.
   card's question composed with that filter, so it needs `query` on what it
   reads (`native` for a tag). A refusal names the filter
   (`details.parameterId`). Wires kept as they were are not judged again,
-  and a card whose question the saver may not see keeps its wiring.
+  and a card whose question the saver may not see keeps its wiring, less
+  its wires to filters the save removes; the document stored is checked
+  whole.
 - **Wiring that stops fitting.** When a card's question changes so that a
   wire no longer fits (a column, step, or tag it no longer has), the card
   fails while that filter has a value, naming the filter; it never runs
@@ -1505,21 +1540,28 @@ scheduled reports use.
   is said when nothing is left to save. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
-  kept; the saved question belongs to the dashboard and is placed on
-  return. Coming back after someone else saved puts the draft on their
+  kept. "Add to dashboard" on the question page saves nothing: the
+  question goes into the draft on a new card, as the dashboard's own, and
+  "Edit question" on such a card brings it back the same way with "Apply
+  to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
 - **What is not saved yet.** The dashboard's run and value routes read the
   saved document. While editing, a card added since the last save runs as
-  its question alone, and a filter added or rewired since then filters
+  its question alone, one whose question the draft made or changed runs
+  that question's query, and a filter added or rewired since then filters
   once saved; its default is chosen from the values of the first column it
   is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
   many statements from one browser. An answer is current for everything
-  that decided it: the card as saved, its question, and each wire's
-  target with its filter's condition and value. Only the cards of the tab
+  that decided it: the card as saved, its question at its revision, and
+  each wire's target with its filter's condition and value. A card's
+  question carries its revision, and a saved question's answer (on its
+  page or as a card) says which revision ran; an answer for another
+  revision than the page shows is out of date, taking no clicks, and the
+  page reads the question (and the dashboard) again and runs it for that. Only the cards of the tab
   shown run, and none while a required filter is empty; other tabs'
   answers are kept, and shown again without a run when their tab comes
   back. Scrolling never runs a card again; a filter change runs again
@@ -1630,7 +1672,10 @@ and by the admin screens to explain):
 
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
-(`canEdit`, `canQuery`) so the web app never recomputes it.
+(`actions` on every collection, dashboard, question, and listed item:
+rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
+the same function the routes refuse with (`access/actions.ts`), so the web
+app offers exactly those and never recomputes them.
 
 ## Agents
 

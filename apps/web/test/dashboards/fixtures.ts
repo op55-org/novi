@@ -41,6 +41,7 @@ export function shown(
     resultColumns: options.columns ?? [],
     ownedByDashboard: false,
     canEdit: true,
+    revision: 1,
   };
 }
 
@@ -91,13 +92,14 @@ export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     parameters: [],
     tabs: [],
     cards: [],
+    questions: [],
     revision: 1,
     archived: false,
     createdBy: null,
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    canEdit: true,
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     ...overrides,
   };
 }

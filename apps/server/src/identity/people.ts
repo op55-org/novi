@@ -7,10 +7,11 @@ import {
   type UserAttributes,
   type UserDetail,
 } from "@novi/core";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
+import { decodeCursor, encodeCursor, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import {
   collections,
   groups,
@@ -135,8 +136,64 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
   });
 }
 
-export async function listUsers(services: Pick<Services, "db">): Promise<UserDetail[]> {
-  return describeUsers(services.db);
+/** People by name, a part at a time; with `q`, those whose name, email, or group holds it. */
+export async function listUsers(
+  services: Pick<Services, "db">,
+  input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {
+  const parts: KeyPart[] = [
+    { expr: sql`lower(${users.name}) collate "C"`, kind: "text", direction: "asc" },
+    { expr: sql`lower(${users.email}) collate "C"`, kind: "text", direction: "asc" },
+    { expr: sql`${users.id}`, kind: "text", direction: "asc" },
+  ];
+  const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
+  const where =
+    pattern === undefined
+      ? undefined
+      : or(
+          ilike(users.name, pattern),
+          ilike(users.email, pattern),
+          sql`exists (select 1 from ${memberships} inner join ${groups} on ${groups.id} = ${memberships.groupId} where ${memberships.userId} = ${users.id} and ${groups.name} ilike ${pattern})`,
+        );
+  const limit = input.limit ?? 50;
+  // One more than the part, to know whether another follows.
+  const read = await readKeyed<{ id: string }>(
+    services.db,
+    users,
+    { id: users.id },
+    parts,
+    where,
+    decodeCursor(parts, input.cursor),
+    limit + 1,
+  );
+  const part = read.slice(0, limit);
+  const described = new Map(
+    (part.length === 0
+      ? []
+      : await describeUsers(
+          services.db,
+          part.map((entry) => entry.row.id),
+        )
+    ).map((user) => [user.id, user]),
+  );
+  const [counted] = await services.db
+    .select({ total: sql<number>`count(*)`.mapWith(Number) })
+    .from(users)
+    .where(where);
+  const last = part.at(-1);
+  return {
+    users: part.flatMap((entry) => described.get(entry.row.id) ?? []),
+    nextCursor: read.length > limit && last ? encodeCursor(last.key) : null,
+    total: counted?.total ?? 0,
+  };
+}
+
+/** The names of the attributes people have, in order. */
+export async function attributeNames(services: Pick<Services, "db">): Promise<string[]> {
+  const rows = await services.db
+    .selectDistinct({ name: sql<string>`jsonb_object_keys(${users.attributes})` })
+    .from(users);
+  return rows.map((row) => row.name).sort();
 }
 
 export async function getUser(executor: Executor, id: string): Promise<UserDetail> {

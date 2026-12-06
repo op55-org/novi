@@ -10,6 +10,8 @@ export function newQuestionSearch(
 }
 
 /** The tables a person may build questions on: the visible ones they have `query` on. */
-export function queryableTables(tables: readonly TableMetadata[]): TableMetadata[] {
+export function queryableTables<T extends Pick<TableMetadata, "visible" | "access">>(
+  tables: readonly T[],
+): T[] {
   return tables.filter((table) => table.visible && table.access.level === "query");
 }

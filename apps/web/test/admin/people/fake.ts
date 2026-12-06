@@ -14,6 +14,7 @@ import {
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
+import { partOf } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
 /**
@@ -239,7 +240,7 @@ export class FakePeopleNovi {
     const answer =
       interrupt >= 0
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
-        : this.answer(method, url.pathname, body ?? {});
+        : this.answer(method, url.pathname, body ?? {}, url.searchParams);
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       const signal = init?.signal;
@@ -450,7 +451,12 @@ export class FakePeopleNovi {
 
   // -- Answering -------------------------------------------------------------
 
-  private answer(method: string, path: string, body: Record<string, unknown>): Answer {
+  private answer(
+    method: string,
+    path: string,
+    body: Record<string, unknown>,
+    query?: URLSearchParams,
+  ): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
       return ok({
@@ -462,7 +468,27 @@ export class FakePeopleNovi {
     }
     if (route === "GET /api/v1/me") return ok(this.me());
     if (route === "GET /api/v1/users") {
-      return ok({ users: [...this.people.values()].map((person) => this.detail(person)) });
+      // By name, then email, as the server orders them; `q` in a name, an email, or a group's name.
+      const q = query?.get("q")?.toLowerCase();
+      const people = [...this.people.values()]
+        .map((person) => this.detail(person))
+        .filter(
+          (user) =>
+            q === undefined ||
+            [user.name, user.email, ...user.groups.map((group) => group.name)].some((text) =>
+              text.toLowerCase().includes(q),
+            ),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email));
+      const part = partOf(people, query);
+      if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
+      return ok({ users: part.items, nextCursor: part.nextCursor, total: people.length });
+    }
+    if (route === "GET /api/v1/user-attributes") {
+      const names = new Set(
+        [...this.people.values()].flatMap((person) => Object.keys(this.detail(person).attributes)),
+      );
+      return ok({ names: [...names].sort() });
     }
     if (route === "POST /api/v1/users") return this.createPerson(body);
     const user = /^\/api\/v1\/users\/([^/]+)(\/[a-z-]+)?$/.exec(path);

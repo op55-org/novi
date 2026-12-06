@@ -1,5 +1,6 @@
 import {
   datasourceRoutes,
+  type OwnedQuestion,
   type QueryColumn,
   type Question,
   questionRoutes,
@@ -36,17 +37,42 @@ export interface CardQuestions {
   ready: boolean;
 }
 
-/** Loads questions by id, with the metadata of their data sources. */
-export function useCardQuestions(ids: readonly string[], enabled: boolean): CardQuestions {
-  const unique = useMemo(() => [...new Set(ids)].sort(), [ids.join(",")]);
+/**
+ * Loads questions by id, with the metadata of their data sources. A
+ * question in `local` (one the dashboard's draft made or changed) is taken
+ * from there instead of read.
+ */
+export function useCardQuestions(
+  ids: readonly string[],
+  enabled: boolean,
+  local: ReadonlyMap<string, Question> = NONE,
+): CardQuestions {
+  const unique = useMemo(
+    () => [...new Set(ids)].filter((id) => !local.has(id)).sort(),
+    [ids.join(","), local],
+  );
   const questions = useQueries({
     queries: unique.map((id) => ({
       ...apiQuery(questionRoutes.get, { params: { id } }),
       enabled,
     })),
   });
-  const loaded = questions.flatMap((entry) => (entry.data ? [entry.data] : []));
-  const loadedKey = loaded.map((question) => `${question.id}@${question.revision}`).join(",");
+  const read = questions.flatMap((entry) => (entry.data ? [entry.data] : []));
+  const readKey = read.map((question) => `${question.id}@${question.revision}`).join(",");
+  const loaded = useMemo(() => [...read, ...local.values()], [readKey, local]);
+  // A local question changes without a revision: its key is what the page reads of it.
+  const localKey = useMemo(
+    () =>
+      JSON.stringify(
+        [...local.values()].map((question) => [
+          question.id,
+          question.query,
+          question.resultColumns,
+        ]),
+      ),
+    [local],
+  );
+  const loadedKey = `${readKey};${localKey}`;
 
   // The saved questions these questions are built on, for their columns.
   const sources = useMemo(() => {
@@ -84,8 +110,7 @@ export function useCardQuestions(ids: readonly string[], enabled: boolean): Card
   const sourcesKey = sourceQuestions.map((entry) => entry.dataUpdatedAt).join(",");
   const byId = useMemo(() => {
     const columns: Record<string, { name: string; columns: QueryColumn[] }> = {};
-    for (const entry of [...sourceQuestions, ...questions]) {
-      const question = entry.data;
+    for (const question of [...sourceQuestions.map((entry) => entry.data), ...loaded]) {
       if (question) columns[question.id] = { name: question.name, columns: question.resultColumns };
     }
     const metadataBySource = new Map<string, QuestionMetadata>();
@@ -130,6 +155,14 @@ export async function fetchCardQuestion(
   id: string,
 ): Promise<CardQuestion & { failed?: unknown }> {
   const question = await queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } }));
+  return withMetadata(queryClient, question);
+}
+
+/** A question with the metadata of its data source, read through the page's cache. */
+export async function withMetadata(
+  queryClient: QueryClient,
+  question: Question,
+): Promise<CardQuestion & { failed?: unknown }> {
   if (question.query.type !== "structured") return { question, metadata: undefined };
   const sourceIds = [...new Set(requiredMetadata(question.query).questions)];
   try {
@@ -155,6 +188,42 @@ export async function fetchCardQuestion(
     return { question, metadata: undefined, failed };
   }
 }
+
+const NONE: ReadonlyMap<string, Question> = new Map();
+
+/**
+ * One of the dashboard's own questions as its draft has it, in the shape
+ * the page reads saved questions in: for wiring and drills on a card whose
+ * question is not saved yet. `columns` are its columns as described where
+ * it was built.
+ */
+export function draftQuestion(
+  owned: OwnedQuestion,
+  dashboardId: string,
+  columns: QueryColumn[],
+): Question {
+  return {
+    id: owned.id,
+    name: owned.name,
+    description: owned.description,
+    collectionId: null,
+    dashboardId,
+    datasourceId: owned.query.datasourceId,
+    query: owned.query,
+    visualization: owned.visualization,
+    resultColumns: columns,
+    revision: owned.revision ?? 1,
+    archived: false,
+    createdBy: null,
+    updatedBy: null,
+    createdAt: EPOCH,
+    updatedAt: EPOCH,
+    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    canEditQuery: false,
+  };
+}
+
+const EPOCH = new Date(0).toISOString();
 
 /** Whether the person may build on a card's question: open it as a new one, drill through it. */
 export function canExplore(entry: CardQuestion | undefined): entry is CardQuestion & {

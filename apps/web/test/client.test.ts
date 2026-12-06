@@ -19,8 +19,8 @@ const collection = {
   personalOwnerId: null,
   path: [{ id: ROOT_COLLECTION_ID, name: "Our analytics" }],
   archived: false,
-  canEdit: true,
-  canManage: true,
+  revision: 1,
+  actions: { rename: true, edit: true, move: true, trash: true, restore: false },
 };
 
 const me = {
@@ -66,7 +66,7 @@ describe("call", () => {
     await api.call(collectionRoutes.get, { params: { id: ID } });
     expect(calls[0]?.url).toBe(`/api/v1/collections/${ID}`);
 
-    const search = fakeFetch(() => json({ items: [] }));
+    const search = fakeFetch(() => json({ items: [], nextCursor: null }));
     await createApiClient({ fetch: search.fetch }).call(searchRoutes.search, {
       query: { q: "rev & co", limit: 5 },
     });

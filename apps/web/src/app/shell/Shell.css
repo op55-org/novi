@@ -348,6 +348,19 @@
   min-width: 0;
 }
 
+/* A collection on the path the person may not see: named as restricted, not linked. */
+.app-crumb-restricted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-3);
+}
+
+.app-crumb-restricted > svg {
+  width: 14px;
+  height: 14px;
+}
+
 .app-header__menu {
   display: none;
 }

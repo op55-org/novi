@@ -16,7 +16,6 @@ import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
-import type { Services } from "../services.ts";
 
 /**
  * The access module: the one place that decides what a subject may do.
@@ -101,7 +100,11 @@ export async function loadCollectionNodes(
   return nodes;
 }
 
-/** The ids from a collection up to the top of its tree, nearest first. */
+/**
+ * The collections from one up to the top of its tree, nearest first. The
+ * walk stops at a collection it has met already, so a cycle ends it; see
+ * `isWholePath`.
+ */
 export function pathOf(nodes: ReadonlyMap<string, CollectionNode>, id: string): CollectionNode[] {
   const path: CollectionNode[] = [];
   const seen = new Set<string>();
@@ -116,15 +119,30 @@ export function pathOf(nodes: ReadonlyMap<string, CollectionNode>, id: string): 
   return path;
 }
 
+/**
+ * Whether a path reaches the top of its tree (the root, or a personal
+ * collection): it ends at a collection with no parent. A path that runs
+ * into a cycle or a parent that is not there cannot be decided, and every
+ * decision on it refuses.
+ */
+export function isWholePath(path: readonly CollectionNode[]): boolean {
+  return path.length > 0 && path.at(-1)?.parentId === null;
+}
+
+/** Where a checker reads grants and collections: the database, or a transaction. */
+export interface CheckerServices {
+  db: Executor;
+}
+
 export class AccessChecker {
   readonly subject: Subject;
-  readonly #services: Pick<Services, "db">;
+  readonly #services: CheckerServices;
   #contentGrants: Promise<ContentGrant[]> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
 
-  constructor(services: Pick<Services, "db">, subject: Subject) {
+  constructor(services: CheckerServices, subject: Subject) {
     this.#services = services;
     this.subject = subject;
   }
@@ -195,7 +213,8 @@ export class AccessChecker {
    * The subject's level on collections, by id. Personal collections are
    * their owner's (and administrators'); others follow content grants,
    * each inheriting from the nearest ancestor with a grant per group.
-   * A collection that does not exist is `none`.
+   * A collection that does not exist, or whose path does not reach the top
+   * of its tree (a cycle), is `none` for everyone.
    */
   async collectionLevels(ids: readonly string[]): Promise<Map<string, ContentLevel>> {
     await this.#ensureNodes(ids);
@@ -203,7 +222,7 @@ export class AccessChecker {
     const levels = new Map<string, ContentLevel>();
     for (const id of ids) {
       const path = pathOf(this.#nodes, id);
-      if (path.length === 0) {
+      if (!isWholePath(path)) {
         levels.set(id, "none");
         continue;
       }
@@ -353,7 +372,11 @@ export function refusal(have: ContentLevel, need: ContentLevel, what: string): N
   );
 }
 
-/** A checker for one subject, for the length of one request or job. */
-export function accessFor(services: Pick<Services, "db">, subject: Subject): AccessChecker {
+/**
+ * A checker for one subject, for the length of one request or job. Given a
+ * transaction (`{ db: tx }`), it reads grants and collections as that
+ * transaction sees them: a change decides inside its own transaction.
+ */
+export function accessFor(services: CheckerServices, subject: Subject): AccessChecker {
   return new AccessChecker(services, subject);
 }

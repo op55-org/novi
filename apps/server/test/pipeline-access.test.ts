@@ -20,7 +20,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
-import type { TestClient } from "./support/server.ts";
+import { revisionOf, type TestClient } from "./support/server.ts";
 
 /**
  * Who may run what: the three operations against every kind of person,
@@ -569,7 +569,10 @@ describe("a question in the trash", () => {
       stages: [{ fields: [col("status")] }],
     });
     await runResult(world.clients.viewer, runRoutes.question, { params: { id: built }, body: {} });
-    await world.clients.admin.ok(questionRoutes.trash, { params: { id: base } });
+    await world.clients.admin.ok(questionRoutes.trash, {
+      params: { id: base },
+      body: { revision: await revisionOf(world.server, "question", base) },
+    });
     for (const who of ["admin", "viewer"] as const) {
       const direct = await runError(world.clients[who], runRoutes.question, {
         params: { id: base },
@@ -604,7 +607,10 @@ describe("a question in the trash", () => {
       })
     ).id;
     await runResult(world.clients.admin, runRoutes.question, { params: { id }, body: {} });
-    await world.clients.admin.ok(collectionRoutes.trash, { params: { id: folder.id } });
+    await world.clients.admin.ok(collectionRoutes.trash, {
+      params: { id: folder.id },
+      body: { revision: folder.revision },
+    });
     const error = await runError(world.clients.admin, runRoutes.question, {
       params: { id },
       body: {},

@@ -56,7 +56,7 @@ async function runOne(
     );
     try {
       stream.state(slot, null);
-      await stream.result(held.result, key);
+      await stream.result(held.result, key, held.questionRevision ?? undefined);
     } finally {
       held.release();
     }

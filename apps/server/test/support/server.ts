@@ -12,10 +12,12 @@ import {
   userRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
+import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
+import { collections, dashboards, questions } from "../../src/db/schema.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
@@ -266,4 +268,22 @@ export async function changePerson(
 /** Makes a group as `admin` and returns its id. */
 export async function makeGroup(admin: TestClient, name: string): Promise<string> {
   return (await admin.ok(groupRoutes.create, { body: { name } })).id;
+}
+
+/**
+ * The revision a collection, question, or dashboard is at now, as a screen
+ * would have read it before changing it.
+ */
+export async function revisionOf(
+  server: Pick<TestServer, "services">,
+  kind: "collection" | "question" | "dashboard",
+  id: string,
+): Promise<number> {
+  const table = { collection: collections, question: questions, dashboard: dashboards }[kind];
+  const [row] = await server.services.db
+    .select({ revision: table.revision })
+    .from(table)
+    .where(eq(table.id, id));
+  if (!row) throw new Error(`There is no ${kind} ${id}.`);
+  return row.revision;
 }

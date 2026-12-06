@@ -451,6 +451,8 @@ export const collections = pgTable(
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     description: text("description"),
+    /** Raised by every change to it: its name, description, place, and trash state. */
+    revision: integer("revision").notNull().default(1),
     archivedAt: at("archived_at"),
     archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),

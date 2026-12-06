@@ -79,11 +79,11 @@ describe("collections", () => {
       params: { id: ROOT_COLLECTION_ID },
     });
     expect(asViewer.items.map((item) => item.name)).toEqual(["Shared"]);
-    expect(asViewer.items.every((item) => !item.canEdit)).toBe(true);
+    expect(asViewer.items.every((item) => !item.actions.edit && !item.actions.rename)).toBe(true);
     const asAnalyst = await world.analyst.ok(collectionRoutes.items, {
       params: { id: ROOT_COLLECTION_ID },
     });
-    expect(asAnalyst.items.map((item) => [item.name, item.canEdit])).toEqual(
+    expect(asAnalyst.items.map((item) => [item.name, item.actions.edit])).toEqual(
       expect.arrayContaining([
         ["Finance", false],
         ["Shared", true],
@@ -129,15 +129,15 @@ describe("questions", () => {
     const asViewer = await world.viewer.ok(questionRoutes.get, {
       params: { id: world.ids.ordersQuestion },
     });
-    expect(asViewer).toMatchObject({ canEdit: false, canEditQuery: false });
+    expect(asViewer).toMatchObject({ actions: { edit: false }, canEditQuery: false });
     const asAnalyst = await world.analyst.ok(questionRoutes.get, {
       params: { id: world.ids.ordersQuestion },
     });
-    expect(asAnalyst).toMatchObject({ canEdit: true, canEditQuery: true });
+    expect(asAnalyst).toMatchObject({ actions: { edit: true }, canEditQuery: true });
     const finance = await world.analyst.ok(questionRoutes.get, {
       params: { id: world.ids.financeQuestion },
     });
-    expect(finance).toMatchObject({ canEdit: false, canEditQuery: false });
+    expect(finance).toMatchObject({ actions: { edit: false }, canEditQuery: false });
   });
 
   const build: [
@@ -276,7 +276,7 @@ describe("dashboards", () => {
     expect(text).not.toContain("Salaries");
     expect(text).not.toContain("Raw SQL");
     expect(text).not.toContain("select 1");
-    expect(asViewer.canEdit).toBe(false);
+    expect(asViewer.actions.edit).toBe(false);
 
     const asAnalyst = await world.analyst.ok(dashboardRoutes.get, {
       params: { id: world.ids.dashboard },
@@ -284,7 +284,7 @@ describe("dashboards", () => {
     expect(
       asAnalyst.cards.filter((card) => card.kind === "question" && card.question.available),
     ).toHaveLength(3);
-    expect(asAnalyst.canEdit).toBe(true);
+    expect(asAnalyst.actions.edit).toBe(true);
   });
 
   it("is closed to those without view on its collection", async () => {

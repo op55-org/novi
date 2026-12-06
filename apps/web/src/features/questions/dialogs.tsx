@@ -9,7 +9,7 @@ import { describe as describeQuery } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { apiKey, call, useMe } from "../../api/index.ts";
+import { call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
+import { takeChangedQuestion } from "./changes.ts";
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
@@ -38,8 +39,6 @@ export interface SaveDialogProps {
   suggestedName: string;
   /** Where it goes unless the person picks another collection. */
   collectionId: string | null;
-  /** The dashboard it goes on instead of a collection: it then belongs to that dashboard. */
-  dashboardId?: string | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
@@ -62,7 +61,6 @@ export function SaveDialog({
   metadata,
   suggestedName,
   collectionId,
-  dashboardId,
   title,
   onSaved,
 }: SaveDialogProps) {
@@ -95,16 +93,16 @@ export function SaveDialog({
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
   const collectionError =
-    tried && collection === null && !dashboardId ? t("Choose where the question goes.") : undefined;
+    tried && collection === null ? t("Choose where the question goes.") : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (sending.current || name.trim() === "" || (collection === null && !dashboardId)) return;
+    if (sending.current || name.trim() === "" || collection === null) return;
     const sent = draft;
     const body = {
       name: name.trim(),
       description: description.trim() || null,
-      ...(dashboardId ? { dashboardId } : { collectionId: collection ?? "" }),
+      collectionId: collection,
       query: sent.query,
       visualization: sent.visualization,
       resultColumns: describeQuery(sent.query, metadata.provider),
@@ -164,18 +162,84 @@ export function SaveDialog({
             rows={2}
           />
         </Field>
-        {dashboardId ? null : (
-          <Field label={t("Where it goes")} error={collectionError} required>
-            <CollectionPicker value={collection} onValueChange={setCollection} />
-          </Field>
-        )}
+        <Field label={t("Where it goes")} error={collectionError} required>
+          <CollectionPicker value={collection} onValueChange={setCollection} />
+        </Field>
         <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
           <Button disabled={save.busy} onClick={close}>
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.busy}>
-            {dashboardId ? t("Add to dashboard") : t("Save")}
+            {t("Save")}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
+/**
+ * Names a question that belongs to a dashboard, for the dashboard's draft:
+ * nothing is saved here, so the dialog closes at once and the dashboard's
+ * Save saves it. `confirm` is what the button says.
+ */
+export function DashboardQuestionDialog({
+  open,
+  onOpenChange,
+  title,
+  confirm,
+  initial,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  confirm: string;
+  initial: { name: string; description: string | null };
+  onConfirm: (named: { name: string; description: string | null }) => void;
+}) {
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description ?? "");
+  const [tried, setTried] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setName(initial.name.slice(0, 255));
+    setDescription(initial.description ?? "");
+    setTried(false);
+  }, [open, initial.name, initial.description]);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    if (name.trim() === "") return;
+    onConfirm({ name: name.trim(), description: description.trim() || null });
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} title={title}>
+      <form className="app-dialog-form" onSubmit={submit} noValidate>
+        <Field
+          label={t("Name")}
+          error={tried && name.trim() === "" ? t("A name is needed.") : undefined}
+          required
+        >
+          <TextField
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoFocus
+            maxLength={255}
+          />
+        </Field>
+        <Field label={t("Description")} optional>
+          <TextArea
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            rows={2}
+          />
+        </Field>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
+          <Button type="submit" variant="primary">
+            {confirm}
           </Button>
         </DialogFooter>
       </form>
@@ -205,10 +269,10 @@ export function useSaveChanges(
         },
       });
     },
-    onSuccess: async (saved, sent) => {
-      queryClient.setQueryData(apiKey(questionRoutes.get, { params: { id: saved.id } }), saved);
+    onSuccess: async (answer, sent) => {
+      const saved = takeChangedQuestion(queryClient, answer);
       await invalidateContent(queryClient);
-      onSaved(saved, sent);
+      if (saved) onSaved(saved, sent);
     },
   });
 }

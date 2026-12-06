@@ -1,9 +1,11 @@
 import type { InstanceSettings } from "@novi/core";
 import { eq } from "drizzle-orm";
+import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
-import { inTrash, type QuestionRow } from "../content/items.ts";
+import type { QuestionRow } from "../content/items.ts";
+import { ownerDashboards, questionTrash } from "../content/placement.ts";
 import type { Executor } from "../db/database.ts";
-import { dashboards, questions } from "../db/schema.ts";
+import { questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { SourceMetadata } from "./metadata.ts";
@@ -64,16 +66,8 @@ export class QueryScope {
   }
 
   async #trashed(row: QuestionRow): Promise<boolean> {
-    if (row.archivedAt !== null) return true;
-    if (row.dashboardId !== null) {
-      const [dashboard] = await this.db
-        .select({ archivedAt: dashboards.archivedAt })
-        .from(dashboards)
-        .where(eq(dashboards.id, row.dashboardId));
-      if (!dashboard || dashboard.archivedAt !== null) return true;
-    }
-    const collectionId = await this.checker.questionCollection(row);
-    return collectionId !== null && (await inTrash(this.checker, collectionId));
+    const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
+    return isTrashed(await questionTrash(this.checker, row, owner));
   }
 
   /** Whether the subject may see a question's collection (or its dashboard's): `view` or more. */

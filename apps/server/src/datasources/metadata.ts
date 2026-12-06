@@ -9,13 +9,15 @@ import {
   NoviError,
   type TableEdit,
   type TableMetadata,
+  type TableSummary,
   type TemporalStorage,
   tableEditSchema,
   temporalStorageSchema,
 } from "@novi/core";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, ilike, inArray, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows } from "../access/checker.ts";
 import type { Executor } from "../db/database.ts";
+import { judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -140,6 +142,175 @@ export async function sourceMetadata(
   return visible.map(({ row, access }) =>
     shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
   );
+}
+
+/** Refuses a source that does not exist, or one the subject has no data access to. */
+async function requireSource(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  datasourceId: string,
+): Promise<void> {
+  const [source] = await services.db
+    .select({ id: dataSources.id })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId));
+  if (!source) throw new NoviError("not-found", "There is no such data source.");
+  if (!(await checker.hasAnyDataAccess(datasourceId))) {
+    throw new NoviError("forbidden", "You do not have access to this data source.");
+  }
+}
+
+/** The subject's access to a table, when they may see it. */
+async function seenAccess(
+  checker: AccessChecker,
+  row: Pick<TableRow, "id" | "datasourceId" | "schema">,
+): Promise<TableMetadata["access"] | null> {
+  const access = await checker.tableAccess(row.datasourceId, {
+    tableId: row.id,
+    schema: row.schema,
+  });
+  if (!dataAllows(access.level, "view")) return null;
+  return { level: access.level, rowsLimited: access.rows !== "all" };
+}
+
+/**
+ * The active tables of a source the subject may see, without their fields,
+ * a part at a time by schema and name: judged in bounded batches, so a
+ * source of many tables costs the same per part.
+ */
+export async function tableList(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  datasourceId: string,
+  input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ tables: TableSummary[]; nextCursor: string | null }> {
+  await requireSource(services, checker, datasourceId);
+  const parts: KeyPart[] = [
+    { expr: sql`coalesce(${tables.schema}, '') collate "C"`, kind: "text", direction: "asc" },
+    { expr: sql`${tables.name} collate "C"`, kind: "text", direction: "asc" },
+    { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
+  ];
+  const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
+  const where = and(
+    eq(tables.datasourceId, datasourceId),
+    eq(tables.active, true),
+    pattern === undefined
+      ? undefined
+      : or(ilike(tables.name, pattern), ilike(tables.displayName, pattern)),
+  );
+  const part = await judgedPart<TableRow, TableSummary>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<TableRow>(
+          services.db,
+          tables,
+          getTableColumns(tables),
+          parts,
+          where,
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: input.cursor,
+    limit: input.limit ?? 50,
+    judge: async (rows) => {
+      return Promise.all(
+        rows.map(async (row) => {
+          const access = await seenAccess(checker, row);
+          if (!access) return null;
+          const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
+          return summary;
+        }),
+      );
+    },
+  });
+  return { tables: part.items, nextCursor: part.nextCursor };
+}
+
+/**
+ * Tables of a source with their fields, as the subject may see them: those
+ * of `ids` that are active and visible to them, in the order asked. A
+ * foreign key to a table they may not see is left out.
+ */
+export async function tablesWithFields(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  datasourceId: string,
+  ids: readonly string[],
+): Promise<TableMetadata[]> {
+  await requireSource(services, checker, datasourceId);
+  const rows = await services.db
+    .select()
+    .from(tables)
+    .where(
+      and(
+        eq(tables.datasourceId, datasourceId),
+        eq(tables.active, true),
+        inArray(tables.id, [...ids]),
+      ),
+    );
+  const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
+  for (const row of rows) {
+    const access = await seenAccess(checker, row);
+    if (access) visible.push({ row, access });
+  }
+  const byTable = await fieldsOf(
+    services.db,
+    visible.map((entry) => entry.row.id),
+  );
+  // The tables their foreign keys name, and which of those the subject may see.
+  const targets = new Set<string>();
+  for (const list of byTable.values()) {
+    for (const field of list) {
+      const reference = describeField(field).foreignKey;
+      if (reference) targets.add(JSON.stringify([reference.schema, reference.table]));
+    }
+  }
+  const named =
+    targets.size === 0
+      ? []
+      : await services.db
+          .select()
+          .from(tables)
+          .where(
+            and(
+              eq(tables.datasourceId, datasourceId),
+              eq(tables.active, true),
+              inArray(
+                tables.name,
+                [...targets].map((key) => (JSON.parse(key) as [string | null, string])[1]),
+              ),
+            ),
+          );
+  const seen = new Set<string>();
+  for (const row of named) {
+    const key = JSON.stringify([row.schema, row.name]);
+    if (targets.has(key) && (await seenAccess(checker, row))) seen.add(key);
+  }
+  const order = new Map(ids.map((id, index) => [id, index]));
+  return visible
+    .sort((a, b) => (order.get(a.row.id) ?? 0) - (order.get(b.row.id) ?? 0))
+    .map(({ row, access }) =>
+      shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
+    );
+}
+
+/** One active table the subject may see, with its fields. */
+export async function tableWithFields(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  tableId: string,
+): Promise<TableMetadata> {
+  const [row] = await services.db
+    .select({ datasourceId: tables.datasourceId })
+    .from(tables)
+    .where(and(eq(tables.id, tableId), eq(tables.active, true)));
+  if (!row) throw new NoviError("not-found", "There is no such table.");
+  const [table] = await tablesWithFields(services, checker, row.datasourceId, [tableId]);
+  // A table the person may not see is refused as one that does not exist.
+  if (!table) throw new NoviError("not-found", "There is no such table.");
+  return table;
 }
 
 /**

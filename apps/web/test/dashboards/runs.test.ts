@@ -419,6 +419,58 @@ describe("running a dashboard's cards", () => {
     expect(streams[0]?.body).toEqual({});
   });
 
+  it("asks for a card whose question the draft made or changed by that question's query", async () => {
+    const { runs, streams } = runner();
+    const query = {
+      type: "structured" as const,
+      version: 1 as const,
+      datasourceId: "0193b000-0000-7000-8000-0000000000d1",
+      source: { type: "table" as const, schema: null, table: "orders" },
+      stages: [{}],
+    };
+    runs.plan([{ id: "owned", key: "owned-1", route: { kind: "query", query } }], {});
+    runs.setVisibility("owned", "visible");
+    await settle();
+    expect(streams[0]?.url).toBe("/api/v1/queries/run");
+    expect(streams[0]?.body).toEqual({ query });
+  });
+
+  it("says an answer for another revision of the card's question is out of date, and tells the page", async () => {
+    const told: string[] = [];
+    const streams: Stream[] = [];
+    const runs = new DashboardRunner(DASHBOARD_ID, {
+      stream: (url, body, options) =>
+        new Promise<void>((resolve, reject) => {
+          options.signal?.addEventListener("abort", () =>
+            reject(new DOMException("The run was cancelled.", "AbortError")),
+          );
+          streams.push({
+            url,
+            body: body as Stream["body"],
+            send: (event) => options.onEvent(event),
+            end: resolve,
+            fail: reject,
+            aborted: () => options.signal?.aborted === true,
+          });
+        }),
+      onOtherRevision: (id) => told.push(id),
+    });
+    const planned = { ...card("a"), revision: 1 };
+    runs.plan([planned], {});
+    runs.setVisibility("a", "visible");
+    await settle();
+    streams[0]?.send({ type: "result", key: "a", result: result(1), revision: 2 });
+    expect(runs.snapshot("a")).toMatchObject({ run: { status: "done" }, outOfDate: true });
+    expect(told).toEqual(["a"]);
+
+    // Read again, the card's key and revision change, and it runs for the revision it shows.
+    runs.plan([{ ...planned, key: `${planned.key}+2`, revision: 2 }], {});
+    await settle();
+    streams[1]?.send({ type: "result", key: "a", result: result(2), revision: 2 });
+    expect(runs.snapshot("a")).toMatchObject({ run: { status: "done" }, outOfDate: false });
+    expect(told).toEqual(["a"]);
+  });
+
   it("never asks for a card that left the plan, though a refresh makes its answer stale", async () => {
     const { runs, streams } = runner();
     runs.plan([card("a", [{ id: "required", value: "Paid" }]), card("b")], {

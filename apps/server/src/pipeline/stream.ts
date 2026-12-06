@@ -48,8 +48,11 @@ export interface StreamOptions {
 export interface RunStream {
   /** Writes one event; resolves once it is queued within the stream's bound. */
   emit(event: RunEvent): Promise<void>;
-  /** Writes a result under `key`: whole when small, in pieces when large. */
-  result(result: ResultSet, key?: string): Promise<void>;
+  /**
+   * Writes a result under `key`: whole when small, in pieces when large.
+   * `revision` is that of the saved question that ran, if one did.
+   */
+  result(result: ResultSet, key?: string, revision?: number): Promise<void>;
   /** Says what the run of `key` is doing, for heartbeats; null once it has finished. */
   state(key: string, state: RunState | null): void;
 }
@@ -125,8 +128,8 @@ export function eventStream(
 
   const stream: RunStream = {
     emit,
-    async result(result, key) {
-      for (const piece of pieces(result, key)) {
+    async result(result, key, revision) {
+      for (const piece of pieces(result, key, revision)) {
         if (!open) return;
         await emit(piece);
         // The event loop turns between pieces, whatever the client's pace.
@@ -204,17 +207,19 @@ export function eventStream(
 /**
  * The events a result is written as: one `result` when small; else its
  * columns' values in slices of about `PIECE_BYTES`, then the `result` with
- * no values. Made one at a time, as they are written.
+ * no values. Made one at a time, as they are written. The `result` carries
+ * `revision` when given.
  */
-export function* pieces(result: ResultSet, key?: string): Generator<RunEvent> {
+export function* pieces(result: ResultSet, key?: string, revision?: number): Generator<RunEvent> {
   const keyed = key === undefined ? {} : { key };
+  const revised = revision === undefined ? {} : { revision };
   let total = 0;
   for (const data of result.data) {
     total += dataBytes(data, PIECE_BYTES - total);
     if (total >= PIECE_BYTES) break;
   }
   if (total < PIECE_BYTES) {
-    yield { type: "result", ...keyed, result };
+    yield { type: "result", ...keyed, result, ...revised };
     return;
   }
   for (const [column, data] of result.data.entries()) {
@@ -238,7 +243,7 @@ export function* pieces(result: ResultSet, key?: string): Generator<RunEvent> {
       }
     }
   }
-  yield { type: "result", ...keyed, result: { ...result, data: [] } };
+  yield { type: "result", ...keyed, result: { ...result, data: [] }, ...revised };
 }
 
 /** About how many bytes a column's values take, counting no further than `limit`. */

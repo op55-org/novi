@@ -3,6 +3,7 @@ import type {
   CardQuestion,
   CardWiring,
   Dashboard,
+  OwnedQuestion,
   Parameter,
   ParameterTarget,
   Tab,
@@ -46,7 +47,14 @@ export interface EditorState {
 
 /** A card to add, before it has a place. */
 export type NewCard =
-  | { kind: "question"; questionId: string; question: CardQuestion; wiring?: CardWiring[] }
+  | {
+      kind: "question";
+      questionId: string;
+      question: CardQuestion;
+      wiring?: CardWiring[];
+      /** The question, when it is one the dashboard makes with this card. */
+      owned?: OwnedQuestion;
+    }
   | { kind: "text"; text: string }
   | { kind: "heading"; text: string }
   | { kind: "link"; url: string; title?: string };
@@ -77,6 +85,23 @@ export type EditorAction =
       question: CardQuestion;
       wiring: CardWiring[];
     }
+  /**
+   * One of the dashboard's own questions changed: its cards show it as
+   * `shown`, with the wiring that still fits it (by card id). It keeps the
+   * revision it was read at.
+   */
+  | {
+      type: "change-owned";
+      question: Omit<OwnedQuestion, "revision">;
+      shown: CardQuestion;
+      wiring: ReadonlyMap<string, CardWiring[]>;
+    }
+  /**
+   * A question read again (it changed under its cards): every card that
+   * shows it shows it as read now, in every draft of the history and in
+   * what is saved. Not a change of the person's, so not a step of undo.
+   */
+  | { type: "question-read"; questionId: string; question: CardQuestion }
   | { type: "duplicate-card"; id: string; newId: string }
   | { type: "remove-card"; id: string }
   | { type: "add-tab"; id: string; name: string; firstName: string }
@@ -268,7 +293,11 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
                 ...(action.card.title ? { title: action.card.title } : {}),
               }
             : { ...base, kind: action.card.kind, text: action.card.text };
-      return step(state, { ...draft, cards: [...draft.cards, card] });
+      const owned = action.card.kind === "question" ? action.card.owned : undefined;
+      const questions = owned
+        ? [...draft.questions.filter((question) => question.id !== owned.id), owned]
+        : draft.questions;
+      return step(state, { ...draft, cards: [...draft.cards, card], questions });
     }
     case "change-card": {
       const next = mapCards(draft, (card) => {
@@ -308,6 +337,41 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
           : card,
       );
       return step(state, next);
+    }
+    case "change-owned": {
+      const changed = action.question;
+      if (!draft.questions.some((question) => question.id === changed.id)) return state;
+      return step(state, {
+        ...draft,
+        questions: draft.questions.map((question) =>
+          question.id === changed.id
+            ? {
+                ...changed,
+                ...(question.revision === undefined ? {} : { revision: question.revision }),
+              }
+            : question,
+        ),
+        cards: mapCards(draft, (card) =>
+          card.kind === "question" && card.questionId === changed.id
+            ? { ...card, question: action.shown, wiring: action.wiring.get(card.id) ?? card.wiring }
+            : card,
+        ).cards,
+      });
+    }
+    case "question-read": {
+      const read = (each: DashboardDraft): DashboardDraft =>
+        mapCards(each, (card) =>
+          card.kind === "question" && card.questionId === action.questionId
+            ? { ...card, question: action.question }
+            : card,
+        );
+      return {
+        ...state,
+        saved: read(state.saved),
+        past: state.past.map(read),
+        present: read(state.present),
+        future: state.future.map(read),
+      };
     }
     case "duplicate-card": {
       const card = draft.cards.find((candidate) => candidate.id === action.id);

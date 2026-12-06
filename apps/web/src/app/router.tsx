@@ -127,19 +127,25 @@ const trashRoute = createRoute({
 const draftSearch = (q: unknown): string | undefined =>
   typeof q === "string" && q !== "" ? q : undefined;
 
-/** The dashboard a new question is built for, which it is saved to and goes back to. */
-const dashboardSearch = (id: unknown): string | undefined =>
+/**
+ * An id in the address's search, as the server makes them; anything else
+ * is dropped. A new question's address has two: the dashboard it is built
+ * for, which it goes back to, and the question of that dashboard's own
+ * being changed.
+ */
+const idSearch = (id: unknown): string | undefined =>
   typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
 
 const newQuestionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/new",
   validateSearch: (
-    search: { mode?: "sql"; q?: string; dashboard?: string } & SearchSchemaInput,
+    search: { mode?: "sql"; q?: string; dashboard?: string; owned?: string } & SearchSchemaInput,
   ) => ({
     mode: search.mode === "sql" ? ("sql" as const) : undefined,
     q: draftSearch(search.q),
-    dashboard: dashboardSearch(search.dashboard),
+    dashboard: idSearch(search.dashboard),
+    owned: search.dashboard === undefined ? undefined : idSearch(search.owned),
   }),
   component: lazyRouteComponent(() => import("../features/questions/index.tsx"), "NewQuestionPage"),
 });
@@ -253,10 +259,6 @@ const people = () => import("../features/admin/people/index.ts");
 const groups = () => import("../features/admin/groups/index.ts");
 const permissions = () => import("../features/admin/permissions/index.ts");
 const settings = () => import("../features/admin/settings/index.ts");
-
-/** An id in the address's search, as the server makes them; anything else is dropped. */
-const idSearch = (id: unknown): string | undefined =>
-  typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
 
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,

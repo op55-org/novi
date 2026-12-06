@@ -3,6 +3,10 @@ import {
   cardQuestionSchema,
   cardWiringSchema,
   dashboardDocumentSchema,
+  type OwnedQuestion,
+  ownedQuestionSchema,
+  type QueryColumn,
+  queryColumnSchema,
 } from "@novi/core";
 import type { KeptWork } from "../../app/keep.ts";
 import type { DashboardDraft } from "./document.ts";
@@ -55,6 +59,67 @@ export function clearStashedEdit(keep: KeptWork, dashboardId: string): void {
   keep.remove(key(dashboardId));
 }
 
+/**
+ * The dashboard's own question as the person left it on the question page,
+ * for the dashboard's draft: one to add on a new card, or one of its own
+ * changed. Nothing is saved until the dashboard is.
+ */
+export interface ReturnedQuestion {
+  question: Omit<OwnedQuestion, "revision">;
+  /** Its columns, as the question page described them, for drawing its card before it runs. */
+  resultColumns: QueryColumn[];
+}
+
+/** A kept question, read as any outside input is; null when it does not read as one. */
+function readReturned(json: unknown): (ReturnedQuestion & { at: number }) | null {
+  if (typeof json !== "object" || json === null) return null;
+  const kept = json as Record<string, unknown>;
+  const question = ownedQuestionSchema.omit({ revision: true }).safeParse(kept.question);
+  if (!question.success || typeof kept.at !== "number" || !Array.isArray(kept.resultColumns)) {
+    return null;
+  }
+  const resultColumns: QueryColumn[] = [];
+  for (const column of kept.resultColumns) {
+    const read = queryColumnSchema.safeParse(column);
+    if (!read.success) return null;
+    resultColumns.push(read.data);
+  }
+  return { question: question.data, resultColumns, at: kept.at };
+}
+
+const returnKey = (dashboardId: string) => `dashboard-return.${dashboardId}`;
+
+/** Keeps a question for its dashboard to take; whether it was kept anywhere. */
+export function returnQuestion(
+  keep: KeptWork,
+  dashboardId: string,
+  returned: ReturnedQuestion,
+): boolean {
+  return keep.put(returnKey(dashboardId), { ...returned, at: Date.now() });
+}
+
+/** The question kept for a dashboard, if it is the one named, and forgets it. */
+export function takeReturnedQuestion(
+  keep: KeptWork,
+  dashboardId: string,
+  questionId: string,
+): ReturnedQuestion | null {
+  const read = readReturned(keep.get(returnKey(dashboardId), HOUR));
+  if (!read || read.question.id !== questionId || Date.now() - read.at > HOUR) return null;
+  keep.remove(returnKey(dashboardId));
+  return { question: read.question, resultColumns: read.resultColumns };
+}
+
+/** One of the dashboard's own questions as its kept changes have it; null when they do not. */
+export function stashedQuestion(
+  keep: KeptWork,
+  dashboardId: string,
+  questionId: string,
+): OwnedQuestion | null {
+  const kept = peekStashedEdit(keep, dashboardId);
+  return kept?.draft.questions.find((question) => question.id === questionId) ?? null;
+}
+
 /** A draft as kept: the document's schema for what is saved, and each question card's question. */
 function readDraft(json: unknown): DashboardDraft | null {
   if (typeof json !== "object" || json === null) return null;
@@ -71,6 +136,7 @@ function readDraft(json: unknown): DashboardDraft | null {
       const { question: _question, ...rest } = card;
       return rest;
     }),
+    questions: draft.questions,
   });
   if (!document.success) return null;
   const questions = draft.cards.every(
@@ -81,5 +147,5 @@ function readDraft(json: unknown): DashboardDraft | null {
         Array.isArray(card.wiring) &&
         card.wiring.every((wire) => cardWiringSchema.safeParse(wire).success)),
   );
-  return questions ? draft : null;
+  return questions ? { ...draft, questions: document.data.questions ?? [] } : null;
 }

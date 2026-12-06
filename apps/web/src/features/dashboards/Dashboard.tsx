@@ -1,15 +1,20 @@
 import {
+  type CardWiring,
   type Dashboard,
   type DownloadFormat,
   dashboardRoutes,
   type Item,
   isNoviError,
   newId,
+  type OwnedQuestion,
   type Parameter,
   type ParameterValue,
+  type Question,
+  questionRoutes,
   type ResultColumn,
   routeUrl,
   runRoutes,
+  type CardQuestion as ShownQuestion,
 } from "@novi/core";
 import { applyParameters, type Drill, drills, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -89,6 +94,7 @@ import {
   documentOf,
   type QuestionCard as QuestionCardData,
   sameDraft,
+  unsavedQueries,
 } from "./document.ts";
 import {
   type EditorState,
@@ -116,14 +122,28 @@ import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import type { ReplacedThing } from "./merge.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
-import { canExplore, fetchCardQuestion, useCardQuestions } from "./questions.ts";
+import {
+  type CardQuestion,
+  canExplore,
+  draftQuestion,
+  fetchCardQuestion,
+  useCardQuestions,
+  withMetadata,
+} from "./questions.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
-import { clearStashedEdit, peekStashedEdit, stashEdit } from "./stash.ts";
+import {
+  clearStashedEdit,
+  peekStashedEdit,
+  type ReturnedQuestion,
+  stashEdit,
+  takeReturnedQuestion,
+} from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   autoWire,
   clickFilters,
+  sameTarget,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -228,7 +248,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
 
   // -- Running --
-  const [runner] = useState(() => new DashboardRunner(dashboard.id));
+  // An answer for another revision of a card's question than it shows: the question is read again.
+  const otherRevision = useRef<(cardId: string) => void>(() => undefined);
+  const [runner] = useState(
+    () =>
+      new DashboardRunner(dashboard.id, {
+        onOtherRevision: (cardId) => otherRevision.current(cardId),
+      }),
+  );
   const [tracker] = useState(
     () => new VisibilityTracker((id, visibility) => runner.setVisibility(id, visibility)),
   );
@@ -265,14 +292,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [savedCards, parametersById, values],
   );
+  // The dashboard's own questions this draft made or changed answer with their query until saved.
+  const unsaved = useMemo(
+    () => unsavedQueries(draft, dashboard.questions),
+    [draft.questions, dashboard.questions],
+  );
   const routeOf = useCallback(
     (card: QuestionCardData): CardRoute => {
+      const query = unsaved.get(card.questionId);
+      if (query) return { kind: "query", query };
       const saved = savedCards.get(card.id);
       return saved?.kind === "question" && saved.questionId === card.questionId
         ? { kind: "card" }
         : { kind: "question", questionId: card.questionId };
     },
-    [savedCards],
+    [savedCards, unsaved],
   );
   const plan = useMemo(() => {
     const planned: PlannedCard[] = [];
@@ -288,7 +322,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         parameters: dashboard.parameters,
         values: runValues,
       });
-      planned.push({ id: card.id, route, key });
+      const revision =
+        route.kind !== "query" && keyed.question.available ? keyed.question.revision : undefined;
+      planned.push({ id: card.id, route, key, revision });
     }
     return planned;
   }, [shown, missingFor, routeOf, savedCards, dashboard.parameters, runValues]);
@@ -315,7 +351,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
   // Read once the first answers are in, so these reads never queue ahead of the cards' run.
   const settled = useSettled(runner);
-  const cardQuestions = useCardQuestions(questionIds, editing || settled);
+  const localQuestions = useMemo(() => {
+    const local = new Map<string, Question>();
+    for (const owned of draft.questions) {
+      if (!unsaved.has(owned.id)) continue;
+      const card = draft.cards.find(
+        (each) => each.kind === "question" && each.questionId === owned.id,
+      );
+      const columns =
+        card?.kind === "question" && card.question.available ? card.question.resultColumns : [];
+      local.set(owned.id, draftQuestion(owned, dashboard.id, columns));
+    }
+    return local;
+  }, [draft.questions, draft.cards, unsaved, dashboard.id]);
+  const cardQuestions = useCardQuestions(questionIds, editing || settled, localQuestions);
 
   // -- Editing --
   const [panel, setPanel] = useState<Panel>(null);
@@ -459,7 +508,55 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       });
       return;
     }
+    await place(added, shownOf(added.question), replacing === undefined ? {} : { replacing });
+  };
+
+  /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
+  const shownOf = (question: Question): ShownQuestion => ({
+    available: true,
+    name: question.name,
+    description: question.description,
+    queryType: question.query.type,
+    datasourceId: question.datasourceId,
+    visualization: question.visualization,
+    resultColumns: question.resultColumns,
+    ownedByDashboard: question.dashboardId === dashboard.id,
+    canEdit: question.dashboardId === dashboard.id ? dashboard.actions.edit : question.actions.edit,
+    revision: question.revision,
+  });
+
+  // A card answered for another revision of its question: the dashboard and the question are read
+  // again, so its cards show the question as it is and run for it.
+  otherRevision.current = (cardId) => {
+    const card = latestState.current.present.cards.find((each) => each.id === cardId);
+    if (card?.kind !== "question") return;
+    void queryClient.invalidateQueries({
+      queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+    });
+    const read = apiQuery(questionRoutes.get, { params: { id: card.questionId } });
+    void queryClient
+      .invalidateQueries({ queryKey: read.queryKey })
+      .then(() => queryClient.fetchQuery(read))
+      .then(
+        (question) =>
+          dispatch({ type: "question-read", questionId: question.id, question: shownOf(question) }),
+        // Unread, the card keeps its answer marked out of date.
+        () => undefined,
+      );
+  };
+
+  /**
+   * Places a question on a new card, or on a card in place of its question,
+   * wired to the filters as the cards already wired to them are. `owned` is
+   * a question the dashboard makes with the card.
+   */
+  const place = async (
+    added: CardQuestion & { failed?: unknown },
+    shownQuestion: ShownQuestion,
+    options: { replacing?: string; owned?: OwnedQuestion },
+  ) => {
     const { question } = added;
+    const replacing = options.replacing;
     // The dashboard as it is now: the person may have gone on editing while the question came.
     const present = latestState.current.present;
     const wiredCards = present.cards.filter(
@@ -483,17 +580,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tone: "error",
       });
     }
-    const shownQuestion = {
-      available: true as const,
-      name: question.name,
-      description: question.description,
-      queryType: question.query.type,
-      datasourceId: question.datasourceId,
-      visualization: question.visualization,
-      resultColumns: question.resultColumns,
-      ownedByDashboard: question.dashboardId === dashboard.id,
-      canEdit: question.canEdit,
-    };
     if (replacing) {
       dispatch({
         type: "replace-question",
@@ -523,10 +609,70 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       type: "add-card",
       id,
       tabId,
-      card: { kind: "question", questionId: question.id, question: shownQuestion, wiring },
+      card: {
+        kind: "question",
+        questionId: question.id,
+        question: shownQuestion,
+        wiring,
+        ...(options.owned ? { owned: options.owned } : {}),
+      },
       size: DEFAULT_SIZES[cardShape(registry, probe)],
     });
     setFocusCard(id);
+  };
+
+  /**
+   * A question of the dashboard's own, back from the question page: a new
+   * one goes on a new card; a changed one changes on its cards, which keep
+   * the wires that still fit it. Either is saved with the dashboard.
+   */
+  const takeOwned = async (returned: ReturnedQuestion) => {
+    const present = latestState.current.present;
+    const before = present.questions.find((question) => question.id === returned.question.id);
+    const owned: OwnedQuestion = {
+      ...returned.question,
+      ...(before?.revision === undefined ? {} : { revision: before.revision }),
+    };
+    const added = await withMetadata(
+      queryClient,
+      draftQuestion(owned, dashboard.id, returned.resultColumns),
+    );
+    const shown: ShownQuestion = {
+      available: true,
+      name: owned.name,
+      description: owned.description,
+      queryType: owned.query.type,
+      datasourceId: owned.query.datasourceId,
+      visualization: owned.visualization,
+      resultColumns: returned.resultColumns,
+      ownedByDashboard: true,
+      canEdit: true,
+      // Not saved yet, it runs as its query, which no revision is asked of.
+      revision: owned.revision ?? 1,
+    };
+    const showing = latestState.current.present.cards.filter(
+      (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,
+    );
+    if (!before || showing.length === 0) {
+      await place(added, shown, { owned });
+      return;
+    }
+    const parameters = latestState.current.present.parameters;
+    const fits = (wire: CardWiring) => {
+      const parameter = parameters.find((each) => each.id === wire.parameterId);
+      // Without its metadata nothing can be judged here; the save judges every wire.
+      if (!parameter || (owned.query.type === "structured" && !added.metadata)) return true;
+      return targetsFor(added.question, added.metadata, parameter.type).some((choice) =>
+        sameTarget(choice.target, wire.target),
+      );
+    };
+    dispatch({
+      type: "change-owned",
+      question: returned.question,
+      shown,
+      wiring: new Map(showing.map((card) => [card.id, card.wiring.filter(fits)])),
+    });
+    setFocusCard(showing[0]?.id ?? null);
   };
 
   const addContent = (kind: "text" | "heading") => {
@@ -536,7 +682,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // The page is left only once the draft is kept somewhere to come back to.
-  const newQuestion = () => {
+  const keepForQuestion = (): boolean => {
     const kept = stashEdit(keep, dashboard.id, {
       revision: state.revision,
       base: state.saved,
@@ -550,19 +696,43 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         ),
         tone: "error",
       });
-      return;
     }
+    return kept;
+  };
+  const newQuestion = () => {
+    if (!keepForQuestion()) return;
     void navigate({
       to: "/question/new",
       search: { dashboard: dashboard.id },
       ignoreBlocker: true,
     });
   };
+  /** Opens one of the dashboard's own questions on the question page, as this draft has it. */
+  const editOwned = (cardId: string) => {
+    const present = latestState.current.present;
+    const card = present.cards.find((each) => each.id === cardId);
+    const owned =
+      card?.kind === "question"
+        ? present.questions.find((question) => question.id === card.questionId)
+        : undefined;
+    if (owned?.query.type !== "structured" || !keepForQuestion()) return;
+    void navigate({
+      to: "/question/new",
+      search: {
+        q: draftAddress(keep, { query: owned.query, visualization: owned.visualization }),
+        dashboard: dashboard.id,
+        owned: owned.id,
+      },
+      ignoreBlocker: true,
+    });
+  };
 
-  // Back from building a question for this dashboard: it is placed.
+  // Back from building a question for this dashboard: it is placed, or its cards changed.
   const added = typeof search.add === "string" ? search.add : null;
+  const taken = useRef<string | null>(null);
   useEffect(() => {
-    if (!added) return;
+    if (!added || taken.current === added) return;
+    taken.current = added;
     if (!editing) setEditing(true);
     void navigate({
       to: ".",
@@ -572,7 +742,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       },
       replace: true,
     });
-    if (!draft.cards.some((card) => card.kind === "question" && card.questionId === added)) {
+    const returned = takeReturnedQuestion(keep, dashboard.id, added);
+    if (returned) void takeOwned(returned);
+    else if (!draft.cards.some((card) => card.kind === "question" && card.questionId === added)) {
       void addQuestion({ id: added });
     }
   }, [added]);
@@ -725,8 +897,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // The page's actions as cards see them: one object, reading the page's latest state.
-  const latest = useRef({ onClick, onDownload, editing });
-  latest.current = { onClick, onDownload, editing };
+  const latest = useRef({ onClick, onDownload, editOwned, editing });
+  latest.current = { onClick, onDownload, editOwned, editing };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
@@ -737,6 +909,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       },
       openVisualization: (cardId) => setPanel({ kind: "visualization", cardId }),
       replaceQuestion: (cardId) => setPicker({ mode: "replace", cardId }),
+      editQuestion: (cardId) => latest.current.editOwned(cardId),
       announce: setAnnouncement,
     }),
     [],
@@ -941,7 +1114,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         icon={fullScreen.on ? <Minimize /> : <Maximize />}
         onClick={fullScreen.toggle}
       />
-      {dashboard.canEdit && !phone ? (
+      {dashboard.actions.edit && !phone ? (
         <Button
           icon={<Pencil aria-hidden />}
           onClick={startEditing}
@@ -1001,7 +1174,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         title={t("Nothing here yet.")}
         headingLevel={2}
         action={
-          dashboard.canEdit && !phone ? (
+          dashboard.actions.edit && !phone ? (
             <Button
               variant="primary"
               icon={<Plus aria-hidden />}

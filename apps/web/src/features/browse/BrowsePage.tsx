@@ -1,7 +1,6 @@
 import "./browse.css";
-import type { DatasourceSummary } from "@novi/core";
-import { useQuery } from "@tanstack/react-query";
-import { useMe } from "../../api/index.ts";
+import { type DatasourceSummary, metadataRoutes } from "@novi/core";
+import { useListParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -12,10 +11,11 @@ import {
   LinkList,
   LinkListItem,
   Loading,
+  LoadMore,
   PageHeader,
   SkeletonText,
 } from "../../ui/index.ts";
-import { tablesQuery, useDatasources } from "../questions/metadata.ts";
+import { useDatasources } from "../questions/metadata.ts";
 import { rememberTable } from "../questions/recent.ts";
 import { newQuestionSearch, queryableTables } from "../questions/start.ts";
 
@@ -71,8 +71,14 @@ const rowFormat = () =>
   new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 });
 
 function Source({ source }: { source: DatasourceSummary }) {
-  const tables = useQuery({ ...tablesQuery(source.id), enabled: source.access.canQuery });
-  const listed = queryableTables(tables.data?.tables ?? []);
+  // Read a part at a time; a part may hold none the person can build on while more remain.
+  const tables = useListParts(
+    metadataRoutes.tableList,
+    { params: { id: source.id }, query: {} },
+    (answer) => queryableTables(answer.tables),
+    { enabled: source.access.canQuery },
+  );
+  const listed = tables.items;
   const headingId = `browse-${source.id}`;
   return (
     <section className="browse__source" aria-labelledby={headingId}>
@@ -90,12 +96,12 @@ function Source({ source }: { source: DatasourceSummary }) {
         <Loading label={t("Loading tables")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : tables.isError ? (
+      ) : tables.error ? (
         <ErrorState
           size="compact"
           title={t("Novi could not list this data source's tables")}
           error={tables.error}
-          onRetry={() => void tables.refetch()}
+          onRetry={tables.refetch}
           headingLevel={3}
         />
       ) : listed.length === 0 ? (
@@ -134,6 +140,9 @@ function Source({ source }: { source: DatasourceSummary }) {
           ))}
         </LinkList>
       )}
+      {source.access.canQuery && listed.length > 0 ? (
+        <LoadMore hasMore={tables.hasMore} onMore={tables.loadMore} loading={tables.loadingMore} />
+      ) : null}
     </section>
   );
 }

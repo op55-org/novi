@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
-import { parameterSchema, parameterTargetSchema } from "../query.ts";
+import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
+import { contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
   idParamsSchema,
   instantSchema,
-  okSchema,
   personSummarySchema,
   safeUrlSchema,
 } from "./common.ts";
@@ -17,8 +17,9 @@ import { visualizationSchema } from "./questions.ts";
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
  * filter bar) wired to question cards. A dashboard is read and saved as one
- * document; saving sends the revision it was read at, and a save over a
- * newer one is refused with `conflict`.
+ * document; every change (a save, a move, the trash, a restore) sends the
+ * revision it was read at and raises it, and a change over a newer one is
+ * refused with `conflict`.
  */
 
 /** Columns of the dashboard grid. */
@@ -102,10 +103,37 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     /** Whether it belongs to this dashboard rather than to a collection. */
     ownedByDashboard: z.boolean(),
     canEdit: z.boolean(),
+    /** The question's revision: a card's answer for another revision is out of date. */
+    revision: z.number().int().min(1),
   }),
   z.strictObject({ available: z.literal(false) }),
 ]);
 export type CardQuestion = z.infer<typeof cardQuestionSchema>;
+
+/**
+ * A question that belongs to the dashboard, as the dashboard's document
+ * reads and saves it. It is made, changed, and put in the trash only by
+ * the dashboard's save, so discarding the dashboard's changes discards
+ * its changes too.
+ */
+export const ownedQuestionSchema = z.strictObject({
+  /** Made by the client (`newId()`) for a question this save makes, so cards can show it. */
+  id: idSchema,
+  name: entityNameSchema,
+  description: descriptionSchema,
+  query: querySchema,
+  visualization: visualizationSchema,
+  /** The revision read; absent for a question this save makes. */
+  revision: z.number().int().min(1).optional(),
+});
+export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
+
+/**
+ * The most a dashboard's document may take without the questions that
+ * belong to it (each is held to `MAX_QUESTION_BYTES`), as JSON; a
+ * dashboard that needs more is refused, saying so.
+ */
+export const MAX_DASHBOARD_BYTES = 1024 * 1024;
 
 /** A card as the dashboard document returns it. */
 export const cardSchema = z.discriminatedUnion("kind", [
@@ -137,14 +165,16 @@ export const dashboardSchema = z.strictObject({
   parameters: z.array(parameterSchema),
   tabs: z.array(tabSchema),
   cards: z.array(cardSchema),
+  /** The questions that belong to it, shown by its cards, that the person may see. */
+  questions: z.array(ownedQuestionSchema),
   revision: z.number().int().min(1),
   archived: z.boolean(),
   createdBy: personSummarySchema.nullable(),
   updatedBy: personSummarySchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
-  /** May save the document, move it, and trash it. */
-  canEdit: z.boolean(),
+  /** What the person may do to it; `edit` and `rename` are saving the document. */
+  actions: contentActionsSchema,
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
@@ -153,6 +183,13 @@ export type Dashboard = z.infer<typeof dashboardSchema>;
  * it are removed. A card whose question the person may not see keeps its
  * question, overrides, and wiring whatever the client sends; only its place
  * changes, or it is removed.
+ *
+ * `questions` are the questions that belong to the dashboard, each shown
+ * by a card: one without a revision is made; one whose document differs
+ * from what is stored is changed, refused with `conflict` when it changed
+ * since its revision; one left out is kept as it is. A question that
+ * belonged to the dashboard at the revision read and that no card shows
+ * any more goes to the trash.
  */
 export const dashboardDocumentSchema = z.strictObject({
   revision: z.number().int().min(1),
@@ -161,8 +198,31 @@ export const dashboardDocumentSchema = z.strictObject({
   parameters: z.array(parameterSchema).max(50),
   tabs: z.array(tabSchema).max(50),
   cards: z.array(cardInputSchema).max(500),
+  questions: z.array(ownedQuestionSchema).max(500).optional(),
 });
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
+
+/** The version of the snapshot format below; a snapshot of another is refused, not guessed at. */
+export const DASHBOARD_SNAPSHOT_VERSION = 1;
+
+/**
+ * A dashboard as one revision of it was saved: its public document (the
+ * cards as saved, with every card's question, overrides, and wiring), the
+ * same at every revision, creation included.
+ */
+export const dashboardSnapshotSchema = z.strictObject({
+  version: z.literal(DASHBOARD_SNAPSHOT_VERSION),
+  name: z.string(),
+  description: z.string().nullable(),
+  collectionId: idSchema,
+  parameters: z.array(parameterSchema),
+  tabs: z.array(tabSchema),
+  cards: z.array(cardInputSchema),
+  /** The questions that belong to it, shown by its cards, each at the revision it then had. */
+  questions: z.array(ownedQuestionSchema.required({ revision: true })),
+  archived: z.boolean(),
+});
+export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;
 
 export const dashboardRoutes = {
   create: defineRoute({
@@ -197,7 +257,7 @@ export const dashboardRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/move",
     params: idParamsSchema,
-    body: z.strictObject({ collectionId: idSchema }),
+    body: z.strictObject({ revision: z.number().int().min(1), collectionId: idSchema }),
     response: dashboardSchema,
     summary: "Moves a dashboard, with the questions that belong to it, to another collection.",
   }),
@@ -205,14 +265,16 @@ export const dashboardRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/trash",
     params: idParamsSchema,
-    response: okSchema,
-    summary: "Moves a dashboard to the trash.",
+    body: z.strictObject({ revision: z.number().int().min(1) }),
+    response: dashboardSchema,
+    summary: "Moves a dashboard, with the questions that belong to it, to the trash.",
   }),
   restore: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards/:id/restore",
     params: idParamsSchema,
+    body: z.strictObject({ revision: z.number().int().min(1) }),
     response: dashboardSchema,
-    summary: "Takes a dashboard out of the trash.",
+    summary: "Takes a dashboard out of the trash. Refused while its collection is in the trash.",
   }),
 };

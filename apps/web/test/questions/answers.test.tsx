@@ -235,3 +235,38 @@ describe("an answer and the question that produced it", () => {
     expect(await screen.findByRole("menu")).toBeDefined();
   });
 });
+
+describe("an answer for another revision of the saved question", () => {
+  useBoxes(1200, 800);
+
+  it("is out of date and takes no clicks; the question is read again and run for it", async () => {
+    const api = shop();
+    // Someone saves the question again before its run answers: the answer is for their revision.
+    api.runsGate.close();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    const stored = api.questions.get(ID);
+    if (!stored) throw new Error("No question.");
+    api.questions.set(ID, { ...stored, revision: 2, description: "Theirs" });
+    api.runsGate.release();
+    // The run for the revision read again is slow to come.
+    api.runsGate.close();
+
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(api.runs[1]).toMatchObject({ questionId: ID, query: null });
+    // The answer for their revision stays drawn while the page's own comes, and takes no clicks.
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    api.runsGate.release();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Answer" }).getAttribute("aria-busy")).toBeNull(),
+    );
+    expect(document.querySelector(".question-result__stage[data-stale]")).toBeNull();
+    (await chart()).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(await screen.findByRole("menu")).toBeDefined();
+  });
+});

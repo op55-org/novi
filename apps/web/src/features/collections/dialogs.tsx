@@ -13,7 +13,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { ConflictDialog, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -41,6 +41,27 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
       searchRoutes.search,
     ].map((contract) => queryClient.invalidateQueries({ queryKey: apiKey(contract) })),
   ).then(() => undefined);
+}
+
+/** What a change to a listed thing needs of it: its kind, id, and the revision read. */
+type Changed = Pick<Item, "type" | "id" | "revision">;
+
+/** Puts a collection, dashboard, or question in the trash; answers with its new revision. */
+export async function trashItem(item: Changed): Promise<{ revision: number }> {
+  const params = { id: item.id };
+  const body = { revision: item.revision };
+  if (item.type === "collection") return call(collectionRoutes.trash, { params, body });
+  if (item.type === "dashboard") return call(dashboardRoutes.trash, { params, body });
+  return call(questionRoutes.trash, { params, body });
+}
+
+/** Takes a collection, dashboard, or question out of the trash; answers with its new revision. */
+export async function restoreItem(item: Changed): Promise<{ revision: number }> {
+  const params = { id: item.id };
+  const body = { revision: item.revision };
+  if (item.type === "collection") return call(collectionRoutes.restore, { params, body });
+  if (item.type === "dashboard") return call(dashboardRoutes.restore, { params, body });
+  return call(questionRoutes.restore, { params, body });
 }
 
 /**
@@ -184,11 +205,29 @@ export function NewCollectionDialog({
 export interface RenameDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  collection: { id: string; name: string; description: string | null };
+  collection: { id: string; name: string; description: string | null; revision: number };
   onRenamed?: (collection: Collection) => void;
 }
 
-/** Renames a collection and changes its description. */
+/** What the rename dialog changes of a collection, and the revision it read them at. */
+interface RenameBase {
+  name: string;
+  description: string;
+  revision: number;
+}
+
+const renameBase = (collection: RenameDialogProps["collection"]): RenameBase => ({
+  name: collection.name,
+  description: collection.description ?? "",
+  revision: collection.revision,
+});
+
+/**
+ * Renames a collection and changes its description. It keeps the revision
+ * it was opened with and sends only what the person changed, so a change
+ * someone else saved meanwhile is met as a conflict, never overwritten:
+ * the person keeps theirs on top, or takes the other.
+ */
 export function RenameCollectionDialog({
   open,
   onOpenChange,
@@ -199,30 +238,96 @@ export function RenameCollectionDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const save = useSubmit();
+  const [base, setBase] = useState<RenameBase>(() => renameBase(collection));
   const [name, setName] = useState(collection.name);
   const [description, setDescription] = useState(collection.description ?? "");
   const [tried, setTried] = useState(false);
+  const [theirs, setTheirs] = useState<Collection | null>(null);
 
   // The server's values are taken when the dialog opens or its collection
-  // changes, never while it is open: a background read leaves what is typed.
+  // changes, never while it is open: a background read leaves what is typed
+  // and the revision it was opened with.
   const opening = open ? collection.id : null;
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   if (opening !== openedFor) {
     setOpenedFor(opening);
     if (opening !== null) {
+      setBase(renameBase(collection));
       setName(collection.name);
       setDescription(collection.description ?? "");
       setTried(false);
+      setTheirs(null);
     }
   }
 
   const close = () => {
     save.end();
+    setTheirs(null);
     onOpenChange(false);
   };
 
   const nameError =
     tried && name.trim() === "" ? t("A name is needed.") : bodyError(save.error, "name");
+  const conflict = isNoviError(save.error) && save.error.code === "conflict";
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    if (name.trim() === "") return;
+    const id = collection.id;
+    const sent = { name: name.trim(), description: description.trim() };
+    const changes = {
+      ...(sent.name !== base.name ? { name: sent.name } : {}),
+      ...(sent.description !== base.description.trim()
+        ? { description: sent.description || null }
+        : {}),
+    };
+    if (Object.keys(changes).length === 0) {
+      close();
+      return;
+    }
+    const body = { revision: base.revision, ...changes };
+    void save.run(
+      async (attempt) => {
+        try {
+          return await call(collectionRoutes.update, { params: { id }, body });
+        } catch (error) {
+          // Someone else saved first: their version is read, and the person chooses.
+          if (isNoviError(error) && error.code === "conflict") {
+            const now = await call(
+              collectionRoutes.get,
+              { params: { id } },
+              { signal: attempt.signal },
+            ).catch(() => null);
+            if (now && attempt.current()) setTheirs(now);
+          }
+          throw error;
+        }
+      },
+      {
+        settle: () => invalidateContent(queryClient),
+        done: (saved) => {
+          close();
+          onRenamed?.(saved);
+        },
+        doneAfterLeaving: (saved) => {
+          void invalidateContent(queryClient);
+          toast({
+            tone: "success",
+            title: t("Saved “{name}”", { name: saved.name }),
+            action: {
+              label: t("Open"),
+              onAction: () =>
+                void navigate({
+                  to: "/collection/$id",
+                  params: { id: collectionParam(saved.id) },
+                }),
+            },
+          });
+        },
+      },
+    );
+  };
 
   return (
     <Dialog
@@ -230,39 +335,7 @@ export function RenameCollectionDialog({
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
     >
-      <form
-        className="app-dialog-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          setTried(true);
-          if (name.trim() === "") return;
-          const id = collection.id;
-          const body = { name: name.trim(), description: description.trim() || null };
-          void save.run(() => call(collectionRoutes.update, { params: { id }, body }), {
-            settle: () => invalidateContent(queryClient),
-            done: (saved) => {
-              close();
-              onRenamed?.(saved);
-            },
-            doneAfterLeaving: (saved) => {
-              void invalidateContent(queryClient);
-              toast({
-                tone: "success",
-                title: t("Saved “{name}”", { name: saved.name }),
-                action: {
-                  label: t("Open"),
-                  onAction: () =>
-                    void navigate({
-                      to: "/collection/$id",
-                      params: { id: collectionParam(saved.id) },
-                    }),
-                },
-              });
-            },
-          });
-        }}
-      >
+      <form className="app-dialog-form" noValidate onSubmit={submit}>
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={name}
@@ -278,7 +351,9 @@ export function RenameCollectionDialog({
             rows={2}
           />
         </Field>
-        <DialogError error={save.error && !nameError ? withWhoCanChange(save.error) : null} />
+        <DialogError
+          error={save.error && !nameError && !conflict ? withWhoCanChange(save.error) : null}
+        />
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={save.busy}>
@@ -286,6 +361,33 @@ export function RenameCollectionDialog({
           </Button>
         </DialogFooter>
       </form>
+      <ConflictDialog
+        open={theirs !== null}
+        title={t("Someone else changed this collection")}
+        changed={
+          theirs
+            ? [
+                ...(theirs.name !== base.name ? [t("Name")] : []),
+                ...((theirs.description ?? "") !== base.description ? [t("Description")] : []),
+              ]
+            : undefined
+        }
+        onClose={() => setTheirs(null)}
+        onTakeTheirs={() => {
+          void invalidateContent(queryClient);
+          close();
+        }}
+        onKeepMine={() => {
+          if (!theirs) return;
+          // What the person changed stays theirs; the rest follows the other save.
+          const next = renameBase(theirs);
+          if (name.trim() === base.name) setName(next.name);
+          if (description.trim() === base.description.trim()) setDescription(next.description);
+          setBase(next);
+          save.end();
+          void invalidateContent(queryClient);
+        }}
+      />
     </Dialog>
   );
 }
@@ -293,7 +395,7 @@ export function RenameCollectionDialog({
 export interface MoveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  item: Pick<Item, "type" | "id" | "name" | "collectionId">;
+  item: Pick<Item, "type" | "id" | "name" | "collectionId" | "revision">;
   /** For a collection: its own id and every collection inside it, which it cannot move into. */
   exclude?: ReadonlySet<string>;
   onMoved?: (to: string) => void;
@@ -324,13 +426,16 @@ export function MoveDialog({ open, onOpenChange, item, exclude, onMoved }: MoveD
     onOpenChange(false);
   };
 
+  // Sent over the revision the item was read at: a change since is refused, never undone.
   const send = async (to: string) => {
+    const params = { id: item.id };
+    const revision = item.revision;
     if (item.type === "collection") {
-      await call(collectionRoutes.move, { params: { id: item.id }, body: { parentId: to } });
+      await call(collectionRoutes.move, { params, body: { revision, parentId: to } });
     } else if (item.type === "dashboard") {
-      await call(dashboardRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+      await call(dashboardRoutes.move, { params, body: { revision, collectionId: to } });
     } else {
-      await call(questionRoutes.move, { params: { id: item.id }, body: { collectionId: to } });
+      await call(questionRoutes.move, { params, body: { revision, collectionId: to } });
     }
     return to;
   };

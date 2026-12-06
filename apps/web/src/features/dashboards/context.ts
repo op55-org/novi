@@ -20,6 +20,8 @@ export interface CardActions {
   openVisualization(cardId: string): void;
   /** Asks which saved question a card shows instead. */
   replaceQuestion(cardId: string): void;
+  /** Opens the dashboard's own question a card shows on the question page, to change it. */
+  editQuestion(cardId: string): void;
   /** Says something to assistive technology: where a card moved. */
   announce(text: string): void;
 }

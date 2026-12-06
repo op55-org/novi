@@ -1,4 +1,4 @@
-import { searchRoutes } from "@novi/core";
+import { type Item, searchRoutes } from "@novi/core";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -145,12 +145,19 @@ export function SearchPalette({
 
   const search = useCallback(
     async (text: string, signal: AbortSignal): Promise<Command[]> => {
-      const { items } = await call(
-        searchRoutes.search,
-        { query: { q: text, limit: 8 } },
-        { signal },
-      );
-      return items.map((item) => ({
+      // A part may hold nothing while more remain: read on until there are some, or the end.
+      const items: Item[] = [];
+      let cursor: string | undefined;
+      do {
+        const part = await call(
+          searchRoutes.search,
+          { query: { q: text, limit: 8, ...(cursor ? { cursor } : {}) } },
+          { signal },
+        );
+        items.push(...part.items);
+        cursor = part.nextCursor ?? undefined;
+      } while (items.length === 0 && cursor !== undefined);
+      return items.slice(0, 8).map((item) => ({
         id: `${item.type}:${item.id}`,
         group: t("Found"),
         label: item.name,

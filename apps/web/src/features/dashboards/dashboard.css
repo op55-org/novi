@@ -394,6 +394,11 @@
   min-height: 0;
 }
 
+/* An answer to another revision of the card's question: quieter, until it runs again. */
+.dash-card__body[data-stale] .viz__body {
+  opacity: 0.55;
+}
+
 .dash-card__state {
   display: grid;
   flex: 1;
