@@ -273,6 +273,9 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Reset password** makes a link that works once, for 24 hours, and lets
   the person choose a new password. Their current password works until
   they do.
+- A link is shown once, to copy. Closing its dialog forgets it, and
+  closing it before the link appears stops it being made; make a new one
+  if it is lost.
 - **Sign out everywhere** ends every session they have; they sign in again
   on each device.
 - **Deactivating** someone stops them signing in and ends their sessions.

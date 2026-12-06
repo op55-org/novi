@@ -1,6 +1,5 @@
 import { type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
-import { useMutation } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { formatDateTime } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -15,11 +14,11 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
-import { useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /**
  * One-time links an administrator passes on: an invitation, or a password
- * reset. A link is shown once, to copy; closing the dialog forgets it.
+ * reset. A link is a secret shown once, to copy: it is held only while it
+ * is shown, in no cache, and closing its dialog forgets it.
  */
 
 export type LinkKind = "invitation" | "password-reset";
@@ -80,7 +79,19 @@ export function LinkView({
   );
 }
 
-/** Makes a new invitation or password reset link for a person when opened, and shows it. */
+/** What one opening of a link dialog holds: the link while it is shown, or why it was not made. */
+type Making =
+  | { status: "making" }
+  | { status: "made"; link: OneTimeLink }
+  | { status: "failed"; error: unknown };
+
+/**
+ * Makes a new invitation or password reset link for a person when opened,
+ * and shows it. What is asked for belongs to one person and one opening:
+ * closing the dialog, or opening it for someone else, ends the request and
+ * forgets its answer, so a link that arrives late is never shown, and
+ * never in another person's dialog. The link is held only while shown.
+ */
 export function LinkDialog({
   person,
   kind,
@@ -92,33 +103,30 @@ export function LinkDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"make">();
-  const make = useMutation({
-    mutationFn: () =>
-      call(
-        kind === "invitation" ? userRoutes.invite : userRoutes.passwordReset,
-        { params: { id: person.id } },
-        { signal: leaving() },
-      ),
-  });
-  const { mutateAsync, reset } = make;
-  // A new link replaces the one before it: one request at a time, one per opening.
-  const request = useCallback(
-    () => void once.run("make", () => mutateAsync()).catch(() => undefined),
-    [once.run, mutateAsync],
-  );
-  const asked = useRef(false);
+  const [making, setMaking] = useState<Making>({ status: "making" });
+  // Raised by Try again: a new request for the same opening.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (open && !asked.current) {
-      asked.current = true;
-      request();
-    }
-    if (!open) {
-      asked.current = false;
-      reset();
-    }
-  }, [open, request, reset]);
+    if (!open) return;
+    const controller = new AbortController();
+    setMaking({ status: "making" });
+    call(
+      kind === "invitation" ? userRoutes.invite : userRoutes.passwordReset,
+      { params: { id: person.id } },
+      { signal: controller.signal },
+    ).then(
+      (link) => {
+        if (!controller.signal.aborted) setMaking({ status: "made", link });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setMaking({ status: "failed", error });
+      },
+    );
+    return () => {
+      controller.abort(new DOMException("The link is no longer wanted.", "AbortError"));
+      setMaking({ status: "making" });
+    };
+  }, [open, person.id, kind, attempt]);
   return (
     <Dialog
       open={open}
@@ -129,14 +137,14 @@ export function LinkDialog({
           : t("Password reset for {name}", { name: person.name })
       }
     >
-      {make.data ? (
-        <LinkView link={make.data} kind={kind} onDone={() => onOpenChange(false)} />
-      ) : make.isError ? (
+      {making.status === "made" ? (
+        <LinkView link={making.link} kind={kind} onDone={() => onOpenChange(false)} />
+      ) : making.status === "failed" ? (
         <>
-          <DialogError error={make.error} />
+          <DialogError error={making.error} />
           <DialogFooter>
             <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
-            <Button variant="primary" onClick={request}>
+            <Button variant="primary" onClick={() => setAttempt((count) => count + 1)}>
               {t("Try again")}
             </Button>
           </DialogFooter>

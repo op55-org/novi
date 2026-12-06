@@ -84,10 +84,17 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
   settingsRevision = 0;
+  /** One-time links made so far. */
+  links = 0;
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
-  private holds: { method: string; path: RegExp; waiting: (() => void)[] }[] = [];
+  private holds: {
+    method: string;
+    path: RegExp;
+    waiting: (() => void)[];
+    afterAbort: boolean;
+  }[] = [];
 
   constructor() {
     this.addPerson({ id: ME_ID, name: "Ana Novak", email: "ana@example.com" }, ["Administrators"]);
@@ -186,10 +193,17 @@ export class FakePeopleNovi {
    * Holds the answers to a route until a test sends them, so they can come
    * late and out of order. The fake acts on each request when it arrives,
    * as the server does; only its answer waits. A request whose signal
-   * aborts while its answer waits rejects, as fetch does.
+   * aborts while its answer waits rejects, as fetch does, unless
+   * `afterAbort`: then its answer still comes, so a test can show the page
+   * throws away an answer to a request it no longer wants.
    */
-  hold(method: string, path: RegExp) {
-    const hold = { method, path, waiting: [] as (() => void)[] };
+  hold(method: string, path: RegExp, options: { afterAbort?: boolean } = {}) {
+    const hold = {
+      method,
+      path,
+      waiting: [] as (() => void)[],
+      afterAbort: options.afterAbort === true,
+    };
     this.holds.push(hold);
     return {
       /** How many answers are waiting. */
@@ -230,6 +244,7 @@ export class FakePeopleNovi {
       await new Promise<void>((resolve, reject) => {
         const send = () => resolve();
         hold.waiting.push(send);
+        if (hold.afterAbort) return;
         signal?.addEventListener(
           "abort",
           () => {
@@ -446,8 +461,10 @@ export class FakePeopleNovi {
       if (method === "GET" && !user[2]) return ok(this.detail(person));
       if (method === "PATCH") return this.updatePerson(person, body);
       if (method === "POST" && (user[2] === "/invitation" || user[2] === "/password-reset")) {
+        // Each link its own, naming whose it is, so a test can tell them apart.
+        this.links++;
         return ok({
-          url: `http://novi.test/auth/${user[2] === "/invitation" ? "invitation" : "reset-password"}#token=${"x".repeat(32)}`,
+          url: `http://novi.test/auth/${user[2] === "/invitation" ? "invitation" : "reset-password"}#token=${tokenFor(person.id, this.links)}`,
           expiresAt: "2026-12-12T10:00:00.000Z",
         });
       }
@@ -563,7 +580,7 @@ export class FakePeopleNovi {
     return ok({
       user: this.detail(person),
       invitation: {
-        url: `http://novi.test/auth/invitation#token=${"i".repeat(32)}`,
+        url: `http://novi.test/auth/invitation#token=${tokenFor(person.id, ++this.links)}`,
         expiresAt: "2026-12-12T10:00:00.000Z",
       },
     });
@@ -698,6 +715,11 @@ export class FakePeopleNovi {
     }
     return refuse(404, "not-found", "No such route.");
   }
+}
+
+/** A one-time link's token: the person's id and the link's number, 32 characters. */
+export function tokenFor(userId: string, link: number): string {
+  return `${userId.replaceAll("-", "").slice(-24)}l${String(link).padStart(7, "0")}`;
 }
 
 /** A collection under the top one. */

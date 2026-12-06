@@ -3,7 +3,8 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
-import { FakePeopleNovi, ME_ID } from "./fake.ts";
+import { FakePeopleNovi, ME_ID, tokenFor } from "./fake.ts";
+import { whereHeld } from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -350,6 +351,109 @@ describe("people", () => {
     })) as HTMLInputElement;
     expect(link.value).toContain("/auth/reset-password#token=");
     expect(api.callsTo("POST", /\/password-reset$/)).toHaveLength(1);
+  });
+
+  it("forgets an invitation link once its dialog is closed, keeping it nowhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const { container, queryClient } = openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Dario Ilić");
+    await user.type(within(dialog).getByRole("textbox", { name: "Email" }), "dario@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Invite" }));
+    const link = (await screen.findByRole("textbox", {
+      name: "Invitation link",
+    })) as HTMLInputElement;
+    const token = link.value.split("#token=")[1] ?? "";
+    expect(token).toHaveLength(32);
+    expect(whereHeld(container, queryClient, token)).toContain("the document");
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("link", { name: "Dario Ilić" })).toBeTruthy();
+    expect(whereHeld(container, queryClient, token)).toEqual([]);
+  });
+
+  it("forgets a password reset link once its dialog is closed, keeping it nowhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const { container, queryClient } = openApp(`/admin/people/${mia.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Reset password" }));
+    const link = (await screen.findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    const token = link.value.split("#token=")[1] ?? "";
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(whereHeld(container, queryClient, token)).toEqual([]);
+  });
+
+  it("makes a second person's reset link when the first one's dialog closed on its way", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    const posts = api.hold("POST", /\/password-reset$/);
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const first = await screen.findByRole("dialog", { name: "Password reset for Mia Horvat" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    await user.click(within(first).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Closing ended Mia's request.
+    expect(posts.count()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Lena Kovač" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password reset for Lena Kovač" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    expect(api.callsTo("POST", /\/password-reset$/).map((call) => call.path)).toEqual([
+      `/api/v1/users/${mia.id}/password-reset`,
+      `/api/v1/users/${lena.id}/password-reset`,
+    ]);
+    act(() => posts.end());
+    const link = (await within(dialog).findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    expect(link.value).toContain(tokenFor(lena.id, 2));
+  });
+
+  it("never shows a link that arrives for a closed dialog, in another person's dialog least of all", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const mia = api.addPerson({ name: "Mia Horvat", email: "mia@example.com" });
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    // Answers come even for requests the page ended: the page must throw them away.
+    const posts = api.hold("POST", /\/password-reset$/, { afterAbort: true });
+    const { container, queryClient } = openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Actions for Mia Horvat" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const first = await screen.findByRole("dialog", { name: "Password reset for Mia Horvat" });
+    await waitFor(() => expect(posts.count()).toBe(1));
+    await user.click(within(first).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Actions for Lena Kovač" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password reset for Lena Kovač" });
+    await waitFor(() => expect(posts.count()).toBe(2));
+
+    // Mia's answer arrives first, to a dialog that is now Lena's.
+    act(() => posts.release(0));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const miasToken = tokenFor(mia.id, 1);
+    expect(within(dialog).queryByRole("textbox", { name: "Password reset link" })).toBeNull();
+    expect(whereHeld(container, queryClient, miasToken)).toEqual([]);
+
+    act(() => posts.release(0));
+    const link = (await within(dialog).findByRole("textbox", {
+      name: "Password reset link",
+    })) as HTMLInputElement;
+    expect(link.value).toContain(tokenFor(lena.id, 2));
+    expect(whereHeld(container, queryClient, miasToken)).toEqual([]);
   });
 
   it("lists thousands a part at a time, and searches them", async () => {

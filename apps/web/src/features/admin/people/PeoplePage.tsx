@@ -1,6 +1,6 @@
 import "./people.css";
 import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, UserPlus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { call } from "../../../api/index.ts";
@@ -39,7 +39,7 @@ import { GroupsField } from "./GroupsField.tsx";
 import { LinkView } from "./links.tsx";
 import { membershipsOf } from "./memberships.ts";
 import { usePersonActions } from "./personActions.tsx";
-import { useLeaveSignal, useOneAtATime } from "./saving.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime } from "./saving.tsx";
 
 /** The words for whether a person can sign in. */
 export function statusWords(user: UserDetail): string {
@@ -249,7 +249,9 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
 
 /**
  * Inviting someone: their name, email, and groups, then the link to pass
- * on, shown once. Nobody is emailed: the administrator sends the link.
+ * on, shown once. Nobody is emailed: the administrator sends the link. The
+ * link is held only while it is shown: closing the dialog forgets it, and
+ * the request that made it keeps nothing in a cache.
  */
 function InviteDialog({
   open,
@@ -265,53 +267,54 @@ function InviteDialog({
   const [chosen, setChosen] = useState<string[]>([]);
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<{ name: string; link: OneTimeLink } | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   const leaving = useLeaveSignal();
   const once = useOneAtATime<"invite">();
-  const create = useMutation({
-    mutationFn: (body: { name: string; email: string; groupIds: string[] }) =>
-      call(userRoutes.create, { body }, { signal: leaving() }),
-    onSuccess: async (created) => {
-      setMade({ name: created.user.name, link: created.invitation });
-      await invalidatePeople(queryClient);
-    },
-  });
-  const { reset } = create;
+  const inviting = once.isPending("invite");
   useEffect(() => {
     if (!open) return;
     setName("");
     setEmail("");
     setChosen([]);
     setTried(false);
-    setMade(null);
-    reset();
-  }, [open, reset]);
+    setError(null);
+    // Closing forgets the link.
+    return () => setMade(null);
+  }, [open]);
 
   const server =
-    isNoviError(create.error) && create.error.code === "invalid-request"
-      ? serverFieldErrors(create.error.details, "body")
+    isNoviError(error) && error.code === "invalid-request"
+      ? serverFieldErrors(error.details, "body")
       : {};
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
   const emailError =
     tried && email.trim() === ""
       ? t("An email address is needed.")
       : (server.email ??
-        (isNoviError(create.error) && create.error.code === "conflict"
-          ? create.error.message
-          : undefined));
+        (isNoviError(error) && error.code === "conflict" ? error.message : undefined));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (name.trim() === "" || email.trim() === "") return;
     const body = { name: name.trim(), email: email.trim(), groupIds: chosen };
-    void once.run("invite", () => create.mutateAsync(body)).catch(() => undefined);
+    void once.run("invite", async () => {
+      setError(null);
+      try {
+        const created = await call(userRoutes.create, { body }, { signal: leaving() });
+        setMade({ name: created.user.name, link: created.invitation });
+        await invalidatePeople(queryClient);
+      } catch (caught) {
+        if (!isAbort(caught)) setError(caught);
+      }
+    });
   };
   const fieldError = nameError ?? emailError;
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (create.isPending ? undefined : onOpenChange(next))}
+      onOpenChange={(next) => (inviting ? undefined : onOpenChange(next))}
       title={made ? t("Invitation for {name}", { name: made.name }) : t("Invite someone")}
     >
       {made ? (
@@ -339,12 +342,12 @@ function InviteDialog({
           {groups.data ? (
             <GroupsField groups={groups.data.groups} chosen={chosen} onChange={setChosen} />
           ) : null}
-          <DialogError error={create.isError && !fieldError ? create.error : null} />
+          <DialogError error={error !== null && !fieldError ? error : null} />
           <DialogFooter>
-            <Button onClick={() => onOpenChange(false)} disabled={create.isPending}>
+            <Button onClick={() => onOpenChange(false)} disabled={inviting}>
               {t("Cancel")}
             </Button>
-            <Button type="submit" variant="primary" loading={create.isPending}>
+            <Button type="submit" variant="primary" loading={inviting}>
               {t("Invite")}
             </Button>
           </DialogFooter>
