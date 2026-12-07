@@ -58,8 +58,8 @@ exploration are outside its scope. One installation serves one organization.
 | Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
-| SQL editor | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` (planned) | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -1677,7 +1677,8 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Flow and other | Sankey, radar, candlestick, map of points |
 
 In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports use.
+scheduled reports will use. A drawing can be written as SVG
+(`drawingToSVG`); no screen offers a chart as a picture yet.
 
 ## Dashboards
 
@@ -1823,8 +1824,10 @@ scheduled reports use.
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
-- **OpenID Connect** (authorization code with PKCE): any conforming
-  provider. Each attempt is a short-lived, single-use transaction holding
+- **OpenID Connect** (planned; its tables and the registry's redirect
+  shape exist, the provider, its routes, and its admin screen do not):
+  authorization code with PKCE, with any conforming provider. Each
+  attempt is a short-lived, single-use transaction holding
   its state, nonce, verifier, and return path, bound to the browser. An
   identity is (provider, subject); it is **never linked to an existing
   account by email**. New users are created only if the provider's
@@ -1836,11 +1839,11 @@ scheduled reports use.
   new token at each sign-in; an idle and an absolute lifetime (7 and 30
   days by default); all of a user's sessions end when their password
   changes, they are deactivated, or they choose "sign out everywhere".
-- **Enforced SSO** turns off password sign-in and recovery for everyone but
-  the recovery command.
-- **Providers** come in three shapes behind one registry: redirect (OIDC,
-  later SAML), credentials (passwords, later LDAP), and per-request
-  (later: API keys, a trusted proxy header).
+- **Enforced SSO** (planned, with OpenID Connect) turns off password
+  sign-in and recovery for everyone but the recovery command.
+- **Providers** come in three shapes behind one registry: redirect
+  (planned: OIDC; later SAML), credentials (passwords; later LDAP), and
+  per-request (later: API keys, a trusted proxy header).
 
 Who is asking is a *subject*: a user today; an API key, an embedded view,
 a public link, or the system itself later. Access rules take a subject.
@@ -1958,7 +1961,7 @@ Rules for every agent, whatever it runs on:
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a list's cursor, which holds the place of the last candidate judged, is sealed with the installation's key and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
+| Taking over an account through SSO (planned with OpenID Connect) | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
@@ -2009,7 +2012,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. The sign-in area is a placeholder until OpenID Connect is built. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
