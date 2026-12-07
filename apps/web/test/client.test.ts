@@ -21,6 +21,7 @@ const collection = {
   archived: false,
   revision: 1,
   actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+  audience: { kind: "everyone" },
 };
 
 const me = {

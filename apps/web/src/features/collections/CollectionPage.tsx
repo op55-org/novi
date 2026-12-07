@@ -43,6 +43,7 @@ import {
   type TableSort,
   useToast,
 } from "../../ui/index.ts";
+import { audienceSubject } from "./audience.ts";
 import {
   invalidateContent,
   MoveDialog,
@@ -183,6 +184,7 @@ function ListSkeleton() {
 }
 
 function CollectionHeader({ collection, name }: { collection: Collection; name: string }) {
+  const me = useMe();
   const shell = useShell();
   const navigate = useNavigate();
   const toast = useToast();
@@ -234,7 +236,12 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
     <>
       <PageHeader
         title={name}
-        description={collection.description}
+        description={
+          <span className="app-facts">
+            {collection.description ? <span>{collection.description}</span> : null}
+            <span>{t("{who} can open it", { who: audienceSubject(collection, me) })}</span>
+          </span>
+        }
         actions={
           <>
             {manage.length > 0 ? (

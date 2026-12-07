@@ -129,8 +129,67 @@
   background: var(--stone-2);
 }
 
+/* Who can open what is in a collection, beside its name: quiet, never in the way of the name. */
+.app-audience {
+  flex: none;
+  max-width: 50%;
+  margin-left: auto;
+  padding-left: var(--space-3);
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-picker__value {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.app-picker__value > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-picker-tree__search {
+  position: sticky;
+  top: calc(-1 * var(--space-1));
+  z-index: 1;
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) var(--space-1);
+  padding: var(--space-2);
+  background: var(--stone-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-picker-tree__search > .ui-input {
+  width: 100%;
+}
+
+/* Where a collection a search found is, under its name. */
+.app-picker-tree__where {
+  display: block;
+  padding: 0 var(--space-2) var(--space-1) 36px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .app-picker-tree__choice[aria-pressed="true"] {
   background: var(--bay-wash);
   color: var(--bay-strong);
   font-weight: 650;
+}
+
+/* A page's facts about its subject on one line: its description, who can open it. */
+.app-facts > span + span::before {
+  content: "·";
+  margin: 0 var(--space-2);
+  color: var(--ink-3);
 }

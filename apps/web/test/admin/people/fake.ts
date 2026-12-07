@@ -86,6 +86,7 @@ export class FakePeopleNovi {
       personalOwnerId: null,
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "everyone" },
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
@@ -811,5 +812,13 @@ export function collection(
   name: string,
   parentId = ROOT_COLLECTION_ID,
 ): CollectionNode {
-  return { id, name, parentId, personalOwnerId: null, canEdit: true, hasChildren: false };
+  return {
+    id,
+    name,
+    parentId,
+    personalOwnerId: null,
+    canEdit: true,
+    hasChildren: false,
+    audience: { kind: "everyone" },
+  };
 }

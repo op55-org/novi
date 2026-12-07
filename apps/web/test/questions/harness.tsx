@@ -111,6 +111,7 @@ export class FakeQuestionApi {
       personalOwnerId: "01a24000-0000-7000-8000-000000000001",
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "personal" },
     },
     {
       id: OTHER_COLLECTION_ID,
@@ -119,6 +120,7 @@ export class FakeQuestionApi {
       personalOwnerId: null,
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "everyone" },
     },
   ];
   /** The values each field lists, by field id. */
@@ -426,6 +428,7 @@ export class FakeQuestionApi {
           trash: node.canEdit && node.personalOwnerId === null,
           restore: false,
         },
+        audience: node.audience,
       });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);

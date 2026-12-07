@@ -423,6 +423,79 @@ describe("the collection picker", () => {
   });
 });
 
+describe("who can open a collection", () => {
+  it("is said on the collection's page, in the sidebar where it changes, and in the picker", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const bo = api.addPerson("Bo");
+    api.addCollection("Team", ROOT_COLLECTION_ID);
+    const board = api.addCollection("Board", ROOT_COLLECTION_ID);
+    api.grantEveryone(ROOT_COLLECTION_ID, "edit");
+    api.grantEveryone(board, "none");
+    api.grant(ana.id, board, "edit");
+    api.grant(bo.id, board, "view");
+    api.signedIn = ana.id;
+    const tab = openTab(api, `/collection/${board}`);
+    await tab.page().findByRole("heading", { name: "Board" });
+    expect(tab.page().getByText("People in Ana and Bo can open it")).toBeTruthy();
+
+    // In the sidebar: My items and Board differ from what they are in; Team follows the root.
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    const described = (name: string) =>
+      within(nav).getByRole("link", { name }).getAttribute("aria-describedby");
+    await within(nav).findByRole("link", { name: "Team" });
+    expect(described("Team")).toBeNull();
+    expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
+    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");
+
+    // The new collection dialog's picker says it of what is chosen and of each choice.
+    const dialog = await newCollection(user, tab);
+    const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
+    expect(picker.textContent).toContain("Ana and Bo");
+    await user.click(picker);
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    const mine = within(tree).getByRole("button", { name: "My items" });
+    expect(mine.getAttribute("aria-describedby")).not.toBeNull();
+    expect(document.getElementById(mine.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "Only you",
+    );
+    await user.click(mine);
+    expect(picker.textContent).toContain("Only you");
+  });
+
+  it("is found by the server's search, a part at a time, with where each is", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const deep = api.addCollection("Quarterly", sales);
+    for (let index = 1; index <= 55; index++) api.addCollection(`Quarter ${index}`, deep);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const dialog = await newCollection(user, tab);
+    await user.click(within(dialog).getByRole("button", { name: /Where it goes/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    await user.type(within(tree).getByRole("searchbox", { name: "Search collections" }), "quarter");
+    // Found without opening Sales or Quarterly, each said where it is.
+    const found = await within(tree).findByRole("button", { name: "Quarter 1" });
+    expect(found.closest("li")?.textContent).toContain("Our analytics / Sales / Quarterly");
+    // Asked once typing rests, not at each key.
+    const searches = api.wire.calls.filter((call) => call.path === "/api/v1/search/collections");
+    expect(searches.length).toBeLessThan("quarter".length);
+    expect(searches.at(-1)?.query?.get("q")).toBe("quarter");
+    expect(within(tree).queryByRole("button", { name: "Quarter 55" })).toBeNull();
+    await user.click(within(tree).getByRole("button", { name: "Show more" }));
+    await user.click(await within(tree).findByRole("button", { name: "Quarter 55" }));
+    expect(within(dialog).getByRole("button", { name: /Where it goes/ }).textContent).toContain(
+      "Quarter 55",
+    );
+    // Nothing matching says so.
+    await user.click(within(dialog).getByRole("button", { name: /Where it goes/ }));
+    const again = await screen.findByRole("dialog", { name: "Collections" });
+    await user.type(within(again).getByRole("searchbox", { name: "Search collections" }), "zzz");
+    expect(await within(again).findByText("No collection matches.")).toBeTruthy();
+  });
+});
+
 describe("actions on what a collection holds", () => {
   it("are offered only where the server allows them, and a refusal says who can change that", async () => {
     const user = userEvent.setup();

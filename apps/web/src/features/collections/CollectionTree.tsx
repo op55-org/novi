@@ -2,10 +2,11 @@ import { type CollectionNode, collectionRoutes, ROOT_COLLECTION_ID } from "@novi
 import { useQuery } from "@tanstack/react-query";
 import { useMatchRoute } from "@tanstack/react-router";
 import { Folder, FolderOpen, UserRound } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { apiQuery, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Link, LoadMore, Skeleton } from "../../ui/index.ts";
+import { audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
 import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
 
@@ -27,6 +28,7 @@ export function CollectionTree() {
     enabled: false,
   });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const ids = useId();
 
   const path = current.data?.id === currentId ? current.data?.path : undefined;
   useEffect(() => {
@@ -60,7 +62,13 @@ export function CollectionTree() {
   const personal = nodes.find((node) => node.id === me.user.personalCollectionId);
   const restricted = nodes.filter((node) => node !== root && node !== personal);
   const nameOf = (node: CollectionNode) => collectionName(node, me);
-  const row = (node: CollectionNode) => {
+  // A collection says who can open it where that differs from the one it is in: at the top,
+  // and wherever its own grants change it.
+  const row = (node: CollectionNode, ancestors: readonly CollectionNode[]) => {
+    const above = ancestors.at(-1) ?? (node.parentId === root?.id ? root : undefined);
+    const says = above === undefined || !sameAudience(above.audience, node.audience);
+    // Who can open it describes the link (hidden from its name, which is the collection's alone).
+    const described = `${ids}-${node.id}`;
     const Icon =
       node.id === me.user.personalCollectionId
         ? UserRound
@@ -76,8 +84,14 @@ export function CollectionTree() {
           className="app-nav__item"
           data-quiet=""
           activeOptions={{ exact: true }}
+          aria-describedby={says ? described : undefined}
         >
           <span className="app-nav__text">{nameOf(node)}</span>
+          {says ? (
+            <span className="app-audience" id={described} aria-hidden>
+              {audienceWords(node, me)}
+            </span>
+          ) : null}
         </Link>
       </>
     );
