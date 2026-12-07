@@ -6,6 +6,7 @@ import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
 
@@ -285,6 +286,70 @@ describe("where the choice starts", () => {
         within(inPlace).getByRole("button", { name: "Keep my changes on top of theirs" }),
       ),
     );
+  });
+});
+
+describe("three saves in turn, the second refused", () => {
+  useBoxes(1200, 800);
+
+  it("does the first, asks about the second and then the third, and leaves none on its way", async () => {
+    const api = shop();
+    await open(api);
+    const user = userEvent.setup();
+    await MINE.query.make(user);
+
+    // The first, a rename, held.
+    const changes = api.wire.hold("PATCH", new RegExp(`/api/v1/questions/${ID}$`));
+    await MINE.name.make(user);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(changes.count()).toBe(1));
+    // The second, Save changes, meets a save someone made while the first was on its way.
+    api.wire.interrupt("PATCH", new RegExp(`/api/v1/questions/${ID}$`), () => {
+      api.saveAsSomeoneElse(ID, THEIRS.description.change);
+      return refuse(409, "conflict", "Someone saved this question after you opened it.");
+    });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // The third, a move, waits behind both.
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const move = await screen.findByRole("dialog", { name: /^Move “/ });
+    await user.click(await within(move).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["Sales"]);
+    await user.click(within(move).getByRole("button", { name: "Move" }));
+    changes.end();
+
+    // The first is done.
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
+    // The second is asked about first.
+    const second = await waitFor(() => {
+      const dialog = screen.getByRole("dialog", { name: ASKED });
+      expect(dialog.textContent).toContain("Your changes to what it asks are not saved yet.");
+      return dialog;
+    });
+    await user.click(
+      within(second).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    // Then the third, the move, refused as well: it was asked from before their save.
+    const third = await waitFor(() => {
+      const dialog = screen.getByRole("dialog", { name: ASKED });
+      expect(dialog).not.toBe(second);
+      return dialog;
+    });
+    await user.click(
+      within(third).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(api.questions.get(ID)?.collectionId).toBe(OTHER_COLLECTION_ID));
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+    expect(saved(api)).toMatchObject({
+      name: "Mine",
+      description: "Counted by them",
+      query: limited(10),
+      collectionId: OTHER_COLLECTION_ID,
+    });
+    expect(
+      screen.getByRole("textbox", { name: "Question name" }).getAttribute("aria-busy"),
+    ).toBeNull();
   });
 });
 

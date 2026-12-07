@@ -455,10 +455,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // from the revision it was sent at moves onto the revision it made, and what changed since it
   // was sent stays a change.
   const inTurn = useInTurn();
+  // The revision each refused save was sent at, which an earlier save of the page's in the same
+  // turn may have moved on from the one it was asked from: a choice carries the draft from there.
+  const refusedAt = useRef(new WeakMap<object, number>());
   const sendChange = useCallback(
     (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
       inTurn.run(from, async (revision) => {
-        const answer = await change(revision);
+        let answer: ChangedQuestion;
+        try {
+          answer = await change(revision);
+        } catch (error) {
+          if (typeof error === "object" && error !== null) refusedAt.current.set(error, revision);
+          throw error;
+        }
         const next = takeChangedQuestion(queryClient, answer);
         const version = next ? savedVersion(next) : null;
         if (next && version) {
@@ -480,8 +489,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // -- Someone else saved first: the person chooses, and the page acts --
   // One choice at a time, in the order the refusals came: a save that waited behind a refused one
   // in turn may be refused too, and each keeps its own question until the person answers it.
-  const [conflicts, setConflicts] = useState<readonly PageConflict[]>([]);
-  const conflict = conflicts[0] ?? null;
+  // A refusal takes its place in line when it comes, while their version is read (`reading`), so
+  // the choices are asked in the order the refusals came, whichever read answers first.
+  const [conflicts, setConflicts] = useState<
+    readonly (PageConflict | { id: number; reading: true })[]
+  >([]);
+  const first = conflicts[0];
+  const conflict = first && !("reading" in first) ? first : null;
   const asking = useRef(0);
   /**
    * Reads the question as someone else saved it and asks the person, over
@@ -495,25 +509,30 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
+    asking.current += 1;
+    const id = asking.current;
+    setConflicts((waiting) => [...waiting, { id, reading: true }]);
     const read = apiQuery(questionRoutes.get, { params: { id: question.id } });
     const theirs = await queryClient
       .invalidateQueries({ queryKey: read.queryKey })
       .then(() => queryClient.fetchQuery(read))
       .catch(() => null);
     const version = theirs ? savedVersion(theirs) : null;
-    if (!version) return null;
+    if (!version) {
+      setConflicts((waiting) => waiting.filter((each) => each.id !== id));
+      return null;
+    }
     known.current.set(version.revision, version);
-    asking.current += 1;
     const next: PageConflict = {
       ...choice,
-      id: asking.current,
+      id,
       theirs: version,
       changed: from
         ? changedParts(from, version).map((part) => partLabel(part, version))
         : undefined,
       mine: mine.map(partWords),
     };
-    setConflicts((waiting) => [...waiting, next]);
+    setConflicts((waiting) => waiting.map((each) => (each.id === id ? next : each)));
     return version;
   };
   /** The choice as the conflict dialog and the dialogs that take it in their place ask it. */
@@ -532,9 +551,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       await asked.takeTheirs(asked.theirs);
     },
   });
-  /** A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs. */
-  const askAboutSave = async (sent: QuestionDraft) => {
-    const from = sent.revision === undefined ? undefined : versionAt(sent.revision);
+  /**
+   * A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs.
+   * `refusal` is the server's answer, which says the revision the save was sent at.
+   */
+  const askAboutSave = async (sent: QuestionDraft, refusal?: unknown) => {
+    const sentAt =
+      (typeof refusal === "object" && refusal !== null
+        ? refusedAt.current.get(refusal)
+        : undefined) ?? sent.revision;
+    const from = sentAt === undefined ? undefined : versionAt(sentAt);
     const base = from ? versionDraft(from) : undefined;
     // Without the version it was sent on, all of the draft counts as the person's.
     const mine: QuestionPart[] = base
@@ -548,7 +574,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({
           type: "carried",
-          from: sent.revision ?? theirs.revision,
+          from: sentAt ?? theirs.revision,
           sent: sentFrom,
           saved: onto,
         });
@@ -576,8 +602,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       },
     });
     // Waiting for the person's choice: a reload asks it again.
-    if (asked && question && sent.revision !== undefined) {
-      keepAsking(keep, question.id, sent.revision);
+    if (asked && question && sentAt !== undefined) {
+      keepAsking(keep, question.id, sentAt);
       if (from) keepSavedVersion(keep, question.id, from);
     }
     if (!asked) {
@@ -841,7 +867,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                   {
                     onError: (error, sent) => {
                       if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft);
+                        void askAboutSave(sent.draft, error);
                         return;
                       }
                       toast({
