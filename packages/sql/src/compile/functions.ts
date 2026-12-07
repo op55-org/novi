@@ -8,7 +8,7 @@ import type {
   TextMatch,
 } from "../dialect.ts";
 import { exactDivide } from "../dialects/doubles.ts";
-import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { join, param, raw, type Sql, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
@@ -383,7 +383,8 @@ export function binWriter(
       const w = BigInt(binning.width);
       const past = ((BigInt(binning.origin) % w) + w) % w;
       const width = param(binning.width, "integer");
-      const lift = numberParam(Number(2n * w - past));
+      // Up to twice the width: past what a JavaScript number holds exactly, bound as its digits.
+      const lift = wholeParam(2n * w - past);
       const remainder = sql`((${remainderOf(x, width, number)} + ${lift}) % ${width})`;
       return { sql: minus(x, remainder, context), type: context.call.type, binned };
     }

@@ -189,6 +189,14 @@ export function numberParam(value: number): Sql {
   return param(value, "number");
 }
 
+/** A whole number bound exactly: as a number where it is a safe integer, else as its digits. */
+export function wholeParam(value: bigint): Sql {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && BigInt(number) === value
+    ? param(number, "integer")
+    : param(value.toString(), "exact");
+}
+
 /** Fragments one after another, with a separator between them. */
 export function join(parts: readonly Sql[], separator: string): Sql {
   const joined: (Chunk | Sql)[] = [];
