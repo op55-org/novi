@@ -139,12 +139,16 @@ export function createToaster(): Toaster {
 const ToastContext = createContext<Toaster | null>(null);
 
 /**
- * What a toast must not cover marks itself `data-toast-clear`: a bar at the
- * bottom of the window with the page's primary action (Save changes), or a
- * sheet a phone shows there. While toasts show, they rise above whichever
- * such element sits low in the window under the column they stand in, at
- * any size. The height to rise by, in pixels.
+ * What a toast must not cover: the page's primary action (its one filled
+ * button, wherever the page has scrolled it to), and what marks itself
+ * `data-toast-clear`, such as a bar at the bottom of the window with Save
+ * changes or a sheet a phone shows there. While toasts show, they rise
+ * above whichever of these sits low in the window under the column they
+ * stand in, at any size. A dialog's buttons are not counted: toasts sit
+ * under its overlay. The height to rise by, in pixels.
  */
+const KEEP_CLEAR = "[data-toast-clear], .ui-button[data-variant='primary']";
+
 function useClearance(showing: boolean): number {
   const [lift, setLift] = useState(0);
   useEffect(() => {
@@ -156,7 +160,8 @@ function useClearance(showing: boolean): number {
       const width = Math.min(420, window.innerWidth);
       const left = (window.innerWidth - width) / 2;
       let clear = 0;
-      for (const element of document.querySelectorAll<HTMLElement>("[data-toast-clear]")) {
+      for (const element of document.querySelectorAll<HTMLElement>(KEEP_CLEAR)) {
+        if (element.closest(".ui-toast__viewport, [role='dialog']")) continue;
         const box = element.getBoundingClientRect();
         if (box.height === 0 || box.top >= height || box.top < height * 0.4) continue;
         if (box.right <= left || box.left >= left + width) continue;
