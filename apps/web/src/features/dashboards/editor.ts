@@ -17,6 +17,7 @@ import {
   endSpot,
   firstFreeSpot,
   isPacked,
+  overlaps,
   packUp,
   stepInReadingOrder,
 } from "./layout.ts";
@@ -121,6 +122,12 @@ export type EditorAction =
   /** A card moved a step in the order a phone shows cards in, the layout making room. */
   | { type: "step-card"; id: string; step: -1 | 1 }
   | { type: "remove-card"; id: string }
+  /**
+   * A removed card put back where it was in the list (`index`), as the
+   * removal's toast offers: where its place has been taken since, it goes
+   * to the first free place of its size on its tab, or the first tab.
+   */
+  | { type: "restore-card"; card: DraftCard; index: number }
   | { type: "add-tab"; id: string; name: string; firstName: string }
   | { type: "rename-tab"; id: string; name: string }
   | { type: "move-tab"; id: string; to: number }
@@ -427,6 +434,23 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     }
     case "remove-card":
       return step(state, { ...draft, cards: draft.cards.filter((card) => card.id !== action.id) });
+    case "restore-card": {
+      if (draft.cards.some((card) => card.id === action.card.id)) return state;
+      const tabId =
+        draft.tabs.length === 0
+          ? null
+          : draft.tabs.some((tab) => tab.id === action.card.tabId)
+            ? action.card.tabId
+            : (draft.tabs[0]?.id ?? null);
+      const others = onTab(draft, tabId);
+      const taken = others.some((card) => overlaps(card, action.card));
+      const box = taken
+        ? placed(draft, tabId, { w: action.card.w, h: action.card.h })
+        : { x: action.card.x, y: action.card.y, w: action.card.w, h: action.card.h };
+      const cards = [...draft.cards];
+      cards.splice(Math.min(action.index, cards.length), 0, { ...action.card, tabId, ...box });
+      return step(state, { ...draft, cards });
+    }
     case "add-tab": {
       if (draft.tabs.length === 0) {
         // The cards so far go on a first tab, so the new one starts empty.

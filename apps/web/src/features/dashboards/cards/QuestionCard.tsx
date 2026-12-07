@@ -100,7 +100,7 @@ export const QuestionCard = memo(function QuestionCard({
             label: t("Remove"),
             icon: <Trash2 aria-hidden />,
             danger: true,
-            onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+            onSelect: () => actions.remove(card.id),
           },
         ]
       : [];
@@ -237,7 +237,7 @@ export const QuestionCard = memo(function QuestionCard({
         label: t("Remove"),
         icon: <Trash2 aria-hidden />,
         danger: true,
-        onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+        onSelect: () => actions.remove(card.id),
       },
     );
   }

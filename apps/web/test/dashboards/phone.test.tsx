@@ -161,7 +161,10 @@ describe("a dashboard on a phone", () => {
     await user.click(within(orders).getByRole("button", { name: "Options for Orders" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(cardTitles()).toEqual(["Orders by status"]));
-    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const toast = document.querySelector<HTMLElement>(".ui-toast");
+    if (!toast) throw new Error("The removal says nothing.");
+    expect(toast.textContent).toContain("Removed “Orders”");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(cardTitles()).toEqual(["Orders", "Orders by status"]));
   });
 

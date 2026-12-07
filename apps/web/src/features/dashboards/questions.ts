@@ -1,4 +1,5 @@
 import {
+  type CardQuestion as CardQuestionShown,
   type Dashboard,
   datasourceRoutes,
   type OwnedQuestion,
@@ -220,6 +221,17 @@ export async function withMetadata(
 }
 
 const NONE: ReadonlyMap<string, Question> = new Map();
+
+/**
+ * How many questions built on a card's question stop running when the card
+ * is removed and the dashboard saved: only the dashboard's own question
+ * goes with its card (to the trash). Read through here alone: the count
+ * comes with the card now and will come from a route of its own.
+ */
+export function stopsRunning(card: { question: CardQuestionShown }): number {
+  const question = card.question;
+  return question.available && question.ownedByDashboard ? (question.dependents ?? 0) : 0;
+}
 
 /**
  * One of the dashboard's own questions as its draft has it, in the shape

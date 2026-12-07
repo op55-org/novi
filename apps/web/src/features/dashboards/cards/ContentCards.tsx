@@ -34,7 +34,11 @@ interface ContentProps<C> {
 
 /** What every content card's menu offers while editing. */
 function editMenu(
-  { dispatch, phone }: Pick<ReturnType<typeof useDashboard>, "dispatch" | "phone">,
+  {
+    dispatch,
+    actions,
+    phone,
+  }: Pick<ReturnType<typeof useDashboard>, "dispatch" | "actions" | "phone">,
   id: string,
   first: MenuEntry[],
 ): MenuEntry[] {
@@ -52,7 +56,7 @@ function editMenu(
       label: t("Remove"),
       icon: <Trash2 aria-hidden />,
       danger: true,
-      onSelect: () => dispatch({ type: "remove-card", id }),
+      onSelect: () => actions.remove(id),
     },
   ];
 }

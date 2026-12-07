@@ -153,7 +153,10 @@ The application database holds:
   question's answer says how many questions not put in the trash are
   built directly on it (`dependents`), as does the card of a dashboard's
   own question, so trashing it, or removing its card, can say what stops
-  running.
+  running: the removal's toast, which offers Undo for that card, adds how
+  many stop running once the dashboard is saved, when any do (read through
+  `stopsRunning` in the dashboard's `questions.ts`, the one place that
+  changes when the count gets a route of its own).
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the

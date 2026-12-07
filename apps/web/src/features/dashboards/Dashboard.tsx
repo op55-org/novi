@@ -136,6 +136,7 @@ import {
   canExplore,
   draftQuestion,
   fetchCardQuestion,
+  stopsRunning,
   useCardQuestions,
   withMetadata,
 } from "./questions.ts";
@@ -1070,9 +1071,47 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     );
   };
 
+  /**
+   * Removes a card from the draft and says so, with Undo that puts that card
+   * back whatever was changed since; for the dashboard's own question, how
+   * many questions built on it stop running once the dashboard is saved.
+   */
+  const removeCard = (cardId: string) => {
+    const cards = latestState.current.present.cards;
+    const index = cards.findIndex((each) => each.id === cardId);
+    const card = cards[index];
+    if (!card) return;
+    dispatch({ type: "remove-card", id: cardId });
+    const name =
+      card.kind === "question"
+        ? cardTitle(card)
+        : card.kind === "text" || card.kind === "heading"
+          ? card.text.split("\n")[0]?.trim() || null
+          : null;
+    const stopping = card.kind === "question" ? stopsRunning(card) : 0;
+    toast({
+      title: name ? t("Removed “{name}”", { name }) : t("Removed the card"),
+      ...(stopping > 0
+        ? {
+            description: t(
+              "{count} questions built on it will stop running when the dashboard is saved.",
+              { count: stopping },
+            ),
+          }
+        : {}),
+      action: {
+        label: t("Undo"),
+        onAction: () => {
+          // Saved or discarded since: there is no draft to put it back in.
+          if (latest.current.editing) dispatch({ type: "restore-card", card, index });
+        },
+      },
+    });
+  };
+
   // The page's actions as cards see them: one object, reading the page's latest state.
-  const latest = useRef({ onClick, onDownload, editOwned, editing });
-  latest.current = { onClick, onDownload, editOwned, editing };
+  const latest = useRef({ onClick, onDownload, editOwned, editing, removeCard });
+  latest.current = { onClick, onDownload, editOwned, editing, removeCard };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
@@ -1084,6 +1123,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       openVisualization: (cardId) => setPanel({ kind: "visualization", cardId }),
       replaceQuestion: (cardId) => setPicker({ mode: "replace", cardId }),
       editQuestion: (cardId) => latest.current.editOwned(cardId),
+      remove: (cardId) => latest.current.removeCard(cardId),
       announce: setAnnouncement,
     }),
     [],

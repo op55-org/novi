@@ -22,6 +22,8 @@ export interface CardActions {
   replaceQuestion(cardId: string): void;
   /** Opens the dashboard's own question a card shows on the question page, to change it. */
   editQuestion(cardId: string): void;
+  /** Removes a card from the draft, saying so with Undo. */
+  remove(cardId: string): void;
   /** Says something to assistive technology: where a card moved. */
   announce(text: string): void;
 }
