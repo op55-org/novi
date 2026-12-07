@@ -50,7 +50,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
-import { useKeptWork } from "../../app/keep.ts";
+import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
@@ -98,6 +98,7 @@ import {
   type DashboardDraft,
   type DraftCard,
   documentOf,
+  draftOf,
   type QuestionCard as QuestionCardData,
   questionsRead,
   sameDraft,
@@ -151,6 +152,7 @@ import {
   peekStashedEdit,
   type ReturnedQuestion,
   stashEdit,
+  stashedEditKey,
   takeReturnedQuestion,
 } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
@@ -218,16 +220,34 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- The draft, and changes kept while a new question was being built --
   const keep = useKeptWork();
-  const [stash] = useState(() => peekStashedEdit(keep, dashboard.id));
-  // Kept changes come back through the merge a conflict uses, which says what it replaced.
+  const [stash] = useState(() => {
+    const kept = peekStashedEdit(keep, dashboard.id);
+    // A save on its way when the page was loaded again, which the dashboard read now is: done.
+    if (
+      kept?.saving === "sent" &&
+      dashboard.revision > kept.revision &&
+      sameDraft(draftOf(dashboard), kept.draft)
+    ) {
+      return null;
+    }
+    return kept;
+  });
+  // A save that was refused, or on its way while someone else saved, waits for the person's choice
+  // again; other kept changes come back through the merge a conflict uses, which says what it
+  // replaced.
+  const asking =
+    stash?.saving === "asked" || (stash?.saving === "sent" && dashboard.revision > stash.revision);
   const [state, dispatch] = useReducer(
     editorReducer,
     dashboard,
-    (read): EditorState => (stash ? restoredEditor(stash, read) : initialEditor(read)),
+    (read): EditorState => (stash ? restoredEditor(stash, read, !asking) : initialEditor(read)),
   );
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
-    if (stash) clearStashedEdit(keep, dashboard.id);
+    if (stash && !asking) clearStashedEdit(keep, dashboard.id);
+    else if (!stash && peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
+      clearStashedEdit(keep, dashboard.id);
+    }
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
@@ -429,7 +449,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState(asking);
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
@@ -832,14 +852,32 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
   }, [added]);
 
+  // A save on its way, and one waiting for the person's choice, keeps what was sent in the tab, with
+  // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
+  const keepSaving = (
+    saving: "sent" | "asked",
+    sent: { draft: DashboardDraft; revision: number },
+  ) =>
+    stashEdit(keep, dashboard.id, {
+      revision: sent.revision,
+      base: latestState.current.saved,
+      draft: saving === "sent" ? sent.draft : latestState.current.present,
+      tabId: latestTab.current,
+      saving,
+    });
+  useShownKept([editing ? stashedEditKey(dashboard.id) : null]);
+
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
-    mutationFn: (sent: { draft: DashboardDraft; revision: number }) =>
-      call(dashboardRoutes.save, {
+    mutationFn: (sent: { draft: DashboardDraft; revision: number }) => {
+      keepSaving("sent", sent);
+      return call(dashboardRoutes.save, {
         params: { id: dashboard.id },
         body: documentOf(sent.draft, sent.revision),
-      }),
+      });
+    },
     onSuccess: (saved, sent) => {
+      clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
       const left = !sameDraft(latestState.current.present, sent.draft);
       dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
@@ -849,8 +887,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       setPanel(null);
       toast({ title: t("Saved"), tone: "success" });
     },
-    onError: (error) => {
+    onError: (error, sent) => {
       if (isNoviError(error) && error.code === "conflict") {
+        keepSaving("asked", sent);
         setConflict(true);
         return;
       }
@@ -1588,7 +1627,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <ConflictDialog
         open={conflict}
         title={t("Someone else saved this dashboard")}
-        onClose={() => setConflict(false)}
+        onClose={() => {
+          setConflict(false);
+          // Chosen, or put aside: nothing waits for the person's choice now.
+          clearStashedEdit(keep, dashboard.id);
+        }}
         onKeepMine={async () => {
           const latestRead = await latestDashboard();
           dispatch({ type: "rebase", dashboard: latestRead });

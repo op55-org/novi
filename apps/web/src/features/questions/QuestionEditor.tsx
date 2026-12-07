@@ -88,8 +88,14 @@ import {
 import {
   draftAddress,
   draftOf,
+  keepAsking,
+  keepRename,
   keepSavedVersion,
+  keptAsking,
+  keptAskingKey,
   keptKeyOf,
+  keptRename,
+  keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
   readDraftAddress,
@@ -205,7 +211,22 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     question !== null && changed && savedVersionNow
       ? savedVersionKey(question.id, savedVersionNow.revision)
       : null;
-  useShownKept([baseKey]);
+  // A rename submitted and not saved, and a save waiting for the person's choice, are kept in the
+  // tab with the revision each was made on, so a reload brings them back as they were.
+  useShownKept([
+    baseKey,
+    question ? keptRenameKey(question.id) : null,
+    question ? keptAskingKey(question.id) : null,
+  ]);
+  const [resumedRename] = useState(() => {
+    if (!question) return null;
+    const kept = keptRename(keep, question.id);
+    // Saved by the time the page was loaded again, or not this question's history: nothing to send.
+    return kept && kept.from <= question.revision && kept.name !== question.name ? kept : null;
+  });
+  useEffect(() => {
+    if (question && !resumedRename) keep.remove(keptRenameKey(question.id));
+  }, []);
   useEffect(() => {
     if (question && savedVersionNow && baseKey && keep.where(baseKey) === undefined) {
       keepSavedVersion(keep, question.id, savedVersionNow);
@@ -550,7 +571,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({ type: "replace", draft: versionDraft(theirs) });
       },
+      putAside: () => {
+        if (question) keep.remove(keptAskingKey(question.id));
+      },
     });
+    // Waiting for the person's choice: a reload asks it again.
+    if (asked && question && sent.revision !== undefined) {
+      keepAsking(keep, question.id, sent.revision);
+      if (from) keepSavedVersion(keep, question.id, from);
+    }
     if (!asked) {
       toast({
         title: t("Novi could not save your changes"),
@@ -562,6 +591,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const saveChanges = useSaveChanges(question, sendChange, () =>
     toast({ title: t("Saved"), tone: "success" }),
   );
+  // A save that waited for the person's choice when the page was loaded again is asked again,
+  // while the draft is still the one on the revision it was sent from and someone else's is newer.
+  useEffect(() => {
+    if (!question) return;
+    const waiting = keptAsking(keep, question.id);
+    if (waiting === undefined) return;
+    if (present.revision === waiting && question.revision > waiting && dirty) {
+      void askAboutSave(present);
+    } else keep.remove(keptAskingKey(question.id));
+  }, []);
   const renameFrom = (from: number, name: string) => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
     const id = question.id;
@@ -575,11 +614,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
    * theirs; taking theirs drops it; putting the choice aside leaves the
    * refusal on the field, with Retry.
    */
-  const rename = (name: string): Promise<Renamed> => {
+  const rename = (name: string, base: number): Promise<Renamed> => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
-    const from = versionAt(question.revision);
-    return renameFrom(question.revision, name).then(
-      (): Renamed => "renamed",
+    const id = question.id;
+    const from = versionAt(base);
+    // Kept until it is saved or given up, with the version it was typed on.
+    keepRename(keep, id, { name, from: base });
+    if (from) keepSavedVersion(keep, id, from);
+    const forget = () => keep.remove(keptRenameKey(id));
+    return renameFrom(base, name).then(
+      (): Renamed => {
+        forget();
+        return "renamed";
+      },
       (error: unknown) => {
         if (!(isNoviError(error) && error.code === "conflict")) throw error;
         const refused = new NoviError(
@@ -590,10 +637,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           void askAboutTheirs(from, ["name"], {
             at: "page",
             keepMine: async (theirs) => {
+              keepRename(keep, id, { name, from: theirs.revision });
               await renameFrom(theirs.revision, name);
+              forget();
               resolve("renamed");
             },
-            takeTheirs: (theirs) => resolve({ theirs: theirs.name }),
+            takeTheirs: (theirs) => {
+              forget();
+              resolve({ theirs: theirs.name });
+            },
             putAside: () => reject(refused),
           }).then((asked) => {
             if (!asked) reject(refused);
@@ -880,7 +932,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.actions.rename ? (
-                  <TitleField question={question} rename={rename} />
+                  <TitleField
+                    question={question}
+                    rename={rename}
+                    resumed={resumedRename}
+                    onDrop={() => keep.remove(keptRenameKey(question.id))}
+                  />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}

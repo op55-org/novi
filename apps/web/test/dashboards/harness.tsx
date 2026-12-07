@@ -714,11 +714,13 @@ export function openDashboard(
   api: FakeDashboardApi,
   path = `/dashboard/${DASHBOARD_ID}`,
   intersectionObserver: unknown = undefined,
+  /** `reload` keeps what the tab's session storage holds, as a reload of the page does. */
+  options: { reload?: boolean } = {},
 ) {
   vi.stubGlobal("fetch", api.fetch);
   vi.stubGlobal("IntersectionObserver", intersectionObserver);
   // An edit kept while a question was built for the dashboard belongs to that test alone.
-  sessionStorage.clear();
+  if (!options.reload) sessionStorage.clear();
   const app = createNoviApp({
     history: createMemoryHistory({ initialEntries: [path] }),
     retry: false,

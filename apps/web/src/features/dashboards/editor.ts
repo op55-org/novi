@@ -177,11 +177,13 @@ export function initialEditor(dashboard: Dashboard): EditorState {
  * The editor on the changes kept while a question was built for the
  * dashboard (`stash.ts`): the draft at the revision it was made on, put on
  * a newer save by the same merge as a conflict (`rebase`), which says
- * what of theirs it replaced. Undo goes back to the dashboard as it was.
+ * what of theirs it replaced; or, when the person is to choose (`rebase`
+ * false), left on its revision. Undo goes back to the dashboard as it was.
  */
 export function restoredEditor(
   kept: { revision: number; base: DashboardDraft; draft: DashboardDraft },
   read: Dashboard,
+  rebase = true,
 ): EditorState {
   const restored: EditorState = {
     saved: kept.base,
@@ -193,7 +195,7 @@ export function restoredEditor(
     packed: packedDraft(kept.base),
     replaced: [],
   };
-  return read.revision > kept.revision
+  return rebase && read.revision > kept.revision
     ? editorReducer(restored, { type: "rebase", dashboard: read })
     : restored;
 }

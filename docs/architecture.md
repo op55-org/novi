@@ -2204,7 +2204,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   started from is kept in the tab beside it (`question-saved.…`), so the
   page still knows what each side changed. Saves that waited in turn
   behind a refused one may be refused too: the page asks about each, one
-  at a time, in the order they came. On every screen, the choice opens
+  at a time, in the order they came.
+- An edit made in place (a question's name) is sent from the revision
+  shown when typing began, whatever the page reads in the background
+  since (`useEditBase`); only the page's own saves and the person's
+  choice move it. Once submitted and until it is saved or given up, it is
+  kept in the tab with that revision (`question-rename.…`), and a reload
+  sends it again from there. A save waiting for the person's choice is
+  kept too (`question-asking.…`; a dashboard's draft in
+  `dashboard-edit.…`, marked as sent or asked), and a reload asks the
+  choice again. A name still being typed ends with a reload, as with
+  Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
 - **Share**, on a saved question's page and in a dashboard's header,
