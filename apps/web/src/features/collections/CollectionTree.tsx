@@ -76,7 +76,7 @@ export function CollectionTree() {
     const Icon =
       node.id === me.user.personalCollectionId
         ? UserRound
-        : expanded.has(node.id)
+        : node.hasChildren && expanded.has(node.id)
           ? FolderOpen
           : Folder;
     return (
