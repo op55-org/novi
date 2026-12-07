@@ -289,16 +289,14 @@ export function shiftBucket(
   weekStart: WeekStart = 1,
 ): number {
   if (unit === "minute") return startOf(epochMs, unit, timeZone) + amount * MINUTE;
-  let label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
-  let start = clockStart(label, timeZone);
-  // A bucket skipped whole starts where the next one does. A clock skips at
-  // most a day at once, so a couple of steps back always find a bucket.
-  for (let step = 0; amount < 0 && step < 3; step++) {
-    if (sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) break;
-    label = moveLabel(label, -1, unit);
-    start = clockStart(label, timeZone);
-  }
-  return start;
+  const label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
+  const start = clockStart(label, timeZone);
+  // A bucket skipped whole starts where the next one does: at the change
+  // that skips it. Stepping back, the bucket before it is the one holding
+  // the instant before that change, however many buckets the clock skipped
+  // (Apia skipped a day of hours).
+  if (amount >= 0 || sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) return start;
+  return clockStart(bucketLabel(start - 1, unit, timeZone, weekStart), timeZone);
 }
 
 /**
