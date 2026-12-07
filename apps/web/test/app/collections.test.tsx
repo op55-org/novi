@@ -361,6 +361,26 @@ describe("the collection picker", () => {
     expect(await within(tree).findByRole("button", { name: "Sales" })).toBeTruthy();
   });
 
+  it("opens the collection something is in, to move it beside itself", async () => {
+    const user = userEvent.setup();
+    const { api, sales, finance } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Sales”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    // Where it is now is no choice, and opens to what it holds.
+    expect(
+      (within(tree).getByRole("button", { name: "Our analytics" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
+    await user.click(await within(tree).findByRole("button", { name: "Finance" }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(api.collections.get(sales)?.parentId).toBe(finance));
+  });
+
   it("offers no collection the person may not add to", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
