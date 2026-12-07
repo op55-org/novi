@@ -253,7 +253,7 @@ export async function startTestProvider(options: {
       .join("");
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Test provider: sign in</title></head><body><h1>Sign in to the test provider</h1><ul>${items}</ul></body></html>`,
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Test provider: sign in</title></head><body><h1>Sign in to the test provider</h1><ul>${items}</ul></body></html>`,
     );
   };
 

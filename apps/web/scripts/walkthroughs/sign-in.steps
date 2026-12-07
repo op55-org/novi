@@ -1,0 +1,135 @@
+# Single sign-on through an OpenID Connect provider, walked through against a
+# running server and the test provider scripts/walkthroughs.mjs starts for
+# it (apps/server's test/support/oidc-serve.ts, which prints the issuer and
+# the client this reads). Prepare it first with sign-in-prepare.mjs. The
+# server must allow plain http to a loopback provider
+# (NOVI_SIGN_IN_LOOPBACK_HTTP=true). It adds a provider, so it runs once per
+# installation; what else it changes it puts back.
+
+# No provider yet. Adding one: its callback address first, its settings
+# checked, then added, turned off, with its secret never shown.
+/admin/sign-in
+  expect=text=No sign-in providers yet
+  shot=01-none
+  click=role=link[name="Add a provider"]
+  expect=role=textbox[name="Callback address"]
+  shot=02-new
+  fill=role=textbox[name=/^Name/]::Acme ID
+  fill=role=textbox[name=/^Issuer/]::${NOVI_WALKTHROUGH_ISSUER}
+  fill=role=textbox[name=/^Client ID/]::${NOVI_WALKTHROUGH_CLIENT_ID}
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_CLIENT_SECRET}
+  click=role=button[name="Check"]
+  expect=text=Novi can use this provider
+  shot=03-checked
+  click=role=button[name="Add provider"]
+  expect=role=heading[name="Acme ID"]
+  expect=text=Saved. It is not shown.
+  shot=04-added
+# Who gets in: anyone it signs in gets an account, and someone who has one
+# joins it by a verified address at example.com.
+  click=role=radio[name="Anyone Acme ID signs in"]
+  click=role=switch[name=/People who have an account here sign in to it/]
+  fill=role=textbox[name="Domains"]::example.com
+  press=Enter
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  shot=05-rules
+# Trying it: the provider's own page, then who it said signed in, every
+# claim, and what Novi would do, changing nothing. A claim's value is mapped
+# to a group from there, and saved.
+  click=role=button[name="Try it"]
+  expect=text=Sign in to the test provider
+  click=role=link[name="Ada Admin"]
+  expect=text=/by its address, and sign them in/
+  scroll=role=button[name="Actions for groups"]
+  shot=06-trial
+  click=role=button[name="Actions for groups"]
+  click=role=menuitem[name="Put people in a group by it"]
+  click=role=dialog >> role=combobox[name="When it holds"]
+  click=role=option[name="sales"]
+  click=role=dialog >> role=combobox[name="Group"]
+  click=role=option[name="Sales"]
+  shot=07-map
+  click=role=dialog >> role=button[name="Add"]
+  expect=role=textbox[name="Value of groups"]
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  scroll=role=textbox[name="Value of groups"]
+  shot=08-mapped
+  click=role=button[name="Turn on"]
+  expect=role=button[name="Turn off"]
+  scroll=role=heading[name="Acme ID"]
+  shot=09-on
+
+# Someone new signs in through it: Bo gets an account, the provider's claim
+# puts him in Sales, and he sees what Sales may see.
+/account
+  click=role=button[name="Sign out"]
+  expect=role=button[name="Continue with Acme ID"]
+  shot=10-sign-in
+  click=role=button[name="Continue with Acme ID"]
+  expect=text=Sign in to the test provider
+  click=role=link[name="Bo Ode"]
+  expect=role=heading[name=/^Hello/]
+  goto=/account
+  expect=text=Signs in with
+  expect=text=Acme ID
+  shot=11-bo-account
+  goto=/collection/${NOVI_WALKTHROUGH_SALES_REPORTS}
+  expect=role=heading[name="Sales reports"]
+  shot=12-bo-sales-reports
+
+# Ada signs in through it to her own account, joined by her verified address.
+# Her session then ends without her asking while a question holds unsaved
+# changes: the sign-in page says so, and that they are kept, and signing in
+# through the provider again brings her back to the question with them.
+/account
+  click=role=button[name="Sign out"]
+  click=role=button[name="Continue with Acme ID"]
+  click=role=link[name="Ada Admin"]
+  expect=role=heading[name=/^Hello/]
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Orders through Acme ID", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
+  expect=role=button[name="Limit the rows"]
+  click=role=button[name="Limit the rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  expect=role=button[name="Save changes"]
+  wait=600
+  expect-error=**/api/v1/**
+  eval=(async () => { const ended = await fetch("/api/v1/auth/sign-out-everywhere", { method: "POST", headers: { "X-Novi-Request": "1" } }); if (!ended.ok) throw new Error(`Ending the session: ${ended.status}`); })()
+  # The next request, the run of the next change, finds the session over.
+  click=role=button[name=/^Row limit/]
+  click=role=dialog[name="Row limit"] >> role=button[name="First 100 rows"]
+  expect=text=Your session ended. Sign in to go on.
+  expect=text=Your unsaved changes are kept.
+  wait=300
+  shot=13-session-ended
+  click=role=button[name="Continue with Acme ID"]
+  click=role=link[name="Ada Admin"]
+  expect=role=button[name="Save changes"]
+  expect=role=button[name=/^Row limit: .*100/]
+  expect-none=text=This unsaved question is not here.
+  wait=600
+  shot=14-back-with-the-draft
+
+# Requiring single sign-on, which says first who could not sign in; then
+# the sign-in page offers the provider alone. Put back after: signed in
+# through the provider, it stops being required.
+/admin/sign-in
+  click=label:has-text("Require single sign-on")
+  expect=role=alertdialog >> text=Pat Lee
+  shot=15-require
+  click=role=alertdialog >> role=button[name="Require single sign-on"]
+  expect=text=1 person cannot sign in
+  shot=16-required
+  goto=/account
+  click=role=button[name="Sign out"]
+  expect=role=button[name="Continue with Acme ID"]
+  expect-none=role=button[name="Sign in"]
+  shot=17-provider-only
+  click=role=button[name="Continue with Acme ID"]
+  click=role=link[name="Ada Admin"]
+  expect=role=heading[name=/^Hello/]
+  goto=/admin/sign-in
+  click=label:has-text("Require single sign-on")
+  click=role=alertdialog >> role=button[name="Stop requiring it"]
+  expect-none=text=1 person cannot sign in
