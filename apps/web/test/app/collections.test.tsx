@@ -490,11 +490,18 @@ describe("who can open a collection", () => {
     await tab.page().findByRole("heading", { name: "Board" });
     expect(tab.page().getByText("People in Ana and Bo can open it")).toBeTruthy();
 
-    // In the sidebar: My items and Board differ from what they are in; Team follows the root.
+    // In the sidebar: the root says who can open it, by its name; My items and Board differ
+    // from what they are in; Team follows the root, which holds it.
     const nav = tab.page().getByRole("navigation", { name: "Main" });
     const described = (name: string) =>
       within(nav).getByRole("link", { name }).getAttribute("aria-describedby");
     await within(nav).findByRole("link", { name: "Team" });
+    expect(document.getElementById(described("Our analytics") ?? "")?.textContent).toBe("Everyone");
+    expect(
+      within(nav)
+        .getByRole("button", { name: "Hide what is in Our analytics" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
     expect(described("Team")).toBeNull();
     expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
     expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");

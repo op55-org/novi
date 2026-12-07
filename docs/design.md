@@ -336,8 +336,9 @@ A question is shown, and edited, as a sentence of parts:
 - **Who can open it** is said wherever a collection is offered or shown,
   in a word or two: "Only you", "Everyone", or the groups' names. A
   picker says it of what is chosen and beside each choice; the sidebar
-  where it differs from the collection above; a collection's page under
-  its title ("Everyone can open it").
+  beside each collection at the top (the root first, by its name, open to
+  what it holds) and where it differs from the collection above; a
+  collection's page under its title ("Everyone can open it").
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."
