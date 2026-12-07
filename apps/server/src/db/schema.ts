@@ -1,4 +1,6 @@
 import {
+  admissionSchema,
+  attributeMappingSchema,
   cardOverridesSchema,
   cardWiringSchema,
   EVERYONE_GROUP_ID,
@@ -7,6 +9,7 @@ import {
   fieldForeignKeySchema,
   fingerprintSchema,
   formValueSchema,
+  groupMappingSchema,
   jsonSchema,
   parameterSchema,
   querySchema,
@@ -100,6 +103,22 @@ export const users = pgTable(
   (t) => [index("users_name_idx").on(byBytes(t.sortKey), t.id)],
 );
 
+/** A sign-in provider's admission rules as stored, with the version of their shape. */
+export const storedAdmissionSchema = z.strictObject({
+  version: z.literal(1),
+  rules: admissionSchema,
+});
+/** A sign-in provider's group mappings as stored. */
+export const storedGroupMappingsSchema = z.strictObject({
+  version: z.literal(1),
+  mappings: z.array(groupMappingSchema),
+});
+/** A sign-in provider's attribute mappings as stored. */
+export const storedAttributeMappingsSchema = z.strictObject({
+  version: z.literal(1),
+  mappings: z.array(attributeMappingSchema),
+});
+
 export const signInProviders = pgTable(
   "sign_in_providers",
   {
@@ -116,19 +135,25 @@ export const signInProviders = pgTable(
     secret: text("secret"),
     /** Who may get an account by signing in through it (allowed domains, a required claim). */
     admission: document(
-      jsonObjectSchema,
+      storedAdmissionSchema,
       "sign-in provider's admission rules",
     )("admission").notNull(),
     /** Claim values mapped to existing groups. */
     groupMappings: document(
-      jsonObjectSchema,
+      storedGroupMappingsSchema,
       "sign-in provider's group mappings",
     )("group_mappings").notNull(),
     /** Claims mapped to user attributes. */
     attributeMappings: document(
-      jsonObjectSchema,
+      storedAttributeMappingsSchema,
       "sign-in provider's attribute mappings",
     )("attribute_mappings").notNull(),
+    /**
+     * Raised by every saved change (not by enabling or disabling it). A
+     * change names the revision it read; a sign-in begun at another
+     * revision is refused at its callback.
+     */
+    revision: integer("revision").notNull().default(1),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -156,6 +181,9 @@ export const identities = pgTable(
   ],
 );
 
+export const SIGN_IN_PURPOSES = ["sign-in", "trial"] as const;
+export type SignInPurpose = (typeof SIGN_IN_PURPOSES)[number];
+
 /** One redirect sign-in attempt: single use, short-lived, bound to the browser that began it. */
 export const signInTransactions = pgTable(
   "sign_in_transactions",
@@ -164,6 +192,12 @@ export const signInTransactions = pgTable(
     providerId: uuid("provider_id")
       .notNull()
       .references(() => signInProviders.id, { onDelete: "cascade" }),
+    /** `sign-in`, or `trial`: an administrator's try of the provider, which signs no one in. */
+    purpose: text("purpose", { enum: SIGN_IN_PURPOSES }).notNull().default("sign-in"),
+    /** The administrator who began a trial; none for a sign-in. */
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** The provider's revision when it began; its callback is refused at any other. */
+    providerRevision: integer("provider_revision").notNull(),
     /** Hash of the `state` sent to the provider. */
     stateHash: text("state_hash").notNull().unique("sign_in_transactions_state_key"),
     nonce: text("nonce").notNull(),
@@ -175,9 +209,39 @@ export const signInTransactions = pgTable(
     bindingHash: text("binding_hash").notNull(),
     createdAt: createdAt(),
     expiresAt: at("expires_at").notNull(),
+    /** When its callback came: from then on it is used, and a second callback is refused. */
     consumedAt: at("consumed_at"),
   },
-  (t) => [index("sign_in_transactions_expires_idx").on(t.expiresAt)],
+  (t) => [
+    index("sign_in_transactions_expires_idx").on(t.expiresAt),
+    check("sign_in_transactions_purpose_check", sql`${t.purpose} in (${oneOf(SIGN_IN_PURPOSES)})`),
+    check(
+      "sign_in_transactions_trial_check",
+      sql`(${t.purpose} = 'trial') = (${t.userId} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * Which of a person's attributes a sign-in provider gives: replaced at each
+ * sign-in through it, and not changed by hand. One provider gives a name;
+ * the provider whose sign-in last mapped it.
+ */
+export const providedAttributes = pgTable(
+  "provided_attributes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ name: "provided_attributes_pkey", columns: [t.userId, t.name] }),
+    index("provided_attributes_provider_idx").on(t.providerId),
+  ],
 );
 
 export const sessions = pgTable(
@@ -202,10 +266,14 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
 );
 
-export const USER_TOKEN_KINDS = ["setup", "invitation", "password-reset"] as const;
+/**
+ * `recovery` is a reset made by the server's recovery command, which works
+ * while single sign-on is required.
+ */
+export const USER_TOKEN_KINDS = ["setup", "invitation", "password-reset", "recovery"] as const;
 export type UserTokenKind = (typeof USER_TOKEN_KINDS)[number];
 
-/** One-time links: the setup link, invitations, and password resets. Only hashes are kept. */
+/** One-time links: the setup link, invitations, password resets, and recovery. Only hashes are kept. */
 export const userTokens = pgTable(
   "user_tokens",
   {
