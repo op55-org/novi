@@ -393,6 +393,21 @@ export interface Dialect extends RenderTarget {
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
   /**
+   * A list of constants of one kind a value is compared with (`in`,
+   * `not-in`), bound as one value, where the engine takes a list as one
+   * parameter: so a list of any length binds one value, and `maxParams`
+   * counts it once. Given the constants (none missing: the compiler keeps
+   * Novi's rule for a missing one), the list's fragment (`listParam`), why
+   * it is refused (past what one value may hold), or undefined to bind each
+   * constant as its own.
+   */
+  bindList?:
+    | ((
+        values: readonly (string | number | boolean)[],
+        kind: ParamKind,
+      ) => Sql | { refused: string } | undefined)
+    | undefined;
+  /**
    * The longest statement text, in UTF-8 bytes, where the engine's
    * transport limits it below `MAX_STATEMENT_SIZE`. A longer one is refused
    * before it is sent.

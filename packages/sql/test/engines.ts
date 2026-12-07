@@ -284,11 +284,18 @@ async function openClickhouse(): Promise<Engine | null> {
   const url = server.url;
   const database = SCHEMAS.clickhouse as string;
   const settings = { ...clickhouse.session?.settings, ...CLICKHOUSE_OUTPUT };
-  const post = async (text: string, params: readonly SqlParam[], format = true) => {
+  const post = async (
+    text: string,
+    params: readonly SqlParam[],
+    format = true,
+    kinds: readonly ParamKind[] = [],
+  ) => {
     const body = new FormData();
     body.set("query", text);
+    // A list is sent as the dialect wrote it, as the driver sends one.
     params.forEach((value, index) => {
-      body.set(`param_p${index + 1}`, clickhouseParam(value));
+      const list = kinds[index] === "list" && typeof value === "string";
+      body.set(`param_p${index + 1}`, list ? value : clickhouseParam(value));
     });
     const query = new URLSearchParams(
       Object.entries({
@@ -365,8 +372,8 @@ async function openClickhouse(): Promise<Engine | null> {
     dialect: clickhouse,
     standIn: false,
     create,
-    async raw(text, params) {
-      const output = await post(text, params);
+    async raw(text, params, kinds) {
+      const output = await post(text, params, true, kinds);
       return output
         .split("\n")
         .filter((line) => line !== "")

@@ -305,6 +305,11 @@ export function divisionOperands(
   return [operand(a.sql, a.type), operand(divisor, b.type)];
 }
 
+/** The refusal of a `list` by a dialect that declares no `bindList`: the compiler never writes one there. */
+export function noList(engine: string): never {
+  throw new Error(`${engine} binds no list as one value: its dialect declares no bindList.`);
+}
+
 /** Whether `divisor` is a constant number other than zero, so dividing by it needs no test. */
 function constantDivisor(divisor: Compiled): boolean {
   const value = divisor.literal?.value;

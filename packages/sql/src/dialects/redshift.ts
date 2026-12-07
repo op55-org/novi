@@ -25,6 +25,7 @@ import {
   ISO_ZONED,
   limitClause,
   NUMBER_GRAMMAR,
+  noList,
   nullsLast,
   plainOutput,
   quoted,
@@ -470,6 +471,8 @@ export const redshift: Dialect = {
           text: `CAST(${placeholder} AS TIMESTAMPTZ)`,
           value: `${spaced(formatLocal(value as number, "UTC"))}+00`,
         };
+      case "list":
+        return noList("Amazon Redshift");
     }
   },
   time: {

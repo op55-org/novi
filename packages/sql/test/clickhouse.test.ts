@@ -34,15 +34,15 @@ describe("ClickHouse statements", () => {
     expect(request.text).toContain("{p1:String}");
     expect(request.text).toContain("{p2:Float64}");
     expect(request.text).toContain("{p3:DateTime64(3, 'UTC')}");
-    expect(request.text).toContain("{p4:Int64}, {p5:Int64}");
+    // A list of choices is one array (`Dialect.bindList`).
+    expect(request.text).toContain("IN {p4:Array(Int64)}");
     expect(request.params).toEqual([
       "paid'); DROP TABLE orders; --",
       10.5,
       "2026-01-15 10:00:00.000",
-      1,
-      2,
+      "[1,2]",
     ]);
-    expect(request.kinds).toEqual(["text", "number", "instant", "integer", "integer"]);
+    expect(request.kinds).toEqual(["text", "number", "instant", "list"]);
   });
 
   it("give a missing value a type that holds one, and exact numbers their scale", () => {

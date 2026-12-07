@@ -19,6 +19,7 @@ import {
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  noList,
   nullsLast,
   PAST_MILLISECONDS,
   plainOutput,
@@ -192,6 +193,8 @@ export const postgres: Dialect = {
           text: `CAST(${placeholder} AS timestamptz)`,
           value: new Date(value as number).toISOString(),
         };
+      case "list":
+        return noList("PostgreSQL");
     }
   },
   time: {

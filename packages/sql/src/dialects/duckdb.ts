@@ -25,6 +25,7 @@ import {
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  noList,
   nullsLast,
   numberOverflow,
   PAST_MILLISECONDS,
@@ -362,6 +363,8 @@ export const duckdb: Dialect = {
           text: `CAST(${placeholder} AS TIMESTAMPTZ)`,
           value: new Date(value as number).toISOString(),
         };
+      case "list":
+        return noList("DuckDB");
     }
   },
   time: {

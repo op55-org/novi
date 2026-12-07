@@ -8,7 +8,7 @@ import type {
   TextMatch,
 } from "../dialect.ts";
 import { exactDivide } from "../dialects/doubles.ts";
-import { join, param, raw, type Sql, sql, wholeParam } from "../sql.ts";
+import { join, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
@@ -144,8 +144,30 @@ const notEqual: FunctionWriter = (context) => {
 };
 
 /**
+ * Constants of one kind bound as one list, where the dialect takes a list as
+ * one value (`Dialect.bindList`); undefined to bind each as its own.
+ */
+function boundList(
+  context: CallContext,
+  values: readonly Compiled[],
+): Sql | { refused: string } | undefined {
+  const bind = context.dialect.bindList;
+  if (bind === undefined || values.length < 2) return undefined;
+  const bound = values.map((value) => soleParam(value.sql));
+  const kind = bound[0]?.type;
+  const constants: (string | number | boolean)[] = [];
+  for (const each of bound) {
+    if (each === undefined || each.type !== kind || each.value === null) return undefined;
+    constants.push(each.value);
+  }
+  return kind === undefined ? undefined : bind(constants, kind);
+}
+
+/**
  * `value IN (…)`, split into several joined by `OR` past the dialect's
- * longest list. The missing constant in the list matches a missing value.
+ * longest list, or one list bound as one value where the dialect takes
+ * one (`Dialect.bindList`). The missing constant in the list matches a
+ * missing value.
  * A column read from a stored type that compares each value as stored its
  * own way (`StoredText`, or a `StoredRead` that is not equal as stored)
  * compares each value as one value is compared, so the engine can still
@@ -177,10 +199,15 @@ const inList: FunctionWriter = (context) => {
       values.every((value) => value.literal !== undefined)
         ? subject.storedRead.column
         : subject.sql;
-    const size = Math.max(1, context.dialect.maxInList);
-    for (let start = 0; start < values.length; start += size) {
-      const chunk = values.slice(start, start + size).map((value) => value.sql);
-      parts.push(sql`${asStored} IN (${join(chunk, ", ")})`);
+    const list = boundList(context, values);
+    if (list !== undefined && "refused" in list) return context.unsupported(list.refused);
+    if (list !== undefined) parts.push(sql`${asStored} IN ${list}`);
+    else {
+      const size = Math.max(1, context.dialect.maxInList);
+      for (let start = 0; start < values.length; start += size) {
+        const chunk = values.slice(start, start + size).map((value) => value.sql);
+        parts.push(sql`${asStored} IN (${join(chunk, ", ")})`);
+      }
     }
   }
   if (missing) parts.push(sql`${subject.sql} IS NULL`);

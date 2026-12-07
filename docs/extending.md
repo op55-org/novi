@@ -723,7 +723,10 @@ covers. What most often needs care:
   placeholder names its parameter by number, so a value bound more than
   once is sent once. State the transport's real limits (`maxParams`,
   `maxInList`, `maxStatementBytes`), so a question past them is refused
-  before it is sent; the driver refuses the same before sending.
+  before it is sent; the driver refuses the same before sending. Where
+  the engine takes a list as one parameter, `bindList` binds the choices
+  of `in` and `not-in` as one value (`listParam`), so a list of any length
+  counts once against `maxParams`.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.

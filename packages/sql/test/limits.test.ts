@@ -3,6 +3,7 @@ import { call, col, custom, exprSchema, isNoviError, lit, metadataFrom } from "@
 import { type ResolvedQuery, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  clickhouse,
   compile,
   MAX_QUESTION_READS,
   MAX_STATEMENT_SIZE,
@@ -319,33 +320,78 @@ describe("bound values and moved times", () => {
     }
   });
 
-  it("answers a list of 1,000 values on every engine, and refuses 1,001 on ClickHouse before sending", async () => {
-    const list = (count: number) => (engine: Parameters<typeof tableQuery>[0]) =>
-      tableQuery(engine, "orders", {
-        filters: [
-          call("in", [col("id"), ...Array.from({ length: count }, (_, index) => lit(index + 1))]),
-        ],
-        aggregations: [{ name: "count", expr: call("count", []) }],
-      });
-    const [all] = await everywhere(engines, list(1000));
-    for (const engine of engines) {
-      const resolved = resolve(list(1001)(engine.id), metadataFrom(relations(engine.id)));
-      const result = tryCompile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
-      expect({
-        engine: engine.id,
-        refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
-      }).toEqual({
-        engine: engine.id,
-        refused:
-          engine.id === "clickhouse"
-            ? [
-                "This question uses 1001 values, more than ClickHouse accepts in one query (1000). Use fewer values in its lists.",
-              ]
-            : [],
-      });
+  it("answers a list of 1,001 values and a missing one on every engine, ClickHouse's bound as one list", async () => {
+    // Orders 1 to 8 against the choices 3 to 1003.
+    const list =
+      (fn: "in" | "not-in", missing: boolean) => (engine: Parameters<typeof tableQuery>[0]) =>
+        tableQuery(engine, "orders", {
+          filters: [
+            call(fn, [
+              col("id"),
+              ...Array.from({ length: 1001 }, (_, index) => lit(index + 3)),
+              ...(missing ? [lit(null)] : []),
+            ]),
+          ],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        });
+    expect(await everywhere(engines, list("in", false))).toEqual([[6]]);
+    expect(await everywhere(engines, list("not-in", false))).toEqual([[2]]);
+    // `id` is never missing, so a missing choice changes nothing: Novi's rule
+    // (R5), not SQL's `IN`, under which `not-in` would then match no row.
+    expect(await everywhere(engines, list("in", true))).toEqual([[6]]);
+    expect(await everywhere(engines, list("not-in", true))).toEqual([[2]]);
+    const engine = engines.find((each) => each.id === "clickhouse");
+    if (engine !== undefined) {
+      const { request } = compileFor(engine, list("in", true)("clickhouse"));
+      expect(request.kinds.filter((kind) => kind === "list")).toHaveLength(1);
+      expect(request.params.length).toBeLessThan(5);
     }
-    const rest = engines.filter((engine) => engine.id !== "clickhouse");
-    expect(await everywhere(rest, list(1001))).toEqual([all]);
+  });
+
+  it("keeps quotes, backslashes, and line breaks of text choices bound as one list", async () => {
+    const choices = ["it's", "back\\slash", "two\nlines", "tab\there", "plain"];
+    const rows = await everywhere(engines, (engine) =>
+      tableQuery(engine, "orders", {
+        custom: [
+          {
+            name: "label",
+            expr: call("case", [
+              call("=", [col("id"), lit(1)]),
+              lit(choices[0] as string),
+              call("=", [col("id"), lit(2)]),
+              lit(choices[1] as string),
+              call("=", [col("id"), lit(3)]),
+              lit(choices[2] as string),
+              call("=", [col("id"), lit(4)]),
+              lit(choices[3] as string),
+              lit("other"),
+            ]),
+          },
+        ],
+        filters: [call("in", [custom("label"), ...choices.map((choice) => lit(choice))])],
+        fields: [col("id")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      }),
+    );
+    expect(rows).toEqual(choices.slice(0, 4).map((choice, index) => [index + 1, choice]));
+  });
+
+  it("refuses a list longer than ClickHouse takes in one value, before sending, in the person's words", () => {
+    const long = "x".repeat(200);
+    const query = tableQuery("clickhouse", "orders", {
+      filters: [
+        call("in", [
+          col("status"),
+          ...Array.from({ length: 1000 }, (_, index) => lit(`${long}${index}`)),
+        ]),
+      ],
+      fields: [col("id")],
+    });
+    const resolved = resolve(query, metadataFrom(relations("clickhouse")));
+    const result = tryCompile(resolved, clickhouse, { reportTimeZone: "UTC", weekStart: 1 });
+    expect(result.ok ? [] : result.diagnostics.map((d) => d.message)).toEqual([
+      "This question compares a value with 1000 choices, more than ClickHouse takes in one list (128 KiB of text). Use fewer choices, or shorter ones.",
+    ]);
   });
 });
 
