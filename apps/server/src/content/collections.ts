@@ -3,21 +3,25 @@ import {
   type CollectionSort,
   type CollectionSortDirection,
   type CollectionNode as CollectionTreeNode,
+  compareSortKeys,
   type Item,
   NoviError,
+  nameSortKey,
   newId,
+  ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { actionsOf, isTrashed, requireAction } from "../access/actions.ts";
-import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
+import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
-import { cursorSeal, judgedPart, type KeyPart, type Part } from "../db/pages.ts";
-import { collections, dashboards, questions } from "../db/schema.ts";
+import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
+import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { DEFAULT_PART, judgeRows, listedSource, recordView } from "./items.ts";
-import { collectionFacts } from "./placement.ts";
+import { collectionFacts, collectionTrash } from "./placement.ts";
 
 /**
  * Collections: one shared tree under the root, and a personal tree per
@@ -35,7 +39,6 @@ import { collectionFacts } from "./placement.ts";
  * changed.
  */
 
-const NOT_FOUND = "There is no such collection.";
 const STALE =
   "Someone changed this collection since you opened it. Look at their changes, then make yours again.";
 
@@ -91,6 +94,21 @@ async function heightBelow(tx: Executor, id: string): Promise<number> {
   return Number(rowsOf(result)[0]?.height ?? 0);
 }
 
+/**
+ * Records whose personal tree a collection and everything below it are in,
+ * after a move into or out of one. Run under the tree's exclusive lock.
+ */
+async function setPersonalOwner(tx: Executor, id: string, owner: string | null): Promise<void> {
+  await tx.execute(sql`
+    with recursive below as (
+      select id from collections where id = ${id}::uuid
+      union
+      select c.id from collections c join below b on c.parent_id = b.id
+    )
+    update collections set personal_owner_id = ${owner}::uuid
+    where id in (select id from below)`);
+}
+
 /** A collection as the API returns it. */
 export async function describeCollection(
   services: Pick<Services, "db">,
@@ -99,7 +117,7 @@ export async function describeCollection(
 ): Promise<Collection> {
   const path = await checker.collectionPath(id);
   const node = path[0];
-  if (!node) throw new NoviError("not-found", NOT_FOUND);
+  if (!node) throw unseen("collection");
   const [row] = await services.db
     .select({ description: collections.description, revision: collections.revision })
     .from(collections)
@@ -130,7 +148,7 @@ export async function describeCollection(
 /** Refuses unless the collection exists and the subject has `need` on it. */
 async function require(checker: AccessChecker, id: string, need: "view" | "edit") {
   const path = await checker.collectionPath(id);
-  if (path.length === 0) throw new NoviError("not-found", NOT_FOUND);
+  if (path.length === 0) throw unseen("collection");
   await checker.requireCollection(id, need);
   return path;
 }
@@ -146,36 +164,154 @@ export async function getCollection(
   return describeCollection(services, checker, id);
 }
 
-/** Every collection the subject may see that is not in the trash, their own personal tree included. */
-export async function collectionTree(
-  services: Services,
+/**
+ * The tree's nodes for collections the subject may see, each saying whether
+ * it holds one they may see that is not in the trash. A collection in one
+ * they may see has its level unless a grant of their groups is on it, so
+ * only those with such a grant are decided one by one: as many as there
+ * are grants, whatever the size of the tree.
+ */
+async function treeNodes(
+  services: Pick<Services, "db">,
   checker: AccessChecker,
-  subject: UserSubject,
+  rows: readonly { id: string; name: string; parentId: string | null }[],
 ): Promise<CollectionTreeNode[]> {
-  const rows = await services.db
-    .select({ id: collections.id, parentId: collections.parentId, name: collections.name })
-    .from(collections)
-    .where(isNull(collections.archivedAt))
-    .orderBy(asc(collections.name));
-  const levels = await checker.collectionLevels(rows.map((row) => row.id));
-  const out: CollectionTreeNode[] = [];
-  for (const row of rows) {
-    const path = await checker.collectionPath(row.id);
-    if (path.some((node) => node.archivedAt !== null)) continue;
-    const owner = path.at(-1)?.ownerId ?? null;
-    // Administrators may open anyone's personal collection, but the tree shows only their own.
-    if (owner !== null && owner !== subject.userId) continue;
-    const level = levels.get(row.id) ?? "none";
-    if (!contentAllows(level, "view")) continue;
-    out.push({
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const groupIds = checker.subject.type === "user" ? [...checker.subject.groupIds] : [];
+  const theirs = sql`exists (select 1 from content_grants g
+    where g.collection_id = c.id and g.group_id = any(${sql.param(groupIds)}::uuid[]))`;
+  const inheriting = rowsOf(
+    await services.db.execute(sql`
+      select p.id::text as id from unnest(${sql.param(ids)}::uuid[]) as p(id)
+      where exists (
+        select 1 from collections c
+        where c.parent_id = p.id and c.archived_at is null and not ${theirs})`),
+  );
+  const granted = rowsOf(
+    await services.db.execute(sql`
+      select c.id::text as id, c.parent_id::text as parent_id from collections c
+      where c.parent_id = any(${sql.param(ids)}::uuid[]) and c.archived_at is null and ${theirs}`),
+  );
+  const holding = new Set(inheriting.map((row) => String(row.id)));
+  const grantedLevels = await checker.collectionLevels(granted.map((row) => String(row.id)));
+  for (const row of granted) {
+    if (contentAllows(grantedLevels.get(String(row.id)) ?? "none", "view")) {
+      holding.add(String(row.parent_id));
+    }
+  }
+  const levels = await checker.collectionLevels(ids);
+  return Promise.all(
+    rows.map(async (row) => ({
       id: row.id,
       name: row.name,
       parentId: row.parentId,
-      personalOwnerId: owner,
-      canEdit: level === "edit",
-    });
+      personalOwnerId: (await checker.collectionPath(row.id)).at(-1)?.ownerId ?? null,
+      canEdit: levels.get(row.id) === "edit",
+      hasChildren: holding.has(row.id),
+    })),
+  );
+}
+
+/**
+ * The tops of the tree as the subject may see it, not in the trash: the
+ * root, each collection they may see whose parent they may not (one their
+ * groups have a grant on, so as many as there are grants), and their own
+ * personal collection. Other people's personal collections are never read.
+ */
+export async function collectionTops(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  subject: UserSubject,
+): Promise<CollectionTreeNode[]> {
+  const granted = checker.isAdmin
+    ? []
+    : rowsOf(
+        await services.db.execute(sql`
+          select distinct g.collection_id::text as id from content_grants g
+          join collections c on c.id = g.collection_id
+          where g.group_id = any(${sql.param([...subject.groupIds])}::uuid[])
+            and g.level <> 'none' and c.archived_at is null and c.personal_owner_id is null`),
+      ).map((row) => String(row.id));
+  const [own] = await services.db
+    .select({ id: collections.id })
+    .from(collections)
+    .where(eq(collections.ownerId, subject.userId));
+  const candidates = [...new Set([ROOT_COLLECTION_ID, ...granted])];
+  const levels = await checker.collectionLevels(candidates);
+  const tops: { id: string; name: string; parentId: string | null }[] = [];
+  for (const id of candidates) {
+    const path = await checker.collectionPath(id);
+    const node = path[0];
+    if (!node || path.some((step) => step.archivedAt !== null)) continue;
+    if (!contentAllows(levels.get(id) ?? "none", "view")) continue;
+    if (
+      node.parentId !== null &&
+      contentAllows(await checker.collectionLevel(node.parentId), "view")
+    ) {
+      continue;
+    }
+    tops.push({ id: node.id, name: node.name, parentId: node.parentId });
   }
-  return out;
+  // The root first, then the others by name.
+  tops.sort((a, b) =>
+    a.id === ROOT_COLLECTION_ID
+      ? -1
+      : b.id === ROOT_COLLECTION_ID
+        ? 1
+        : compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  if (own) {
+    const [node] = await checker.collectionPath(own.id);
+    if (node) tops.push({ id: node.id, name: node.name, parentId: null });
+  }
+  return treeNodes(services, checker, tops);
+}
+
+/**
+ * The collections in one that the subject may see, not in the trash, by
+ * name, a part at a time; nothing for one in the trash.
+ */
+export async function collectionChildren(
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  id: string,
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<CollectionTreeNode>> {
+  await require(checker, id, "view");
+  if (isTrashed(await collectionTrash(checker, id))) return { items: [], nextCursor: null };
+  const parts: KeyPart[] = [
+    { expr: byBytes(collections.sortKey), kind: "text", direction: "asc" },
+    { expr: sql`${collections.id}`, kind: "text", direction: "asc" },
+  ];
+  type Row = { id: string; name: string; parentId: string | null };
+  return judgedPart<Row, CollectionTreeNode>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<Row>(
+          services.db,
+          collections,
+          { id: collections.id, name: collections.name, parentId: collections.parentId },
+          parts,
+          and(eq(collections.parentId, id), isNull(collections.archivedAt)),
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: page.cursor,
+    limit: page.limit ?? DEFAULT_PART,
+    judge: async (rows) => {
+      const levels = await checker.collectionLevels(rows.map((row) => row.id));
+      const visible = rows.filter((row) => contentAllows(levels.get(row.id) ?? "none", "view"));
+      const nodes = new Map(
+        (await treeNodes(services, checker, visible)).map((node) => [node.id, node]),
+      );
+      return rows.map((row) => nodes.get(row.id) ?? null);
+    },
+    seal: cursorSeal(services.secrets, checker.subject, `children:${id}`),
+  });
 }
 
 /**
@@ -202,13 +338,15 @@ export async function collectionItems(
   const keyOf = (type: "collection" | "dashboard" | "question"): KeyPart[] => {
     const table =
       type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
-    const name = sql`lower(${table.name}) collate "C"`;
+    // Each order is served by an index of the kind's table on (place, key, id).
+    const name = byBytes(table.sortKey);
     const rowId = sql`${table.id}`;
     switch (sort) {
       case "name":
         return [
           {
-            expr: sql`${type === "collection" ? 0 : 1}::integer`,
+            expr: sql`0`,
+            constant: type === "collection" ? 0 : 1,
             kind: "number",
             direction: "asc",
           },
@@ -217,17 +355,13 @@ export async function collectionItems(
         ];
       case "type":
         return [
-          { expr: sql`${KIND_RANK[type]}::integer`, kind: "number", direction },
+          { expr: sql`0`, constant: KIND_RANK[type], kind: "number", direction },
           { expr: name, kind: "text", direction: "asc" },
           { expr: rowId, kind: "text", direction: "asc" },
         ];
       case "updated":
         return [
-          {
-            expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
-            kind: "number",
-            direction,
-          },
+          { expr: sql`${table.updatedAt}`, kind: "instant", direction },
           { expr: rowId, kind: "text", direction },
         ];
     }
@@ -281,19 +415,20 @@ export async function createCollection(
 ): Promise<Collection> {
   const now = services.clock.now();
   const id = newId(now.getTime());
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
     const decide = accessFor({ db: tx }, checker.subject);
     await requireWritableCollection(decide, input.parentId);
     // The parent's path holds the top (depth 0) and the parent: its length is the new depth.
-    if ((await decide.collectionPath(input.parentId)).length > MAX_COLLECTION_DEPTH) {
-      throw tooDeep();
-    }
+    const path = await decide.collectionPath(input.parentId);
+    if (path.length > MAX_COLLECTION_DEPTH) throw tooDeep();
     await tx.insert(collections).values({
       id,
       parentId: input.parentId,
       ownerId: null,
+      personalOwnerId: path.at(-1)?.ownerId ?? null,
       name: input.name,
+      sortKey: nameSortKey(input.name),
       description: input.description ?? null,
       createdBy: actor.subject.userId,
       createdAt: now,
@@ -310,24 +445,12 @@ export async function createCollection(
 }
 
 /**
- * Reads a collection's row under a lock for the rest of the transaction and
- * refuses when it changed since `revision`.
- */
-async function lockCurrent(tx: Executor, id: string, revision: number) {
-  const [row] = await tx
-    .select({ revision: collections.revision, parentId: collections.parentId })
-    .from(collections)
-    .where(eq(collections.id, id))
-    .for("update");
-  if (!row) throw new NoviError("not-found", NOT_FOUND);
-  if (row.revision !== revision) throw new NoviError("conflict", STALE);
-  return row;
-}
-
-/**
  * Runs one change to a collection in its own transaction: the tree's lock,
- * the collection's row locked against `revision`, and a checker that reads
- * as the transaction does. The change raises the revision.
+ * the collection's row locked, and a checker that reads as the transaction
+ * does. Access is decided first: someone who may not see the collection is
+ * answered as for one that does not exist, and someone who may not change
+ * it is told so, before its revision is compared; then the revision the
+ * client read, then the action. The change raises the revision.
  */
 async function changeCollection(
   services: Services,
@@ -335,22 +458,53 @@ async function changeCollection(
   id: string,
   revision: number,
   tree: "shared" | "exclusive",
+  action: ContentAction,
   change: (
     tx: Executor,
     decide: AccessChecker,
     current: { parentId: string | null },
   ) => Promise<Record<string, unknown>>,
 ): Promise<Collection> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, tree);
-    const current = await lockCurrent(tx, id, revision);
-    const set = await change(tx, accessFor({ db: tx }, checker.subject), current);
+    const [current] = await tx
+      .select({ revision: collections.revision, parentId: collections.parentId })
+      .from(collections)
+      .where(eq(collections.id, id))
+      .for("update");
+    if (!current) throw unseen("collection");
+    const decide = accessFor({ db: tx }, checker.subject);
+    const facts = await collectionFacts(decide, id);
+    if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+    if (current.revision !== revision) throw new NoviError("conflict", STALE);
+    requireAction(facts, action);
+    const set = await change(tx, decide, current);
     await tx
       .update(collections)
       .set({ ...set, revision: sql`${collections.revision} + 1` })
       .where(eq(collections.id, id));
   });
   return describeCollection(services, accessFor(services, checker.subject), id);
+}
+
+/**
+ * Refuses to put a collection in a personal tree when it, or one it holds,
+ * carries grants: a personal collection is its owner's whatever the
+ * grants, so the move would take that sharing away. Someone who may change
+ * the grants takes them off first.
+ */
+async function requireNoSharingInto(
+  decide: AccessChecker,
+  id: string,
+  destination: readonly { ownerId: string | null }[],
+): Promise<void> {
+  if (destination.at(-1)?.ownerId === null || destination.length === 0) return;
+  if (await decide.carriesGrants(id)) {
+    throw new NoviError(
+      "invalid-request",
+      "This collection has its own sharing, or holds a collection that does. Remove that sharing before making it personal.",
+    );
+  }
 }
 
 /**
@@ -365,8 +519,7 @@ export function updateCollection(
   changes: { revision: number; name?: string | undefined; description?: string | null | undefined },
 ): Promise<Collection> {
   const { revision, ...fields } = changes;
-  return changeCollection(services, checker, id, revision, "shared", async (tx, decide) => {
-    requireAction(await collectionFacts(decide, id), "rename");
+  return changeCollection(services, checker, id, revision, "shared", "rename", async (tx) => {
     await audit(services, tx, actor, {
       action: "collection.update",
       entityType: "collection",
@@ -374,7 +527,9 @@ export function updateCollection(
       details: { changed: Object.keys(fields) },
     });
     return {
-      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.name !== undefined
+        ? { name: fields.name, sortKey: nameSortKey(fields.name) }
+        : {}),
       ...(fields.description !== undefined ? { description: fields.description } : {}),
       updatedAt: services.clock.now(),
     };
@@ -395,15 +550,21 @@ export function moveCollection(
     id,
     input.revision,
     "exclusive",
+    "move",
     async (tx, decide, current) => {
-      requireAction(await collectionFacts(decide, id), "move");
       await requireWritableCollection(decide, parentId);
       const destination = await decide.collectionPath(parentId);
       if (destination.some((step) => step.id === id)) {
         throw new NoviError("invalid-request", "A collection cannot go inside itself.");
       }
+      await requireNoSharingInto(decide, id, destination);
       if (destination.length + (await heightBelow(tx, id)) > MAX_COLLECTION_DEPTH) {
         throw tooDeep();
+      }
+      // What it holds goes with it into the tree it now is in.
+      const personalOwner = destination.at(-1)?.ownerId ?? null;
+      if (personalOwner !== ((await decide.collectionPath(id)).at(-1)?.ownerId ?? null)) {
+        await setPersonalOwner(tx, id, personalOwner);
       }
       await audit(services, tx, actor, {
         action: "collection.move",
@@ -423,8 +584,7 @@ export function trashCollection(
   id: string,
   revision: number,
 ): Promise<Collection> {
-  return changeCollection(services, checker, id, revision, "exclusive", async (tx, decide) => {
-    requireAction(await collectionFacts(decide, id), "trash");
+  return changeCollection(services, checker, id, revision, "exclusive", "trash", async (tx) => {
     await audit(services, tx, actor, {
       action: "collection.trash",
       entityType: "collection",
@@ -441,13 +601,23 @@ export function restoreCollection(
   id: string,
   revision: number,
 ): Promise<Collection> {
-  return changeCollection(services, checker, id, revision, "exclusive", async (tx, decide) => {
-    requireAction(await collectionFacts(decide, id), "restore");
-    await audit(services, tx, actor, {
-      action: "collection.restore",
-      entityType: "collection",
-      entityId: id,
-    });
-    return { archivedAt: null, archivedBy: null, updatedAt: services.clock.now() };
-  });
+  return changeCollection(
+    services,
+    checker,
+    id,
+    revision,
+    "exclusive",
+    "restore",
+    async (tx, decide, current) => {
+      if (current.parentId !== null) {
+        await requireNoSharingInto(decide, id, await decide.collectionPath(current.parentId));
+      }
+      await audit(services, tx, actor, {
+        action: "collection.restore",
+        entityType: "collection",
+        entityId: id,
+      });
+      return { archivedAt: null, archivedBy: null, updatedAt: services.clock.now() };
+    },
+  );
 }

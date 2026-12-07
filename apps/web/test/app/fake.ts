@@ -2,9 +2,11 @@ import {
   type Collection,
   type CollectionNode,
   type ContentActions,
+  compareSortKeys,
   type Dashboard,
   type Item,
   type Me,
+  nameSortKey,
   type Question,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
@@ -213,13 +215,33 @@ export class FakeBrowserNovi {
     const parentEdit = row.parentId !== null && this.level(personId, row.parentId) === "edit";
     const fixed = this.isTop(row);
     const live = !row.archived && !above;
+    // Moving, trashing, or restoring hands over everything inside: it needs edit on all of it.
+    const whole = !this.holdsBelowEdit(personId, row.id);
+    const admin = this.people.get(personId)?.isAdmin ?? false;
     return {
-      rename: live && row.ownerId === null,
+      rename: live && row.ownerId === null && (row.id !== ROOT_COLLECTION_ID || admin),
       edit: live,
-      move: live && !fixed && parentEdit,
-      trash: live && !fixed && parentEdit,
-      restore: row.archived && !above && !fixed && parentEdit,
+      move: live && !fixed && parentEdit && whole,
+      trash: live && !fixed && parentEdit && whole,
+      restore: row.archived && !above && !fixed && parentEdit && whole,
     };
+  }
+
+  /** Whether a collection holds, at any depth, one the person may not edit. */
+  private holdsBelowEdit(personId: string, id: string): boolean {
+    return [...this.collections.values()].some(
+      (other) =>
+        other.id !== id &&
+        this.path(other.id).some((step) => step.id === id) &&
+        this.level(personId, other.id) !== "edit",
+    );
+  }
+
+  /** Whether a collection, or one inside it, has grants of its own. */
+  private carriesGrants(id: string): boolean {
+    return [...this.grants.keys()].some((granted) =>
+      this.path(granted).some((step) => step.id === id),
+    );
   }
 
   /** What a person may do to a question or dashboard, as the server decides it. */
@@ -233,8 +255,9 @@ export class FakeBrowserNovi {
   }
 
   private refusal(have: Level, what: string): Answer {
+    // As the server: something the person may not see answers as something that does not exist.
     return have === "none"
-      ? refuse(403, "forbidden", `You do not have access to this ${what}.`)
+      ? refuse(404, "not-found", `There is no such ${what}, or you do not have access to it.`)
       : refuse(
           403,
           "forbidden",
@@ -297,7 +320,16 @@ export class FakeBrowserNovi {
       parentId: row.parentId,
       personalOwnerId: this.path(row.id).at(-1)?.ownerId ?? null,
       canEdit: this.level(personId, row.id) === "edit",
+      hasChildren: this.visibleChildren(personId, row.id).length > 0,
     };
+  }
+
+  /** The collections in one that a person may see, not in the trash, by name. */
+  private visibleChildren(personId: string, id: string): StoredCollection[] {
+    return [...this.collections.values()]
+      .filter((child) => child.parentId === id && !child.archived)
+      .filter((child) => this.level(personId, child.id) !== "none")
+      .sort((a, b) => byName(a.name, b.name));
   }
 
   private collectionItem(personId: string, row: StoredCollection): Item {
@@ -371,6 +403,7 @@ export class FakeBrowserNovi {
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       canEditQuery: false,
+      dependents: 0,
     };
   }
 
@@ -452,15 +485,25 @@ export class FakeBrowserNovi {
       return this.part([...collections, ...things], query);
     }
     if (route === "GET /api/v1/collections") {
-      const collections = [...this.collections.values()]
-        .filter((row) => !this.inTrash(row.id))
+      // The tops, as the server gives them: the root, each collection whose parent the person
+      // may not see, then their own personal collection.
+      const seen = (row: StoredCollection) =>
+        !this.inTrash(row.id) && this.level(who, row.id) !== "none";
+      const tops = [...this.collections.values()]
+        .filter((row) => (this.path(row.id).at(-1)?.ownerId ?? null) === null && seen(row))
         .filter((row) => {
-          const owner = this.path(row.id).at(-1)?.ownerId ?? null;
-          return owner === null || owner === who;
+          const parent = row.parentId ? this.collections.get(row.parentId) : undefined;
+          return parent === undefined || this.level(who, parent.id) === "none";
         })
-        .filter((row) => this.level(who, row.id) !== "none")
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((row) => this.node(who, row));
+        .sort((a, b) =>
+          a.id === ROOT_COLLECTION_ID
+            ? -1
+            : b.id === ROOT_COLLECTION_ID
+              ? 1
+              : byName(a.name, b.name),
+        );
+      const own = [...this.collections.values()].find((row) => row.ownerId === who);
+      const collections = [...tops, ...(own ? [own] : [])].map((row) => this.node(who, row));
       return ok({ collections });
     }
     if (route === "POST /api/v1/collections") return this.create(who, body);
@@ -484,7 +527,11 @@ export class FakeBrowserNovi {
   private create(who: string, body: Record<string, unknown>): Answer {
     const parentId = String(body.parentId);
     if (!this.collections.has(parentId)) {
-      return refuse(404, "not-found", "There is no such collection.");
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
     }
     const level = this.level(who, parentId);
     if (level !== "edit") return this.refusal(level, "collection");
@@ -529,13 +576,25 @@ export class FakeBrowserNovi {
     query?: URLSearchParams,
   ): Answer {
     const row = this.collections.get(id);
-    if (!row) return refuse(404, "not-found", "There is no such collection.");
+    if (!row)
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
     const level = this.level(who, id);
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");
       if (action === undefined) {
         this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
         return ok(this.describe(who, id));
+      }
+      if (action === "children") {
+        const shown = this.visibleChildren(who, id).map((child) => this.node(who, child));
+        const part = partOf(shown, query, "children");
+        return part
+          ? ok({ collections: part.items, nextCursor: part.nextCursor })
+          : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
       }
       const children = [...this.collections.values()]
         .filter((child) => child.parentId === id && !child.archived)
@@ -552,6 +611,8 @@ export class FakeBrowserNovi {
       const ordered = [...children, ...things].sort(itemOrder(sort, direction));
       return this.part(ordered, query, `${sort}:${direction}`);
     }
+    // As the server: access first, then the revision.
+    if (level !== "edit") return this.refusal(level, "collection");
     if (method === "PATCH") {
       if (body.revision !== row.revision) {
         return refuse(
@@ -560,9 +621,11 @@ export class FakeBrowserNovi {
           "Someone changed this collection since you opened it. Look at their changes, then make yours again.",
         );
       }
-      if (level !== "edit") return this.refusal(level, "collection");
       if (row.ownerId !== null && body.name !== undefined) {
         return refuse(403, "forbidden", "A personal collection is named after its owner.");
+      }
+      if (id === ROOT_COLLECTION_ID && !this.people.get(who)?.isAdmin) {
+        return refuse(403, "forbidden", "Only an administrator can rename the root collection.");
       }
       if (typeof body.name === "string") row.name = body.name;
       if (body.description !== undefined) row.description = body.description as string | null;
@@ -575,6 +638,18 @@ export class FakeBrowserNovi {
     const refused = this.manageable(who, row);
     if (refused) return refused;
     const may = this.collectionActions(who, row);
+    if (
+      (action === "move" || action === "trash" || action === "restore") &&
+      this.holdsBelowEdit(who, id)
+    ) {
+      return refuse(
+        403,
+        "forbidden",
+        `This collection holds collections you cannot change, so you cannot ${
+          action === "move" ? "move it" : action === "trash" ? "put it in the trash" : "restore it"
+        }. Ask an administrator.`,
+      );
+    }
     if (action === "restore" && !may.restore) {
       return refuse(
         409,
@@ -597,6 +672,13 @@ export class FakeBrowserNovi {
       if (toLevel !== "edit") return this.refusal(toLevel, "collection");
       if (this.path(to).some((step) => step.id === id)) {
         return refuse(400, "invalid-request", "A collection cannot go inside itself.");
+      }
+      if (this.path(to).at(-1)?.ownerId != null && this.carriesGrants(id)) {
+        return refuse(
+          400,
+          "invalid-request",
+          "This collection has its own sharing, or holds a collection that does. Remove that sharing before making it personal.",
+        );
       }
       row.parentId = to;
       row.revision++;
@@ -659,8 +741,8 @@ const SORTS = ["name", "type", "updated"] as const;
 const isSort = (value: string): value is (typeof SORTS)[number] =>
   (SORTS as readonly string[]).includes(value);
 const KIND_RANK = { collection: 0, dashboard: 1, question: 2 } as const;
-const byName = (a: string, b: string) =>
-  a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+/** By name as the server orders names: `core`'s sort key, compared as bytes. */
+const byName = (a: string, b: string) => compareSortKeys(nameSortKey(a), nameSortKey(b));
 
 /**
  * The order the server gives a collection's items in: by name with

@@ -109,13 +109,7 @@ function RestoreButton({ item }: { item: Item }) {
       }),
   });
   if (!item.actions.restore) {
-    return (
-      <span className="app-item-meta">
-        {item.type === "question" && item.dashboardId !== null
-          ? t("Restore its dashboard first")
-          : t("Restore its collection first")}
-      </span>
-    );
+    return <span className="app-item-meta">{t("Restore its collection first")}</span>;
   }
   return (
     <Button

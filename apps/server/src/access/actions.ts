@@ -35,6 +35,14 @@ export type ContentFacts =
       parentLevel: ContentLevel | null;
       /** The root, a person's personal collection, or neither: tops stay in place. */
       top: "root" | "personal" | null;
+      /** The person is an administrator: only they rename the root. */
+      administrator: boolean;
+      /**
+       * It holds, at any depth, a collection the person may not edit: moving
+       * it, or putting it in the trash or taking it out, would change what
+       * others may do there.
+       */
+      holdsBelowEdit: boolean;
       trash: TrashState;
     }
   | { kind: "dashboard"; level: ContentLevel; trash: TrashState }
@@ -42,7 +50,7 @@ export type ContentFacts =
       kind: "question";
       /** Their level on its collection, or its dashboard's collection. */
       level: ContentLevel;
-      /** It belongs to a dashboard: it moves with it and is changed only by its save. */
+      /** It belongs to a dashboard: it moves with it, and is changed, trashed, and restored only by its save. */
       owned: boolean;
       trash: TrashState;
     };
@@ -82,6 +90,9 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
     if (action === "rename" && facts.top === "personal") {
       return new NoviError("forbidden", "A personal collection is named after its owner.");
     }
+    if (action === "rename" && facts.top === "root" && !facts.administrator) {
+      return new NoviError("forbidden", "Only an administrator can rename the root collection.");
+    }
     if ((action === "move" || action === "trash" || action === "restore") && facts.top !== null) {
       return new NoviError(
         "forbidden",
@@ -93,15 +104,29 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
     if (action === "move" || action === "trash" || action === "restore") {
       const parent = facts.parentLevel ?? "none";
       if (!contentAllows(parent, "edit")) return refusal(parent, "edit", "collection it is in");
+      if (facts.holdsBelowEdit) {
+        return new NoviError(
+          "forbidden",
+          action === "move"
+            ? "This collection holds collections you cannot change, so you cannot move it. Ask an administrator."
+            : action === "trash"
+              ? "This collection holds collections you cannot change, so you cannot put it in the trash. Ask an administrator."
+              : "This collection holds collections you cannot change, so you cannot restore it. Ask an administrator.",
+        );
+      }
     }
   }
 
-  if (facts.kind === "question" && facts.owned && action !== "restore") {
+  // A dashboard's own question exists through its dashboard: it is changed, put in the
+  // trash, and brought back only by a save of the dashboard.
+  if (facts.kind === "question" && facts.owned) {
     return new NoviError(
       "invalid-request",
       action === "move"
         ? "This question belongs to a dashboard and moves with it. Move the dashboard instead."
-        : "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
+        : action === "restore"
+          ? "This question belongs to a dashboard. Add its card again on the dashboard to bring it back."
+          : "This question belongs to a dashboard and is saved with it. Change it, or remove its card, on the dashboard.",
     );
   }
 

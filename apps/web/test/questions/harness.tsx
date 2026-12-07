@@ -61,6 +61,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
+    dependents: 0,
   };
 }
 
@@ -98,6 +99,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: "01a24000-0000-7000-8000-000000000001",
       canEdit: true,
+      hasChildren: false,
     },
     {
       id: OTHER_COLLECTION_ID,
@@ -105,6 +107,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: null,
       canEdit: true,
+      hasChildren: false,
     },
   ];
   /** The values each field lists, by field id. */
@@ -199,7 +202,11 @@ export class FakeQuestionApi {
   private refusal(run: QuestionRunCall): Answer | null {
     const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
     if (run.questionId !== null && !saved) {
-      return refuse(404, "not-found", "There is no such question.");
+      return refuse(
+        404,
+        "not-found",
+        "There is no such question, or you do not have access to it.",
+      );
     }
     const query = saved?.query ?? run.query;
     if (query?.type !== "structured") {
@@ -278,13 +285,20 @@ export class FakeQuestionApi {
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);
-      return found ? ok(found) : refuse(404, "not-found", "There is no such question.");
+      return found
+        ? ok(found)
+        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
     }
     const update = /^PATCH \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (update?.[1]) {
       this.updates.push(body);
       const found = this.questions.get(update[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       // As the server decides: a new query as a run of it would be, then whether the person may
       // change the question, then the revision.
       const queryChanged =
@@ -312,7 +326,12 @@ export class FakeQuestionApi {
     const move = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
     if (move?.[1]) {
       const found = this.questions.get(move[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       if (!found.actions.move) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
@@ -330,7 +349,12 @@ export class FakeQuestionApi {
     const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
     if (trash?.[1]) {
       const found = this.questions.get(trash[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       if (!found.actions.trash) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
@@ -347,7 +371,12 @@ export class FakeQuestionApi {
     const collection = /^GET \/api\/v1\/collections\/([^/]+)$/.exec(route);
     if (collection?.[1]) {
       const node = this.collections.find((each) => each.id === collection[1]);
-      if (!node) return refuse(404, "not-found", "There is no such collection.");
+      if (!node)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such collection, or you do not have access to it.",
+        );
       return ok({
         id: node.id,
         name: node.name,
@@ -391,7 +420,13 @@ export class FakeQuestionApi {
   /** Why the person may not put a question in a collection, as the server says it; null when they may. */
   private mayAddTo(collectionId: string): Answer | null {
     const node = this.collections.find((each) => each.id === collectionId);
-    if (!node) return refuse(403, "forbidden", "You do not have access to this collection.");
+    if (!node) {
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
+    }
     if (!node.canEdit) {
       return refuse(
         403,

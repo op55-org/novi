@@ -31,7 +31,8 @@ import type { AccessChecker } from "./checker.ts";
  *
  * Anything that cannot be decided (a table or question that is not found,
  * a question the subject may not see, a cycle, a chain too deep or too
- * large) counts as `none`.
+ * large) counts as `none`. A question in the trash that it reads is read as
+ * it is: being in the trash is not a lack of access.
  */
 export interface QueryAccess {
   /** The lowest level the subject has on what the query reads (the whole source, for SQL). */
@@ -54,9 +55,12 @@ export async function queryAccess(
   if (checker.isAdmin)
     return { level: "query", native: true, readsNative: query.type === "native" };
   try {
+    // What it reads that is in the trash is read as it is: access is decided on what the
+    // question reads, and a run of it says what is wrong.
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
       resolve: {},
+      trash: "read",
     });
     const access = await inspectAccess(checker, graph);
     return {

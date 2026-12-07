@@ -1,6 +1,7 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
 import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
-import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
+import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { queueProfile } from "../pipeline/profile.ts";
@@ -83,7 +84,7 @@ async function applyPage(
   const existing = await tx
     .select()
     .from(tables)
-    .where(and(eq(tables.datasourceId, datasourceId), inArray(tables.name, names)))
+    .where(and(eq(tables.datasourceId, datasourceId), inTexts(tables.name, names)))
     .for("update");
   const byKey = new Map(existing.map((row) => [tableKey(row.schema, row.name), row]));
   let changed = false;
@@ -141,7 +142,7 @@ async function applyPage(
     .select()
     .from(fields)
     .where(
-      inArray(
+      inIds(
         fields.tableId,
         toRead.map((entry) => entry.tableId),
       ),
@@ -168,12 +169,12 @@ async function applyPage(
     .set({ active: false, updatedAt: now })
     .where(
       and(
-        inArray(
+        inIds(
           fields.tableId,
           toRead.map((entry) => entry.tableId),
         ),
         eq(fields.active, true),
-        ...(kept.length > 0 ? [notInArray(fields.id, kept)] : []),
+        ...(kept.length > 0 ? [notInIds(fields.id, kept)] : []),
       ),
     )
     .returning({ id: fields.id });

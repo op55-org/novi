@@ -61,32 +61,44 @@ const updatedAt = () => at("updated_at").notNull();
 /** A literal for a check constraint (DDL takes no parameters). */
 const literal = (value: string) => sql.raw(`'${value.replace(/'/g, "''")}'`);
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+/**
+ * A name's sort key (`core`'s `nameSortKey`), written wherever the name is:
+ * lists order and page by it, compared as bytes.
+ */
+const sortKey = () => text("sort_key").notNull();
+/** A sort key as lists compare it and their indexes hold it: in byte order. */
+export const byBytes = (column: AnyPgColumn) => sql`${column} collate "C"`;
 
 // ---------------------------------------------------------------------------
 // People and sign-in
 // ---------------------------------------------------------------------------
 
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey(),
-  /** Lower case; unique. */
-  email: text("email").notNull().unique("users_email_key"),
-  name: text("name").notNull(),
-  /** Absent for people who have not set one yet or sign in only through a provider. */
-  passwordHash: text("password_hash"),
-  /** What row policies read. Only administrators change them. */
-  attributes: document(userAttributesSchema, "user's attributes")("attributes").notNull(),
-  active: boolean("active").notNull().default(true),
-  /**
-   * Raised by every change to what an administrator edits on a person: name,
-   * email, attributes, groups, and whether they are active. An update names
-   * the revision it read and is refused over a newer one.
-   */
-  revision: integer("revision").notNull().default(1),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-  lastSignInAt: at("last_sign_in_at"),
-  deactivatedAt: at("deactivated_at"),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey(),
+    /** Lower case; unique. */
+    email: text("email").notNull().unique("users_email_key"),
+    name: text("name").notNull(),
+    sortKey: sortKey(),
+    /** Absent for people who have not set one yet or sign in only through a provider. */
+    passwordHash: text("password_hash"),
+    /** What row policies read. Only administrators change them. */
+    attributes: document(userAttributesSchema, "user's attributes")("attributes").notNull(),
+    active: boolean("active").notNull().default(true),
+    /**
+     * Raised by every change to what an administrator edits on a person: name,
+     * email, attributes, groups, and whether they are active. An update names
+     * the revision it read and is refused over a newer one.
+     */
+    revision: integer("revision").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    lastSignInAt: at("last_sign_in_at"),
+    deactivatedAt: at("deactivated_at"),
+  },
+  (t) => [index("users_name_idx").on(byBytes(t.sortKey), t.id)],
+);
 
 export const signInProviders = pgTable(
   "sign_in_providers",
@@ -449,7 +461,14 @@ export const collections = pgTable(
     parentId: uuid("parent_id"),
     /** Set on a personal collection only (not on collections inside it). */
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    /**
+     * Whose personal tree it is in (the personal collection itself
+     * included); null in the shared tree. Kept with its place, so lists
+     * leave other people's personal collections out in SQL.
+     */
+    personalOwnerId: uuid("personal_owner_id"),
     name: text("name").notNull(),
+    sortKey: sortKey(),
     description: text("description"),
     /** Raised by every change to it: its name, description, place, and trash state. */
     revision: integer("revision").notNull().default(1),
@@ -467,6 +486,16 @@ export const collections = pgTable(
     }).onDelete("restrict"),
     unique("collections_owner_key").on(t.ownerId),
     index("collections_parent_idx").on(t.parentId),
+    // A collection's children by name and by when they changed; the trash, newest first.
+    index("collections_children_name_idx")
+      .on(t.parentId, byBytes(t.sortKey), t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("collections_children_updated_idx")
+      .on(t.parentId, t.updatedAt, t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("collections_trash_idx").on(t.archivedAt, t.id).where(sql`${t.archivedAt} is not null`),
+    index("collections_personal_owner_idx").on(t.personalOwnerId),
+    index("collections_updated_idx").on(t.updatedAt, t.id).where(sql`${t.archivedAt} is null`),
     check(
       "collections_place_check",
       sql`(${t.id} = ${literal(ROOT_COLLECTION_ID)} and ${t.parentId} is null and ${t.ownerId} is null)
@@ -483,6 +512,7 @@ export const dashboards = pgTable(
       .notNull()
       .references(() => collections.id, { onDelete: "restrict" }),
     name: text("name").notNull(),
+    sortKey: sortKey(),
     description: text("description"),
     parameters: document(
       z.array(parameterSchema),
@@ -496,7 +526,17 @@ export const dashboards = pgTable(
     archivedAt: at("archived_at"),
     archivedBy: uuid("archived_by").references(() => users.id, { onDelete: "set null" }),
   },
-  (t) => [index("dashboards_collection_idx").on(t.collectionId)],
+  (t) => [
+    index("dashboards_collection_idx").on(t.collectionId),
+    index("dashboards_items_name_idx")
+      .on(t.collectionId, byBytes(t.sortKey), t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("dashboards_items_updated_idx")
+      .on(t.collectionId, t.updatedAt, t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("dashboards_updated_idx").on(t.updatedAt, t.id).where(sql`${t.archivedAt} is null`),
+    index("dashboards_trash_idx").on(t.archivedAt, t.id).where(sql`${t.archivedAt} is not null`),
+  ],
 );
 
 export const QUERY_TYPES = ["structured", "native"] as const;
@@ -513,6 +553,7 @@ export const questions = pgTable(
       onDelete: "cascade",
     }),
     name: text("name").notNull(),
+    sortKey: sortKey(),
     description: text("description"),
     /** The query's data source, kept beside the query for lookups; null once the source is deleted. */
     datasourceId: uuid("datasource_id").references(() => dataSources.id, {
@@ -537,6 +578,14 @@ export const questions = pgTable(
     index("questions_collection_idx").on(t.collectionId),
     index("questions_dashboard_idx").on(t.dashboardId),
     index("questions_datasource_idx").on(t.datasourceId),
+    index("questions_items_name_idx")
+      .on(t.collectionId, byBytes(t.sortKey), t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("questions_items_updated_idx")
+      .on(t.collectionId, t.updatedAt, t.id)
+      .where(sql`${t.archivedAt} is null`),
+    index("questions_updated_idx").on(t.updatedAt, t.id).where(sql`${t.archivedAt} is null`),
+    index("questions_trash_idx").on(t.archivedAt, t.id).where(sql`${t.archivedAt} is not null`),
     check("questions_place_check", sql`(${t.collectionId} is null) <> (${t.dashboardId} is null)`),
     check("questions_query_type_check", sql`${t.queryType} in (${oneOf(QUERY_TYPES)})`),
   ],
@@ -626,7 +675,11 @@ export const revisions = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision)],
+  (t) => [
+    unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
+    // The history's age bound reads the oldest first (`content/history.ts`).
+    index("revisions_created_idx").on(t.createdAt),
+  ],
 );
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,106 @@
+/**
+ * The order names are listed in, the same everywhere: in the server's
+ * lists, whatever the database's locale, and in the web app's fakes.
+ *
+ * A name's sort key sets case and accents aside, compares runs of digits
+ * by their value ("Report 9" before "Report 10"), and is compared as bytes
+ * (UTF-8, which is the order of code points). Two names that differ only
+ * by case or accent still have one order: the key ends with the name
+ * itself. A key is bounded in length, so a list's cursor that holds one
+ * always fits; past the bound, names that agree on everything kept are
+ * ordered by what holds them (a list's ties go by id).
+ */
+
+/** The most bytes, as UTF-8, a name's sort key takes. */
+export const MAX_SORT_KEY_BYTES = 512;
+
+/** The most bytes the folded part of a key takes; the rest is the name itself. */
+const FOLDED_BYTES = 256;
+
+/**
+ * Between the folded name and the name itself: it sorts before every
+ * character a folded name holds, so "a" comes before "a b".
+ */
+const SEPARATOR = "\u0001";
+
+/** Control characters (C0, DEL, C1), which names do not hold. */
+export const CONTROL_CHARACTERS = /\p{Cc}/gu;
+
+/** Whether text holds a control character (a line break, a tab, an escape). */
+export function hasControlCharacters(text: string): boolean {
+  return new RegExp(CONTROL_CHARACTERS.source, "u").test(text);
+}
+
+/** A name's sort key; see the module comment. The same text always has the same key. */
+export function nameSortKey(name: string): string {
+  const plain = name.replace(CONTROL_CHARACTERS, "");
+  const folded = truncateUtf8(digitRuns(fold(plain)), FOLDED_BYTES);
+  const rest = MAX_SORT_KEY_BYTES - utf8Length(folded) - SEPARATOR.length;
+  return `${folded}${SEPARATOR}${truncateUtf8(plain, rest)}`;
+}
+
+/**
+ * Compares two sort keys as the database compares them (`COLLATE "C"`, in
+ * UTF-8): by code point, which JavaScript's `<` on strings does not do for
+ * characters outside the Basic Multilingual Plane.
+ */
+export function compareSortKeys(a: string, b: string): number {
+  const left = a[Symbol.iterator]();
+  const right = b[Symbol.iterator]();
+  for (;;) {
+    const x = left.next();
+    const y = right.next();
+    if (x.done || y.done) return x.done && y.done ? 0 : x.done ? -1 : 1;
+    const difference = (x.value.codePointAt(0) ?? 0) - (y.value.codePointAt(0) ?? 0);
+    if (difference !== 0) return Math.sign(difference);
+  }
+}
+
+/**
+ * Case and accents set aside: compatibility decomposition (so "ﬁ" is "fi"
+ * and a full-width digit is a digit), combining marks dropped, then full
+ * case folding as upper-casing and lower-casing give it ("ß" is "ss").
+ */
+function fold(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().toLowerCase();
+}
+
+/**
+ * Each run of digits as a key that sorts by its value: its length without
+ * leading zeros, then its digits. Up to eight digits, the length is one
+ * digit; longer runs take "9" and the length in two digits, and keep their
+ * first 99 digits. Any run's key is a digit followed by digits, so runs
+ * sort among other characters where digits do.
+ */
+function digitRuns(text: string): string {
+  return text.replace(/[0-9]+/g, (run) => {
+    const significant = run.replace(/^0+(?=[0-9])/, "");
+    if (significant.length <= 8) return `${significant.length}${significant}`;
+    const kept = significant.slice(0, 99);
+    return `9${String(kept.length).padStart(2, "0")}${kept}`;
+  });
+}
+
+/** Bytes text takes as UTF-8. */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const character of text) {
+    const point = character.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/** The longest start of `text`, whole characters only, that takes at most `limit` bytes as UTF-8. */
+function truncateUtf8(text: string, limit: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const character of text) {
+    const point = character.codePointAt(0) ?? 0;
+    const size = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+    if (bytes + size > limit) break;
+    bytes += size;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}

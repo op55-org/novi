@@ -104,17 +104,32 @@ export const QuestionCard = memo(function QuestionCard({
           },
         ]
       : [];
+    // A question the person may see but that cannot be shown says why, in the server's words.
     return (
       <CardShell
         card={card}
-        label={t("A question you don't have access to")}
+        label={
+          question.message
+            ? t("A question that cannot be shown")
+            : t("A question you don't have access to")
+        }
         menu={menu}
         editing={editing}
         min={min}
         onPlace={place}
       >
         <div className="dash-card__state">
-          <NoAccess size="compact" align="center" what={t("this question")} headingLevel={3} />
+          {question.message ? (
+            <EmptyState
+              size="compact"
+              align="center"
+              title={t("Not available")}
+              description={question.message}
+              headingLevel={3}
+            />
+          ) : (
+            <NoAccess size="compact" align="center" what={t("this question")} headingLevel={3} />
+          )}
         </div>
       </CardShell>
     );

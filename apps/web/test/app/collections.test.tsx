@@ -300,13 +300,42 @@ describe("the sidebar's collections", () => {
     await userEvent
       .setup()
       .click(within(nav).getByRole("button", { name: "Show what is in My items" }));
-    expect(within(nav).getByRole("link", { name: "Drafts" })).toBeTruthy();
+    expect(await within(nav).findByRole("link", { name: "Drafts" })).toBeTruthy();
     expect(mine).toBeTruthy();
+  });
+
+  it("reads a collection's collections when it opens, a part at a time", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    for (let index = 1; index <= 60; index++) {
+      api.addCollection(`Region ${index}`, sales);
+    }
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    await within(nav).findByRole("link", { name: "Sales" });
+    const read = () => api.wire.calls.filter((call) => /\/children$/.test(call.path));
+    // The root's level is read; Sales's is not, until it opens.
+    expect(read().map((call) => call.path)).toEqual([
+      `/api/v1/collections/${ROOT_COLLECTION_ID}/children`,
+    ]);
+    await user.click(within(nav).getByRole("button", { name: "Show what is in Sales" }));
+    expect(await within(nav).findByRole("link", { name: "Region 1" })).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: "Region 2" })).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: "Region 51" })).toBeNull();
+    await user.click(within(nav).getByRole("button", { name: "Show more" }));
+    expect(await within(nav).findByRole("link", { name: "Region 60" })).toBeTruthy();
+    // By name as people read names: 9 before 10.
+    const names = within(nav)
+      .getAllByRole("link")
+      .map((link) => link.textContent)
+      .filter((name) => name?.startsWith("Region"));
+    expect(names.indexOf("Region 9")).toBeLessThan(names.indexOf("Region 10"));
   });
 });
 
 describe("the collection picker", () => {
-  it("says it failed and offers Retry, apart from finding nothing", async () => {
+  it("says it failed and offers Retry, then shows the tree", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
@@ -325,11 +354,34 @@ describe("the collection picker", () => {
     const picker = await within(dialog).findByRole("button", { name: /Where it goes/ });
     await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
     await user.click(picker);
-    await user.type(await screen.findByRole("combobox", { name: "Search collections" }), "zzz");
-    expect(await screen.findByText("No collection matches.")).toBeTruthy();
+    // The tree as the sidebar shows it: the top, opened a level at a time.
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    expect(within(tree).getByRole("button", { name: "Our analytics" })).toBeTruthy();
+    await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
+    expect(await within(tree).findByRole("button", { name: "Sales" })).toBeTruthy();
   });
 
-  it("says when there is no collection the person may add to", async () => {
+  it("opens the collection something is in, to move it beside itself", async () => {
+    const user = userEvent.setup();
+    const { api, sales, finance } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Sales”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    // Where it is now is no choice, and opens to what it holds.
+    expect(
+      (within(tree).getByRole("button", { name: "Our analytics" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
+    await user.click(await within(tree).findByRole("button", { name: "Finance" }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(api.collections.get(sales)?.parentId).toBe(finance));
+  });
+
+  it("offers no collection the person may not add to", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
     const bo = api.addPerson("Bo");
@@ -345,7 +397,22 @@ describe("the collection picker", () => {
     await user.click(tab.page().getByRole("button", { name: "Actions for Weekly totals" }));
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Weekly totals”" });
-    expect(await within(dialog).findByText("No other collection you can add to.")).toBeTruthy();
+    // The tree offers no choice: the top Bo may only see, and Reports, where it is already.
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    expect(
+      (within(tree).getByRole("button", { name: "Our analytics" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
+    expect(
+      ((await within(tree).findByRole("button", { name: "Reports" })) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(within(tree).queryByRole("button", { name: "Show what is in Reports" })).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(
+      (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     expect(chart).toBeTruthy();
   });
 });

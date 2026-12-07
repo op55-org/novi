@@ -52,16 +52,16 @@ describe("collections", () => {
     ["analyst", "view", "finance", "allowed"],
     ["analyst", "edit", "finance", "forbidden"],
     ["analyst", "view", "salesTeam", "allowed"],
-    ["analyst", "view", "viewerPersonal", "forbidden"],
+    ["analyst", "view", "viewerPersonal", "not-found"],
     ["seller", "view", "shared", "allowed"],
     ["seller", "edit", "shared", "forbidden"],
     ["seller", "edit", "salesTeam", "allowed"],
-    ["seller", "view", "finance", "forbidden"],
+    ["seller", "view", "finance", "not-found"],
     ["viewer", "view", "root", "allowed"],
     ["viewer", "view", "shared", "allowed"],
     ["viewer", "edit", "root", "forbidden"],
-    ["viewer", "view", "finance", "forbidden"],
-    ["viewer", "view", "salesTeam", "forbidden"],
+    ["viewer", "view", "finance", "not-found"],
+    ["viewer", "view", "salesTeam", "not-found"],
     ["viewer", "edit", "viewerPersonal", "allowed"],
   ];
   it.each(cases)("%s may %s %s: %s", async (who, action, place, expected) => {
@@ -112,8 +112,9 @@ describe("questions", () => {
     ["viewer", "salariesQuestion", "forbidden"],
     // A native question needs the whole source, which hr's `none` lowers.
     ["viewer", "nativeQuestion", "forbidden"],
-    // Finance is closed to Everyone: content access is needed as well as data.
-    ["viewer", "financeQuestion", "forbidden"],
+    // Finance is closed to Everyone: content access is needed as well as data, and one
+    // that may not be seen answers as one that does not exist.
+    ["viewer", "financeQuestion", "not-found"],
     ["seller", "ordersQuestion", "allowed"],
     ["seller", "nativeQuestion", "forbidden"],
   ];
@@ -291,7 +292,7 @@ describe("dashboards", () => {
     const finance = await world.admin.ok(dashboardRoutes.create, {
       body: { name: "Finance board", collectionId: world.ids.finance },
     });
-    await world.viewer.fails(dashboardRoutes.get, { params: { id: finance.id } }, "forbidden");
+    await world.viewer.fails(dashboardRoutes.get, { params: { id: finance.id } }, "not-found");
     await world.analyst.ok(dashboardRoutes.get, { params: { id: finance.id } });
     await world.analyst.fails(
       dashboardRoutes.save,

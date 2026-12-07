@@ -11,7 +11,8 @@ import {
   type SourceAccess,
   type TableAccess,
 } from "@novi/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
@@ -73,10 +74,7 @@ export async function loadCollectionNodes(
   const result = await executor.execute(sql`
     with recursive tree as (
       select id, parent_id, owner_id, name, archived_at from collections
-        where id in (${sql.join(
-          [...new Set(ids)].map((id) => sql`${id}::uuid`),
-          sql`, `,
-        )})
+        where ${inIds(sql`id`, [...new Set(ids)])}
       union
       select c.id, c.parent_id, c.owner_id, c.name, c.archived_at
         from collections c join tree t on c.id = t.parent_id
@@ -163,7 +161,7 @@ export class AccessChecker {
       return this.#services.db
         .select()
         .from(contentGrants)
-        .where(inArray(contentGrants.groupId, groupIds));
+        .where(inIds(contentGrants.groupId, groupIds));
     })();
     return this.#contentGrants;
   }
@@ -179,7 +177,7 @@ export class AccessChecker {
           .select()
           .from(dataGrants)
           .where(
-            and(eq(dataGrants.datasourceId, datasourceId), inArray(dataGrants.groupId, groupIds)),
+            and(eq(dataGrants.datasourceId, datasourceId), inIds(dataGrants.groupId, groupIds)),
           );
         return rows.map(toDataGrant);
       })();
@@ -201,6 +199,38 @@ export class AccessChecker {
   async collectionPath(id: string): Promise<CollectionNode[]> {
     await this.#ensureNodes([id]);
     return pathOf(this.#nodes, id);
+  }
+
+  /**
+   * Whether a collection holds, at any depth, one the subject may not edit.
+   * A collection's level differs from the one it is in only where a grant
+   * of the subject's groups is, so only collections with such a grant are
+   * decided: as many as there are grants, whatever the tree.
+   */
+  async holdsBelowEdit(id: string): Promise<boolean> {
+    if (this.isAdmin) return false;
+    const granted = [...new Set((await this.#loadContentGrants()).map((g) => g.collectionId))];
+    await this.#ensureNodes(granted);
+    const inside = granted.filter(
+      (other) => other !== id && pathOf(this.#nodes, other).some((node) => node.id === id),
+    );
+    if (inside.length === 0) return false;
+    const levels = await this.collectionLevels(inside);
+    return inside.some((other) => levels.get(other) !== "edit");
+  }
+
+  /**
+   * Whether a collection, or one it holds at any depth, carries grants of
+   * its own (of any group): sharing that a personal collection would undo.
+   */
+  async carriesGrants(id: string): Promise<boolean> {
+    const rows = await this.#services.db
+      .selectDistinct({ collectionId: contentGrants.collectionId })
+      .from(contentGrants);
+    const granted = rows.map((row) => row.collectionId);
+    if (granted.includes(id)) return true;
+    await this.#ensureNodes(granted);
+    return granted.some((other) => pathOf(this.#nodes, other).some((node) => node.id === id));
   }
 
   /** The person whose personal collection this is (or is inside), or null. */
@@ -339,9 +369,8 @@ export class AccessChecker {
   // -- Refusals ---------------------------------------------------------------
 
   /**
-   * Refuses unless the subject has at least `need` on a collection. A
-   * collection the subject may not see is reported as forbidden, not as
-   * missing, so a shared link says why it does not open.
+   * Refuses unless the subject has at least `need` on a collection. One
+   * the subject may not see answers as one that does not exist (`unseen`).
    */
   async requireCollection(id: string, need: ContentLevel, what = "collection"): Promise<void> {
     const level = await this.collectionLevel(id);
@@ -359,9 +388,23 @@ export function contentAllows(have: ContentLevel, need: ContentLevel): boolean {
 export const dataAllows = (have: DataLevel, need: DataLevel): boolean =>
   dataLevels.allows(have, need);
 
+/** The kinds of content a route names by id. */
+export type ContentKind = "collection" | "question" | "dashboard";
+
+/**
+ * The one answer for a collection, question, or dashboard that does not
+ * exist and for one the subject may not see, whatever the request sent: a
+ * route decides access first and tells nothing more, so an id tells
+ * nobody whether, or what, it names.
+ */
+export function unseen(what: ContentKind): NoviError {
+  return new NoviError("not-found", `There is no such ${what}, or you do not have access to it.`);
+}
+
 /** The error for a subject whose level falls short. */
 export function refusal(have: ContentLevel, need: ContentLevel, what: string): NoviError {
   if (have === "none") {
+    if (what === "collection" || what === "question" || what === "dashboard") return unseen(what);
     return new NoviError("forbidden", `You do not have access to this ${what}.`);
   }
   return new NoviError(

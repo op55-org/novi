@@ -68,6 +68,11 @@ export const questionSchema = z.strictObject({
   actions: contentActionsSchema,
   /** May also change its query: `actions.edit`, and `query` on its data (and `native` for SQL). */
   canEditQuery: z.boolean(),
+  /**
+   * How many questions not put in the trash are built directly on it: while
+   * it is in the trash, they do not run.
+   */
+  dependents: z.number().int().min(0),
 });
 export type Question = z.infer<typeof questionSchema>;
 

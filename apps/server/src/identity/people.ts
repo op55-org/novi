@@ -3,12 +3,14 @@ import {
   EVERYONE_GROUP_ID,
   type MembershipOrigin,
   NoviError,
+  nameSortKey,
   type OneTimeLink,
   type UserAttributes,
   type UserDetail,
 } from "@novi/core";
-import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import {
@@ -20,6 +22,7 @@ import {
   readKeyed,
 } from "../db/pages.ts";
 import {
+  byBytes,
   collections,
   groups,
   MANUAL_ORIGIN,
@@ -91,7 +94,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
     })
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
-    .where(ids === undefined ? undefined : inArray(users.id, [...ids]))
+    .where(ids === undefined ? undefined : inIds(users.id, [...ids]))
     .orderBy(asc(users.name), asc(users.email));
   const groupRows =
     rows.length === 0
@@ -107,7 +110,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
           .innerJoin(groups, eq(groups.id, memberships.groupId))
           .leftJoin(signInProviders, providerOfMembership)
           .where(
-            inArray(
+            inIds(
               memberships.userId,
               rows.map((row) => row.id),
             ),
@@ -151,9 +154,9 @@ export async function listUsers(
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {
   const seal = cursorSeal(services.secrets, reader, "people");
+  // By name as people read names (`core`'s `nameSortKey`), served by `users_name_idx`.
   const parts: KeyPart[] = [
-    { expr: sql`lower(${users.name}) collate "C"`, kind: "text", direction: "asc" },
-    { expr: sql`lower(${users.email}) collate "C"`, kind: "text", direction: "asc" },
+    { expr: byBytes(users.sortKey), kind: "text", direction: "asc" },
     { expr: sql`${users.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
@@ -260,7 +263,7 @@ export async function raisePersonRevision(
   await executor
     .update(users)
     .set({ revision: sql`${users.revision} + 1` })
-    .where(inArray(users.id, [...new Set(userIds)]));
+    .where(inIds(users.id, [...new Set(userIds)]));
 }
 
 /**
@@ -280,7 +283,7 @@ async function setChosenGroups(
     throw new NoviError("invalid-request", "Everyone already holds every person; leave it out.");
   }
   if (wanted.length > 0) {
-    const found = await tx.select({ id: groups.id }).from(groups).where(inArray(groups.id, wanted));
+    const found = await tx.select({ id: groups.id }).from(groups).where(inIds(groups.id, wanted));
     if (found.length !== wanted.length) {
       throw new NoviError("invalid-request", "One of the chosen groups does not exist.");
     }
@@ -318,7 +321,7 @@ async function setChosenGroups(
         and(
           eq(memberships.userId, userId),
           eq(memberships.origin, MANUAL_ORIGIN),
-          inArray(memberships.groupId, remove),
+          inIds(memberships.groupId, remove),
         ),
       );
   }
@@ -375,7 +378,9 @@ export async function updateUser(
         .update(users)
         .set({
           ...(changes.email !== undefined ? { email: changes.email } : {}),
-          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(changes.name !== undefined
+            ? { name: changes.name, sortKey: nameSortKey(changes.name) }
+            : {}),
           ...(changes.attributes !== undefined ? { attributes: changes.attributes } : {}),
           ...(changes.active !== undefined
             ? { active: changes.active, deactivatedAt: changes.active ? null : now }

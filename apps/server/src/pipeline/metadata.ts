@@ -7,9 +7,10 @@ import type {
 } from "@novi/core";
 import { toRelationInfo } from "@novi/core";
 import { type ResolvedQuery, type ResolveOptions, resolve } from "@novi/query";
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { describeField } from "../datasources/metadata.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { fields, tables } from "../db/schema.ts";
 
@@ -73,7 +74,7 @@ export async function loadRelations(
         and(
           eq(tables.datasourceId, datasourceId),
           eq(tables.active, true),
-          inArray(tables.id, chunk),
+          inIds(tables.id, chunk),
         ),
       );
     if (rows.length === 0) continue;
@@ -82,7 +83,7 @@ export async function loadRelations(
       .from(fields)
       .where(
         and(
-          inArray(
+          inIds(
             fields.tableId,
             rows.map((row) => row.id),
           ),
@@ -187,7 +188,7 @@ export class SourceMetadata {
               .from(fields)
               .where(
                 and(
-                  inArray(
+                  inIds(
                     fields.tableId,
                     rows.map((row) => row.id),
                   ),

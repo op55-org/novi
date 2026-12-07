@@ -44,6 +44,7 @@ import {
   templateTags,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
+import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
@@ -555,9 +556,12 @@ async function load(context: RunContext): Promise<void> {
   let query: Query;
   if (spec.source.type === "question") {
     const row = await scope.question(spec.source.questionId);
-    if (!row) throw new NoviError("not-found", "There is no such question.");
-    if (!(await scope.canViewQuestion(row))) {
-      throw new NoviError("forbidden", "You do not have access to this question.");
+    if (!row || !(await scope.canViewQuestion(row))) {
+      // A card is on a dashboard the person may see: its question is refused, not hidden.
+      if (row && spec.kind === "card") {
+        throw new NoviError("forbidden", "You do not have access to this question.");
+      }
+      throw unseen("question");
     }
     context.question = row;
     query = row.query;

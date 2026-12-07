@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
@@ -179,7 +180,7 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(moved.count()).toBe(1));
 
@@ -192,6 +193,19 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
     moved.end();
     expect(await screen.findByText("Moved")).toBeDefined();
     expect(api.questions.get(ID)?.collectionId).toBe(OTHER_COLLECTION_ID);
+  });
+
+  it("says before it goes to the trash how many questions built on it will stop running", async () => {
+    const api = shop();
+    api.questions.set(ID, { ...savedQuestion(ID, "Order count", ordersQuery()), dependents: 2 });
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain(
+      "2 questions built on it will not run while it is in the trash.",
+    );
   });
 
   it("does not take the person anywhere when they left while it was moved to the trash", async () => {

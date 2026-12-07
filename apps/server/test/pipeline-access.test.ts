@@ -8,8 +8,9 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
+  searchRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import {
@@ -20,7 +21,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
-import { revisionOf, type TestClient } from "./support/server.ts";
+import type { TestClient } from "./support/server.ts";
 
 /**
  * Who may run what: the three operations against every kind of person,
@@ -129,19 +130,19 @@ describe("the access table", () => {
         "forbidden",
       ],
     ],
-    // Data but no content: their own queries, nothing saved.
-    ["dataOnly", ["forbidden", "ok", "ok", "forbidden", "forbidden", "forbidden", "forbidden"]],
+    // Data but no content: their own queries, nothing saved, which answers as nothing at all.
+    ["dataOnly", ["not-found", "ok", "ok", "forbidden", "not-found", "not-found", "not-found"]],
     // Neither.
     [
       "nobody",
       [
-        "forbidden",
+        "not-found",
         "invalid-query",
         "invalid-query",
         "forbidden",
-        "forbidden",
-        "forbidden",
-        "forbidden",
+        "not-found",
+        "not-found",
+        "not-found",
       ],
     ],
   ];
@@ -336,7 +337,8 @@ describe("what cannot be bound to a table refuses the run", () => {
           },
         ],
       }),
-      "forbidden",
+      // A question the person may not see answers as one that does not exist.
+      "not-found",
     ],
   ];
   for (const [name, who, query, code, path] of shapes) {
@@ -552,7 +554,7 @@ describe("the database's own error text", () => {
 });
 
 describe("a question in the trash", () => {
-  it("runs for no one, by any operation, nor as the source of another", async () => {
+  it("runs for no one, by any operation, nor as the source of another, which says so", async () => {
     const save = async (name: string, query: Query, collectionId = world.ids.shared) =>
       (
         await world.clients.admin.ok(questionRoutes.create, {
@@ -569,32 +571,73 @@ describe("a question in the trash", () => {
       stages: [{ fields: [col("status")] }],
     });
     await runResult(world.clients.viewer, runRoutes.question, { params: { id: built }, body: {} });
+    const before = await world.clients.admin.ok(questionRoutes.get, { params: { id: base } });
+    expect(before.dependents).toBe(1);
     await world.clients.admin.ok(questionRoutes.trash, {
       params: { id: base },
-      body: { revision: await revisionOf(world.server, "question", base) },
+      body: { revision: before.revision },
     });
+    const inTheTrash = "This question reads “Trashed orders”, which is in the trash.";
     for (const who of ["admin", "viewer"] as const) {
       const direct = await runError(world.clients[who], runRoutes.question, {
         params: { id: base },
         body: {},
       });
       expect(direct.code).toBe("not-found");
+      // What is built on it is still theirs to see, and says what is wrong.
+      const opened = await world.clients[who].ok(questionRoutes.get, { params: { id: built } });
+      expect(opened.archived).toBe(false);
       const source = await runError(world.clients[who], runRoutes.question, {
         params: { id: built },
         body: {},
       });
-      expect(source.code).toBe("not-found");
+      expect(source).toMatchObject({ code: "conflict", message: inTheTrash });
     }
-    const adHoc = await runError(world.clients.builder, runRoutes.adHoc, {
-      body: {
-        query: {
-          ...world.table("orders"),
-          source: { type: "question", questionId: base },
-          stages: [{}],
-        },
-      },
+    const listed = await world.clients.viewer.ok(searchRoutes.search, {
+      query: { q: "On trashed orders" },
     });
-    expect(adHoc.code).toBe("not-found");
+    expect(listed.items.map((item) => item.id)).toContain(built);
+    const composed = {
+      query: {
+        ...world.table("orders"),
+        source: { type: "question" as const, questionId: base },
+        stages: [{}],
+      },
+    };
+    const adHoc = await runError(world.clients.builder, runRoutes.adHoc, { body: composed });
+    expect(adHoc).toMatchObject({ code: "conflict", message: inTheTrash });
+    // Someone who may not see it is told nothing of it.
+    const unseen = await runError(world.clients.dataOnly, runRoutes.adHoc, { body: composed });
+    expect(unseen.code).toBe("not-found");
+    expect(JSON.stringify(unseen)).not.toContain("Trashed orders");
+  });
+
+  it("runs, saved by a newer version, for no one, and says so only to who may see it", async () => {
+    const id = (
+      await world.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "From the future",
+          collectionId: world.ids.shared,
+          query: world.table("orders"),
+        },
+      })
+    ).id;
+    await world.server.services.db.execute(
+      sql`update questions set query = jsonb_set(query, '{version}', '2') where id = ${id}::uuid`,
+    );
+    const seen = await runError(world.clients.viewer, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(seen).toMatchObject({
+      code: "unsupported",
+      message: "This question was saved by a newer version of Novi. Update Novi to open it.",
+    });
+    const unseen = await runError(world.clients.dataOnly, runRoutes.question, {
+      params: { id },
+      body: {},
+    });
+    expect(unseen.code).toBe("not-found");
   });
 
   it("counts a question whose collection is in the trash as in the trash", async () => {

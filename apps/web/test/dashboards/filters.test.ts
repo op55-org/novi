@@ -152,6 +152,7 @@ const question = (query: Question["query"]): Question => ({
   updatedAt: "2026-12-05T10:00:00.000Z",
   actions: { rename: true, edit: true, move: true, trash: true, restore: false },
   canEditQuery: true,
+  dependents: 0,
 });
 
 describe("wiring a filter", () => {

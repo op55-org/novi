@@ -116,7 +116,7 @@ The application database holds:
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
-| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). |
+| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). |
 | Audit event | Who did what to which entity, when, from where. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
@@ -140,22 +140,67 @@ The application database holds:
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
-  items, pages, and runs all decide it in one place
+  items, pages, cards, and runs all decide it in one place
   (`content/placement.ts`). Something in the trash is not changed, moved,
   or put there again; it comes back only when what holds it is not in the
-  trash, and the refusal says to restore that first.
+  trash, and the refusal says to restore that first. A card whose question
+  is in the trash is unavailable, and says so to whoever may see the
+  question. Being in the trash is not a lack of access: a question built
+  on one in the trash stays listed and opens for those who may see it,
+  and running it is refused with "This question reads “Orders by month”,
+  which is in the trash." (named only to someone who may see that
+  question; to anyone else it is a question that does not exist). A
+  question's answer says how many questions not put in the trash are
+  built directly on it (`dependents`), as does the card of a dashboard's
+  own question, so trashing it, or removing its card, can say what stops
+  running.
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
   thing's row locked against that revision and on its place as the
   transaction sees it, so a save authorized for a place it has since left
-  is refused. A change to a question answers with the question only to
-  someone who may see it; someone who may change it but not read its data
-  gets its outline (where it is, its revision, what they may do).
+  is refused. Access is decided first: whether the person may change the
+  thing is settled before its revision, its size, or what was sent is
+  compared with what is stored. A change of a question's query is
+  authorized against the query read before the transaction and compared
+  again with the locked row: when they differ, the change is refused (a
+  conflict if the revision moved), and the result columns written are
+  always those of the query written. A change to a question answers with
+  the question only to someone who may see it; someone who may change it
+  but not read its data gets its outline (where it is, its revision, what
+  they may do), and no comparison of a query or a size tells them
+  anything of it.
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
   cannot leave a cycle. A collection whose path does not reach the root or
-  a personal collection is refused to everyone. A collection above one the
+  a personal collection is refused to everyone. Moving a collection, or
+  putting it in the trash or taking it out, hands over or takes away
+  everything in it, so it needs `edit` on every collection inside it at
+  any depth; and a collection with its own grants, or holding one that
+  has them, does not go into a personal collection (which is its owner's
+  whatever the grants) until that sharing is removed. A collection's
+  `personalOwnerId` is kept with it, so whose tree it is in is read
+  without walking up.
+- Stored documents (a question's query, chart, and columns; a dashboard's
+  filters and cards; settings; snapshots) are checked by their schemas
+  when read, and one of a version this release does not know is refused,
+  never guessed at. The refusal fails only what reads that one thing
+  (`content/unreadable.ts`): listings leave it out and log its kind and
+  id once; opening it, running it, or a card showing it says "This
+  question was saved by a newer version of Novi. Update Novi to open it."
+  to whoever may see where it is, and answers as a thing that does not
+  exist to anyone else; moving it, trashing it, and restoring it read
+  only where it is (the snapshot of such a change is the one before it
+  with the new place), so an administrator can still put it away, and
+  answer its outline. Instance settings a release cannot read fall back
+  to the defaults.
+- Content changes take their locks in one order (`db/transactions.ts`):
+  the collection tree's lock, then a dashboard's row, then its questions'
+  rows, then collections' own rows. A transaction the database gives up
+  for another (a deadlock, `40P01`, or a serialization failure, `40001`)
+  runs again from the start, up to four times in all, and is then
+  answered `unavailable`, "Someone else was changing the same things at
+  the same moment. Try again."; it is never a failure of the server. A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
@@ -1451,8 +1496,8 @@ bounded.
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
-| Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
-| Documents are bounded | A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. | Exists |
+| Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"); ties go by the name itself, then the id. Lists of what a person may see judge access on candidates read in batches: a part reads what it needs if everything is visible (its things and one more), then batches, and ends when it holds `limit` things and one more visible thing was found after them, when candidates run out, or after judging a thousand candidates beyond what it gives. So a part's `nextCursor` says that something the person may see follows, or that the server stopped reading after a thousand candidates they may not see: that is all a part tells of what they may not see. A part may then hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists; the question builder still reads every table of a source with its fields at once |
+| Documents are bounded | Names hold no control characters, and a name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### What the server and the browser hold
@@ -1699,11 +1744,23 @@ scheduled reports will use. A drawing can be written as SVG
   own transaction: one listed is made or changed (each authorized as a
   query the saver composed, a change sent with the revision read), one
   left out is kept as it is, and one that a card showed at the revision
-  read and no card shows now goes to the trash. Nothing else changes it:
-  creating a question on a dashboard, or renaming, moving, or trashing one
-  that belongs to a dashboard, is refused and says to do it on the
-  dashboard. The document read lists those the person may see. Discarding
-  the dashboard's draft discards its changes to them.
+  read and no card shows now goes to the trash (recorded in the audit log
+  as any trashing is); one listed again with a card comes back. Nothing
+  else changes it: creating a question on a dashboard, or renaming,
+  moving, trashing, or restoring one that belongs to a dashboard, is
+  refused and says to do it on the dashboard, and its `actions` offer
+  none of these. One the saver may not see stays exactly as it is
+  through their saves, as cards they cannot see do; a document that lists
+  it, or lists with a revision a question that does not exist, is refused
+  as a question that does not exist. Whose a card, a tab, or an own
+  question is, is part of its write: a save that meets an id another
+  dashboard holds writes nothing and answers `conflict`.
+  It exists through its dashboard alone: search, recent
+  items, a collection's items, and the trash never list it; it is opened,
+  run, and downloaded by id by whoever may see the dashboard, with their
+  own data access. The document read lists those the person may see.
+  Discarding the dashboard's draft discards its changes to them. A
+  dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -1907,10 +1964,22 @@ and by the admin screens to explain):
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Rename the root collection | Being an administrator. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
 
+- Something a person may not see is, to them, something that does not
+  exist. A collection, question, or dashboard they may not see answers
+  every route that names it as an id that names nothing does
+  (`not-found`, "There is no such question, or you do not have access to
+  it."), whatever the request sends: a wrong revision, an oversized
+  change, a guess of its query. Access is decided before anything of the
+  thing is read, compared, or told (`access/checker.ts`'s `unseen`). A
+  dashboard's card is the exception: the person may see the dashboard,
+  so a card whose question they may not see answers `forbidden` and
+  shows as unavailable.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
@@ -1967,7 +2036,7 @@ Rules for every agent, whatever it runs on:
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a list's cursor, which holds the place of the last candidate judged, is sealed with the installation's key and bound to its list and its person. |
+| Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO (planned with OpenID Connect) | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
