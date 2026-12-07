@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
@@ -274,7 +275,7 @@ describe("where the choice starts", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const move = await screen.findByRole("dialog", { name: /^Move “/ });
     await user.click(await within(move).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     api.saveAsSomeoneElse(ID, THEIRS.description.change);
     await user.click(within(move).getByRole("button", { name: "Move" }));
     const inPlace = await asked();
@@ -344,7 +345,7 @@ describe("a save from a dialog someone else got ahead of", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
   }
 
