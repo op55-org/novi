@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../i18n/index.ts";
+import { locale, t } from "../i18n/index.ts";
 import { Button, Dialog, DialogError, DialogFooter, type DialogProps } from "../ui/index.ts";
 
 /**
@@ -279,6 +279,12 @@ export interface Conflict {
   title: string;
   /** What they changed, by the labels the screen shows, where the screen can tell. */
   changed?: readonly string[] | undefined;
+  /**
+   * What the person changed, in words for a sentence ("the name", "how it
+   * is drawn"), where the screen can tell: said before they choose, so they
+   * know what discarding drops.
+   */
+  mine?: readonly string[] | undefined;
   /** The choice is put aside unmade: back to what was being saved. */
   onClose: () => void;
   onTakeTheirs: () => Promise<void> | void;
@@ -307,6 +313,13 @@ function useConflictChoice(conflict: Conflict | null) {
   return { busy, error, choose };
 }
 
+/** The line under the choice's title: what of the person's is not saved. */
+function unsavedLine(mine: readonly string[] | undefined): string {
+  if (!mine || mine.length === 0) return t("Your changes are not saved yet.");
+  const things = new Intl.ListFormat(locale(), { type: "conjunction" }).format(mine);
+  return t("Your changes to {things} are not saved yet.", { things });
+}
+
 /** What they changed, why a choice failed, and the two ways on. */
 function ConflictChoice({
   changed,
@@ -329,10 +342,12 @@ function ConflictChoice({
         <Button loading={choice.busy === "theirs"} onClick={() => choice.choose("theirs")}>
           {t("Discard my changes")}
         </Button>
+        {/* Focus starts on the choice that loses nothing: Enter alone never discards. */}
         <Button
           variant="primary"
           loading={choice.busy === "mine"}
           onClick={() => choice.choose("mine")}
+          autoFocus
         >
           {t("Keep my changes on top of theirs")}
         </Button>
@@ -354,7 +369,7 @@ export function ConflictDialog({ open, ...conflict }: Conflict & { open: boolean
       open={open}
       onOpenChange={(next) => (next ? undefined : conflict.onClose())}
       title={conflict.title}
-      description={t("Your changes are not saved yet.")}
+      description={unsavedLine(conflict.mine)}
       held={choice.busy !== null}
     >
       <ConflictChoice changed={conflict.changed} choice={choice} />
@@ -380,7 +395,7 @@ export function SavingDialog({
       {...props}
       onOpenChange={(next) => (next ? undefined : conflict.onClose())}
       title={conflict.title}
-      description={t("Your changes are not saved yet.")}
+      description={unsavedLine(conflict.mine)}
       held={choice.busy !== null}
     >
       <ConflictChoice changed={conflict.changed} choice={choice} />

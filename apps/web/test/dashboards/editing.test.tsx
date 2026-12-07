@@ -301,6 +301,12 @@ describe("editing a dashboard", () => {
     const conflict = await screen.findByRole("dialog", {
       name: "Someone else saved this dashboard",
     });
+    // Focus starts on the choice that loses nothing.
+    await waitFor(() =>
+      expect(globalThis.document.activeElement).toBe(
+        within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+      ),
+    );
     await user.click(
       within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );

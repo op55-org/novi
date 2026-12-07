@@ -1,6 +1,7 @@
 import type { Me } from "@novi/core";
 import { hashKey, type QueryClient } from "@tanstack/react-query";
-import type { RouterHistory } from "@tanstack/react-router";
+import { type RouterHistory, useRouter } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { meQuery } from "../api/queries.ts";
 import { safeNext } from "../features/auth/next.ts";
 import type { Toaster, ToastOptions } from "../ui/Toast.tsx";
@@ -16,6 +17,14 @@ import type { TabChannel, TabMessage } from "./tabs.ts";
  * page draws nothing, drops all of it, and starts clean at the right place
  * with a new cache and router. Tabs tell each other (`tabs.ts`), and a tab
  * that sees a different person answer for "me" starts clean as well.
+ *
+ * A draft belongs to its person, not to the session. When the session ends
+ * without their asking (it expired, or was ended elsewhere, and a request
+ * found out), the tab's store keeps their drafts and whose they are, after
+ * the pages showing unsaved work have put it there (`useKeepOnEnd`); the
+ * rest goes at once. Signing in again as them goes back to where they
+ * were. Anyone else's sign-in forgets the store before anything reads it,
+ * and so does the person's own sign-out, in this tab or another.
  */
 
 /** One session's own cache and router, made new each time the page starts clean. */
@@ -39,11 +48,15 @@ export interface SessionOptions {
   toaster: Toaster;
   /** Stops every request on its way and disowns its answer. */
   endRequests: () => void;
-  /** Forgets what the browser keeps for whoever was signed in: drafts, recent choices. */
-  forget: () => void;
+  /**
+   * Forgets what the browser keeps for whoever was signed in: their recent
+   * choices, and their drafts with whose they are unless `drafts` is false.
+   */
+  forget: (options: { drafts: boolean }) => void;
   /**
    * What the browser keeps is `person`'s from now on: kept for anyone else,
-   * it is forgotten (a tab restored after someone else signed in).
+   * it is forgotten first (someone else signing in after a session ended,
+   * a tab restored after someone else signed in).
    */
   claim: (person: string) => void;
   tabs: TabChannel;
@@ -60,6 +73,11 @@ interface Change {
   tell?: TabMessage;
   /** A toast to show once the page has started clean. */
   notice?: ToastOptions | undefined;
+  /**
+   * The session ended without the person's asking: the pages put their
+   * unsaved work in the store, and the store keeps it for their next sign-in.
+   */
+  unasked?: boolean;
 }
 
 /** The longest the page waits for what it drew to go before it starts clean anyway, in milliseconds. */
@@ -80,6 +98,8 @@ export class Session {
   #waiting: (() => void)[] = [];
   /** Raised by each change; a change that another followed gives way to it. */
   #changes = 0;
+  /** What puts each page's unsaved work in the store when the session ends unasked. */
+  readonly #keepers = new Set<() => void>();
   #unwatch: () => void;
   readonly #unlisten: () => void;
 
@@ -124,15 +144,35 @@ export class Session {
     });
   }
 
-  /** This tab signed out: start clean at sign-in. */
+  /** This tab signed out, as the person asked: start clean at sign-in, their drafts forgotten. */
   signedOut(): Promise<void> {
     return this.#change({ person: null, to: "/auth/sign-in", tell: { kind: "signed-out" } });
   }
 
-  /** A request found the session over: start clean at sign-in, which comes back here. */
+  /**
+   * A request found the session over, which the person did not ask for:
+   * start clean at sign-in, which comes back here, with their drafts kept.
+   */
   ended(): Promise<void> {
     if (this.#person === null) return Promise.resolve();
-    return this.#change({ person: null, to: this.#signInHere(), tell: { kind: "signed-out" } });
+    return this.#change({
+      person: null,
+      to: this.#signInHere(),
+      tell: { kind: "ended" },
+      unasked: true,
+    });
+  }
+
+  /**
+   * Has `keeper` put a page's unsaved work in the tab's store when the
+   * session ends without the person's asking, while the page is still
+   * drawn; until the returned function is called.
+   */
+  keepOnEnd(keeper: () => void): () => void {
+    this.#keepers.add(keeper);
+    return () => {
+      this.#keepers.delete(keeper);
+    };
   }
 
   /** The server says no one is signed in: if the page held someone's things, their session ended. */
@@ -177,6 +217,15 @@ export class Session {
 
   async #change(change: Change): Promise<void> {
     const number = ++this.#changes;
+    if (change.unasked && !this.#view.leaving) {
+      for (const keeper of [...this.#keepers]) {
+        try {
+          keeper();
+        } catch {
+          // A page that cannot keep its work does not stop the others, or the change.
+        }
+      }
+    }
     if (!this.#view.leaving) this.#set({ ...this.#view, leaving: true });
     await this.#gone();
     if (number !== this.#changes) return;
@@ -186,7 +235,9 @@ export class Session {
     void old.queryClient.cancelQueries();
     this.#options.endRequests();
     old.queryClient.clear();
-    this.#options.forget();
+    // The drafts stay for the person whose session ended unasked, and for a sign-in, which
+    // claims them: whose they are decides, and anyone else's are forgotten before anything reads.
+    this.#options.forget({ drafts: change.person === null && !change.unasked });
 
     this.#person = change.person;
     if (change.person !== null) {
@@ -224,22 +275,38 @@ export class Session {
       return;
     }
     if (this.#person === person) return;
-    // The browser is signed in as someone else now, and no tab said so.
-    void this.#change({ person, to: "/" });
+    // The browser is signed in as someone else now, or as this tab's person again, and no tab
+    // said so.
+    void this.#change({ person, to: this.#whereFor(person) });
   }
 
   #heard(message: TabMessage): void {
-    if (message.kind === "signed-out") {
-      if (this.#person !== null) void this.#change({ person: null, to: this.#signInHere() });
+    if (message.kind === "signed-out" || message.kind === "ended") {
+      if (this.#person === null) {
+        // At sign-in already, with drafts kept from a session that ended: the person's own
+        // sign-out elsewhere forgets them too.
+        if (message.kind === "signed-out") this.#options.forget({ drafts: true });
+        return;
+      }
+      void this.#change({
+        person: null,
+        to: this.#signInHere(),
+        unasked: message.kind === "ended",
+      });
       return;
     }
     if (this.#person === message.person) return;
-    // At sign-in, go where this tab's own sign-in would have; anywhere else, start at home.
-    const to =
-      this.#person === null && this.#last === message.person
-        ? (safeNext(this.#nextOfSignIn()) ?? "/")
-        : "/";
-    void this.#change({ person: message.person, to });
+    void this.#change({ person: message.person, to: this.#whereFor(message.person) });
+  }
+
+  /**
+   * Where a sign-in this tab did not make takes it: at sign-in, back to
+   * where its own sign-in would have; anywhere else, home.
+   */
+  #whereFor(person: string): string {
+    return this.#person === null && this.#last === person
+      ? (safeNext(this.#nextOfSignIn()) ?? "/")
+      : "/";
   }
 
   /** The sign-in page, asked to come back to where the page is now. */
@@ -257,4 +324,17 @@ export class Session {
     const next = (location.search as { next?: unknown }).next;
     return typeof next === "string" ? next : undefined;
   }
+}
+
+/**
+ * For a page that holds unsaved work outside the tab's store (a dashboard
+ * being edited): `keep` puts it there when the session ends without the
+ * person's asking, so their next sign-in brings it back. It is called
+ * with the page as it is then.
+ */
+export function useKeepOnEnd(keep: () => void): void {
+  const session = useRouter().options.context.session;
+  const latest = useRef(keep);
+  latest.current = keep;
+  useEffect(() => session.keepOnEnd(() => latest.current()), [session]);
 }

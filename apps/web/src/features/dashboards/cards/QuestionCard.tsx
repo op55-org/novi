@@ -177,7 +177,9 @@ export const QuestionCard = memo(function QuestionCard({
       icon: <RotateCw aria-hidden />,
       onSelect: () => runner.refreshCard(card.id),
     });
-    if (saved) {
+    // A download runs the card as the server has it now: offered only while the answer shown is
+    // the answer to the card as the page shows it.
+    if (saved && !outOfDate) {
       menu.push(
         { kind: "separator" },
         { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },

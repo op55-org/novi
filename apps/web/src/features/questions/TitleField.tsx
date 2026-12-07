@@ -1,10 +1,15 @@
-import { isNoviError, NoviError, type Question, questionRoutes } from "@novi/core";
+import type { Question } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { apiKey } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { InlineTextField, useToast } from "../../ui/index.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
+
+/**
+ * How a rename ended: saved, or someone else saved first and the person
+ * took their version, whose name the field then shows.
+ */
+export type Renamed = "renamed" | { theirs: string };
 
 /**
  * A saved question's name, renamed in place by someone who may edit it:
@@ -12,7 +17,8 @@ import { invalidateContent } from "../collections/dialogs.tsx";
  * leaving the field saves; Escape puts the name back and saves nothing.
  * One rename at a time: while one is on its way the field sends no other.
  * A rename that failed keeps what was typed, says why under it, and offers
- * Retry, which goes on top of the question as read again.
+ * Retry. When someone else saved first, the page asks whose stays, and
+ * the rename is on its way until the person chooses.
  */
 export function TitleField({
   question,
@@ -21,9 +27,10 @@ export function TitleField({
   question: Question;
   /**
    * Sends a rename of the question as last read, in turn with the page's
-   * other saves of it (`useInTurn`), and resolves once it is answered.
+   * other saves of it (`useInTurn`), and resolves once it is answered, or
+   * once the person chose when someone else saved first.
    */
-  rename: (name: string) => Promise<unknown>;
+  rename: (name: string) => Promise<Renamed>;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -42,20 +49,14 @@ export function TitleField({
       setName(question.name);
       return;
     }
-    return rename(next).then(
-      () => {
-        void invalidateContent(queryClient);
-        toast({ title: t("Renamed"), tone: "success" });
-      },
-      (error: unknown) => {
-        if (!(isNoviError(error) && error.code === "conflict")) throw error;
-        // Someone saved it since it was read: read it again, so Retry goes on top of theirs.
-        void queryClient.invalidateQueries({
-          queryKey: apiKey(questionRoutes.get, { params: { id: question.id } }),
-        });
-        throw new NoviError("conflict", t("Someone else saved this question just now. Try again."));
-      },
-    );
+    return rename(next).then((renamed) => {
+      void invalidateContent(queryClient);
+      if (renamed === "renamed") toast({ title: t("Renamed"), tone: "success" });
+      else {
+        shown.current = renamed.theirs;
+        setName(renamed.theirs);
+      }
+    });
   };
 
   return (
