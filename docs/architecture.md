@@ -1940,8 +1940,15 @@ and by the admin screens to explain):
 - The rows a person sees of a table are the union of what each group that
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
-  gives the same table unrestricted; the admin screen says so beside the
-  policy and shows each person's effective access.
+  gives the same table unrestricted.
+- What a change to one group's data grants does is worked out by `core`'s
+  `grantChangeEffect` over the grants before and after it: nothing, when
+  a wider grant in a group that holds every member (Everyone, or one the
+  server's data permissions answer lists in `overlaps`) gives the same;
+  nothing for some members, when such a group holds only some of them; or
+  a change. The data permissions screen says it on each change it
+  confirms and beside a standing exception or policy, naming the grant
+  that decides and going to it, and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;

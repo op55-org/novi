@@ -19,7 +19,7 @@ import {
 } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
-import type { Database, Executor } from "../db/database.ts";
+import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import {
   contentGrants,
   dataGrants,
@@ -243,7 +243,44 @@ async function dataPermissionsIn(
     groups: allGroups,
     grants,
     liftedPolicies,
+    overlaps: await groupOverlaps(executor),
   };
+}
+
+/**
+ * For each group with members, the other groups that hold all of them and
+ * those that hold some, counted from the memberships in one statement: as
+ * many rows as pairs of groups that share someone. Administrators, who may
+ * do everything whatever the grants, are left out.
+ */
+async function groupOverlaps(executor: Executor): Promise<DataPermissions["overlaps"]> {
+  const rows = rowsOf(
+    await executor.execute(sql`
+      with m as (
+        select distinct group_id, user_id from memberships
+        where group_id <> ${ADMIN_GROUP_ID}::uuid
+      ),
+      sizes as (select group_id, count(*) as size from m group by group_id)
+      select a.group_id::text as group_id, b.group_id::text as other,
+        count(*) as shared, s.size as size
+      from m a
+      join m b on a.user_id = b.user_id and a.group_id <> b.group_id
+      join sizes s on s.group_id = a.group_id
+      group by a.group_id, b.group_id, s.size`),
+  );
+  const overlaps = new Map<string, { within: string[]; sharing: string[] }>();
+  for (const row of rows) {
+    const id = String(row.group_id);
+    const entry = overlaps.get(id) ?? { within: [], sharing: [] };
+    if (Number(row.shared) === Number(row.size)) entry.within.push(String(row.other));
+    else entry.sharing.push(String(row.other));
+    overlaps.set(id, entry);
+  }
+  return [...overlaps].map(([groupId, entry]) => ({
+    groupId,
+    within: entry.within.sort(),
+    sharing: entry.sharing.sort(),
+  }));
 }
 
 /**

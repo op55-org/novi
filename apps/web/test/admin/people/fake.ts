@@ -419,7 +419,30 @@ export class FakePeopleNovi {
       groups: this.summaries(),
       grants: held.grants,
       liftedPolicies: [],
+      overlaps: this.overlaps(),
     };
+  }
+
+  /** As the server counts them: for each group with members, the groups holding all of them, and some. */
+  private overlaps() {
+    const members = new Map<string, Set<string>>();
+    for (const row of this.memberships) {
+      if (row.groupId === ADMIN_GROUP_ID) continue;
+      members.set(row.groupId, (members.get(row.groupId) ?? new Set()).add(row.userId));
+    }
+    return [...members].flatMap(([groupId, mine]) => {
+      const within: string[] = [];
+      const sharing: string[] = [];
+      for (const [other, theirs] of members) {
+        if (other === groupId) continue;
+        const shared = [...mine].filter((userId) => theirs.has(userId)).length;
+        if (shared === mine.size) within.push(other);
+        else if (shared > 0) sharing.push(other);
+      }
+      return within.length + sharing.length > 0
+        ? [{ groupId, within: within.sort(), sharing: sharing.sort() }]
+        : [];
+    });
   }
 
   private explain(sourceId: string, userId: string): Answer {

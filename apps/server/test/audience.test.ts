@@ -1,7 +1,9 @@
 import {
+  ADMIN_GROUP_ID,
   type CollectionAudience,
   collectionRoutes,
   dashboardRoutes,
+  datasourceRoutes,
   EVERYONE_GROUP_ID,
   newId,
   permissionRoutes,
@@ -282,6 +284,41 @@ describe("a new installation", () => {
       expect(grants).toEqual([
         { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "view" },
       ]);
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
+describe("whose members are in which groups", () => {
+  it("is read with a data source's grants: the groups that hold all of a group's members, and some", async () => {
+    const server = await createTestServer();
+    try {
+      const admin = await server.setupAdmin();
+      const team = await makeGroup(admin, "Team");
+      const region = await makeGroup(admin, "Region");
+      const one = await makeGroup(admin, "One");
+      const add = (email: string, groupIds: string[]) =>
+        server.addUser(admin, { email, name: email, groupIds });
+      await add("a@example.com", [team, region, one]);
+      await add("b@example.com", [team, region]);
+      await add("c@example.com", [region]);
+      const source = await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Shop",
+          engine: "fake",
+          settings: { host: "shop", database: "shop", password: "right" },
+          access: "none",
+        },
+      });
+      const read = await admin.ok(permissionRoutes.data, { params: { id: source.id } });
+      const of = (groupId: string) => read.overlaps.find((each) => each.groupId === groupId);
+      // Everyone in Team is in Region; One's only member is in both; Region has someone in neither.
+      expect(of(team)).toEqual({ groupId: team, within: [region], sharing: [one] });
+      expect(of(one)?.within.sort()).toEqual([team, region].sort());
+      expect(of(region)).toEqual({ groupId: region, within: [], sharing: [one, team].sort() });
+      // Administrators are not counted: they may do everything.
+      expect(read.overlaps.some((each) => each.within.includes(ADMIN_GROUP_ID))).toBe(false);
     } finally {
       await server.stop();
     }

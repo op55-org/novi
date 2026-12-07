@@ -143,7 +143,10 @@ describe("data permissions", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
-    expect(within(review).getByText("Everyone follows the wider grant on Orders.")).toBeTruthy();
+    // It gave what the wider grant gives: removing it changes nothing, and says so.
+    expect(
+      within(review).getByText("Everyone follows the wider grant on Orders. Changes nothing."),
+    ).toBeTruthy();
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
     expect(
@@ -252,8 +255,11 @@ describe("data permissions", () => {
     const { api, support, customers } = warehouse();
     api.addPerson(
       { name: "Lena Kovač", email: "lena@example.com", attributes: { country: "Italy" } },
-      ["Support"],
+      ["Support", "Analysts"],
     );
+    api.addPerson({ name: "Bo Berg", email: "bo@example.com", attributes: { country: "Sweden" } }, [
+      "Support",
+    ]);
     openApp("/admin/permissions", api);
     await screen.findByRole("list", { name: "Groups on Warehouse" });
 
@@ -273,19 +279,22 @@ describe("data permissions", () => {
       name: "Rows of Support on Customers: Country is the person's country",
     });
     expect(phrase).toBeTruthy();
-    expect(screen.queryByText(/Limits no rows/)).toBeNull();
+    expect(screen.queryByText(/Changes nothing/)).toBeNull();
 
-    // Analysts see every row of every table; for Lena, if she joins them, the policy does nothing.
+    // Analysts see every row of every table; for Lena, also in Analysts, the policy does nothing.
     await choose(user, "What Analysts may do on Warehouse", "can build questions");
     expect(
       await screen.findByText(
-        "Limits no rows for people also in Analysts, which sees every row of Customers.",
+        "Changes nothing for people also in Analysts: Analysts can build questions on Warehouse.",
       ),
     ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const review = await screen.findByRole("dialog", { name: "Save 2 changes?" });
-    expect(within(review).getByText("Support sees only some rows of Customers.")).toBeTruthy();
+    const policyChange = within(review).getByText(/^Support sees only some rows of Customers\./);
+    expect(policyChange.closest("li")?.textContent).toContain(
+      "Changes nothing for people also in Analysts: Analysts can build questions on Warehouse.",
+    );
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
     expect(grantsSent(api)).toContainEqual({
@@ -383,8 +392,63 @@ describe("data permissions", () => {
       screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
     );
     expect(
-      await screen.findByText("Limits no rows: Everyone sees every row of Customers."),
+      await screen.findByText(
+        "Changes nothing: Everyone can see saved questions on Warehouse, and everyone in Support is in Everyone.",
+      ),
     ).toBeTruthy();
+    expect(customers).toBeTruthy();
+  });
+
+  it("says a row policy limits nothing where Everyone builds on the whole source, and goes to that grant", async () => {
+    const user = userEvent.setup();
+    const { api, source, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    // Everyone can build questions on Warehouse; Support has no grants of its own yet.
+    held.grants = [
+      {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: source.id,
+        scope: { kind: "source" },
+        level: "query",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await user.click(screen.getByRole("button", { name: "Add an exception for Support" }));
+    const panel = await screen.findByRole("dialog", { name: "An exception for Support" });
+    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(await screen.findByRole("option", { name: "Customers" }));
+    await choose(user, "What Support may do there", "can build questions");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
+    await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
+
+    const line =
+      "Changes nothing: Everyone can build questions on Warehouse, and everyone in Support is in Everyone.";
+    // Beside the exception while it stands, before it is saved.
+    expect(await screen.findByText(line)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    const change = within(review).getByRole("listitem");
+    expect(change.textContent).toContain("Support sees only some rows of Customers.");
+    expect(change.textContent).toContain(line);
+    // The act that goes to the grant that makes it so.
+    await user.click(within(change).getByRole("button", { name: "Go to Everyone" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Save 1 change?" })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("combobox", { name: "What Everyone may do on Warehouse" }),
+      ),
+    );
     expect(customers).toBeTruthy();
   });
 

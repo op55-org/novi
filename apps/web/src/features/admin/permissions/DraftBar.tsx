@@ -1,13 +1,17 @@
 import { isNoviError } from "@novi/core";
 import { useBlocker } from "@tanstack/react-router";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ConflictDialog, isAbort, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { ReviewContext } from "./effects.tsx";
 
 export interface DraftBarProps {
-  /** Each change, as a sentence: "Analysts can now build questions on Sales." */
-  changes: readonly string[];
+  /**
+   * Each change, as a sentence: "Analysts can now build questions on
+   * Sales.", with what it does where that is not what it says.
+   */
+  changes: readonly ReactNode[];
   /** Saves the changes; rejects with the server's refusal. */
   onSave: () => Promise<void>;
   /** Forgets the changes. */
@@ -95,11 +99,13 @@ export function DraftBar({
         title={t("Save {count} changes?", { count: changes.length })}
         size="medium"
       >
-        <ul className="perm-review">
-          {changes.map((change, index) => (
-            <li key={index}>{change}</li>
-          ))}
-        </ul>
+        <ReviewContext.Provider value={() => setReviewing(false)}>
+          <ul className="perm-review">
+            {changes.map((change, index) => (
+              <li key={index}>{change}</li>
+            ))}
+          </ul>
+        </ReviewContext.Provider>
         <DialogError error={error} />
         <DialogFooter>
           <Button onClick={() => setReviewing(false)} disabled={saving}>
