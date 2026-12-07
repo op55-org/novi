@@ -2086,6 +2086,19 @@ Every response carries one (`apps/server/src/http/security.ts`).
   from a revision the page's own save has since replaced goes on top of
   that save. A save someone else got ahead of is still refused, and one
   still waiting for its turn when the page is left is never sent.
+- When someone else saved a question first, the question page asks whose
+  changes stay, as the dashboard and collections do (`ConflictDialog`, or
+  in the place of the move dialog): what they changed, by the page's
+  labels (name, description, what it asks, how it is drawn, where it is,
+  the trash), and what the person changed, said before they choose.
+  Keeping mine puts a draft's changes on top of theirs (what I changed
+  replaces theirs, what only they changed stays theirs, and a line says
+  where mine replaced theirs) to look over and save again; a rename, a
+  move, or the trash is sent again on top of theirs. Taking theirs drops
+  mine (Undo brings a draft back). Put aside, the draft stays on its
+  revision, through a reload: the saved version a draft with changes was
+  started from is kept in the tab beside it (`question-saved.…`), so the
+  page still knows what each side changed.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.

@@ -13,7 +13,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { SavingDialog, useSubmit } from "../../app/saving.tsx";
+import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -404,6 +404,11 @@ export interface MoveDialogProps {
    * (`useInTurn`); by default it is sent at once over `item.revision`.
    */
   move?: (to: string) => Promise<unknown>;
+  /**
+   * Someone else saved the item first, and the page that sent the move
+   * asks whose stays: the choice takes the dialog's place.
+   */
+  conflict?: Conflict | null;
 }
 
 /**
@@ -419,6 +424,7 @@ export function MoveDialog({
   exclude,
   onMoved,
   move: sendMove,
+  conflict = null,
 }: MoveDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -457,10 +463,11 @@ export function MoveDialog({
   if (item.collectionId) excluded.add(item.collectionId);
 
   return (
-    <Dialog
+    <SavingDialog
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Move “{name}”", { name: item.name })}
+      conflict={conflict}
       held={move.busy}
       description={
         item.type === "collection"
@@ -514,6 +521,6 @@ export function MoveDialog({
           </Button>
         </DialogFooter>
       </form>
-    </Dialog>
+    </SavingDialog>
   );
 }

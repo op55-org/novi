@@ -1,0 +1,333 @@
+import type { Question, StructuredQuery } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * A save of a question someone else saved first is refused, and the page
+ * asks whose changes stay, as the dashboards and collections do: what
+ * they changed, by the page's own labels; what the person changed, in the
+ * line above; keep mine on top of theirs (what I changed replaces theirs,
+ * what only they changed stays theirs), or take theirs (mine is dropped).
+ * The draft stays until the person chooses, through a reload. A save that
+ * came from a dialog asks in that dialog's place.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const ID = "0193b000-0000-7000-8000-00000000b901";
+const ASKED = "Someone else saved this question";
+type User = ReturnType<typeof userEvent.setup>;
+
+const counted: StructuredQuery = {
+  ...ordersQuery(),
+  stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }],
+};
+const limited = (limit: number): StructuredQuery => ({
+  ...counted,
+  stages: [{ ...counted.stages[0], limit }],
+});
+
+function shop() {
+  const api = new FakeQuestionApi();
+  api.questions.set(ID, savedQuestion(ID, "Order count", counted));
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
+  return api;
+}
+
+const saved = (api: FakeQuestionApi) => api.questions.get(ID) as Question;
+
+/** What someone else changes, each one property, as the server then has it. */
+const THEIRS = {
+  name: { change: { name: "Order count (theirs)" }, label: "Name" },
+  description: { change: { description: "Counted by them" }, label: "Description" },
+  query: { change: { query: limited(5) }, label: "What it asks" },
+  visualization: {
+    change: { visualization: { type: "table", settings: {} } },
+    label: "How it is drawn",
+  },
+} as const satisfies Record<string, { change: Partial<Question>; label: string }>;
+
+/** What the person changes, how, and what the server has once it is saved. */
+const MINE = {
+  query: {
+    words: "what it asks",
+    make: async (user: User) => {
+      await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
+      const editor = await screen.findByRole("dialog", { name: "Row limit" });
+      await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+      await screen.findByRole("button", { name: "Save changes" });
+    },
+    saved: (question: Question) => question.query,
+    value: limited(10) as unknown,
+  },
+  visualization: {
+    words: "how it is drawn",
+    make: async (user: User) => {
+      await user.click(await screen.findByRole("button", { name: /^Visualization: / }));
+      const picker = await screen.findByRole("complementary", { name: "Visualizations" });
+      await user.click(within(picker).getByRole("button", { name: /^Number/ }));
+      await screen.findByRole("button", { name: "Save changes" });
+    },
+    saved: (question: Question) => question.visualization.type,
+    value: "number" as unknown,
+  },
+  name: {
+    words: "the name",
+    make: async (user: User) => {
+      const title = await screen.findByRole("textbox", { name: "Question name" });
+      await user.clear(title);
+      await user.type(title, "Mine");
+    },
+    saved: (question: Question) => question.name,
+    value: "Mine" as unknown,
+  },
+} as const;
+
+/** What a property of theirs is on the server. */
+const theirValue = (part: keyof typeof THEIRS, question: Question): unknown =>
+  part === "name"
+    ? question.name
+    : part === "description"
+      ? question.description
+      : part === "query"
+        ? question.query
+        : question.visualization.type;
+const theirOwn = (part: keyof typeof THEIRS): unknown =>
+  part === "visualization" ? "table" : Object.values(THEIRS[part].change)[0];
+const sameProperty = (mine: keyof typeof MINE, theirs: keyof typeof THEIRS) =>
+  (mine as string) === (theirs as string);
+
+/** Sends the person's save, which meets theirs: Save changes, or Enter in the name. */
+async function save(user: User, mine: keyof typeof MINE) {
+  if (mine === "name") await user.keyboard("{Enter}");
+  else await user.click(screen.getByRole("button", { name: "Save changes" }));
+}
+
+async function asked() {
+  return screen.findByRole("dialog", { name: ASKED });
+}
+
+const PAIRS = (Object.keys(MINE) as (keyof typeof MINE)[]).flatMap((mine) =>
+  (Object.keys(THEIRS) as (keyof typeof THEIRS)[]).map((theirs) => [mine, theirs] as const),
+);
+
+describe("someone else saved the question first", () => {
+  useBoxes(1200, 800);
+
+  it.each(PAIRS)(
+    "I changed %s, they changed %s: asked, and mine on top of theirs",
+    async (mine, theirs) => {
+      const api = shop();
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await MINE[mine].make(user);
+      api.saveAsSomeoneElse(ID, THEIRS[theirs].change);
+      await save(user, mine);
+
+      const dialog = await asked();
+      expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
+        THEIRS[theirs].label,
+      );
+      expect(dialog.textContent).toContain(
+        `Your changes to ${MINE[mine].words} are not saved yet.`,
+      );
+      await user.click(
+        within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: ASKED })).toBeNull());
+
+      // The draft is on top of theirs; a draft is looked over and saved again, a name is sent again.
+      if (mine !== "name") {
+        if (sameProperty(mine, theirs)) {
+          expect(
+            await screen.findByText(`Yours replaced their changes to ${MINE[mine].words}`),
+          ).toBeDefined();
+        }
+        await user.click(await screen.findByRole("button", { name: "Save changes" }));
+        expect(await screen.findByText("Saved")).toBeDefined();
+      } else expect(await screen.findByText("Renamed")).toBeDefined();
+      await waitFor(() => expect(saved(api).revision).toBe(3));
+      expect(api.updates.at(-1)).toMatchObject({ revision: 2 });
+      expect(MINE[mine].saved(saved(api))).toEqual(MINE[mine].value);
+      if (!sameProperty(mine, theirs))
+        expect(theirValue(theirs, saved(api))).toEqual(theirOwn(theirs));
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    },
+  );
+
+  it.each(PAIRS)(
+    "I changed %s, they changed %s: taking theirs drops mine",
+    async (mine, theirs) => {
+      const api = shop();
+      openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      await MINE[mine].make(user);
+      api.saveAsSomeoneElse(ID, THEIRS[theirs].change);
+      await save(user, mine);
+
+      const dialog = await asked();
+      await user.click(within(dialog).getByRole("button", { name: "Discard my changes" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: ASKED })).toBeNull());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull(),
+      );
+      expect(screen.getByRole("textbox", { name: "Question name" })).toHaveProperty(
+        "value",
+        saved(api).name,
+      );
+      if (mine === "query")
+        expect(screen.queryByRole("button", { name: /^Row limit: .*10/ })).toBeNull();
+      // Nothing more was saved: theirs stands as they saved it.
+      await act(() => new Promise((done) => setTimeout(done, 50)));
+      expect(saved(api).revision).toBe(2);
+      expect(theirValue(theirs, saved(api))).toEqual(theirOwn(theirs));
+      expect(api.updates).toHaveLength(1);
+    },
+  );
+});
+
+describe("the choice put aside", () => {
+  useBoxes(1200, 800);
+
+  it("leaves the draft on its revision through a reload, and asks again knowing what each changed", async () => {
+    const api = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await MINE.query.make(user);
+    api.saveAsSomeoneElse(ID, THEIRS.visualization.change);
+    await save(user, "query");
+    const dialog = await asked();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: ASKED })).toBeNull());
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
+
+    // The tab is reloaded: the draft is there, on the revision it was started from.
+    const address = tab.app.location().href;
+    tab.unmount();
+    openQuestion(api, address, { reload: true });
+    await screen.findByRole("button", { name: /^Row limit: .*10/ });
+    await save(user, "query");
+    const again = await asked();
+    expect(api.updates.at(-1)).toMatchObject({ revision: 1 });
+    expect(within(again).getByRole("list", { name: "What they changed" }).textContent).toBe(
+      "How it is drawn",
+    );
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(saved(api).revision).toBe(3));
+    expect(saved(api).query).toEqual(limited(10));
+    expect(saved(api).visualization.type).toBe("table");
+  });
+
+  it("brings my draft back with Undo after taking theirs", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await MINE.query.make(user);
+    api.saveAsSomeoneElse(ID, THEIRS.query.change);
+    await save(user, "query");
+    await user.click(within(await asked()).getByRole("button", { name: "Discard my changes" }));
+    await screen.findByRole("button", { name: /^Row limit: .*5/ });
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: /^Row limit: .*10/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
+  });
+});
+
+describe("a save from a dialog someone else got ahead of", () => {
+  useBoxes(1200, 800);
+
+  async function openMove(user: User) {
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+  }
+
+  it("asks in the move dialog's place, and keeping mine moves it on top of theirs", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByRole("textbox", { name: "Question name" });
+    api.saveAsSomeoneElse(ID, THEIRS.description.change);
+    const user = userEvent.setup();
+    await openMove(user);
+
+    const dialog = await asked();
+    // One frame: the choice, and nothing of the move beneath it.
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(dialog).queryByRole("button", { name: "Move" })).toBeNull();
+    expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
+      "Description",
+    );
+    expect(dialog.textContent).toContain("Your changes to where it is are not saved yet.");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    expect(await screen.findByText("Moved")).toBeDefined();
+    await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
+    expect(saved(api)).toMatchObject({
+      collectionId: OTHER_COLLECTION_ID,
+      description: "Counted by them",
+      revision: 3,
+    });
+  });
+
+  it("taking theirs closes it without moving; putting the choice aside brings the move back", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByRole("textbox", { name: "Question name" });
+    api.saveAsSomeoneElse(ID, THEIRS.name.change);
+    const user = userEvent.setup();
+    await openMove(user);
+    await asked();
+    await user.keyboard("{Escape}");
+    // Their name, read with their save, is the one the dialog names.
+    const move = await screen.findByRole("dialog", { name: "Move “Order count (theirs)”" });
+    expect(within(move).queryByRole("alert")).toBeNull();
+
+    // Again, on the version last read: someone saves once more, and this time theirs is taken.
+    api.saveAsSomeoneElse(ID, THEIRS.description.change);
+    await user.click(within(move).getByRole("button", { name: "Move" }));
+    await user.click(within(await asked()).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
+    expect(saved(api)).toMatchObject({ collectionId: savedQuestion(ID, "", counted).collectionId });
+    expect(screen.queryByText("Moved")).toBeNull();
+  });
+
+  it("asks in place of the trash's confirmation, and keeping mine puts it in the trash", async () => {
+    const api = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    await screen.findByRole("textbox", { name: "Question name" });
+    api.saveAsSomeoneElse(ID, THEIRS.query.change);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Move to trash" }),
+    );
+
+    const dialog = await asked();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
+      "What it asks",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    expect(await screen.findByText("Moved to the trash")).toBeDefined();
+    await waitFor(() => expect(tab.app.location().pathname).toMatch(/^\/collection\//));
+    expect(saved(api)).toMatchObject({ archived: true, query: limited(5) });
+  });
+});

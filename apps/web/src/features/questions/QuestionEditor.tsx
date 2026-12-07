@@ -3,6 +3,8 @@ import {
   type Collection,
   collectionRoutes,
   type DownloadFormat,
+  isNoviError,
+  NoviError,
   newId,
   type OwnedQuestion,
   type Question,
@@ -35,11 +37,11 @@ import {
   useState,
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
-import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
-import { useInTurn, useLeaveSignal } from "../../app/saving.tsx";
+import { useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
+import { type Conflict, ConflictDialog, useInTurn, useLeaveSignal } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
-import { t } from "../../i18n/index.ts";
+import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
@@ -62,6 +64,7 @@ import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
+import { changedParts, draftParts, partLabel, partWords, type QuestionPart } from "./conflict.ts";
 import {
   DashboardQuestionDialog,
   SaveDialog,
@@ -72,12 +75,18 @@ import {
 import {
   draftAddress,
   draftOf,
+  keepSavedVersion,
   keptKeyOf,
+  keptSavedVersion,
   type QuestionDraft,
   readDraftAddress,
+  type SavedVersion,
   sameContent,
   sameDraft,
   savedDraft,
+  savedVersion,
+  savedVersionKey,
+  versionDraft,
 } from "./draft.ts";
 import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
@@ -85,7 +94,7 @@ import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
-import { TitleField } from "./TitleField.tsx";
+import { type Renamed, TitleField } from "./TitleField.tsx";
 
 export interface QuestionEditorProps {
   /**
@@ -104,6 +113,25 @@ export interface QuestionEditorProps {
   forDashboard?: string | undefined;
   /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
   owned?: OwnedQuestion | undefined;
+}
+
+/**
+ * Someone else saved the question first, and the page asks whose changes
+ * stay: what they changed, what the person changed, and the two ways on.
+ */
+interface PageConflict {
+  /** Over the page, or in the place of the move dialog the save came from. */
+  at: "page" | "move";
+  /** The question as they saved it. */
+  theirs: SavedVersion;
+  /** What they changed, by the page's labels; undefined when the page cannot tell. */
+  changed: string[] | undefined;
+  /** What the person changed, in words. */
+  mine: string[];
+  keepMine: (theirs: SavedVersion) => unknown;
+  takeTheirs: (theirs: SavedVersion) => unknown;
+  /** The choice was put aside unmade; called after a choice as well, when it does nothing. */
+  putAside?: () => void;
 }
 
 const isTyping = (target: EventTarget | null) =>
@@ -130,16 +158,44 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   latestPresent.current = present;
 
   // The saved question at each revision this page has read: a draft is compared with the one it
-  // was started from. A draft started from a revision the page never read has unsaved changes.
-  const known = useRef(new Map<number, QuestionDraft>());
-  const latest = useMemo(() => (question ? savedDraft(question) : null), [question]);
-  if (question && latest) known.current.set(question.revision, latest);
-  const saved =
-    question === null || present.revision === undefined
-      ? undefined
-      : known.current.get(present.revision);
+  // was started from, and someone else's save with it. The one a draft with changes was started
+  // from is kept in the tab beside it, so a reload still knows. A draft started from a revision
+  // neither holds has unsaved changes.
+  const known = useRef(new Map<number, SavedVersion>());
+  const latestVersion = useMemo(() => (question ? savedVersion(question) : null), [question]);
+  if (question && latestVersion) known.current.set(question.revision, latestVersion);
+  const versionAt = useCallback(
+    (revision: number): SavedVersion | undefined => {
+      const held = known.current.get(revision);
+      if (held || !question) return held;
+      const kept = keptSavedVersion(keep, question.id, revision);
+      if (kept) known.current.set(revision, kept);
+      return kept;
+    },
+    [keep, question],
+  );
+  const latest = useMemo(
+    () => (latestVersion ? versionDraft(latestVersion) : null),
+    [latestVersion],
+  );
+  const savedVersionNow =
+    question === null || present.revision === undefined ? undefined : versionAt(present.revision);
+  const saved = useMemo(
+    () => (savedVersionNow ? versionDraft(savedVersionNow) : undefined),
+    [savedVersionNow],
+  );
   const dirty = saved === undefined || !sameContent(present, saved);
   const changed = question !== null && dirty;
+  const baseKey =
+    question !== null && changed && savedVersionNow
+      ? savedVersionKey(question.id, savedVersionNow.revision)
+      : null;
+  useShownKept([baseKey]);
+  useEffect(() => {
+    if (question && savedVersionNow && baseKey && keep.where(baseKey) === undefined) {
+      keepSavedVersion(keep, question.id, savedVersionNow);
+    }
+  }, [baseKey]);
 
   // A newer version read in the background is taken only when nothing is unsaved, or when it says
   // what the draft says (a save whose answer the page never had, such as one on its way when the
@@ -360,35 +416,167 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       inTurn.run(from, async (revision) => {
         const answer = await change(revision);
         const next = takeChangedQuestion(queryClient, answer);
-        const draft = next ? savedDraft(next) : null;
-        if (next && draft) {
-          const before = known.current.get(revision) ?? draft;
-          known.current.set(next.revision, draft);
+        const version = next ? savedVersion(next) : null;
+        if (next && version) {
+          const before = versionAt(revision) ?? version;
+          known.current.set(next.revision, version);
           replaceNext.current = true;
-          dispatch({ type: "carried", from: revision, sent: sent ?? before, saved: draft });
+          dispatch({
+            type: "carried",
+            from: revision,
+            sent: sent ?? versionDraft(before),
+            saved: versionDraft(version),
+          });
         }
         return answer;
       }),
-    [inTurn, queryClient],
+    [inTurn, queryClient, versionAt],
   );
+
+  // -- Someone else saved first: the person chooses, and the page acts --
+  const [conflict, setConflict] = useState<PageConflict | null>(null);
+  /**
+   * Reads the question as someone else saved it and asks the person, over
+   * the page or in the place of the dialog the save came from. `from` is
+   * the version the refused save was sent on, `mine` what it changed.
+   * Their version, or null when it could not be read and nobody was asked.
+   */
+  const askAboutTheirs = async (
+    from: SavedVersion | undefined,
+    mine: readonly QuestionPart[],
+    choice: Omit<PageConflict, "theirs" | "changed" | "mine">,
+  ): Promise<SavedVersion | null> => {
+    if (!question) return null;
+    const read = apiQuery(questionRoutes.get, { params: { id: question.id } });
+    const theirs = await queryClient
+      .invalidateQueries({ queryKey: read.queryKey })
+      .then(() => queryClient.fetchQuery(read))
+      .catch(() => null);
+    const version = theirs ? savedVersion(theirs) : null;
+    if (!version) return null;
+    known.current.set(version.revision, version);
+    setConflict({
+      ...choice,
+      theirs: version,
+      changed: from
+        ? changedParts(from, version).map((part) => partLabel(part, version))
+        : undefined,
+      mine: mine.map(partWords),
+    });
+    return version;
+  };
+  /** The choice as the conflict dialog and the dialogs that take it in their place ask it. */
+  const choiceOf = (asked: PageConflict): Conflict => ({
+    title: t("Someone else saved this question"),
+    changed: asked.changed,
+    mine: asked.mine,
+    onClose: () => {
+      setConflict(null);
+      asked.putAside?.();
+    },
+    onKeepMine: async () => {
+      await asked.keepMine(asked.theirs);
+    },
+    onTakeTheirs: async () => {
+      await asked.takeTheirs(asked.theirs);
+    },
+  });
+  /** A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs. */
+  const askAboutSave = async (sent: QuestionDraft) => {
+    const from = sent.revision === undefined ? undefined : versionAt(sent.revision);
+    const base = from ? versionDraft(from) : undefined;
+    // Without the version it was sent on, all of the draft counts as the person's.
+    const mine: QuestionPart[] = base
+      ? draftParts(base, latestPresent.current)
+      : ["query", "visualization"];
+    const asked = await askAboutTheirs(from, mine, {
+      at: "page",
+      keepMine: (theirs) => {
+        const onto = versionDraft(theirs);
+        const sentFrom = base ?? onto;
+        replaceNext.current = false;
+        dispatch({
+          type: "carried",
+          from: sent.revision ?? theirs.revision,
+          sent: sentFrom,
+          saved: onto,
+        });
+        const both = base
+          ? draftParts(base, latestPresent.current).filter((part) =>
+              draftParts(base, onto).includes(part),
+            )
+          : draftParts(onto, latestPresent.current);
+        if (both.length > 0) {
+          toast({
+            title: t("Yours replaced their changes to {things}", {
+              things: new Intl.ListFormat(locale(), { type: "conjunction" }).format(
+                both.map(partWords),
+              ),
+            }),
+          });
+        }
+      },
+      takeTheirs: (theirs) => {
+        replaceNext.current = false;
+        dispatch({ type: "replace", draft: versionDraft(theirs) });
+      },
+    });
+    if (!asked) {
+      toast({
+        title: t("Novi could not save your changes"),
+        description: saveFailure(new NoviError("conflict", "")),
+        tone: "error",
+      });
+    }
+  };
   const saveChanges = useSaveChanges(question, sendChange, () =>
     toast({ title: t("Saved"), tone: "success" }),
   );
-  const rename = useCallback(
-    (name: string) => {
-      if (!question) return Promise.reject(new Error("There is no saved question."));
-      const id = question.id;
-      return sendChange(question.revision, (revision) =>
-        call(questionRoutes.update, { params: { id }, body: { revision, name } }),
-      );
-    },
-    [question, sendChange],
-  );
+  const renameFrom = (from: number, name: string) => {
+    if (!question) return Promise.reject(new Error("There is no saved question."));
+    const id = question.id;
+    return sendChange(from, (revision) =>
+      call(questionRoutes.update, { params: { id }, body: { revision, name } }),
+    );
+  };
+  /**
+   * A rename, on top of the version last read. When someone else saved
+   * first, the person chooses: keeping their name sends it again on top of
+   * theirs; taking theirs drops it; putting the choice aside leaves the
+   * refusal on the field, with Retry.
+   */
+  const rename = (name: string): Promise<Renamed> => {
+    if (!question) return Promise.reject(new Error("There is no saved question."));
+    const from = versionAt(question.revision);
+    return renameFrom(question.revision, name).then(
+      (): Renamed => "renamed",
+      (error: unknown) => {
+        if (!(isNoviError(error) && error.code === "conflict")) throw error;
+        const refused = new NoviError(
+          "conflict",
+          t("Someone else saved this question just now. Try again."),
+        );
+        return new Promise<Renamed>((resolve, reject) => {
+          void askAboutTheirs(from, ["name"], {
+            at: "page",
+            keepMine: async (theirs) => {
+              await renameFrom(theirs.revision, name);
+              resolve("renamed");
+            },
+            takeTheirs: (theirs) => resolve({ theirs: theirs.name }),
+            putAside: () => reject(refused),
+          }).then((asked) => {
+            if (!asked) reject(refused);
+          });
+        });
+      },
+    );
+  };
   const trash = useMutation({
-    mutationFn: () => {
+    mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;
-      return sendChange(question.revision, (revision) =>
+      return sendChange(from, (revision) =>
         call(questionRoutes.trash, { params: { id }, body: { revision } }),
       );
     },
@@ -397,6 +585,56 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       await queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
     },
   });
+  /** Puts the question in the trash, on top of `from`, and leaves for where it was. */
+  const trashFrom = async (from: number) => {
+    if (!question) return;
+    const left = leaving();
+    const collectionId = question.collectionId;
+    await trash.mutateAsync(from);
+    toast({ title: t("Moved to the trash"), tone: "success" });
+    // Left while it was on its way: nothing moves the person now.
+    if (left.aborted) return;
+    if (collectionId) {
+      void navigate({
+        to: "/collection/$id",
+        params: { id: collectionParam(collectionId) },
+        ignoreBlocker: true,
+      });
+    } else void navigate({ to: "/", ignoreBlocker: true });
+  };
+  /**
+   * Moves the question to another collection, on top of the version last
+   * read. When someone else saved first, the choice takes the move
+   * dialog's place: keeping the move sends it again on top of theirs;
+   * taking theirs closes the dialog; putting the choice aside brings the
+   * dialog back as it was.
+   */
+  const moveTo = (to: string): Promise<unknown> => {
+    if (!question) return Promise.reject(new Error("There is no saved question."));
+    const id = question.id;
+    const from = versionAt(question.revision);
+    const send = (revision: number) =>
+      sendChange(revision, (at) =>
+        call(questionRoutes.move, { params: { id }, body: { revision: at, collectionId: to } }),
+      );
+    return send(question.revision).catch((error: unknown) => {
+      if (!(isNoviError(error) && error.code === "conflict")) throw error;
+      return new Promise((resolve, reject) => {
+        const quietly = () => reject(new DOMException("The choice was put aside.", "AbortError"));
+        void askAboutTheirs(from, ["collection"], {
+          at: "move",
+          keepMine: async (theirs) => resolve(await send(theirs.revision)),
+          takeTheirs: () => {
+            quietly();
+            setDialog(null);
+          },
+          putAside: quietly,
+        }).then((asked) => {
+          if (!asked) reject(error);
+        });
+      });
+    });
+  };
 
   const collection = useQuery({
     ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
@@ -504,12 +742,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                 saveChanges.mutate(
                   { draft: present, metadata, revision: present.revision ?? question.revision },
                   {
-                    onError: (error) =>
+                    onError: (error, sent) => {
+                      if (isNoviError(error) && error.code === "conflict") {
+                        void askAboutSave(sent.draft);
+                        return;
+                      }
                       toast({
                         title: t("Novi could not save your changes"),
                         description: saveFailure(error),
                         tone: "error",
-                      }),
+                      });
+                    },
                   },
                 )
               }
@@ -715,14 +958,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             collectionId: question.collectionId,
             revision: question.revision,
           }}
-          move={(to) =>
-            sendChange(question.revision, (revision) =>
-              call(questionRoutes.move, {
-                params: { id: question.id },
-                body: { revision, collectionId: to },
-              }),
-            )
-          }
+          move={moveTo}
+          conflict={conflict?.at === "move" ? choiceOf(conflict) : null}
           onMoved={() => {
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });
@@ -740,21 +977,23 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           confirmLabel={t("Move to trash")}
           tone="danger"
           onConfirm={async () => {
-            const left = leaving();
-            await trash.mutateAsync();
-            toast({ title: t("Moved to the trash"), tone: "success" });
-            // Left while it was on its way: nothing moves the person now.
-            if (left.aborted) return;
-            if (question.collectionId) {
-              void navigate({
-                to: "/collection/$id",
-                params: { id: collectionParam(question.collectionId) },
-                ignoreBlocker: true,
+            const from = versionAt(question.revision);
+            try {
+              await trashFrom(question.revision);
+            } catch (error) {
+              if (!(isNoviError(error) && error.code === "conflict")) throw error;
+              // Someone else saved first: the choice takes this dialog's place.
+              const asked = await askAboutTheirs(from, ["trash"], {
+                at: "page",
+                keepMine: (theirs) => trashFrom(theirs.revision),
+                takeTheirs: () => undefined,
               });
-            } else void navigate({ to: "/", ignoreBlocker: true });
+              if (!asked) throw error;
+            }
           }}
         />
       ) : null}
+      {conflict?.at === "page" ? <ConflictDialog open {...choiceOf(conflict)} /> : null}
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {
