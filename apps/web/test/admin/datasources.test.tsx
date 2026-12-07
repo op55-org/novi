@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENGINES, engine } from "./engines.ts";
@@ -105,10 +105,13 @@ describe("adding a data source from nothing", () => {
     openApp("/admin/datasources/new?engine=sqlite", api);
 
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
-    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/etc/shop.db");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/etc/shop.db",
+    );
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
-    const path = screen.getByRole("textbox", { name: /Database file/ });
+    const path = screen.getByRole("textbox", { name: /File on the server that runs Novi/ });
     await waitFor(() => expect(path.getAttribute("aria-invalid")).toBe("true"));
     const message = document.getElementById(path.getAttribute("aria-errormessage") ?? "");
     expect(message?.textContent).toBe("Novi may not open files in that folder.");
@@ -133,7 +136,10 @@ describe("adding a data source from nothing", () => {
       within(group).getByRole("radio", { name: /Everyone can see saved questions/ }),
     );
     await user.type(screen.getByRole("textbox", { name: "Name" }), "Shop");
-    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/data/shop.db",
+    );
     // Sampling is one of the options most people never change.
     expect(screen.queryByRole("switch", { name: /Sample tables/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
@@ -157,13 +163,30 @@ describe("adding a data source from nothing", () => {
     );
     openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Warehouse");
-    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/data/shop.db",
+    );
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
     const sample = screen.getByRole("switch", { name: /Sample tables/ }) as HTMLInputElement;
     expect(sample.checked).toBe(false);
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/v1\/datasources$/)).toHaveLength(1));
     expect(sent(api, "POST", /^\/api\/v1\/datasources$/)).toMatchObject({ profiling: false });
+  });
+
+  it("says a file is on the server that runs Novi, and which folders it may be in", async () => {
+    const api = new FakeNovi();
+    openApp("/admin/datasources/new?engine=sqlite", api);
+    const path = await screen.findByRole("textbox", { name: /File on the server that runs Novi/ });
+    // No invented example: the folders the server may open files from, as its operator set them.
+    expect(path.getAttribute("placeholder")).toBeNull();
+    const help = document.getElementById(
+      (path.getAttribute("aria-describedby") ?? "").split(" ")[0] ?? "",
+    );
+    expect(help?.textContent).toContain(
+      "Folders Novi may open files from: /data/files, /mnt/shared",
+    );
   });
 
   it("asks for an account that can only read only where the engine cannot be held to reading", async () => {
@@ -223,6 +246,38 @@ describe("one data source", () => {
       tls: "require",
       maxConnections: 5,
     });
+  });
+
+  it("offers a question about it first once its tables are read, and describing them second", async () => {
+    const api = new FakeNovi();
+    const at = "2026-12-05T10:00:00.000Z";
+    const waiting = savedSource(engine("sqlite"), {
+      name: "Shop",
+      settings: { path: "/data/files/shop.db" },
+      sync: {
+        status: "pending",
+        startedAt: null,
+        lastSyncedAt: null,
+        lastError: null,
+        progress: null,
+      },
+    });
+    api.seed(waiting);
+    const { queryClient } = openApp(`/admin/datasources/${waiting.id}`, api);
+    await screen.findByRole("heading", { name: "Shop" });
+    // Its tables are not read yet: nothing to ask about.
+    expect(screen.queryByRole("link", { name: "Ask a question" })).toBeNull();
+
+    api.sources.set(waiting.id, {
+      ...waiting,
+      tableCount: 3,
+      sync: { status: "ok", startedAt: at, lastSyncedAt: at, lastError: null, progress: null },
+    });
+    await act(() => queryClient.invalidateQueries());
+    const ask = await screen.findByRole("link", { name: "Ask a question" });
+    const describe = screen.getByRole("link", { name: "Describe its tables" });
+    expect(ask.compareDocumentPosition(describe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(ask.getAttribute("href")).toBe(`/browse#browse-${waiting.id}`);
   });
 
   it("syncs now and follows the sync until it ends", async () => {

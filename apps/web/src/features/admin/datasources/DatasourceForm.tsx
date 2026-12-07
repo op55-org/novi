@@ -7,7 +7,7 @@ import {
   isNoviError,
   type RouteInput,
 } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
@@ -33,7 +33,7 @@ import {
   useToast,
   validateForm,
 } from "../../../ui/index.ts";
-import { invalidateDatasources } from "./data.ts";
+import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
 /**
@@ -275,6 +275,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const navigate = useNavigate();
   const toast = useToast();
   const adding = saved === undefined;
+  // The folders file sources may read, which the engines' answer carries (cached by the page).
+  const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
   const latest = useRef(held);
   latest.current = held;
@@ -597,6 +599,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
         }
         advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
+        serverFolders={engines.data?.fileRoots}
       >
         {adding ? (
           <RadioGroup

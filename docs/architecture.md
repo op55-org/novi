@@ -797,7 +797,7 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
@@ -2116,7 +2116,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. The sign-in area is a placeholder until OpenID Connect is built. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. The sign-in area is a placeholder until OpenID Connect is built. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)

@@ -13,8 +13,8 @@ import {
   toRelationInfo,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
 import { apiQuery } from "../../api/index.ts";
 
 /**
@@ -80,9 +80,38 @@ export function questionMetadata(
   };
 }
 
-/** The data sources the person may use. */
+/** How often the list is read again while a source's tables are being read, in milliseconds. */
+const READING_POLL_MS = 3000;
+
+/** Whether a source's tables are being read now: its sync is waiting or running. */
+const beingRead = (source: DatasourceSummary) =>
+  source.sync.status === "pending" || source.sync.status === "running";
+
+/**
+ * The data sources the person may use. While one's tables are being read,
+ * the list is read again until they are; and when a source's tables were
+ * read since the page last looked, its tables are read again, so a list of
+ * data open meanwhile shows them when they arrive.
+ */
 export function useDatasources() {
-  return useQuery(apiQuery(datasourceRoutes.list));
+  const queryClient = useQueryClient();
+  const list = useQuery({
+    ...apiQuery(datasourceRoutes.list),
+    refetchInterval: (query) =>
+      query.state.data?.datasources.some(beingRead) ? READING_POLL_MS : false,
+  });
+  const synced = useRef(new Map<string, string | null>());
+  useEffect(() => {
+    for (const source of list.data?.datasources ?? []) {
+      const before = synced.current.get(source.id);
+      const now = source.sync.lastSyncedAt;
+      synced.current.set(source.id, now);
+      if (before !== undefined && before !== now) {
+        void queryClient.invalidateQueries({ queryKey: tablesQuery(source.id).queryKey });
+      }
+    }
+  }, [list.data, queryClient]);
+  return list;
 }
 
 /** A data source's tables the person may see, with their fields. */
