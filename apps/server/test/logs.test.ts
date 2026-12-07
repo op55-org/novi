@@ -55,7 +55,10 @@ afterAll(() => server.stop());
 describe("a failing statement", () => {
   it("is logged by its SQLSTATE and operation, never by its parameters", async () => {
     const value = sentinel();
-    const result = await admin.call(groupRoutes.create, { body: { name: `${value}\u0000` } });
+    // A name holds no control characters; a description reaches the database with one.
+    const result = await admin.call(groupRoutes.create, {
+      body: { name: "Sentinels", description: `${value}\u0000` },
+    });
     expect(result.status).toBe(500);
     expect(JSON.stringify(result.body)).not.toContain(value);
     const log = JSON.stringify(server.logs.lines);

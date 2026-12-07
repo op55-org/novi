@@ -220,6 +220,7 @@ export function draftQuestion(
     updatedAt: EPOCH,
     actions: { rename: false, edit: false, move: false, trash: false, restore: false },
     canEditQuery: false,
+    dependents: 0,
   };
 }
 

@@ -14,6 +14,7 @@ import {
   revisionOf,
   type TestClient,
   type TestServer,
+  wholeTree,
 } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -106,8 +107,8 @@ describe("a path that does not reach the top", () => {
   it.each(cases)("is refused to $who reading $what", async ({ who, what }) => {
     const client: TestClient = world[who];
     const id = what === "loop" ? loopA : inside;
-    await client.fails(collectionRoutes.get, { params: { id } }, "forbidden");
-    await client.fails(collectionRoutes.items, { params: { id } }, "forbidden");
+    await client.fails(collectionRoutes.get, { params: { id } }, "not-found");
+    await client.fails(collectionRoutes.items, { params: { id } }, "not-found");
   });
 
   it.each(cases)("refuses $who changing $what", async ({ who, what }) => {
@@ -116,20 +117,19 @@ describe("a path that does not reach the top", () => {
     await client.fails(
       collectionRoutes.create,
       { body: { name: "More", parentId: id } },
-      "forbidden",
+      "not-found",
     );
     const revision = await revisionOf(world.server, "collection", id);
     await client.fails(
       collectionRoutes.move,
       { params: { id }, body: { revision, parentId: world.ids.shared } },
-      "forbidden",
+      "not-found",
     );
-    await client.fails(collectionRoutes.trash, { params: { id }, body: { revision } }, "forbidden");
+    await client.fails(collectionRoutes.trash, { params: { id }, body: { revision } }, "not-found");
   });
 
   it("leaves the loop out of the tree", async () => {
-    const tree = await world.admin.ok(collectionRoutes.tree, {});
-    const ids = tree.collections.map((node) => node.id);
+    const ids = (await wholeTree(world.admin)).map((node) => node.id);
     expect(ids).not.toContain(loopA);
     expect(ids).not.toContain(inside);
     expect(ids).toContain(world.ids.shared);

@@ -2,6 +2,7 @@ import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pickCollection } from "../../pick.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { collection, FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent, warehouse } from "./helpers.ts";
@@ -492,7 +493,7 @@ describe("collection permissions", () => {
     await user.click(screen.getByRole("button", { name: "Add an exception for Finance" }));
     const panel = await screen.findByRole("dialog", { name: "An exception for Finance" });
     await user.click(within(panel).getByRole("button", { name: "Collection" }));
-    await user.click(await screen.findByRole("option", { name: "Finance reports" }));
+    await pickCollection(user, ["Our analytics", "Finance reports"]);
     await choose(user, "What Finance may do there", "can edit");
     await user.click(within(panel).getByRole("button", { name: "Add" }));
 

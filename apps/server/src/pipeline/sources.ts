@@ -1,4 +1,4 @@
-import { NoviError, type Query, type QueryColumn } from "@novi/core";
+import { dataLevels, NoviError, type Query, type QueryColumn } from "@novi/core";
 import {
   type Diagnostic,
   outputColumns,
@@ -8,6 +8,7 @@ import {
   requiredMetadata,
 } from "@novi/query";
 import type { QuestionRow } from "../content/items.ts";
+import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type { QuestionColumns, SourceMetadata, TableRef, TableScope } from "./metadata.ts";
 import type { QueryScope } from "./scope.ts";
 
@@ -17,7 +18,13 @@ import type { QueryScope } from "./scope.ts";
  *
  * - A question used as a source or joined is loaded from the database by id,
  *   never taken from the client. It must be on the same data source, and the
- *   subject must be allowed to see it (`view` on its collection).
+ *   subject must be allowed to see it (`view` on its collection); one they
+ *   may not see answers as one that does not exist.
+ * - A question in the trash is not read by a run: the run is refused, saying
+ *   which question is in the trash to whoever may see that question, and as
+ *   one that does not exist to anyone else. Deciding access to what is built
+ *   on it reads it as it is (`trash: "read"`): what reads a question in the
+ *   trash is still seen by those who may see it, and says what is wrong.
  * - Each question is loaded, checked, and resolved once per request however
  *   many times it is referred to, so a chain of questions each reading the
  *   one before several times costs work in proportion to its length.
@@ -77,6 +84,11 @@ export interface GraphOptions {
   resolve: ResolveOptions;
   /** Called before each question is loaded; throws to stop (a run cancelled or out of time). */
   checkpoint?: (() => void) | undefined;
+  /**
+   * A question in the trash that the query reads: refused (a run, the
+   * default), or read as it is (deciding access to what is built on it).
+   */
+  trash?: "refuse" | "read";
 }
 
 const refuse = (code: "forbidden" | "invalid-query", message: string) =>
@@ -117,11 +129,16 @@ export async function resolveSources(
         `This reads more than ${MAX_QUESTIONS} saved questions. Build it on fewer.`,
       );
     }
-    const row = await scope.question(id);
-    // One that does not exist and one in the trash read the same.
-    if (!row) throw new NoviError("not-found", "A saved question this reads no longer exists.");
-    if (!(await scope.canViewQuestion(row))) {
-      throw refuse("forbidden", "You do not have access to a saved question this reads.");
+    const stored = await scope.stored(id);
+    // One that does not exist and one the subject may not see read the same: a query that
+    // names a question tells nothing of it.
+    if (!stored || !(await scope.canViewQuestion(stored.row))) throw unknownQuestion();
+    const row = stored.row;
+    if (stored.trashed && options.trash !== "read") {
+      if (!(await maySeeData(scope, row, options))) throw unknownQuestion();
+      throw new NoviError("conflict", `This question reads “${row.name}”, which is in the trash.`, {
+        details: { questionId: row.id },
+      });
     }
     if (row.query.datasourceId !== datasourceId) {
       throw refuse(
@@ -160,6 +177,32 @@ export async function resolveSources(
   };
   checkSize(graph);
   return graph;
+}
+
+const unknownQuestion = () =>
+  new NoviError(
+    "not-found",
+    "A saved question this reads does not exist, or you do not have access to it.",
+  );
+
+/** Whether the subject may see the data a saved question reads, as a run of it as saved would. */
+async function maySeeData(
+  scope: QueryScope,
+  row: QuestionRow,
+  options: GraphOptions,
+): Promise<boolean> {
+  try {
+    const graph = await resolveSources(scope, row.query, {
+      rootQuestionId: row.id,
+      rootScope: "all",
+      resolve: options.resolve,
+      trash: "read",
+    });
+    return dataLevels.allows(lowestLevel(await inspectAccess(scope.checker, graph)), "view");
+  } catch (error) {
+    if (error instanceof NoviError) return false;
+    throw error;
+  }
 }
 
 /** The saved questions a query names, each once. */

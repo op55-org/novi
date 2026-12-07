@@ -110,7 +110,8 @@ describe("a download", () => {
       params: { id: world.ids.questions.plainOrders },
       body: { format: "csv" },
     });
-    expect(nobody.status).toBe(403);
+    // A question they may not see answers as one that does not exist.
+    expect(nobody.status).toBe(404);
   });
 
   it("writes values exactly as the data source gave them", async () => {

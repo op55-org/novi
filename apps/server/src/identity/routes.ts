@@ -4,6 +4,7 @@ import {
   healthRoutes,
   meRoutes,
   NoviError,
+  nameSortKey,
   type SignInMethod,
   userRoutes,
 } from "@novi/core";
@@ -182,7 +183,12 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       const now = services.clock.now();
       await tx
         .update(users)
-        .set({ name: body.name, revision: sql`${users.revision} + 1`, updatedAt: now })
+        .set({
+          name: body.name,
+          sortKey: nameSortKey(body.name),
+          revision: sql`${users.revision} + 1`,
+          updatedAt: now,
+        })
         .where(eq(users.id, subject.userId));
       await renamePersonalCollection(tx, now, { id: subject.userId, name: body.name });
       await audit(services, tx, actor, {

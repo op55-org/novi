@@ -17,3 +17,13 @@ export const isUniqueViolation = (error: unknown): boolean => sqlState(error) ==
 
 /** A foreign key refused the write (`23503`). */
 export const isForeignKeyViolation = (error: unknown): boolean => sqlState(error) === "23503";
+
+/**
+ * The database gave up one of two transactions that waited on each other
+ * (`40P01`, a deadlock) or could not order them (`40001`): the work is
+ * sound, and running it again may succeed.
+ */
+export const isTransientConflict = (error: unknown): boolean => {
+  const state = sqlState(error);
+  return state === "40P01" || state === "40001";
+};

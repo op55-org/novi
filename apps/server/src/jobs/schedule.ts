@@ -1,4 +1,5 @@
 import { and, inArray, lt, sql } from "drizzle-orm";
+import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
 import { recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
@@ -17,7 +18,8 @@ import { pruneJobs } from "./queue.ts";
  * | --- | --- | --- |
  * | `sync` | Introspects one data source | After it is added or its connection changes; then every `syncIntervalMinutes` |
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
- * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, and claims of statements ended an hour ago | Hourly |
+ * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, claims of statements ended an hour ago, and history older than a year | Hourly |
+ * | `history` | Keeps one question's or dashboard's last 100 snapshots (`content/history.ts`) | After a save past its 100th revision |
  */
 export function registerJobs(services: Services): void {
   services.jobs.register(
@@ -29,6 +31,14 @@ export function registerJobs(services: Services): void {
     },
     { timeoutMs: SYNC_JOB_TIMEOUT_MS },
   );
+
+  services.jobs.register(HISTORY_JOB, async (payload) => {
+    const { entityType, entityId } = payload;
+    if ((entityType !== "question" && entityType !== "dashboard") || typeof entityId !== "string") {
+      throw new Error("A history job needs an entityType and an entityId.");
+    }
+    await pruneHistoryOf(services.db, entityType, entityId);
+  });
 
   services.jobs.register(
     "prune",
@@ -43,6 +53,7 @@ export function registerJobs(services: Services): void {
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
       await tidyStoredResults(services.db, services.pipeline.limits.sharedCacheBytes);
+      await pruneOldHistory(services.db, now);
       await services.db
         .delete(sharedExecutions)
         .where(

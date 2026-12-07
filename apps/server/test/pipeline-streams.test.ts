@@ -350,6 +350,6 @@ describe("a fresh run", () => {
       params: { id: world.ids.questions.byStatus },
       body: { fresh: true },
     });
-    expect(refused.code).toBe("forbidden");
+    expect(refused.code).toBe("not-found");
   });
 });

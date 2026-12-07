@@ -1,5 +1,6 @@
 import {
   fieldRefSchema,
+  isNoviError,
   type Json,
   jsonSchema,
   NoviError,
@@ -13,20 +14,40 @@ import { z } from "zod";
  * visualizations, parameters, grants' row policies, settings. Each is
  * checked by its schema when written and again when read, so a document
  * from a newer release (an unknown `version`) or a damaged one is refused
- * rather than guessed at.
+ * rather than guessed at. A refused read fails only what reads that one
+ * thing: listings leave it out, and its own page says what is wrong
+ * (`content/unreadable.ts`).
  */
 
 function check<T>(schema: z.ZodType<T>, value: unknown, what: string, when: "read" | "write"): T {
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
   const where = parsed.error.issues[0]?.path.join(".") || "(top)";
-  throw new NoviError(
-    "internal",
-    when === "read"
-      ? `A stored ${what} is not in a form this version of Novi reads (at ${where}). It may have been saved by a newer version.`
-      : `A ${what} could not be saved: it is not valid (at ${where}).`,
-    { details: { issues: parsed.error.issues.slice(0, 5).map((issue) => issue.message) } },
+  const issues = parsed.error.issues.slice(0, 5).map((issue) => issue.message);
+  if (when === "read") {
+    throw new NoviError(
+      "unsupported",
+      "Something here was saved by a newer version of Novi. Update Novi to open it.",
+      { details: { document: what, at: where, issues } },
+    );
+  }
+  throw new NoviError("internal", `A ${what} could not be saved: it is not valid (at ${where}).`, {
+    details: { issues },
+  });
+}
+
+/** Whether `error` is a stored document's refusal to be read (`check`, when reading). */
+export function isUnreadableDocument(error: unknown): boolean {
+  return (
+    isNoviError(error) &&
+    error.code === "unsupported" &&
+    typeof error.details?.document === "string"
   );
+}
+
+/** Whether a stored document's value is one `schema` reads. */
+export function readsAs<T>(schema: z.ZodType<T>, value: unknown): value is T {
+  return schema.safeParse(value).success;
 }
 
 /**

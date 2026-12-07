@@ -8,9 +8,9 @@ import {
   likeLiteral as literal,
   type Part,
 } from "../db/pages.ts";
-import { collections, dashboards, questions } from "../db/schema.ts";
+import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
-import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts";
+import { DEFAULT_PART, type ItemType, inReadersTrees, judgeRows, listedSource } from "./items.ts";
 
 /**
  * Search over names and descriptions of what a person may see, a part at
@@ -24,17 +24,15 @@ import { DEFAULT_PART, type ItemType, judgeRows, listedSource } from "./items.ts
 
 type Table = typeof collections | typeof dashboards | typeof questions;
 
-/** The order of a search on a table: by how the name matches, then the name; or the newest first. */
+/**
+ * The order of a search on a table: by how the name matches, then by name
+ * as people read names (`core`'s `nameSortKey`); or the newest first.
+ */
 function searchKey(table: Table, q: string | undefined): KeyPart[] {
-  const id: KeyPart = { expr: sql`${table.id}`, kind: "text", direction: "asc" };
   if (q === undefined) {
     return [
-      {
-        expr: sql`(extract(epoch from ${table.updatedAt}) * 1000000)::bigint`,
-        kind: "number",
-        direction: "desc",
-      },
-      id,
+      { expr: sql`${table.updatedAt}`, kind: "instant", direction: "desc" },
+      { expr: sql`${table.id}`, kind: "text", direction: "desc" },
     ];
   }
   const exact = q.toLowerCase();
@@ -44,13 +42,13 @@ function searchKey(table: Table, q: string | undefined): KeyPart[] {
       kind: "number",
       direction: "asc",
     },
-    { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
-    id,
+    { expr: byBytes(table.sortKey), kind: "text", direction: "asc" },
+    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
   ];
 }
 
 export async function search(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   input: {
     q?: string | undefined;
@@ -62,22 +60,37 @@ export async function search(
   const q = input.q;
   const pattern = q === undefined ? undefined : `%${literal(q)}%`;
   const wants = (type: ItemType) => input.type === undefined || input.type === type;
-  const where = (table: Table): SQL | undefined =>
+  const where = (type: ItemType, table: Table): SQL | undefined =>
     and(
       isNull(table.archivedAt),
+      inReadersTrees(type, checker.subject),
       pattern === undefined
         ? undefined
         : or(ilike(table.name, pattern), ilike(table.description, pattern)),
     );
   const sources = [
     ...(wants("collection")
-      ? [listedSource(services, "collection", where(collections), searchKey(collections, q))]
+      ? [
+          listedSource(
+            services,
+            "collection",
+            where("collection", collections),
+            searchKey(collections, q),
+          ),
+        ]
       : []),
     ...(wants("dashboard")
-      ? [listedSource(services, "dashboard", where(dashboards), searchKey(dashboards, q))]
+      ? [
+          listedSource(
+            services,
+            "dashboard",
+            where("dashboard", dashboards),
+            searchKey(dashboards, q),
+          ),
+        ]
       : []),
     ...(wants("question")
-      ? [listedSource(services, "question", where(questions), searchKey(questions, q))]
+      ? [listedSource(services, "question", where("question", questions), searchKey(questions, q))]
       : []),
   ];
   return judgedPart({

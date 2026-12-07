@@ -53,7 +53,6 @@ import {
 } from "./dialogs.tsx";
 import {
   CollectionCrumbLink,
-  childrenByParent,
   collectionIdFromParam,
   collectionName,
   collectionParam,
@@ -93,8 +92,8 @@ export function CollectionPage() {
       return (
         <Page title={t("Collection not found")}>
           <EmptyState
-            title={t("This collection does not exist")}
-            description={t("It may have been deleted, or the link is mistyped.")}
+            title={t("This collection is not available")}
+            description={t("It does not exist, or you do not have access to it.")}
             headingLevel={1}
           />
         </Page>
@@ -191,24 +190,8 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
   const [renaming, setRenaming] = useState(false);
   const [moving, setMoving] = useState(false);
   const [trashing, setTrashing] = useState(false);
-  const tree = useQuery(apiQuery(collectionRoutes.tree));
-
-  // A collection cannot move into itself or anything inside it.
-  const inside = useMemo(() => {
-    const children = childrenByParent(tree.data?.collections ?? []);
-    const found = new Set<string>([collection.id]);
-    const stack = [collection.id];
-    while (stack.length > 0) {
-      const next = stack.pop();
-      for (const child of children.get(next ?? null) ?? []) {
-        if (!found.has(child.id)) {
-          found.add(child.id);
-          stack.push(child.id);
-        }
-      }
-    }
-    return found;
-  }, [tree.data, collection.id]);
+  // A collection cannot move into itself: the picker neither offers it nor opens it.
+  const inside = useMemo(() => new Set([collection.id]), [collection.id]);
 
   // Undo restores over the revision the trash answered with.
   const restore = useMutation({
@@ -447,27 +430,15 @@ function ItemsTable({
   const [renaming, setRenaming] = useState<Item | null>(null);
   const [moving, setMoving] = useState<Item | null>(null);
   const [trashing, setTrashing] = useState<Item | null>(null);
-  const tree = useQuery(apiQuery(collectionRoutes.tree));
 
   const restore = async (item: Pick<Item, "type" | "id" | "revision">) => {
     await restoreItem(item);
     await invalidateContent(queryClient);
   };
 
-  const excludeFor = (item: Item): Set<string> => {
-    if (item.type !== "collection") return new Set();
-    const children = childrenByParent(tree.data?.collections ?? []);
-    const found = new Set<string>([item.id]);
-    const stack = [item.id];
-    while (stack.length > 0) {
-      const next = stack.pop() ?? null;
-      for (const child of children.get(next) ?? []) {
-        found.add(child.id);
-        stack.push(child.id);
-      }
-    }
-    return found;
-  };
+  // A collection cannot move into itself: the picker neither offers it nor opens it.
+  const excludeFor = (item: Item): Set<string> =>
+    item.type === "collection" ? new Set([item.id]) : new Set();
 
   return (
     <>

@@ -9,6 +9,7 @@ export * from "./metadata.ts";
 export * from "./query.ts";
 export * from "./result.ts";
 export * from "./route.ts";
+export * from "./sort-key.ts";
 export * from "./sqlite-functions.ts";
 export * from "./statements.ts";
 export * from "./time.ts";

@@ -626,7 +626,10 @@ In both modes, also keep:
 ## Locked out
 
 When no administrator can sign in, the server's own command writes a link
-that sets a new password. It works for an hour.
+that sets a new password. It works for an hour. It takes the address of
+any person, not only an administrator's, and makes a deactivated account
+active again: whoever can run commands on the server can sign in as
+anyone.
 
 ```sh
 # PostgreSQL mode: beside the running server

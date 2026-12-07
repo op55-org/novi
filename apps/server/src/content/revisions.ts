@@ -4,16 +4,18 @@ import {
   type DashboardSnapshot,
   dashboardSnapshotSchema,
   type Json,
-  NoviError,
   newId,
   QUESTION_SNAPSHOT_VERSION,
   type QuestionSnapshot,
   questionSnapshotSchema,
 } from "@novi/core";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { unseen } from "../access/checker.ts";
+import { inIds } from "../db/arrays.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import { queueHistoryPrune } from "./history.ts";
 import type { QuestionRow } from "./items.ts";
 
 /**
@@ -22,7 +24,7 @@ import type { QuestionRow } from "./items.ts";
  * `questionSnapshotSchema` and `dashboardSnapshotSchema`). A snapshot is
  * made from what is stored, as the change's own transaction sees it, and
  * checked against its schema before it is written, so every snapshot reads
- * back as its kind's document.
+ * back as its kind's document. How much of it is kept: `history.ts`.
  */
 
 /** A question's snapshot, from its row as saved. */
@@ -42,7 +44,7 @@ export function questionSnapshot(row: QuestionRow): QuestionSnapshot {
 
 /** Writes the snapshot of a question at the revision its row holds. */
 export async function writeQuestionRevision(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   row: QuestionRow,
   userId: string,
@@ -53,7 +55,7 @@ export async function writeQuestionRevision(
 /** A dashboard's snapshot, read from what is stored of it through `tx`. */
 export async function dashboardSnapshot(tx: Executor, id: string): Promise<DashboardSnapshot> {
   const [row] = await tx.select().from(dashboards).where(eq(dashboards.id, id));
-  if (!row) throw new NoviError("not-found", "There is no such dashboard.");
+  if (!row) throw unseen("dashboard");
   const [tabs, cards] = await Promise.all([
     tx
       .select({ id: dashboardTabs.id, name: dashboardTabs.name })
@@ -71,13 +73,13 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
     shown.length === 0
       ? []
       : await tx
-          .select()
+          .select({ id: questions.id, revision: questions.revision })
           .from(questions)
           .where(
             and(
               eq(questions.dashboardId, id),
               isNull(questions.archivedAt),
-              inArray(questions.id, shown),
+              inIds(questions.id, shown),
             ),
           )
           .orderBy(asc(questions.id));
@@ -110,21 +112,14 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
         wiring: card.wiring,
       };
     }),
-    questions: owned.map((question) => ({
-      id: question.id,
-      name: question.name,
-      description: question.description,
-      query: question.query,
-      visualization: question.visualization,
-      revision: question.revision,
-    })),
+    questions: owned.map((question) => ({ id: question.id, revision: question.revision })),
     archived: row.archivedAt !== null,
   });
 }
 
 /** Writes the snapshot of a dashboard at the revision it holds, as `tx` sees it. */
 export async function writeDashboardRevision(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   id: string,
   revision: number,
@@ -133,8 +128,48 @@ export async function writeDashboardRevision(
   await insert(services, tx, "dashboard", id, revision, await dashboardSnapshot(tx, id), userId);
 }
 
+/**
+ * Writes the snapshot of a change of place (a move, the trash, a restore)
+ * at the revision `placed` holds: the snapshot before it, with where the
+ * thing is now. Nothing else of it is read, so one whose documents this
+ * version cannot read can still be put away. Without a snapshot before it,
+ * the snapshot is made whole.
+ */
+export async function writePlacedRevision(
+  services: Pick<Services, "clock" | "jobs">,
+  tx: Executor,
+  entityType: "question" | "dashboard",
+  placed: { id: string; revision: number; collectionId: string | null; archivedAt: Date | null },
+  userId: string,
+): Promise<void> {
+  const now = services.clock.now();
+  const result = await tx.execute(sql`
+    insert into revisions (id, entity_type, entity_id, revision, snapshot, created_by, created_at)
+    select ${newId(now.getTime())}::uuid, r.entity_type, r.entity_id, ${placed.revision}::int,
+      r.snapshot || jsonb_build_object(
+        'collectionId', ${placed.collectionId}::uuid,
+        'archived', ${placed.archivedAt !== null}::boolean
+      ),
+      ${userId}::uuid, ${now}
+    from revisions r
+    where r.entity_type = ${entityType} and r.entity_id = ${placed.id}::uuid
+      and r.revision = ${placed.revision - 1}::int
+    returning id`);
+  if (rowsOf(result).length > 0) {
+    await queueHistoryPrune(services, tx, entityType, placed.id, placed.revision);
+    return;
+  }
+  if (entityType === "dashboard") {
+    await writeDashboardRevision(services, tx, placed.id, placed.revision, userId);
+    return;
+  }
+  const [row] = await tx.select().from(questions).where(eq(questions.id, placed.id));
+  if (!row) throw unseen("question");
+  await writeQuestionRevision(services, tx, row, userId);
+}
+
 async function insert(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   entityType: "question" | "dashboard",
   entityId: string,
@@ -151,4 +186,5 @@ async function insert(
     createdBy: userId,
     createdAt: services.clock.now(),
   });
+  await queueHistoryPrune(services, tx, entityType, entityId, revision);
 }

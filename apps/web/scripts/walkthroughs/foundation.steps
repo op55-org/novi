@@ -46,7 +46,8 @@
   |click=role=button[name="Collection actions"]|click=role=menuitem[name="Move"]
   |expect=role=dialog|click=role=dialog >> css=.ui-input--trigger
   |wait=200|shot=move-picker
-  |click=role=option[name=/Finance/]|wait=200|shot=move
+  |click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]
+  |click=role=dialog[name="Collections"] >> role=button[name="Finance" s]|wait=200|shot=move
   |click=role=dialog >> role=button[name="Move" s]|expect=text=Moved “Reports”|wait=300|shot=moved
 
 # Moved to the trash, and restored from it.

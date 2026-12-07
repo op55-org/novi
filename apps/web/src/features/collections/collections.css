@@ -94,3 +94,43 @@
   flex: 1;
   min-width: 0;
 }
+
+/* -- The collection picker's tree ------------------------------------------- */
+
+.app-picker-tree {
+  width: max(var(--radix-popover-trigger-width), 280px);
+  max-height: min(360px, var(--radix-popover-content-available-height));
+  overflow: auto;
+  padding: var(--space-1);
+}
+
+.app-picker-tree__choice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-2) 0 36px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-picker-tree__choice:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.app-picker-tree__choice:hover:not(:disabled) {
+  background: var(--stone-2);
+}
+
+.app-picker-tree__choice[aria-pressed="true"] {
+  background: var(--bay-wash);
+  color: var(--bay-strong);
+  font-weight: 650;
+}

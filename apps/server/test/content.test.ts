@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
-import { revisionOf } from "./support/server.ts";
+import { revisionOf, wholeTree } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -48,7 +48,7 @@ describe("collections", () => {
       body: { revision: child.revision, name: "Paid media", description: "" },
     });
     expect(renamed).toMatchObject({ name: "Paid media", description: null, revision: 2 });
-    const tree = await world.analyst.ok(collectionRoutes.tree, {});
+    const tree = { collections: await wholeTree(world.analyst) };
     expect(tree.collections.map((node) => node.name)).toEqual(
       expect.arrayContaining([
         "Our analytics",
@@ -517,13 +517,16 @@ describe("dashboards", () => {
         ],
       }),
     ).toBe("invalid-request");
-    // A card id from another dashboard.
+    // A card id another dashboard holds: the write finds it is not this dashboard's.
     const other = await world.admin.ok(dashboardRoutes.get, {
       params: { id: world.ids.dashboard },
     });
     expect(
       await code({ cards: [{ ...card(world.ids.ordersQuestion), id: other.cards[0]!.id }] }),
-    ).toBe("invalid-request");
+    ).toBe("conflict");
+    expect(
+      (await world.admin.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } })).cards,
+    ).toEqual(other.cards);
     // A question the saver may not see: one in someone else's personal collection.
     const private_ = await world.admin.ok(questionRoutes.create, {
       body: { name: "Private", collectionId: world.ids.viewerPersonal, query: world.orders() },
@@ -680,15 +683,11 @@ describe("dashboards", () => {
       true,
     );
     // Moving the dashboard moves the question's access with it.
-    await world.analyst.ok(questionRoutes.restore, {
-      params: { id: own.id },
-      body: { revision: await rev("question", own.id) },
-    });
     await world.admin.ok(dashboardRoutes.move, {
       params: { id: board.id },
       body: { revision: await rev("dashboard", board.id), collectionId: world.ids.finance },
     });
-    await world.viewer.fails(questionRoutes.get, { params: { id: own.id } }, "forbidden");
+    await world.viewer.fails(questionRoutes.get, { params: { id: own.id } }, "not-found");
   });
 
   it("goes to the trash and comes back", async () => {

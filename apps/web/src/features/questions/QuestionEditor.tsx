@@ -980,9 +980,18 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open={dialog === "trash"}
           onOpenChange={(open) => setDialog(open ? "trash" : null)}
           title={t("Move “{name}” to the trash?", { name: question.name })}
-          description={t(
-            "It leaves its collection and any dashboard showing it. You can restore it from the trash.",
-          )}
+          description={[
+            t(
+              "It leaves its collection and any dashboard showing it. You can restore it from the trash.",
+            ),
+            ...(question.dependents > 0
+              ? [
+                  t("{count} questions built on it will not run while it is in the trash.", {
+                    count: question.dependents,
+                  }),
+                ]
+              : []),
+          ].join(" ")}
           confirmLabel={t("Move to trash")}
           tone="danger"
           onConfirm={async () => {

@@ -34,6 +34,7 @@ export function invalidateContent(queryClient: QueryClient): Promise<void> {
   return Promise.all(
     [
       collectionRoutes.tree,
+      collectionRoutes.children,
       collectionRoutes.get,
       collectionRoutes.items,
       trashRoutes.list,
@@ -459,8 +460,8 @@ export function MoveDialog({
     return to;
   };
 
-  const excluded = new Set(exclude ?? []);
-  if (item.collectionId) excluded.add(item.collectionId);
+  // Where it is now is no choice, but it opens: what it holds may be.
+  const here = item.collectionId;
 
   return (
     <SavingDialog
@@ -507,7 +508,8 @@ export function MoveDialog({
           <CollectionPicker
             value={target}
             onValueChange={setTarget}
-            exclude={excluded}
+            exclude={exclude}
+            choosable={(node) => node.canEdit && node.id !== here}
             noneText={t("No other collection you can add to.")}
           />
         </Field>

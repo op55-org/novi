@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
@@ -367,7 +368,7 @@ describe("a rename and Save changes of one question", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(moved.count()).toBe(1));
     moved.end();

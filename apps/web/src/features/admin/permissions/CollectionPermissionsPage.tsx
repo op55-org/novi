@@ -1,10 +1,8 @@
 import {
   ADMIN_GROUP_ID,
-  type CollectionNode,
   type ContentGrant,
   type ContentLevel,
   type ContentPermissions,
-  collectionRoutes,
   type GroupSummary,
   permissionRoutes,
   ROOT_COLLECTION_ID,
@@ -13,12 +11,11 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call } from "../../../api/index.ts";
+import { apiQuery, call, useMe } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
   Button,
-  Combobox,
   EmptyState,
   ErrorState,
   IconButton,
@@ -31,6 +28,7 @@ import {
   useShownPart,
   useToast,
 } from "../../../ui/index.ts";
+import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
 import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
@@ -42,31 +40,24 @@ import { contentChoices, contentLevelWords } from "./words.ts";
 /** What each group may see and edit in the collections, from the top one down. */
 export function CollectionPermissionsPage() {
   const permissions = useQuery(apiQuery(permissionRoutes.content));
-  const tree = useQuery(apiQuery(collectionRoutes.tree));
-  const error = permissions.error ?? tree.error;
+  const error = permissions.error;
   return (
     <PermissionsScreen view="collections">
-      {permissions.isPending || tree.isPending ? (
+      {permissions.isPending ? (
         <ListSkeleton label={t("Loading permissions")} />
-      ) : permissions.data === undefined || tree.data === undefined ? (
+      ) : permissions.data === undefined ? (
         isForbidden(error) ? (
           <EmptyState title={t("You don't have access to permissions")} />
         ) : (
           <ErrorState
             title={t("Novi could not load the permissions on collections")}
             error={error}
-            onRetry={() => {
-              void permissions.refetch();
-              void tree.refetch();
-            }}
-            retrying={permissions.isRefetching || tree.isRefetching}
+            onRetry={() => void permissions.refetch()}
+            retrying={permissions.isRefetching}
           />
         )
       ) : (
-        <ContentGrantsEditor
-          initial={permissions.data}
-          collections={tree.data.collections.filter((node) => node.personalOwnerId === null)}
-        />
+        <ContentGrantsEditor initial={permissions.data} />
       )}
     </PermissionsScreen>
   );
@@ -81,32 +72,22 @@ interface Place {
   ancestors: string[];
 }
 
-function places(collections: readonly CollectionNode[]): Map<string, Place> {
-  const byId = new Map(collections.map((node) => [node.id, node]));
-  const out = new Map<string, Place>();
-  for (const node of collections) {
-    const ancestors: string[] = [];
-    const names = [node.name];
-    let parent = node.parentId;
-    while (parent !== null && !ancestors.includes(parent)) {
-      ancestors.push(parent);
-      const up = byId.get(parent);
-      if (!up) break;
-      if (up.id !== ROOT_COLLECTION_ID) names.unshift(up.name);
-      parent = up.parentId;
-    }
-    out.set(node.id, { id: node.id, name: node.name, label: names.join(" / "), ancestors });
-  }
-  return out;
+/** A collection's place from its name and the collections above it, from the root down. */
+function placeOf(collection: {
+  id: string;
+  name: string;
+  path: readonly { id: string; name: string }[];
+}): Place {
+  const above = collection.path.filter((step) => step.id !== ROOT_COLLECTION_ID);
+  return {
+    id: collection.id,
+    name: collection.name,
+    label: [...above.map((step) => step.name), collection.name].join(" / "),
+    ancestors: collection.path.map((step) => step.id).reverse(),
+  };
 }
 
-function ContentGrantsEditor({
-  initial,
-  collections,
-}: {
-  initial: ContentPermissions;
-  collections: readonly CollectionNode[];
-}) {
+function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   const toast = useToast();
   const draft = useGrantDraft<ContentGrant, ContentPermissions>({
     initial,
@@ -117,7 +98,13 @@ function ContentGrantsEditor({
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
-  const placeById = useMemo(() => places(collections), [collections]);
+  // The collections grants are on, as the server names them, and those picked since.
+  const [picked, setPicked] = useState<ReadonlyMap<string, Place>>(new Map());
+  const placeById = useMemo(() => {
+    const known = new Map(picked);
+    for (const collection of initial.collections) known.set(collection.id, placeOf(collection));
+    return known;
+  }, [initial.collections, picked]);
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
   const groups = useMemo(
@@ -157,6 +144,7 @@ function ContentGrantsEditor({
             rootName={rootName}
             placeName={placeName}
             onChange={update}
+            onPicked={(place) => setPicked((now) => new Map(now).set(place.id, place))}
           />
         ))}
         {search.trim() === "" ? (
@@ -225,6 +213,7 @@ function GroupContent({
   rootName,
   placeName,
   onChange,
+  onPicked,
 }: {
   group: GroupSummary;
   grants: GrantMap<ContentGrant>;
@@ -232,6 +221,8 @@ function GroupContent({
   rootName: string;
   placeName: (id: string) => string;
   onChange: (next: Map<string, ContentGrant>, said: string) => void;
+  /** A collection was picked for a new grant: where it is, to name it. */
+  onPicked: (place: Place) => void;
 }) {
   const level =
     grants.get(contentKey({ groupId: group.id, collectionId: ROOT_COLLECTION_ID }))?.level ??
@@ -288,8 +279,7 @@ function GroupContent({
           <AddCollectionException
             group={group}
             grants={grants}
-            placeById={placeById}
-            inherited={inherited}
+            onPicked={onPicked}
             onAdd={(collectionId, next) => {
               onChange(
                 withContentLevel(grants, group.id, collectionId, next),
@@ -370,28 +360,20 @@ function GroupContent({
 function AddCollectionException({
   group,
   grants,
-  placeById,
-  inherited,
+  onPicked,
   onAdd,
 }: {
   group: GroupSummary;
   grants: GrantMap<ContentGrant>;
-  placeById: ReadonlyMap<string, Place>;
-  inherited: (id: string) => ContentLevel;
+  onPicked: (place: Place) => void;
   onAdd: (collectionId: string, level: ContentLevel) => void;
 }) {
+  const me = useMe();
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<string | null>(null);
   const [level, setLevel] = useState<ContentLevel>("view");
-  const options = [...placeById.values()]
-    .filter(
-      (each) =>
-        each.id !== ROOT_COLLECTION_ID &&
-        !grants.has(contentKey({ groupId: group.id, collectionId: each.id })),
-    )
-    .sort((a, b) => a.label.localeCompare(b.label))
-    .map((each) => ({ value: each.id, label: each.label }));
-  if (options.length === 0) return null;
+  // Personal collections take no grants: they are not offered, nor opened.
+  const personal = useMemo(() => new Set([me.user.personalCollectionId]), [me]);
   return (
     <Popover
       open={open}
@@ -421,16 +403,27 @@ function AddCollectionException({
             setPlace(null);
           }}
         >
-          <Combobox
+          <CollectionPicker
             aria-label={t("Collection")}
             value={place}
-            onValueChange={(id) => {
+            exclude={personal}
+            choosable={(node) =>
+              node.id !== ROOT_COLLECTION_ID &&
+              node.personalOwnerId === null &&
+              !grants.has(contentKey({ groupId: group.id, collectionId: node.id }))
+            }
+            onValueChange={(id, picked) => {
+              const chosen = placeOf(picked);
+              onPicked(chosen);
               setPlace(id);
-              setLevel(inherited(id) === "view" ? "edit" : "view");
+              // What the group has from the collections above it, as the server resolves it.
+              const above = resolveContentLevel(
+                [...grants.values()],
+                new Set([group.id]),
+                chosen.ancestors,
+              );
+              setLevel(above === "view" ? "edit" : "view");
             }}
-            options={options}
-            placeholder={t("Choose a collection")}
-            searchLabel={t("Search collections")}
           />
           <Select
             aria-label={t("What {group} may do there", { group: group.name })}

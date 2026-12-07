@@ -684,6 +684,7 @@ function questionDecides(question: CardQuestion): unknown {
     visualization: _visualization,
     canEdit: _canEdit,
     ownedByDashboard: _owned,
+    dependents: _dependents,
     ...rest
   } = question;
   return rest;
