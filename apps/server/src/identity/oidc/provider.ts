@@ -123,9 +123,9 @@ function readSettings(services: Pick<Services, "config">, value: FormValue): Oid
   const issuer = readIssuer(services, value.issuer);
   const clientIdValue = value.clientId;
   const clientId = typeof clientIdValue === "string" ? clientIdValue.trim() : "";
-  if (clientId === "") throw invalid("clientId", "Enter the client id the provider gave Novi.");
+  if (clientId === "") throw invalid("clientId", "Enter the client ID the provider gave Novi.");
   if (clientId.length > 512 || hasControlCharacters(clientId)) {
-    throw invalid("clientId", "This is not a client id the provider could have given.");
+    throw invalid("clientId", "This is not a client ID the provider could have given.");
   }
   const scopesValue = value.scopes;
   const given =

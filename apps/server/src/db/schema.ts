@@ -129,7 +129,7 @@ export const signInProviders = pgTable(
     /** In the callback path: `/auth/<slug>/callback`. */
     slug: text("slug").notNull().unique("sign_in_providers_slug_key"),
     enabled: boolean("enabled").notNull().default(false),
-    /** The provider type's own settings (issuer, client id, scopes). */
+    /** The provider type's own settings (issuer, client ID, scopes). */
     settings: document(jsonObjectSchema, "sign-in provider's settings")("settings").notNull(),
     /** The client secret, sealed by the secret box. */
     secret: text("secret"),
