@@ -84,6 +84,23 @@ export function resolveContentLevel(
   return level;
 }
 
+/**
+ * The groups whose members can open what is in a collection: each group
+ * whose level on it, as `resolveContentLevel` decides for that group alone,
+ * is `view` or more. Only groups that some grant names can be among them.
+ * Administrators can open everything whatever this says. `path` is as for
+ * `resolveContentLevel`.
+ */
+export function groupsThatCanSee(
+  grants: readonly ContentGrant[],
+  path: readonly string[],
+): string[] {
+  const groups = [...new Set(grants.map((grant) => grant.groupId))];
+  return groups.filter((groupId) =>
+    contentLevels.allows(resolveContentLevel(grants, new Set([groupId]), path), "view"),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------

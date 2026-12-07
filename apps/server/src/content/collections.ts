@@ -1,5 +1,6 @@
 import {
   type Collection,
+  type CollectionCrumb,
   type CollectionSort,
   type CollectionSortDirection,
   type CollectionNode as CollectionTreeNode,
@@ -123,26 +124,39 @@ export async function describeCollection(
     .from(collections)
     .where(eq(collections.id, id));
   const facts = await collectionFacts(checker, id);
+  const audience = (await checker.collectionAudiences([id])).get(id);
   return {
     id,
     name: node.name,
     description: row?.description ?? null,
     parentId: node.parentId,
     personalOwnerId: path.at(-1)?.ownerId ?? null,
-    // A collection above that the person may not see is in the path without its name.
-    path: await Promise.all(
-      path
-        .slice(1)
-        .reverse()
-        .map(async (step) => ({
-          id: step.id,
-          name: contentAllows(await checker.collectionLevel(step.id), "view") ? step.name : null,
-        })),
-    ),
+    path: await collectionCrumbs(checker, id),
     archived: isTrashed(facts.trash),
     revision: row?.revision ?? 1,
     actions: actionsOf(facts),
+    audience: audience ?? { kind: "groups", groups: [], more: 0 },
   };
+}
+
+/**
+ * The collections above one, from the top of its tree down to the one it
+ * is in. One the person may not see is there without its name.
+ */
+export async function collectionCrumbs(
+  checker: AccessChecker,
+  id: string,
+): Promise<CollectionCrumb[]> {
+  const path = await checker.collectionPath(id);
+  return Promise.all(
+    path
+      .slice(1)
+      .reverse()
+      .map(async (step) => ({
+        id: step.id,
+        name: contentAllows(await checker.collectionLevel(step.id), "view") ? step.name : null,
+      })),
+  );
 }
 
 /** Refuses unless the collection exists and the subject has `need` on it. */
@@ -171,7 +185,7 @@ export async function getCollection(
  * only those with such a grant are decided one by one: as many as there
  * are grants, whatever the size of the tree.
  */
-async function treeNodes(
+export async function treeNodes(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   rows: readonly { id: string; name: string; parentId: string | null }[],
@@ -201,6 +215,7 @@ async function treeNodes(
     }
   }
   const levels = await checker.collectionLevels(ids);
+  const audiences = await checker.collectionAudiences(ids);
   return Promise.all(
     rows.map(async (row) => ({
       id: row.id,
@@ -209,6 +224,7 @@ async function treeNodes(
       personalOwnerId: (await checker.collectionPath(row.id)).at(-1)?.ownerId ?? null,
       canEdit: levels.get(row.id) === "edit",
       hasChildren: holding.has(row.id),
+      audience: audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     })),
   );
 }

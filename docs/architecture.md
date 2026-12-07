@@ -1983,6 +1983,18 @@ and by the admin screens to explain):
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
+- **A new installation** starts with one content grant: Everyone `edit` on
+  the root collection, so the first people invited can save where their
+  colleagues will see it. It is made in the transaction that creates the
+  first administrator, shows in Permissions like any grant, and can be
+  narrowed there. An installation set up before keeps the grants it has:
+  no migration widens anyone's access.
+- **Who can open a collection** is part of every collection the API
+  returns (`audience`): its owner alone for a personal collection,
+  everyone when Everyone may see it, or the groups that may (the first
+  three by name, and how many more), each decided by `core`'s
+  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 

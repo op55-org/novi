@@ -58,6 +58,10 @@ from the admin screens.
 
 - Whoever opens the link first becomes the administrator: until setup is
   done, treat the log as a secret.
+- A new installation lets everyone save in the shared collections: Everyone
+  may edit the root collection, so what one person saves there their
+  colleagues can open. Narrow it in Admin, Permissions, Collections. Seeing
+  a question still needs access to its data.
 - The link is not printed when `NOVI_LOG_LEVEL` is `error`.
 
 ## With PostgreSQL

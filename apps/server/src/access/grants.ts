@@ -72,6 +72,27 @@ async function requireGroups(executor: Executor, ids: Iterable<string>): Promise
 // ---------------------------------------------------------------------------
 
 /**
+ * The content grants a new installation starts with, set in the
+ * transaction that makes its first administrator: Everyone may edit the
+ * root collection, so the first people invited can save where their
+ * colleagues will see it. It is a grant like any other, which an
+ * administrator can narrow. Only setup calls this, so an installation set
+ * up before keeps the grants it has.
+ */
+export async function grantStartingContent(tx: Executor, at: Date): Promise<void> {
+  await tx
+    .insert(contentGrants)
+    .values({ groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "edit" })
+    .onConflictDoUpdate({
+      target: [contentGrants.groupId, contentGrants.collectionId],
+      set: { level: "edit" },
+    });
+  // A screen that read the grants before setup meets a conflict instead of undoing this.
+  const revision = await readCounter(tx, CONTENT_GRANTS_REVISION);
+  await bumpCounter(tx, CONTENT_GRANTS_REVISION, revision, at);
+}
+
+/**
  * Reads in one snapshot: a transaction at repeatable read, so the grants
  * and the revision returned with them are of the same moment, and a replace
  * sent with that revision cannot silently undo grants the reader never saw.

@@ -37,7 +37,7 @@ import {
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
-import { search } from "./search.ts";
+import { search, searchCollections } from "./search.ts";
 
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
@@ -142,6 +142,10 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(searchRoutes.search, async ({ subject, query }) =>
     search(services, accessFor(services, subject), query),
   );
+  router.route(searchRoutes.collections, async ({ subject, query }) => {
+    const part = await searchCollections(services, accessFor(services, subject), query);
+    return { collections: part.items, nextCursor: part.nextCursor };
+  });
   router.route(searchRoutes.recents, async ({ subject }) => ({
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));
