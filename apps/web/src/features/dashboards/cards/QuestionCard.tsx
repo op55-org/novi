@@ -73,7 +73,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions } = useDashboard();
+  const { runner, dispatch, actions, phone } = useDashboard();
   const registry = useVisualizationRegistry();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
@@ -223,7 +223,14 @@ export const QuestionCard = memo(function QuestionCard({
       {
         label: t("Duplicate"),
         icon: <Copy aria-hidden />,
-        onSelect: () => dispatch({ type: "duplicate-card", id: card.id, newId: newId() }),
+        // On a phone, a copy goes last, where a phone shows what was added.
+        onSelect: () =>
+          dispatch({
+            type: "duplicate-card",
+            id: card.id,
+            newId: newId(),
+            ...(phone ? { at: "end" as const } : {}),
+          }),
       },
       { kind: "separator" },
       {

@@ -271,6 +271,12 @@ A question is shown, and edited, as a sentence of parts:
   a link, a tab), **Discard**, and **Save**; cards are dragged by their
   header and resized from a corner or edge, with a guide where they land.
   Nothing changes for other people until Save.
+- **On a phone** a dashboard is edited in the layout a phone shows: cards
+  in one column, each moved a step up or down from its menu, what is added
+  going last. There is no dragging or resizing there; each card keeps its
+  place on the desktop grid, which a step changes as little as it can.
+  An empty dashboard offers "Add a question" at every size to whoever may
+  edit it.
 - **Filters** sit in a bar under the title, each a button that says its
   value; on a phone they are one button that opens a sheet. Adding one
   asks only its kind; it is named and wired at once, and its settings show

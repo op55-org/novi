@@ -1812,7 +1812,12 @@ scheduled reports will use. A drawing can be written as SVG
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by
-  dragging or from the keyboard; the others move down to make room. A
+  dragging or from the keyboard; the others move down to make room. On a
+  phone the editor shows the phone's layout, cards in reading order, and a
+  card moves a step in that order from its menu (`step-card`): it trades
+  places with its neighbour, each keeping its size, or, where the sizes do
+  not allow that without reordering others, their whole boxes; a card
+  added there goes below every card. The grid library is not loaded there. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
   changes on top of theirs or to discard them. Keeping merges property by

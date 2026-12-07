@@ -1,8 +1,8 @@
-import { Ellipsis } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
 import { cx, IconButton, Menu, type MenuEntry } from "../../../ui/index.ts";
-import { useDashboard } from "../context.ts";
+import { useCardOrder, useDashboard } from "../context.ts";
 import type { DraftCard } from "../document.ts";
 import { type Box, COLUMNS } from "../layout.ts";
 
@@ -57,8 +57,45 @@ export function CardFrame({
   className,
   children,
 }: CardFrameProps) {
-  const { observe, actions: page } = useDashboard();
+  const { observe, actions: page, phone, dispatch } = useDashboard();
+  const order = useCardOrder();
   const element = useRef<HTMLElement>(null);
+  // On a phone, cards stand in one column: one is moved a step in that order from its menu.
+  const placing = editing && !phone ? onPlace : undefined;
+  const at = order.indexOf(card.id);
+  const steps: MenuEntry[] =
+    editing && phone && at !== -1
+      ? [
+          ...(at > 0
+            ? [
+                {
+                  label: t("Move up"),
+                  icon: <ArrowUp aria-hidden />,
+                  onSelect: () => {
+                    dispatch({ type: "step-card", id: card.id, step: -1 });
+                    page.announce(t("{card}: moved up", { card: label }));
+                  },
+                },
+              ]
+            : []),
+          ...(at < order.length - 1
+            ? [
+                {
+                  label: t("Move down"),
+                  icon: <ArrowDown aria-hidden />,
+                  onSelect: () => {
+                    dispatch({ type: "step-card", id: card.id, step: 1 });
+                    page.announce(t("{card}: moved down", { card: label }));
+                  },
+                },
+              ]
+            : []),
+        ]
+      : [];
+  const entries: readonly MenuEntry[] =
+    steps.length > 0 && menu.length > 0
+      ? [...steps, { kind: "separator" }, ...menu]
+      : [...steps, ...menu];
   const titleId = useId();
   const helpId = useId();
 
@@ -68,7 +105,7 @@ export function CardFrame({
   }, [observed, observe, card.id]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!editing || !onPlace || event.target !== event.currentTarget) return;
+    if (!editing || !placing || event.target !== event.currentTarget) return;
     const step: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
       ArrowRight: [1, 0],
@@ -83,19 +120,19 @@ export function CardFrame({
       const w = Math.min(Math.max(min.w, card.w + dx), COLUMNS - card.x);
       const h = Math.max(min.h, card.h + dy);
       if (w === card.w && h === card.h) return;
-      onPlace({ x: card.x, y: card.y, w, h });
+      placing({ x: card.x, y: card.y, w, h });
       page.announce(t("{card}: {w} columns wide, {h} rows tall", { card: label, w, h }));
     } else {
       const x = Math.min(Math.max(0, card.x + dx), COLUMNS - card.w);
       const y = Math.max(0, card.y + dy);
       if (x === card.x && y === card.y) return;
-      onPlace({ x, y, w: card.w, h: card.h });
+      placing({ x, y, w: card.w, h: card.h });
       page.announce(t("{card}: column {x}, row {y}", { card: label, x: x + 1, y: y + 1 }));
     }
   };
 
   const showHeader =
-    editing || title !== undefined || headerContent !== undefined || menu.length > 0;
+    editing || title !== undefined || headerContent !== undefined || entries.length > 0;
   return (
     <section
       ref={element}
@@ -105,7 +142,7 @@ export function CardFrame({
       data-untitled={title === undefined && headerContent === undefined ? "" : undefined}
       aria-labelledby={title !== undefined ? titleId : undefined}
       aria-label={title !== undefined ? undefined : label}
-      aria-describedby={editing ? helpId : undefined}
+      aria-describedby={placing ? helpId : undefined}
       tabIndex={editing ? 0 : undefined}
       onKeyDown={onKeyDown}
     >
@@ -122,7 +159,7 @@ export function CardFrame({
           )}
           <div className="dash-card__actions">
             {actions}
-            {menu.length > 0 ? (
+            {entries.length > 0 ? (
               <Menu
                 align="end"
                 trigger={
@@ -132,7 +169,7 @@ export function CardFrame({
                     icon={<Ellipsis />}
                   />
                 }
-                entries={menu}
+                entries={entries}
               />
             ) : null}
           </div>
@@ -144,7 +181,7 @@ export function CardFrame({
         </div>
       ) : null}
       {status ? <div className="dash-card__status">{status}</div> : null}
-      {editing ? (
+      {placing ? (
         <span id={helpId} className="visually-hidden">
           {t("Arrow keys move it. Shift and the arrow keys change its size.")}
         </span>

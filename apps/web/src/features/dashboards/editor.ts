@@ -11,7 +11,15 @@ import type {
 import { newId } from "@novi/core";
 import { sameExpr } from "@novi/query";
 import { type DashboardDraft, type DraftCard, draftOf, sameDraft } from "./document.ts";
-import { type Box, clampBox, firstFreeSpot, isPacked, packUp } from "./layout.ts";
+import {
+  type Box,
+  clampBox,
+  endSpot,
+  firstFreeSpot,
+  isPacked,
+  packUp,
+  stepInReadingOrder,
+} from "./layout.ts";
 import { mergeDrafts, type ReplacedThing } from "./merge.ts";
 
 /**
@@ -68,13 +76,18 @@ export type CardChange =
 export type EditorAction =
   /** Cards moved or resized: their new boxes, by id. */
   | { type: "layout"; boxes: readonly (Box & { id: string })[] }
-  /** A card added in the first free space of a tab, at `size`. `id` is made by the caller. */
+  /**
+   * A card added in the first free space of a tab, at `size`, or at its end
+   * (`at: "end"`, below every card, as a phone adds one: last in the order
+   * a phone shows). `id` is made by the caller.
+   */
   | {
       type: "add-card";
       id: string;
       tabId: string | null;
       card: NewCard;
       size: { w: number; h: number };
+      at?: "end";
     }
   | { type: "change-card"; id: string; change: CardChange; merge?: string }
   /** A question card shows another question; `wiring` is what still fits it. */
@@ -104,7 +117,9 @@ export type EditorAction =
    * undo.
    */
   | { type: "question-read"; questionId: string; question: CardQuestion }
-  | { type: "duplicate-card"; id: string; newId: string }
+  | { type: "duplicate-card"; id: string; newId: string; at?: "end" }
+  /** A card moved a step in the order a phone shows cards in, the layout making room. */
+  | { type: "step-card"; id: string; step: -1 | 1 }
   | { type: "remove-card"; id: string }
   | { type: "add-tab"; id: string; name: string; firstName: string }
   | { type: "rename-tab"; id: string; name: string }
@@ -211,6 +226,7 @@ function pack(draft: DashboardDraft): DashboardDraft {
 /** Layout changes keep a packed dashboard packed. */
 const LAYOUT_ACTIONS = new Set<EditorAction["type"]>([
   "layout",
+  "step-card",
   "add-card",
   "duplicate-card",
   "remove-card",
@@ -253,8 +269,14 @@ const mapCards = (
 const onTab = (draft: DashboardDraft, tabId: string | null) =>
   draft.tabs.length === 0 ? draft.cards : draft.cards.filter((card) => card.tabId === tabId);
 
-function placed(draft: DashboardDraft, tabId: string | null, size: { w: number; h: number }) {
-  const spot = firstFreeSpot(onTab(draft, tabId), size.w, size.h);
+function placed(
+  draft: DashboardDraft,
+  tabId: string | null,
+  size: { w: number; h: number },
+  at?: "end",
+) {
+  const cards = onTab(draft, tabId);
+  const spot = at === "end" ? endSpot(cards) : firstFreeSpot(cards, size.w, size.h);
   return clampBox({ ...spot, w: size.w, h: size.h });
 }
 
@@ -275,7 +297,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     }
     case "add-card": {
       const tabId = draft.tabs.length === 0 ? null : (action.tabId ?? draft.tabs[0]?.id ?? null);
-      const box = placed(draft, tabId, action.size);
+      const box = placed(draft, tabId, action.size, action.at);
       const base = { id: action.id, tabId, ...box };
       const card: DraftCard =
         action.card.kind === "question"
@@ -382,9 +404,24 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "duplicate-card": {
       const card = draft.cards.find((candidate) => candidate.id === action.id);
       if (!card) return state;
-      const box = placed(draft, card.tabId, { w: card.w, h: card.h });
+      const box = placed(draft, card.tabId, { w: card.w, h: card.h }, action.at);
       const copy: DraftCard = { ...structuredClone(card), id: action.newId, ...box };
       return step(state, { ...draft, cards: [...draft.cards, copy] });
+    }
+    case "step-card": {
+      const card = draft.cards.find((candidate) => candidate.id === action.id);
+      if (!card) return state;
+      const tab = onTab(draft, card.tabId);
+      const moved = stepInReadingOrder(tab, action.id, action.step, state.packed);
+      if (!moved) return state;
+      const boxes = new Map(moved.map((each) => [each.id, each]));
+      return step(
+        state,
+        mapCards(draft, (each) => {
+          const box = boxes.get(each.id);
+          return box ? { ...each, x: box.x, y: box.y, w: box.w, h: box.h } : each;
+        }),
+      );
     }
     case "remove-card":
       return step(state, { ...draft, cards: draft.cards.filter((card) => card.id !== action.id) });

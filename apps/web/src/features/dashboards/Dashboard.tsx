@@ -85,6 +85,7 @@ import { HeadingCard, LinkCard, LinkDialog, TextCard } from "./cards/ContentCard
 import { QuestionCard } from "./cards/QuestionCard.tsx";
 import {
   type CardActions,
+  CardOrderContext,
   DashboardContext,
   type DashboardEnvironment,
   VisibilityTracker,
@@ -326,6 +327,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     [lastRead.parameters],
   );
   const shown = useMemo(() => readingOrder(cardsOn(draft, tabId)), [draft, tabId]);
+  // The order a phone stacks them in, kept while it is the same so cards are not drawn again.
+  const orderKey = shown.map((card) => card.id).join(",");
+  const cardOrder = useMemo(() => (orderKey === "" ? [] : orderKey.split(",")), [orderKey]);
   const missingFor = useCallback(
     (card: QuestionCardData): { id: string; name: string } | null => {
       const saved = savedCards.get(card.id);
@@ -466,7 +470,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       // The editor's grid puts a new card on the page a frame or two after it is added, and
       // the first card of an empty dashboard waits for the grid itself to load.
       const element = root.current?.querySelector<HTMLElement>(
-        `${editing ? ".dash-edit-grid " : ""}[data-card-id="${focusCard}"] .dash-card`,
+        `${editing && !phone ? ".dash-edit-grid " : ""}[data-card-id="${focusCard}"] .dash-card`,
       );
       if (!element && performance.now() < until) {
         frame = requestAnimationFrame(attempt);
@@ -481,7 +485,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [focusCard, editing]);
+  }, [focusCard, editing, phone]);
 
   const targetsByCard = useCallback(
     (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
@@ -672,6 +676,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         ...(options.owned ? { owned: options.owned } : {}),
       },
       size: DEFAULT_SIZES[cardShape(registry, probe)],
+      // A phone adds it last, where a phone shows what was added.
+      ...(phone ? { at: "end" as const } : {}),
     });
     setFocusCard(id);
   };
@@ -733,7 +739,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   const addContent = (kind: "text" | "heading") => {
     const id = newId();
-    dispatch({ type: "add-card", id, tabId, card: { kind, text: "" }, size: DEFAULT_SIZES[kind] });
+    dispatch({
+      type: "add-card",
+      id,
+      tabId,
+      card: { kind, text: "" },
+      size: DEFAULT_SIZES[kind],
+      ...(phone ? { at: "end" as const } : {}),
+    });
     setFocusCard(id);
   };
 
@@ -1014,8 +1027,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     [],
   );
   const environment = useMemo<DashboardEnvironment>(
-    () => ({ dashboardId: dashboard.id, runner, observe: tracker.observe, dispatch, actions }),
-    [dashboard.id, runner, tracker, actions],
+    () => ({
+      dashboardId: dashboard.id,
+      phone,
+      runner,
+      observe: tracker.observe,
+      dispatch,
+      actions,
+    }),
+    [dashboard.id, phone, runner, tracker, actions],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -1275,7 +1295,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setSharing(true)}>
         {t("Share")}
       </Button>
-      {dashboard.actions.edit && !phone ? (
+      {dashboard.actions.edit ? (
         <Button
           icon={<Pencil aria-hidden />}
           onClick={startEditing}
@@ -1335,7 +1355,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         title={t("Nothing here yet.")}
         headingLevel={2}
         action={
-          dashboard.actions.edit && !phone ? (
+          dashboard.actions.edit ? (
             <Button
               variant="primary"
               icon={<Plus aria-hidden />}
@@ -1352,16 +1372,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         }
       />
     );
+  } else if (editing && shown.length === 0) {
+    grid = (
+      <div className="dash-empty-edit">
+        <Button icon={<Plus aria-hidden />} onClick={() => setPicker({ mode: "add" })}>
+          {t("Add a question")}
+        </Button>
+      </div>
+    );
+  } else if (editing && phone) {
+    // A phone edits the layout it shows: cards in one column, moved a step from their menus.
+    grid = <ViewGrid items={viewItems} renderItem={renderCard} />;
   } else if (editing) {
     grid = (
       <Suspense fallback={<ViewGrid items={viewItems} renderItem={renderCard} />}>
-        {shown.length === 0 ? (
-          <div className="dash-empty-edit">
-            <Button icon={<Plus aria-hidden />} onClick={() => setPicker({ mode: "add" })}>
-              {t("Add a question")}
-            </Button>
-          </div>
-        ) : (
+        {shown.length === 0 ? null : (
           <EditGrid
             items={editItems}
             renderItem={renderCard}
@@ -1378,111 +1403,113 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   return (
     <Page title={draft.name} width="full">
       <DashboardContext.Provider value={environment}>
-        {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
-        <FloatingContainer element={fullScreen.on ? root.current : null}>
-          <div
-            ref={root}
-            className="dash"
-            data-editing={editing ? "" : undefined}
-            data-full-screen={fullScreen.on ? "" : undefined}
-          >
-            <header className="dash__header">
-              {editing ? (
-                <input
-                  className="dash__name dash__name--field"
-                  aria-label={t("Name")}
-                  value={draft.name}
-                  maxLength={255}
-                  onChange={(event) =>
-                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+        <CardOrderContext.Provider value={cardOrder}>
+          {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
+          <FloatingContainer element={fullScreen.on ? root.current : null}>
+            <div
+              ref={root}
+              className="dash"
+              data-editing={editing ? "" : undefined}
+              data-full-screen={fullScreen.on ? "" : undefined}
+            >
+              <header className="dash__header">
+                {editing ? (
+                  <input
+                    className="dash__name dash__name--field"
+                    aria-label={t("Name")}
+                    value={draft.name}
+                    maxLength={255}
+                    onChange={(event) =>
+                      dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+                    }
+                  />
+                ) : (
+                  <h1 className="dash__name">{draft.name}</h1>
+                )}
+                <div className="dash__actions">{actionsBar}</div>
+              </header>
+              {dashboard.archived ? (
+                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
+              ) : null}
+              {!editing && unseen.length > 0 ? (
+                <Notice
+                  role="note"
+                  action={
+                    <Button size="compact" onClick={() => setSharing(true)}>
+                      {t("Share")}
+                    </Button>
                   }
-                />
-              ) : (
-                <h1 className="dash__name">{draft.name}</h1>
-              )}
-              <div className="dash__actions">{actionsBar}</div>
-            </header>
-            {dashboard.archived ? (
-              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-            ) : null}
-            {!editing && unseen.length > 0 ? (
-              <Notice
-                role="note"
-                action={
-                  <Button size="compact" onClick={() => setSharing(true)}>
-                    {t("Share")}
-                  </Button>
-                }
-              >
-                {t("People who open it cannot see {count} of its questions.", {
-                  count: unseen.length,
-                })}
-              </Notice>
-            ) : null}
-            <FilterBar
-              parameters={draft.parameters}
-              timeZone={timeZone}
-              values={values}
-              onChange={setValue}
-              onReset={resetFilters}
-              sourceFor={sourceFor}
-              opened={opened}
-              editing={editing}
-              onEdit={(id) => setPanel({ kind: "filter", id })}
-              onAdd={editing ? addFilter : undefined}
-              errors={saveErrors}
-            />
-            <DashboardTabs
-              tabs={draft.tabs}
-              current={tabId}
-              onSelect={selectTab}
-              editing={editing}
-              dispatch={dispatch}
-              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-            />
-            {shared ? (
-              <Notice
-                tone="danger"
-                role="alert"
-                action={
-                  <Button size="compact" onClick={() => runner.retryFailed()}>
-                    {t("Retry")}
-                  </Button>
-                }
-              >
-                {errorMessage(shared.error)}
-              </Notice>
-            ) : null}
-            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-              {grid}
+                >
+                  {t("People who open it cannot see {count} of its questions.", {
+                    count: unseen.length,
+                  })}
+                </Notice>
+              ) : null}
+              <FilterBar
+                parameters={draft.parameters}
+                timeZone={timeZone}
+                values={values}
+                onChange={setValue}
+                onReset={resetFilters}
+                sourceFor={sourceFor}
+                opened={opened}
+                editing={editing}
+                onEdit={(id) => setPanel({ kind: "filter", id })}
+                onAdd={editing ? addFilter : undefined}
+                errors={saveErrors}
+              />
+              <DashboardTabs
+                tabs={draft.tabs}
+                current={tabId}
+                onSelect={selectTab}
+                editing={editing}
+                dispatch={dispatch}
+                cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+              />
+              {shared ? (
+                <Notice
+                  tone="danger"
+                  role="alert"
+                  action={
+                    <Button size="compact" onClick={() => runner.retryFailed()}>
+                      {t("Retry")}
+                    </Button>
+                  }
+                >
+                  {errorMessage(shared.error)}
+                </Notice>
+              ) : null}
+              <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+                {grid}
+              </div>
+              <div className="visually-hidden" role="status" aria-live="polite">
+                {announcement}
+              </div>
             </div>
-            <div className="visually-hidden" role="status" aria-live="polite">
-              {announcement}
-            </div>
-          </div>
-          {panelFilter ? (
-            <FilterSettings
-              parameter={panelFilter}
-              timeZone={timeZone}
-              parameters={draft.parameters}
-              saved={savedIds.has(panelFilter.id)}
-              cards={questionCards}
-              targets={targetsByCard(panelFilter.type)}
-              error={saveErrors.get(panelFilter.id)}
-              source={sourceFor(panelFilter)}
-              dispatch={dispatch}
-              onClose={() => setPanel(null)}
-            />
-          ) : null}
-          {panelCard ? (
-            <VisualizationDrawer
-              card={panelCard}
-              runner={runner}
-              dispatch={dispatch}
-              onClose={() => setPanel(null)}
-            />
-          ) : null}
-        </FloatingContainer>
+            {panelFilter ? (
+              <FilterSettings
+                parameter={panelFilter}
+                timeZone={timeZone}
+                parameters={draft.parameters}
+                saved={savedIds.has(panelFilter.id)}
+                cards={questionCards}
+                targets={targetsByCard(panelFilter.type)}
+                error={saveErrors.get(panelFilter.id)}
+                source={sourceFor(panelFilter)}
+                dispatch={dispatch}
+                onClose={() => setPanel(null)}
+              />
+            ) : null}
+            {panelCard ? (
+              <VisualizationDrawer
+                card={panelCard}
+                runner={runner}
+                dispatch={dispatch}
+                onClose={() => setPanel(null)}
+              />
+            ) : null}
+          </FloatingContainer>
+        </CardOrderContext.Provider>
       </DashboardContext.Provider>
 
       <QuestionPicker
@@ -1516,6 +1543,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               tabId,
               card: { kind: "link", url: link.url, ...(link.title ? { title: link.title } : {}) },
               size: DEFAULT_SIZES.link,
+              ...(phone ? { at: "end" as const } : {}),
             });
             setFocusCard(id);
           }}
