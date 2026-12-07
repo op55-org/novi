@@ -11,7 +11,7 @@ import {
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
-import { isAbort, useLeaveSignal, useSubmit } from "../../../app/saving.tsx";
+import { isAbort, useSubmit } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -52,7 +52,6 @@ export function Trial({
 }) {
   const router = useRouter();
   const location = useLocation();
-  const leaving = useLeaveSignal();
   const start = useSubmit();
   const [going, setGoing] = useState(false);
   const [answer, setAnswer] = useState<TrialAnswer | null>(null);
@@ -60,8 +59,19 @@ export function Trial({
   const [error, setError] = useState<unknown>(null);
   const handled = useRef<string | null>(null);
 
+  // Whether the page is drawn, so an answer that comes after it went is disowned.
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
+
   // The provider's answer, once: out of the address first, so neither a reload nor the history
   // sends it again, then to the server, which completes it for the administrator who began it.
+  // The request is not stopped when the page goes, since a trial completes once and stopping it
+  // would only lose its answer (a page drawn twice in development would): it is disowned.
   const fragment = new URLSearchParams(location.hash.replace(/^#/, "")).get("trial");
   useEffect(() => {
     if (fragment === null || handled.current === fragment) return;
@@ -71,19 +81,17 @@ export function Trial({
     });
     setCompleting(true);
     setError(null);
-    const signal = leaving();
-    call(
-      signInProviderRoutes.completeTrial,
-      { params: { id: provider.id }, body: { response: fragment } },
-      { signal },
-    ).then(
+    call(signInProviderRoutes.completeTrial, {
+      params: { id: provider.id },
+      body: { response: fragment },
+    }).then(
       (result) => {
-        if (signal.aborted) return;
+        if (!drawn.current) return;
         setAnswer(result);
         setCompleting(false);
       },
       (caught: unknown) => {
-        if (signal.aborted || isAbort(caught)) return;
+        if (!drawn.current || isAbort(caught)) return;
         setError(caught);
         setCompleting(false);
       },

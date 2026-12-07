@@ -1,9 +1,12 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createNoviApp, NoviApp } from "../../../src/app/create.tsx";
 import { goAway } from "../../../src/features/auth/away.ts";
 import { openApp } from "../harness.tsx";
-import { FakeSignInNovi, SALES_ID } from "./fake.ts";
+import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 
 /**
  * The sign-in screens hold to what the server holds: a provider's draft
@@ -318,6 +321,28 @@ describe("trying a provider", () => {
       revision: 1,
       groupMappings: [{ claim: "groups", value: "sales", groupId: SALES_ID }],
     });
+  });
+
+  it("completes a trial on a page React draws twice, as it does in development", async () => {
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({ name: "Okta" });
+    api.trials.set("t1", { providerId: okta.id, by: ADMIN_ID, done: false });
+    api.trialAnswer = () => ({ status: "failed", failure: "cancelled", problem: null });
+    vi.stubGlobal("fetch", api.fetch);
+    const app = createNoviApp({
+      history: createMemoryHistory({
+        initialEntries: [`/admin/sign-in/${okta.id}#trial=state%3Dt1`],
+      }),
+      retry: false,
+    });
+    onTestFinished(() => app.close());
+    render(
+      <StrictMode>
+        <NoviApp app={app} />
+      </StrictMode>,
+    );
+    expect(await screen.findByText("Signing in with Okta was cancelled.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/trial\/complete$/)).toHaveLength(1);
   });
 
   it("says why a trial did not sign anyone in", async () => {
