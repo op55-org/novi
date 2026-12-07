@@ -155,3 +155,38 @@ describe("what a card's answer offers", () => {
     api.questionReadsGate.release();
   });
 });
+
+describe("a card whose question someone took away", () => {
+  useBoxes(1200, 800);
+
+  it.each([
+    ["moved out of the person's sight", "forbidden", "You do not have access to this question."],
+    ["put in the trash", "not-found", "There is no such question."],
+  ])("%s: says what the dashboard says of it now, at the next run", async (_, code, message) => {
+    const api = shop();
+    openDashboard(api);
+    await figureOf("Orders by status");
+
+    // Someone takes it away: its runs are refused, and the dashboard no longer shows it.
+    api.answer = () => ({ code, message });
+    api.board = {
+      ...api.board,
+      cards: api.board.cards.map((card) =>
+        card.kind === "question" ? { ...card, question: { available: false } } : card,
+      ),
+    };
+    const reads = api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`)).length;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() =>
+      expect(api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`)).length).toBe(reads + 1),
+    );
+    expect(
+      await screen.findByRole("region", { name: "A question you don't have access to" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Orders by status" })).toBeNull();
+    expect(screen.queryByText("Orders by status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Options for Orders by status" })).toBeNull();
+  });
+});

@@ -2160,7 +2160,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   menu fills in when it comes. The table view is the answer itself; a
   download runs the card as the server has it then, so it is offered only
   while the answer is current; Open the question opens the question, which
-  its page reads anew. Such an answer is in one of
+  its page reads anew. A card whose run is refused, or whose question is
+  not found, has the page read the dashboard again, so a question moved
+  out of the person's sight or into the trash since the page read it
+  shows as the dashboard now says. Such an answer is in one of
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the

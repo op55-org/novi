@@ -292,6 +292,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     () =>
       new DashboardRunner(dashboard.id, {
         onOtherRevision: (cardId) => otherRevision.current(cardId),
+        // A card's question may have moved out of sight or into the trash: the dashboard is read
+        // again, and its cards say what it says of them now.
+        onGone: () =>
+          void queryClient.invalidateQueries({
+            queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+          }),
       }),
   );
   const [tracker] = useState(

@@ -176,6 +176,12 @@ export interface DashboardRunnerOptions {
    * shows: the page reads the question again.
    */
   onOtherRevision?: (cardId: string) => void;
+  /**
+   * A card's run was refused (`forbidden`) or its question not found: it
+   * may have moved out of the person's sight or into the trash since the
+   * page read the dashboard, which the page reads again.
+   */
+  onGone?: (cardId: string) => void;
 }
 
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
@@ -184,6 +190,7 @@ export class DashboardRunner {
   readonly #stream: Stream;
   readonly #nearBatch: number;
   readonly #onOtherRevision: ((cardId: string) => void) | undefined;
+  readonly #onGone: ((cardId: string) => void) | undefined;
   #entries = new Map<string, Entry>();
   #values: ParameterValues = {};
   /** Raised by each refresh: every answer from before it is stale, and asked for afresh. */
@@ -203,6 +210,7 @@ export class DashboardRunner {
     this.#stream = options.stream ?? runStream;
     this.#nearBatch = options.nearBatch ?? 4;
     this.#onOtherRevision = options.onOtherRevision;
+    this.#onGone = options.onGone;
   }
 
   // -- What cards read -----------------------------------------------------
@@ -557,12 +565,20 @@ export class DashboardRunner {
             if (outOfDate) this.#onOtherRevision?.(id);
             break;
           }
-          case "error":
-            if (key === undefined && !single) failAll(runError(event));
+          case "error": {
+            const error = runError(event);
+            if (key === undefined && !single) failAll(error);
             else if (id) {
-              settle(id, { run: { status: "failed", error: runError(event) }, outOfDate: false });
+              settle(id, { run: { status: "failed", error }, outOfDate: false });
+              if (
+                isNoviError(error) &&
+                (error.code === "forbidden" || error.code === "not-found")
+              ) {
+                this.#onGone?.(id);
+              }
             }
             break;
+          }
           case "heartbeat": {
             const waiting = event.waiting ? new Set(event.waiting) : null;
             for (const pending of batch.pending) {
