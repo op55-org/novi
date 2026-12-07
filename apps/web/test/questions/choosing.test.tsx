@@ -43,6 +43,17 @@ function shop() {
 
 const saved = (api: FakeQuestionApi) => api.questions.get(ID) as Question;
 
+/**
+ * Opens the question and waits for its answer. The answer says which
+ * revision ran, so someone else's save made before it arrives would be
+ * read, and the person's save would not meet it.
+ */
+async function open(api: FakeQuestionApi) {
+  const tab = openQuestion(api, `/question/${ID}`);
+  await screen.findByText("42");
+  return tab;
+}
+
 /** What someone else changes, each one property, as the server then has it. */
 const THEIRS = {
   name: { change: { name: "Order count (theirs)" }, label: "Name" },
@@ -125,7 +136,7 @@ describe("someone else saved the question first", () => {
     "I changed %s, they changed %s: asked, and mine on top of theirs",
     async (mine, theirs) => {
       const api = shop();
-      openQuestion(api, `/question/${ID}`);
+      await open(api);
       const user = userEvent.setup();
       await MINE[mine].make(user);
       api.saveAsSomeoneElse(ID, THEIRS[theirs].change);
@@ -166,7 +177,7 @@ describe("someone else saved the question first", () => {
     "I changed %s, they changed %s: taking theirs drops mine",
     async (mine, theirs) => {
       const api = shop();
-      openQuestion(api, `/question/${ID}`);
+      await open(api);
       const user = userEvent.setup();
       await MINE[mine].make(user);
       api.saveAsSomeoneElse(ID, THEIRS[theirs].change);
@@ -198,7 +209,7 @@ describe("two saves in turn, both refused", () => {
 
   it("asks about each in turn, and neither is left on its way", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}`);
+    await open(api);
     const user = userEvent.setup();
     await MINE.query.make(user);
     api.saveAsSomeoneElse(ID, THEIRS.description.change);
@@ -245,7 +256,7 @@ describe("where the choice starts", () => {
 
   it("on keeping mine, over the page and in a dialog's place: Enter alone never discards", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}`);
+    await open(api);
     const user = userEvent.setup();
     await MINE.query.make(user);
     api.saveAsSomeoneElse(ID, THEIRS.visualization.change);
@@ -280,7 +291,7 @@ describe("the choice put aside", () => {
 
   it("leaves the draft on its revision through a reload, and asks again knowing what each changed", async () => {
     const api = shop();
-    const tab = openQuestion(api, `/question/${ID}`);
+    const tab = await open(api);
     const user = userEvent.setup();
     await MINE.query.make(user);
     api.saveAsSomeoneElse(ID, THEIRS.visualization.change);
@@ -312,7 +323,7 @@ describe("the choice put aside", () => {
 
   it("brings my draft back with Undo after taking theirs", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}`);
+    await open(api);
     const user = userEvent.setup();
     await MINE.query.make(user);
     api.saveAsSomeoneElse(ID, THEIRS.query.change);
@@ -339,8 +350,7 @@ describe("a save from a dialog someone else got ahead of", () => {
 
   it("asks in the move dialog's place, and keeping mine moves it on top of theirs", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}`);
-    await screen.findByRole("textbox", { name: "Question name" });
+    await open(api);
     api.saveAsSomeoneElse(ID, THEIRS.description.change);
     const user = userEvent.setup();
     await openMove(user);
@@ -367,8 +377,7 @@ describe("a save from a dialog someone else got ahead of", () => {
 
   it("taking theirs closes it without moving; putting the choice aside brings the move back", async () => {
     const api = shop();
-    openQuestion(api, `/question/${ID}`);
-    await screen.findByRole("textbox", { name: "Question name" });
+    await open(api);
     api.saveAsSomeoneElse(ID, THEIRS.name.change);
     const user = userEvent.setup();
     await openMove(user);
@@ -389,8 +398,7 @@ describe("a save from a dialog someone else got ahead of", () => {
 
   it("asks in place of the trash's confirmation, and keeping mine puts it in the trash", async () => {
     const api = shop();
-    const tab = openQuestion(api, `/question/${ID}`);
-    await screen.findByRole("textbox", { name: "Question name" });
+    const tab = await open(api);
     api.saveAsSomeoneElse(ID, THEIRS.query.change);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "More" }));
