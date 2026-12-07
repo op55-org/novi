@@ -159,20 +159,38 @@ describe("what a card's answer offers", () => {
 describe("a card whose question someone took away", () => {
   useBoxes(1200, 800);
 
+  // As the server answers: a card's run of a question the person may no longer see is refused; one
+  // in the trash runs for no one, so it is not found. The dashboard read again then says why, in
+  // its own words, to whoever may see the question, and to anyone else only that it is not theirs.
   it.each([
-    ["moved out of the person's sight", "forbidden", "You do not have access to this question."],
-    ["put in the trash", "not-found", "There is no such question."],
-  ])("%s: says what the dashboard says of it now, at the next run", async (_, code, message) => {
+    {
+      what: "moved out of the person's sight",
+      run: { code: "forbidden", message: "You do not have access to this question." },
+      card: { available: false as const },
+      shown: "A question you don't have access to",
+      says: "You don't have access to this question",
+    },
+    {
+      what: "put in the trash",
+      run: {
+        code: "not-found",
+        message: "There is no such question, or you do not have access to it.",
+      },
+      card: { available: false as const, message: "This question is in the trash." },
+      shown: "A question that cannot be shown",
+      says: "This question is in the trash.",
+    },
+  ])("$what: says what the dashboard says of it now, at the next run", async (taken) => {
     const api = shop();
     openDashboard(api);
     await figureOf("Orders by status");
 
     // Someone takes it away: its runs are refused, and the dashboard no longer shows it.
-    api.answer = () => ({ code, message });
+    api.answer = () => taken.run;
     api.board = {
       ...api.board,
       cards: api.board.cards.map((card) =>
-        card.kind === "question" ? { ...card, question: { available: false } } : card,
+        card.kind === "question" ? { ...card, question: taken.card } : card,
       ),
     };
     const reads = api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`)).length;
@@ -182,9 +200,8 @@ describe("a card whose question someone took away", () => {
     await waitFor(() =>
       expect(api.callsTo("GET", new RegExp(`/dashboards/${DASHBOARD_ID}$`)).length).toBe(reads + 1),
     );
-    expect(
-      await screen.findByRole("region", { name: "A question you don't have access to" }),
-    ).toBeDefined();
+    const card = await screen.findByRole("region", { name: taken.shown });
+    expect(card.textContent).toContain(taken.says);
     expect(screen.queryByRole("region", { name: "Orders by status" })).toBeNull();
     expect(screen.queryByText("Orders by status")).toBeNull();
     expect(screen.queryByRole("button", { name: "Options for Orders by status" })).toBeNull();
