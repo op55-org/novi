@@ -263,6 +263,7 @@ describe("PostgreSQL mode", () => {
       logger: memoryLogger(),
       clock: novi.services.clock,
       maxBytes: 64 * 1024 * 1024,
+      codecBytes: 64 * 1024 * 1024,
     });
     const result = {
       collected: {
@@ -282,11 +283,17 @@ describe("PostgreSQL mode", () => {
       durationMs: 3,
       computedAt: novi.services.clock.now().getTime(),
     } as CachedResult;
+    const [versions] = rowsOf(
+      await database.db.execute(
+        sql`select settings_version, metadata_generation from data_sources where id = ${source.id}`,
+      ),
+    );
     const written = await reader.write("a key", result, {
       datasourceId: source.id,
-      settingsVersion: 1,
-      metadataGeneration: 1,
+      settingsVersion: Number(versions?.settings_version),
+      metadataGeneration: Number(versions?.metadata_generation),
       expiresAt: novi.services.clock.now().getTime() + 60_000,
+      spread: 1,
       kind: "cache",
     });
     expect(written).not.toBeNull();

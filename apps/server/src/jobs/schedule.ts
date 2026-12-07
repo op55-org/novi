@@ -4,7 +4,7 @@ import { recentViews, sharedExecutions, signInTransactions } from "../db/schema.
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
-import { pruneStoredResults } from "../pipeline/store.ts";
+import { tidyStoredResults } from "../pipeline/store.ts";
 import type { Services } from "../services.ts";
 import { pruneJobs } from "./queue.ts";
 
@@ -42,7 +42,7 @@ export function registerJobs(services: Services): void {
       await services.db
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));
-      await pruneStoredResults(services.db, services.pipeline.limits.sharedCacheBytes, now);
+      await tidyStoredResults(services.db, services.pipeline.limits.sharedCacheBytes);
       await services.db
         .delete(sharedExecutions)
         .where(

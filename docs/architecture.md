@@ -1127,14 +1127,21 @@ completes, and ends with `done`. A card the person may not see answers
 **Shared executions.** A statement whose cache key equals one already
 executing joins it, whichever request started it and on whichever server:
 twenty identical runs make one execution, and so do two hundred on three
-servers. The key separates people whose rows differ, and every run is
-authorized before it joins. Joining takes no place at the data source
+servers. The key (the statement's text, its values and what each stands
+for, the policies applied, the time zones, and the limits it is read
+with) separates people whose rows differ, and every run is authorized
+before it joins. Joining takes no place at the data source
 (places count executions), and at most 1,000 runs of one server wait on
 one. Each waiter leaves on its own (its client goes, or its own time is
 up). The statement is cancelled when no run waits on it on any server
-([Several servers](#several-servers)). It runs within the time of the run
-that started it. A finished execution is not kept: later runs read the
-cache, if there is one.
+([Several servers](#several-servers)). It runs as the run that started it,
+within that run's time. A refusal of that run's own (its person's limit,
+the server's memory, the server not current, its wait for a turn running
+out) ends that run alone: the execution passes to the next run waiting on
+it, which starts it as itself and waits only what is left of its own time
+for a turn. Only what the statement did (it failed, its source refused it)
+reaches every run sharing it. A finished execution is not kept: later runs
+read the cache, if there is one.
 
 **Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
 results at once, across sources and requests (four results at the result
@@ -1155,23 +1162,40 @@ server; it is authorized as any run.
 | --- | --- | --- |
 | Where results are kept | The server's memory (`NOVI_QUERY_CACHE_MB`) | The application database for every server (`NOVI_QUERY_SHARED_CACHE_MB`, as stored), and the small ones (up to a sixteenth of `NOVI_QUERY_CACHE_MB`) also in each server's memory |
 | A copy in memory is served | Until it expires | While the database still holds the same entry (one read of its row), so a refresh on another server is seen at once |
-| Encrypted | No (it never leaves the process) | Sealed with the installation's secret key, bound to its entry |
+| Encrypted | No (it never leaves the process) | Sealed with the installation's secret key, bound to its entry and its key |
+| Its expiry is counted by | The server's clock | The application database's clock, from the lifetime the database holds when the entry is written, so servers whose clocks differ agree |
 
 - An entry expires by its source's cache lifetime less a random part of
   up to 5% of it, so the cards of a dashboard computed together do not
-  expire together.
+  expire together. Changing a source's cache lifetime removes its
+  entries; a source that no longer caches keeps none.
 - An entry read in the last tenth of its lifetime (at least 1 second, at
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it
   for everyone. The refresh is recorded as a run of kind `refresh`, as
-  the person whose run found the entry, without taking their place.
-- In the database, entries are bounded in total (least recently used go
-  first), and removed when they expire, when their source's connection
-  settings or metadata generation move on, and with their source. The
-  key is a keyed digest of the cache key: nothing stored tells a
-  statement or its values. Each is encoded (V8's serializer, raw deflate
-  at level 1, off the main thread), sealed, and kept in chunks of 1 MB.
-  An entry this release cannot read is a miss, and is removed.
+  the person whose run found the entry, without taking their place, in the
+  class of work of that run (a profiling sample's refresh is maintenance).
+  It claims the statement before any run can join it: a refresh that does
+  not get the claim does nothing, so a run that joins one is never failed
+  by it.
+- In the database, cached entries are bounded in total (least recently
+  used go first; one larger than a quarter of the bound is not kept). A
+  result handed to runs waiting on another server is kept for them for a
+  minute, outside the bound. An entry is kept only if its source's
+  connection settings and metadata generation are still those it was
+  computed with; entries of older ones are removed, as are those that
+  expired, and all of a source's with the source. Each server tidies in
+  the background after it writes, at most once every 10 seconds (about
+  60 ms for 200,000 entries on PGlite); whether a write succeeded never
+  depends on it.
+- The key is a keyed digest of the cache key: nothing stored tells a
+  statement or its values. Each entry is serialized with V8's serializer
+  on the main thread (about 5 to 20 ms for a result of 64 MB), compressed
+  with raw deflate at level 1 off it, sealed, and kept in chunks of 1 MB.
+  Each server encodes or decodes at most one result at the byte limit
+  (64 MB, as sent) at a time, since each holds about twice its size
+  beyond the result while it does. An entry this release cannot read, or
+  whose seal does not open, is a miss, and is removed.
 
 **Limits.**
 
@@ -1181,8 +1205,8 @@ server; it is authorized as any run.
 | Rows or groups of any result, native results included | 10,000 |
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
-| Runs at once | 4 per person on each server; a data source's statement limit, all servers together (below) |
-| Waiting for a turn | Up to 15 seconds, then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person never fills a source's queue. |
+| Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
+| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
@@ -1247,9 +1271,9 @@ query work is rows in that database.
 
 | What | Where | Held while |
 | --- | --- | --- |
-| Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next heartbeat of any server deletes one that lapsed |
+| Each server that is up | `servers`, a row its heartbeat renews every 2 seconds | Its row is current: it lasts 10 seconds unless renewed, a server that stops deletes it at once, and the next round of any server deletes one that lapsed |
 | Its part of each source's limit | `source_shares`, by class of work | Its row in `servers` is |
-| The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed on each heartbeat, never past the run's deadline) |
+| The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
 
@@ -1259,25 +1283,79 @@ second while its signals do not arrive (the connection is lost; PGlite).
 A signal says only "look again", so a lost one delays a waiter and never
 strands it.
 
+**Heartbeat.** The heartbeat is one statement on a connection of its own,
+on a timer of its own: it waits for no request, no rebalance, and no lock.
+What follows it (renewing claims' leases, dividing places again, deleting
+the rows of servers that died) runs on the pool, on its own.
+
+- A server counts itself **current** from when its last good heartbeat was
+  *sent* until 6 seconds later, measured on both its monotonic clock and
+  its wall clock: a process that was suspended (a paused virtual machine)
+  may find its monotonic clock stood still while time passed. A rebalance
+  also reads the database's clock in its transaction, and a server whose
+  row has lapsed by it is not current until a heartbeat succeeds. A server
+  that is not current starts nothing beyond what it runs.
+- A heartbeat that finds its row gone writes it again, and the server
+  holds nothing at any source (its rows went with the old one) before it
+  counts as current; the rebalance after the heartbeat writes what it
+  holds.
+
+**Stopping.** On `SIGTERM` or `SIGINT` a server, in this order:
+
+1. Cancels every run and download, so their streams end (`query-cancelled`);
+   runs that arrive later are refused (`unavailable`).
+2. Closes its listener: each connection closes as its stream ends, and any
+   still open after 2 seconds is closed.
+3. Gives up its claims (a waiter on another server claims the statement and
+   runs it), gives back its places once its statements have ended (at most
+   3 seconds), and deletes its row.
+
+It ends within 8 seconds of the signal. When a statement it stopped has not
+ended in its engine (SQLite cannot be stopped mid-step from outside its
+thread), it ends by the signal itself rather than wait for that thread.
+
 **Limits.** A server takes places at a source only where the parts the
 servers that are up hold together stay within the limit: each server
-writes only its own part, inside a transaction holding the source's
-advisory lock, after reading the others'. The limit is divided among the
-servers that want places, the same way by each: one place at a time to
-the server holding fewest, and among equals to the one whose run has
-waited longest, within the class caps. A server holds what its statements
-use and up to its part where others leave room; one whose part shrank
-gives places back as its statements end, and the server whose part grew
-takes them then.
+writes only its own part, inside a transaction (read committed, whatever
+the database's default) holding the source's advisory lock, after reading
+the others'. Waiting for the lock is limited to 2 seconds; a rebalance
+that waits longer is given up and tried again a poll interval later.
 
+- **The division.** The limit is divided among the servers that want
+  places, the same way by each: one place at a time to the server holding
+  fewest, and among equals to the one whose run has waited longest (as
+  whole milliseconds, the same number in every server's division), within
+  the class caps. A server takes room only where the others neither hold
+  it nor are owed it by that division, so a place a server lets go goes to
+  the server owed it.
+- **Giving back.** A server holds what its statements use and up to its
+  part. One holding more than its part gives the rest back at once, and
+  the rest of what it runs as each statement ends; one whose place falls
+  idle gives it back after 100 ms. While another server wants more than it
+  holds, each statement that ends here starts the division again before
+  anything starts on the place it left.
+- **The snapshot.** A rebalance takes what its server runs, once it holds
+  the lock, as the least its row may say; from then until the commit is
+  known, its server starts nothing beyond what ran then. So what a
+  server's row says it holds is never less than what it runs when the row
+  is committed.
+- **The gate** is told whenever what any class may use changes.
 - **The guarantee:** the statements Novi runs on a source at once never
   exceed its limit, except (a) statements of a server whose row lapsed
-  (it died, or lost the database for 10 seconds), which are no longer
-  counted and may run on in the engine until it notices; and (b) after an
-  administrator lowers the limit, statements already running. A server
-  starts nothing once its last good heartbeat is 6 seconds old, and a
-  server that stops cancels its statements and gives its places back once
-  they have ended (or after 5 seconds).
+  (it died, was suspended, or lost the database for 10 seconds), which are
+  no longer counted and may run on in the engine until it notices; and
+  (b) after an administrator lowers the limit, statements already running.
+  A server starts nothing once its last good heartbeat was sent 6 seconds
+  ago, by either clock. A server frozen inside a rebalance holds the
+  source's lock until the database ends its idle transaction (5 seconds,
+  [With PostgreSQL](running.md#with-postgresql)); meanwhile the other
+  servers keep what they hold, their heartbeats go on, and a run that needs
+  a new place at that source waits.
+- **How fast places move.** With three servers asking one 20 ms question
+  after another on a source limited to one or two statements, at the
+  timings Novi ships with, no run is refused and none waits more than
+  2 seconds (one heartbeat); in the tests the longest wait was under half
+  a second, and the source ran 40 to 85% of what it could.
 - Places follow demand: a server holds none at a source it does not use,
   so one busy server may use the whole limit, and a limit smaller than
   the number of servers is shared by the servers that want it.
@@ -1286,10 +1364,16 @@ takes them then.
 key (a keyed digest of the cache key) in `shared_executions`. The first
 claim runs it; a server that does not get the claim waits for the outcome
 instead, and claims the statement itself if the claim is given up or its
-lease lapses (its server died). The runner stores the result for the
-waiters (as a cached entry when the source caches, else kept for 1 minute
-for them alone), and marks the claim done, or failed with its error, which
-every waiter gets.
+lease lapses (its server died, or stopped renewing it). A server that wins
+the claim of a statement whose source caches looks the result up once
+more first: another server may have kept it since. The runner stores the
+result for the waiters (as a cached entry when the source caches, else
+kept for 1 minute for them alone) and marks the claim done in one
+transaction, only while its token still holds the claim; a runner whose
+claim was taken over gives its result to its own runs and stores it
+nowhere. Or it marks the claim failed with its error, which every waiter
+gets. A claim whose run was refused for a reason of its own is given up,
+not failed, and another run claims it.
 
 - **Cancelling.** A run that leaves stops only its own wait. When the last
   run on the runner's server leaves, the runner asks whether any other
@@ -1302,12 +1386,12 @@ every waiter gets.
 - A run that begins waiting in the moment an execution ends, when the
   source does not cache, may run the statement again.
 
-**Staleness.** A result is served from where it is kept until its expiry,
-and an entry about to expire up to a minute longer while it is recomputed
-([Cache](#running-a-query)). A copy in a server's memory is served only
-while it is the entry the database holds, so a refresh anywhere replaces
-it everywhere; when the database cannot be asked, the copy is served until
-its own expiry.
+**Staleness.** A result is served from where it is kept until its
+expiry, never after it; an entry in demand is recomputed in the last
+tenth of its lifetime, before it expires ([Cache](#running-a-query)). A
+copy in a server's memory is served only while it is the entry the
+database holds, so a refresh anywhere replaces it everywhere; when the
+database cannot be asked, the copy is served until its own expiry.
 
 Relative periods ("the previous 30 days", "this week") are instants on
 their unit's boundaries, computed from the request's one "now", so two

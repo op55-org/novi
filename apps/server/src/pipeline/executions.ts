@@ -20,7 +20,28 @@ import type { MemoryHold } from "./memory.ts";
  *   another. It runs within the time of the run that started it.
  * - A finished execution leaves the registry at once: later runs read the
  *   cache, if the source has one, or execute again.
+ * - **Whose execution it is.** It runs as the run that started it (its
+ *   person, its time). A refusal about that run rather than the statement
+ *   (`OwnRefusal`: its person's limit, its server's memory, its server not
+ *   current, its own wait for a turn) ends that run alone, and the
+ *   execution passes to the next run waiting on it, which starts it as
+ *   itself. Only what the statement did (it failed, its source refused it)
+ *   reaches every waiter.
  */
+
+/**
+ * A refusal of one run for a reason of its own, not of its statement: the
+ * run gets `refusal`, and the runs sharing its execution go on without it.
+ */
+export class OwnRefusal extends Error {
+  readonly refusal: NoviError;
+
+  constructor(refusal: NoviError) {
+    super(refusal.message);
+    this.name = "OwnRefusal";
+    this.refusal = refusal;
+  }
+}
 
 /** What an execution hands its waiters: the result, and the memory it holds. */
 export interface Executed {
@@ -68,7 +89,10 @@ export interface Waiter {
 interface Entry {
   controller: AbortController;
   state: RunState;
+  /** Every run waiting on it, the one whose start is running among them while it is here. */
   waiters: Set<Registered>;
+  /** The run it runs as. */
+  starter: Registered | null;
   idle?: ((idle: { cancel(): void; rejoined: AbortSignal }) => void) | undefined;
   /** Aborted when a run joins while the idle handler decides. */
   rejoin?: AbortController | undefined;
@@ -78,7 +102,10 @@ interface Registered {
   onState?: ((state: RunState) => void) | undefined;
   resolve(joined: Joined): void;
   reject(error: unknown): void;
+  /** Whether it shares another run's execution; false for the run the execution runs as. */
   joined: boolean;
+  /** How this run would start the execution as itself. */
+  start: (control: ExecutionControl) => Promise<Executed>;
   cleanup(): void;
 }
 
@@ -126,10 +153,10 @@ export class Executions {
     let entry = this.#entries.get(key);
     // One cancelled once its last waiter left is ending: a newcomer starts another.
     if (entry?.controller.signal.aborted) entry = undefined;
-    let joined = true;
+    let starts = false;
     if (entry === undefined) {
-      joined = false;
-      entry = this.#start(key, start);
+      starts = true;
+      entry = this.#entry(key);
     } else if (entry.waiters.size >= this.#maxWaiters) {
       return Promise.reject(
         new NoviError(
@@ -146,7 +173,8 @@ export class Executions {
         onState: waiter.onState,
         resolve,
         reject,
-        joined,
+        joined: !starts,
+        start,
         cleanup: () => {
           clearTimeout(timer);
           waiter.signal.removeEventListener("abort", onAbort);
@@ -174,16 +202,26 @@ export class Executions {
       current.rejoin?.abort();
       current.rejoin = undefined;
       waiter.onState?.(current.state);
+      if (starts) this.#run(key, current, registered);
     });
   }
 
-  #start(key: string, start: (control: ExecutionControl) => Promise<Executed>): Entry {
+  #entry(key: string): Entry {
     const entry: Entry = {
       controller: new AbortController(),
       state: "running",
       waiters: new Set(),
+      starter: null,
     };
     this.#entries.set(key, entry);
+    return entry;
+  }
+
+  /** Runs the execution as `starter`; a refusal of its own passes it to the next run waiting. */
+  #run(key: string, entry: Entry, starter: Registered): void {
+    entry.starter = starter;
+    starter.joined = false;
+    entry.idle = undefined;
     const control: ExecutionControl = {
       signal: entry.controller.signal,
       setState: (state) => {
@@ -199,7 +237,7 @@ export class Executions {
     };
     // Started after the entry is registered, so a run arriving meanwhile joins it.
     queueMicrotask(() => {
-      start(control).then(
+      starter.start(control).then(
         (executed) => {
           forget();
           // Each waiter still here takes a share of the result's memory.
@@ -227,16 +265,30 @@ export class Executions {
           }
         },
         (error: unknown) => {
+          if (error instanceof OwnRefusal && !entry.controller.signal.aborted) {
+            // Its run alone is refused; the next run waiting starts it as itself.
+            if (entry.waiters.delete(starter)) {
+              starter.cleanup();
+              starter.reject(error.refusal);
+            }
+            const next = entry.waiters.values().next();
+            if (!next.done) {
+              this.#run(key, entry, next.value);
+              return;
+            }
+            forget();
+            return;
+          }
           forget();
           const waiters = [...entry.waiters];
           entry.waiters.clear();
+          const reason = error instanceof OwnRefusal ? error.refusal : error;
           for (const waiter of waiters) {
             waiter.cleanup();
-            waiter.reject(error);
+            waiter.reject(reason);
           }
         },
       );
     });
-    return entry;
   }
 }

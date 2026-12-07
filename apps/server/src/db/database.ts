@@ -9,6 +9,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
+import { DATABASE_LIMITS } from "./limits.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
 
@@ -27,6 +28,13 @@ export type Executor = Database | Parameters<Parameters<Database["transaction"]>
 
 export interface DatabaseHandle {
   db: Database;
+  /**
+   * Where this server's heartbeat is written: a connection of its own in
+   * PostgreSQL mode, opened when first used, so that a pool busy with
+   * requests, chunk writes, or a statement waiting for a lock never delays
+   * it; the database itself in embedded mode, where one server is alone.
+   */
+  heartbeat: Database;
   mode: "embedded" | "postgres";
   /**
    * Applies the migrations this release has that the database lacks, and
@@ -192,6 +200,7 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
   const db = drizzlePglite({ client, schema }) as unknown as Database;
   return {
     db,
+    heartbeat: db,
     mode: "embedded",
     // PGlite serves one process, which holds the data directory's lock: no advisory lock needed.
     migrate: () =>
@@ -204,20 +213,35 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
   };
 }
 
-/**
- * Connects to PostgreSQL. Migrations run on one connection holding an
- * advisory lock, so servers starting at once apply them one at a time; the
- * second finds nothing left to do. Losing an idle connection is logged to
- * `logger` and never ends the process.
- */
-export async function openPostgresDatabase(
-  url: string,
-  options: { poolSize?: number; logger?: Logger } = {},
-): Promise<DatabaseHandle> {
+/** What opening a pool needs beyond its URL. */
+interface PoolOptions {
+  max: number;
+  /** As the database lists the connection (`pg_stat_activity.application_name`). */
+  name: string;
+  statementMs: number;
+  /** A limit kept by the client too, for a connection whose database stopped answering. */
+  queryMs?: number;
+  logger: Logger | undefined;
+}
+
+/** A pool whose every connection keeps alive and carries the session limits of `DATABASE_LIMITS`. */
+function limitedPool(url: string, options: PoolOptions): pg.Pool {
   const pool = new pg.Pool({
     connectionString: url,
-    max: options.poolSize ?? 10,
-    application_name: "novi",
+    max: options.max,
+    application_name: options.name,
+    connectionTimeoutMillis: DATABASE_LIMITS.connectMs,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: DATABASE_LIMITS.keepAliveMs,
+    ...(options.queryMs === undefined ? {} : { query_timeout: options.queryMs }),
+    // Set by a statement rather than as connection parameters, which a connection pooler in
+    // front of PostgreSQL may refuse.
+    onConnect: async (client) => {
+      await client.query(
+        "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false)",
+        [String(options.statementMs), String(DATABASE_LIMITS.idleInTransactionMs)],
+      );
+    },
   });
   // A connection the pool holds idle is still open to the database, and says so when the
   // database goes away (a restart, a failover, a proxy that ends idle connections). The pool
@@ -229,13 +253,48 @@ export async function openPostgresDatabase(
       { error },
     );
   });
+  return pool;
+}
+
+/**
+ * Connects to PostgreSQL. Migrations run on one connection holding an
+ * advisory lock, so servers starting at once apply them one at a time; the
+ * second finds nothing left to do. Losing an idle connection is logged to
+ * `logger` and never ends the process. `name` is how the database lists the
+ * server's connections (`novi` unless given); its heartbeat's and its
+ * listener's add `-heartbeat` and `-listen`.
+ */
+export async function openPostgresDatabase(
+  url: string,
+  options: { poolSize?: number; logger?: Logger; name?: string } = {},
+): Promise<DatabaseHandle> {
+  const name = options.name ?? "novi";
+  const pool = limitedPool(url, {
+    max: options.poolSize ?? 10,
+    name,
+    statementMs: DATABASE_LIMITS.statementMs,
+    logger: options.logger,
+  });
+  // Its one connection opens with the first heartbeat. A heartbeat that does not answer in
+  // time fails, and the pool drops the connection for a new one.
+  const heartbeatPool = limitedPool(url, {
+    max: 1,
+    name: `${name}-heartbeat`,
+    statementMs: DATABASE_LIMITS.heartbeatMs,
+    queryMs: DATABASE_LIMITS.heartbeatMs,
+    logger: options.logger,
+  });
   const db = drizzleNodePg({ client: pool, schema }) as unknown as Database;
   return {
     db,
+    heartbeat: drizzleNodePg({ client: heartbeatPool, schema }) as unknown as Database,
     mode: "postgres",
     async migrate() {
       const connection = await pool.connect();
+      let restored = false;
       try {
+        // A migration may take longer than any statement of a running server.
+        await connection.query("select set_config('statement_timeout', '0', false)");
         await connection.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
         try {
           const locked = drizzleNodePg({ client: connection, schema });
@@ -244,13 +303,21 @@ export async function openPostgresDatabase(
           );
         } finally {
           await connection.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]);
+          // Back to the limit every other statement runs under, before the pool hands it on.
+          await connection.query("select set_config('statement_timeout', $1, false)", [
+            String(DATABASE_LIMITS.statementMs),
+          ]);
+          restored = true;
         }
       } finally {
-        connection.release();
+        // One whose limit could not be restored is closed rather than kept.
+        connection.release(!restored);
       }
     },
     ready: () => schemaState(db),
-    signals: (logger) => postgresSignals(url, db, logger),
-    close: () => pool.end(),
+    signals: (logger) => postgresSignals(url, db, logger, `${name}-listen`),
+    close: async () => {
+      await Promise.all([pool.end(), heartbeatPool.end()]);
+    },
   };
 }

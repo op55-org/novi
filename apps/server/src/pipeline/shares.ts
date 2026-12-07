@@ -25,10 +25,11 @@ import type { Logger } from "../platform/logger.ts";
  * and among equals to the one whose run has waited longest; a server
  * wanting fewer than its equal part leaves the rest to others. Each server
  * computes the division from what all of them want, as written in the
- * database, and takes its own part only where the others' current holdings
- * leave room (`settle`): a server never lets go of a place a statement is
- * using, so a server whose part shrinks gives places back as its
- * statements end, and the server whose part grew takes them then.
+ * database, and takes its own part only where the others neither hold the
+ * room nor are owed it by the division (`settle`): a server never lets go
+ * of a place a statement is using, so a server whose part shrinks gives
+ * places back as its statements end, and the server owed them takes them
+ * then, before a server over its part can take them again.
  *
  * In embedded mode there is one server, and the same division is made in
  * memory (`LocalPlaces`). In PostgreSQL mode each server keeps its part in
@@ -135,21 +136,23 @@ export function allocate(limit: number, caps: ClassCaps, demands: readonly Deman
 
 /**
  * The places a server holds: what its statements use, and up to its part
- * (`target`) where the other servers' holdings leave room under the limit
- * and the class caps. Never less than what it runs.
+ * (`target`) where the others leave room under the limit and the class
+ * caps. `others` is, for each class, what the other servers hold or are
+ * owed by the division, the larger of the two for each server. Never less
+ * than what it runs.
  */
 export function settle(
   limit: number,
   caps: ClassCaps,
   running: ByClass,
   target: ByClass,
-  othersHeld: ByClass,
+  others: ByClass,
 ): ByClass {
   const held = { ...running };
-  let room = limit - total(othersHeld) - total(held);
+  let room = limit - total(others) - total(held);
   let roomOthers =
-    caps.others - othersHeld.download - othersHeld.maintenance - held.download - held.maintenance;
-  let roomMaintenance = caps.maintenance - othersHeld.maintenance - held.maintenance;
+    caps.others - others.download - others.maintenance - held.download - held.maintenance;
+  let roomMaintenance = caps.maintenance - others.maintenance - held.maintenance;
   for (const workClass of WORK_CLASSES) {
     let extra = Math.max(0, target[workClass] - held[workClass]);
     extra = Math.min(extra, Math.max(0, room));
@@ -192,8 +195,18 @@ export interface Places {
   stop(drainMs?: number): Promise<void>;
 }
 
-/** Demands of this server, for `allocate`, with waits as epoch milliseconds measured from `now`. */
-function demandsOf(server: string, demand: SourceDemand, nowEpoch: number): Demand[] {
+/**
+ * Demands of this server, for `allocate`, with waits as whole epoch
+ * milliseconds measured from `now`. `epochOf`, when given, turns a wait's
+ * start into epoch milliseconds instead, so that one run's start is the same
+ * number in every division this server computes and in the row others read.
+ */
+function demandsOf(
+  server: string,
+  demand: SourceDemand,
+  nowEpoch: number,
+  epochOf?: (since: number) => number,
+): Demand[] {
   const elapsed = performance.now();
   return WORK_CLASSES.map((workClass) => {
     const since = demand.waitingSince[workClass];
@@ -201,7 +214,8 @@ function demandsOf(server: string, demand: SourceDemand, nowEpoch: number): Dema
       server,
       workClass,
       wanted: demand.running[workClass] + demand.waiting[workClass],
-      waitingSince: since === null ? null : nowEpoch - (elapsed - since),
+      waitingSince:
+        since === null ? null : (epochOf?.(since) ?? Math.floor(nowEpoch - (elapsed - since))),
     };
   });
 }
@@ -232,36 +246,85 @@ export class LocalPlaces implements Places {
 /** One source's places as a shared server keeps them. */
 interface SharedSource {
   demand: SourceDemand;
+  /** What its rows say it holds, as last committed. */
   held: ByClass;
+  /** Its part, by the last division it computed. */
   target: ByClass;
+  /**
+   * From a rebalance's snapshot until it has committed (or failed): what
+   * ran at the snapshot, the most the gate may use meanwhile, so the rows
+   * it commits never say less than what runs. Also set when a statement
+   * ends while another server wants places: the place it leaves waits for
+   * the division to be computed again, since it may be that server's.
+   */
+  capped: ByClass | null;
+  /** What set `capped`: only the rebalance that set it, or one after, lifts it. */
+  capOwner: object | null;
   /** The rebalance under way, if any, and whether another must follow it. */
   balancing: Promise<void> | null;
   again: boolean;
   /** A rebalance due soon, to give back places no statement is using. */
   idle: NodeJS.Timeout | null;
-  /** What was last written as wanted, to tell others only when it changes. */
-  published: string;
+  /** A rebalance due again after one that failed (its lock not had in time, the database lost). */
+  retry: NodeJS.Timeout | null;
+  /** What its rows say it wants, as the last rebalance that committed wrote; null before one. */
+  published: ByClass | null;
+  /** What the latest rebalance took as wanted at its snapshot, under way or done. */
+  asked: ByClass | null;
+  /** What `held` last answered for the source, so the gate is told when that changes. */
+  told: ByClass;
+  /**
+   * When each waiting run began to wait, by its start on this server's
+   * monotonic clock, as whole epoch milliseconds fixed the first time a
+   * division counts it: what this server uses for itself is then exactly
+   * what its row tells the others, and every server orders waits alike.
+   */
+  epochs: Map<number, number>;
+  /**
+   * Whether, at the last rebalance, another server wanted more places than
+   * it held: until one says otherwise, each statement that ends here is a
+   * moment to divide again, since the place it leaves may be that server's.
+   */
+  contended: boolean;
 }
 
 /** The space of the advisory locks a rebalance takes, one per source; any other user of two-key advisory locks must avoid it. */
-const SHARES_LOCK_SPACE = 736_684;
+export const SHARES_LOCK_SPACE = 736_684;
+/** How long a rebalance waits for its source's lock before it gives up and tries again, in milliseconds. */
+export const SHARES_LOCK_TIMEOUT_MS = 2_000;
 /** How long a place no statement uses is kept for a run that may come, before it is given back. */
 const IDLE_MS = 100;
+
+/** Thrown by a rebalance whose transaction found this server's row lapsed by the database's clock. */
+class Lapsed extends Error {}
 
 /**
  * Places in PostgreSQL mode: each server's part of each source's limit is
  * a row in `source_shares`, written only by that server, inside a
- * transaction holding the source's advisory lock, after reading the parts
- * of the servers that are up. The parts written add up to at most the
- * limit, so what the servers hold together does too.
+ * transaction (read committed) holding the source's advisory lock, after
+ * reading the parts of the servers that are up. The parts written add up to
+ * at most the limit, so what the servers hold together does too.
  *
- * A server rebalances a source (computes the division and takes or gives
- * back places) when its runs want more than it holds; shortly after a
- * place falls idle; on each heartbeat while it holds or wants anything;
- * when another server signals that it wants places or gave some back; and,
- * while it wants more than it holds, every `pollMs` (`fastPollMs` while
- * signals do not reach it). A server that is not `current` (its heartbeat
- * may have lapsed) starts nothing beyond what it runs.
+ * - **Dividing.** Every rebalance computes the whole division from the rows
+ *   (`allocate`), and takes room only where the other servers neither hold
+ *   it nor are owed it by that division, so a server owed a place gets it
+ *   once the server over its part lets go.
+ * - **The snapshot.** A rebalance takes what this server runs, once it holds
+ *   the lock, as the least its row may say; from then until the commit the
+ *   gate starts nothing beyond what ran then (`capped`), so a run admitted
+ *   meanwhile is never missing from the row others read.
+ * - **When.** A server rebalances a source when its runs want more than it
+ *   holds (and what they want changed); at once when it holds more than its
+ *   part or its row says it wants more than it does; shortly after a place
+ *   falls idle; when another server signals a change while it holds or
+ *   wants places there; on each heartbeat while it holds or wants anything;
+ *   and, while it wants more than it holds, every `pollMs` (`fastPollMs`
+ *   while signals do not reach it). One that fails is tried again after a
+ *   poll interval: waiting for the lock is limited (`SHARES_LOCK_TIMEOUT_MS`).
+ * - **Told.** The gate is told whenever what any class may use changes.
+ * - A server that is not `current` (its heartbeat may have lapsed) starts
+ *   nothing beyond what it runs, and a rebalance that finds its row lapsed
+ *   by the database's clock writes nothing and says so to the membership.
  */
 export class SharedPlaces implements Places {
   readonly #db: Database;
@@ -293,15 +356,18 @@ export class SharedPlaces implements Places {
     this.#limitOf = deps.limitOf;
     this.#unsubscribe = deps.signals.subscribe("novi_shares", (id) => {
       const source = this.#sources.get(id);
-      if (source && (wantsMore(source) || holdsMore(source))) this.#rebalance(id);
+      // Another server's want or return may change this one's part.
+      if (source && (total(source.held) > 0 || wantsMore(source))) this.#rebalance(id);
     });
     deps.membership.onBeat(() => this.#beat());
-    deps.membership.onRejoin(async () => {
-      // Its rows went with its lapsed server row: it holds only what its statements use.
-      for (const [id, source] of this.#sources) {
-        source.held = { ...source.demand.running };
-        source.published = "";
-        this.#rebalance(id);
+    deps.membership.onRejoin(() => {
+      // Its rows went with its lapsed server row, so it holds nothing: the gate starts nothing
+      // beyond what runs, and a place a statement gives back is not used again, until the
+      // rebalance after the heartbeat writes what it holds.
+      for (const source of this.#sources.values()) {
+        source.held = noneByClass();
+        source.published = null;
+        source.asked = null;
       }
     });
   }
@@ -313,52 +379,51 @@ export class SharedPlaces implements Places {
         demand,
         held: noneByClass(),
         target: noneByClass(),
+        capped: null,
+        capOwner: null,
         balancing: null,
         again: false,
         idle: null,
-        published: "",
+        retry: null,
+        published: null,
+        asked: null,
+        told: noneByClass(),
+        epochs: new Map(),
+        contended: false,
       };
       this.#sources.set(demand.id, source);
     }
+    const ended = total(demand.running) < total(source.demand.running);
     source.demand = demand;
-    if (wantsMore(source)) this.#rebalance(demand.id);
-    else if (holdsIdle(source) && source.idle === null) {
-      source.idle = setTimeout(() => {
-        const current = this.#sources.get(demand.id);
-        if (current) current.idle = null;
-        if (current && holdsIdle(current)) this.#rebalance(demand.id);
-      }, IDLE_MS);
-      source.idle.unref();
+    if (ended && source.contended && !this.#stopped) {
+      source.capped = minOf(source.capped, demand.running);
+      source.capOwner = {};
+      this.#rebalance(demand.id);
     }
-    if (!this.#membership.current || this.#stopped) return { ...demand.running };
-    // What it holds, up to its part when that shrank (it gives the rest back as its
-    // statements end, rather than starting its own waiting runs on them), and never
-    // less than its statements use.
-    const held = { ...source.held };
-    for (const workClass of WORK_CLASSES) {
-      const usable = Math.min(source.held[workClass], source.target[workClass]);
-      held[workClass] = Math.max(usable, demand.running[workClass]);
-    }
-    return held;
+    this.#consider(demand.id, source);
+    const usable = this.#usable(source);
+    source.told = usable;
+    return usable;
   }
 
   onChange(listener: (datasourceId: string) => void): void {
     this.#listener = listener;
   }
 
-  async stop(drainMs = 5_000): Promise<void> {
+  async stop(drainMs = 3_000): Promise<void> {
     this.#stopped = true;
     this.#unsubscribe();
     if (this.#poll) clearTimeout(this.#poll);
     for (const source of this.#sources.values()) {
       if (source.idle) clearTimeout(source.idle);
+      if (source.retry) clearTimeout(source.retry);
     }
     await Promise.allSettled([...this.#sources.values()].map((source) => source.balancing));
     // Places its statements still use stay held, so no other server takes them while they run.
-    const until = Date.now() + drainMs;
+    const until = performance.now() + drainMs;
     const running = () =>
       [...this.#sources.values()].some((source) => total(source.demand.running) > 0);
-    while (running() && Date.now() < until) {
+    while (running() && performance.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     if (running()) {
@@ -375,29 +440,106 @@ export class SharedPlaces implements Places {
     }
   }
 
+  /** What the gate may use at a source now. */
+  #usable(source: SharedSource): ByClass {
+    const { running } = source.demand;
+    if (!this.#membership.current || this.#stopped) return { ...running };
+    // What it holds, up to its part when that shrank (it gives the rest back as its
+    // statements end, rather than starting its own waiting runs on them), and up to what
+    // ran at the snapshot of a rebalance under way; never less than what runs.
+    const usable = noneByClass();
+    for (const workClass of WORK_CLASSES) {
+      let places = Math.min(source.held[workClass], source.target[workClass]);
+      if (source.capped) places = Math.min(places, source.capped[workClass]);
+      usable[workClass] = Math.max(places, running[workClass]);
+    }
+    return usable;
+  }
+
+  /** Tells the gate when what it may use at a source changed since it last asked. */
+  #tell(id: string, source: SharedSource): void {
+    const usable = this.#usable(source);
+    if (WORK_CLASSES.some((c) => usable[c] !== source.told[c])) {
+      source.told = usable;
+      this.#listener(id);
+    }
+  }
+
+  /** Rebalances now when the source's runs need it, or gives back an idle place soon. */
+  #consider(id: string, source: SharedSource): void {
+    const { running, waiting } = source.demand;
+    const wanted = wantedOf(source.demand);
+    const asked = source.asked;
+    const published = source.published;
+    const needsMore = WORK_CLASSES.some(
+      (c) =>
+        waiting[c] > 0 &&
+        wanted[c] > Math.max(source.held[c], running[c]) &&
+        (asked === null || asked[c] !== wanted[c]),
+    );
+    // A row saying it wants more than it does, beyond what it holds, keeps others from room.
+    const overstates =
+      published !== null &&
+      WORK_CLASSES.some((c) => published[c] > wanted[c] && source.held[c] < published[c]);
+    if (needsMore || holdsMore(source) || overstates) {
+      this.#rebalance(id);
+      return;
+    }
+    if (holdsIdle(source) && source.idle === null) {
+      source.idle = setTimeout(() => {
+        const current = this.#sources.get(id);
+        if (current) current.idle = null;
+        if (current && holdsIdle(current)) this.#rebalance(id);
+      }, IDLE_MS);
+      source.idle.unref();
+    }
+  }
+
   /** Rebalances a source now, or right after the rebalance under way. */
   #rebalance(id: string): void {
     const source = this.#sources.get(id);
     if (!source || this.#stopped) return;
+    if (source.retry) {
+      clearTimeout(source.retry);
+      source.retry = null;
+    }
     if (source.balancing) {
       source.again = true;
       return;
     }
     source.balancing = (async () => {
+      let failed = false;
       do {
         source.again = false;
         try {
           await this.#balance(id, source);
         } catch (error) {
-          this.#logger.warn("Dividing a data source's places among servers failed.", {
-            datasourceId: id,
-            error,
-          });
+          failed = true;
+          if (error instanceof Lapsed) this.#membership.lapsed();
+          else if (lockTimedOut(error)) {
+            this.#logger.warn(
+              "Dividing a data source's places among servers waited too long for another server; it tries again.",
+              { datasourceId: id },
+            );
+          } else {
+            this.#logger.warn("Dividing a data source's places among servers failed.", {
+              datasourceId: id,
+              error,
+            });
+          }
           break;
         }
       } while (source.again && !this.#stopped);
       source.balancing = null;
+      if (failed && !this.#stopped && this.#sources.get(id) === source) {
+        source.retry = setTimeout(() => {
+          source.retry = null;
+          this.#rebalance(id);
+        }, this.#interval());
+        source.retry.unref();
+      }
       this.#schedulePoll();
+      this.#tell(id, source);
     })();
   }
 
@@ -405,80 +547,143 @@ export class SharedPlaces implements Places {
     if (!this.#membership.current) return;
     const me = this.#membership.id;
     const before = { ...source.held };
-    const demand = source.demand;
-    const outcome = await this.#db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${SHARES_LOCK_SPACE}, hashtext(${id}))`);
-      const [row] = await tx
-        .select({
-          engine: dataSources.engine,
-          statementLimit: dataSources.statementLimit,
-          now: sql<string>`(extract(epoch from now()) * 1000)::float8`,
-        })
-        .from(dataSources)
-        .where(eq(dataSources.id, id));
-      if (!row) return null;
-      const limit = this.#limitOf(row.engine, row.statementLimit);
-      const caps = classCaps(limit, this.#maintenancePerSource);
-      const others = await tx
-        .select({
-          server: sourceShares.serverId,
-          workClass: sourceShares.workClass,
-          held: sourceShares.held,
-          wanted: sourceShares.wanted,
-          waitingSince: sourceShares.waitingSince,
-        })
-        .from(sourceShares)
-        .innerJoin(
-          servers,
-          and(eq(servers.id, sourceShares.serverId), gt(servers.expiresAt, sql`now()`)),
-        )
-        .where(and(eq(sourceShares.datasourceId, id), ne(sourceShares.serverId, me)));
-      const nowEpoch = Number(row.now);
-      const mine = demandsOf(me, demand, nowEpoch);
-      const demands: Demand[] = [
-        ...mine,
-        ...others.map((other) => ({
-          server: other.server,
-          workClass: other.workClass,
-          wanted: other.wanted,
-          waitingSince: other.waitingSince?.getTime() ?? null,
-        })),
-      ];
-      const given = allocate(limit, caps, demands);
-      const target = noneByClass();
-      for (const [index, entry] of mine.entries()) target[entry.workClass] = given[index] as number;
-      const othersHeld = noneByClass();
-      for (const other of others) othersHeld[other.workClass] += other.held;
-      const held = settle(limit, caps, demand.running, target, othersHeld);
-      for (const entry of mine) {
-        const values = {
-          held: held[entry.workClass],
-          wanted: entry.wanted,
-          waitingSince: entry.waitingSince === null ? null : new Date(entry.waitingSince),
-        };
-        if (values.held === 0 && values.wanted === 0) {
-          await tx
-            .delete(sourceShares)
-            .where(
-              and(
-                eq(sourceShares.datasourceId, id),
-                eq(sourceShares.serverId, me),
-                eq(sourceShares.workClass, entry.workClass),
-              ),
-            );
-        } else {
-          await tx
-            .insert(sourceShares)
-            .values({ datasourceId: id, serverId: me, workClass: entry.workClass, ...values })
-            .onConflictDoUpdate({
-              target: [sourceShares.datasourceId, sourceShares.serverId, sourceShares.workClass],
-              set: values,
-            });
-        }
+    const publishedBefore = source.published;
+    const owner = {};
+    const lift = () => {
+      if (source.capOwner !== owner) return;
+      source.capped = null;
+      source.capOwner = null;
+    };
+    let written: ByClass | null = null;
+    let outcome: { held: ByClass; target: ByClass; wanted: ByClass } | null;
+    try {
+      outcome = await this.#db.transaction(
+        async (tx) => {
+          await tx.execute(
+            sql`select set_config('lock_timeout', ${String(SHARES_LOCK_TIMEOUT_MS)}, true)`,
+          );
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(${SHARES_LOCK_SPACE}, hashtext(${id}))`,
+          );
+          const [row] = await tx
+            .select({
+              engine: dataSources.engine,
+              statementLimit: dataSources.statementLimit,
+              now: sql<string>`(extract(epoch from now()) * 1000)::float8`,
+              // By the database's clock, in this statement: a server whose clocks did not
+              // see time pass (it was suspended) learns here that its row lapsed.
+              current: sql<boolean>`exists (select 1 from ${servers} where ${servers.id} = ${me} and ${servers.expiresAt} > now())`,
+            })
+            .from(dataSources)
+            .where(eq(dataSources.id, id));
+          if (!row) return null;
+          if (!row.current) throw new Lapsed();
+          const limit = this.#limitOf(row.engine, row.statementLimit);
+          const caps = classCaps(limit, this.#maintenancePerSource);
+          const others = await tx
+            .select({
+              server: sourceShares.serverId,
+              workClass: sourceShares.workClass,
+              held: sourceShares.held,
+              wanted: sourceShares.wanted,
+              waitingSince: sourceShares.waitingSince,
+            })
+            .from(sourceShares)
+            .innerJoin(
+              servers,
+              and(eq(servers.id, sourceShares.serverId), gt(servers.expiresAt, sql`now()`)),
+            )
+            .where(and(eq(sourceShares.datasourceId, id), ne(sourceShares.serverId, me)));
+          // The snapshot, taken holding the lock: what runs now is the least the row may say,
+          // and the gate starts nothing beyond it until the commit is known.
+          const demand = source.demand;
+          const running = { ...demand.running };
+          source.capped = running;
+          source.capOwner = owner;
+          const nowEpoch = Number(row.now);
+          const elapsed = performance.now();
+          const starts = new Set(Object.values(demand.waitingSince));
+          for (const since of source.epochs.keys()) {
+            if (!starts.has(since)) source.epochs.delete(since);
+          }
+          const mine = demandsOf(me, demand, nowEpoch, (since) => {
+            let epoch = source.epochs.get(since);
+            if (epoch === undefined) {
+              epoch = Math.floor(nowEpoch - (elapsed - since));
+              source.epochs.set(since, epoch);
+            }
+            return epoch;
+          });
+          source.asked = wantedOf(demand);
+          const demands: Demand[] = [
+            ...mine,
+            ...others.map((other) => ({
+              server: other.server,
+              workClass: other.workClass,
+              wanted: other.wanted,
+              waitingSince: other.waitingSince?.getTime() ?? null,
+            })),
+          ];
+          const given = allocate(limit, caps, demands);
+          const target = noneByClass();
+          for (const [index, entry] of mine.entries()) {
+            target[entry.workClass] = given[index] as number;
+          }
+          // Room another server holds, or that the division owes it, is not this server's to take.
+          const othersOwed = noneByClass();
+          for (const [index, other] of others.entries()) {
+            const owed = given[mine.length + index] as number;
+            othersOwed[other.workClass] += Math.max(other.held, owed);
+          }
+          const held = settle(limit, caps, running, target, othersOwed);
+          source.contended = others.some((other) => other.wanted > other.held);
+          written = held;
+          for (const entry of mine) {
+            const values = {
+              held: held[entry.workClass],
+              wanted: entry.wanted,
+              waitingSince: entry.waitingSince === null ? null : new Date(entry.waitingSince),
+            };
+            if (values.held === 0 && values.wanted === 0) {
+              await tx
+                .delete(sourceShares)
+                .where(
+                  and(
+                    eq(sourceShares.datasourceId, id),
+                    eq(sourceShares.serverId, me),
+                    eq(sourceShares.workClass, entry.workClass),
+                  ),
+                );
+            } else {
+              await tx
+                .insert(sourceShares)
+                .values({ datasourceId: id, serverId: me, workClass: entry.workClass, ...values })
+                .onConflictDoUpdate({
+                  target: [
+                    sourceShares.datasourceId,
+                    sourceShares.serverId,
+                    sourceShares.workClass,
+                  ],
+                  set: values,
+                });
+            }
+          }
+          return { held, target, wanted: wantedOf(demand) };
+        },
+        // What it reads after taking the lock is what is committed then, whatever the
+        // database's default isolation is.
+        { isolationLevel: "read committed" },
+      );
+    } catch (error) {
+      // Whether the rows were written is not known: hold no more than either says.
+      const maybe = written as ByClass | null;
+      if (maybe !== null) {
+        for (const c of WORK_CLASSES) source.held[c] = Math.min(source.held[c], maybe[c]);
       }
-      const wantedText = mine.map((entry) => entry.wanted).join(",");
-      return { held, target, wantedText };
-    });
+      lift();
+      throw error;
+    }
+    lift();
     if (outcome === null) {
       // The source is gone: nothing is held there any more.
       this.#sources.delete(id);
@@ -486,13 +691,20 @@ export class SharedPlaces implements Places {
     }
     source.held = outcome.held;
     source.target = outcome.target;
+    source.published = outcome.wanted;
     const gaveBack = WORK_CLASSES.some((c) => outcome.held[c] < before[c]);
     const short = WORK_CLASSES.some((c) => outcome.held[c] < outcome.target[c]);
-    const wantsChanged = outcome.wantedText !== source.published;
-    source.published = outcome.wantedText;
-    if (WORK_CLASSES.some((c) => outcome.held[c] !== before[c])) this.#listener(id);
-    // Others act on what changed: places given back, or a want they must make room for.
-    if (gaveBack || (short && wantsChanged)) await this.#signals.publish("novi_shares", id);
+    const wantsChanged =
+      publishedBefore === null ||
+      WORK_CLASSES.some((c) => outcome.wanted[c] !== publishedBefore[c]);
+    const wantsLess =
+      publishedBefore !== null && WORK_CLASSES.some((c) => outcome.wanted[c] < publishedBefore[c]);
+    this.#tell(id, source);
+    // Others act on what changed: places given back, a want they must make room for, or a
+    // want that no longer keeps them from room.
+    if (gaveBack || (wantsChanged && (short || wantsLess))) {
+      await this.#signals.publish("novi_shares", id);
+    }
     if (total(source.demand.running) === 0 && total(source.demand.waiting) === 0) {
       if (total(source.held) === 0) this.#sources.delete(id);
     }
@@ -504,23 +716,38 @@ export class SharedPlaces implements Places {
     await Promise.allSettled([...this.#sources.values()].map((source) => source.balancing));
   }
 
+  #interval(): number {
+    const timing = this.#membership.timing;
+    return this.#signals.listening ? timing.pollMs : timing.fastPollMs;
+  }
+
   /** Looks again at sources this server wants more of, until it has what it wants. */
   #schedulePoll(): void {
     if (this.#poll || this.#stopped) return;
     if (![...this.#sources.values()].some(wantsMore)) return;
-    const timing = this.#membership.timing;
-    this.#poll = setTimeout(
-      () => {
-        this.#poll = null;
-        for (const [id, source] of this.#sources) {
-          if (wantsMore(source)) this.#rebalance(id);
-        }
-        this.#schedulePoll();
-      },
-      this.#signals.listening ? timing.pollMs : timing.fastPollMs,
-    );
+    this.#poll = setTimeout(() => {
+      this.#poll = null;
+      for (const [id, source] of this.#sources) {
+        if (wantsMore(source)) this.#rebalance(id);
+      }
+      this.#schedulePoll();
+    }, this.#interval());
     this.#poll.unref();
   }
+}
+
+/** The lesser of two counts in each class; `counts` when there is no cap yet. */
+function minOf(cap: ByClass | null, counts: ByClass): ByClass {
+  const out = { ...counts };
+  if (cap !== null) for (const c of WORK_CLASSES) out[c] = Math.min(cap[c], counts[c]);
+  return out;
+}
+
+/** What a source's runs want of each class: those running and those waiting. */
+function wantedOf(demand: SourceDemand): ByClass {
+  const wanted = noneByClass();
+  for (const c of WORK_CLASSES) wanted[c] = demand.running[c] + demand.waiting[c];
+  return wanted;
 }
 
 /** Whether a source's runs want more places than this server holds there. */
@@ -531,7 +758,7 @@ function wantsMore(source: SharedSource): boolean {
   );
 }
 
-/** Whether this server holds more than its part, which another server may be waiting for. */
+/** Whether this server holds more than its part and its statements use, which another server may be owed. */
 function holdsMore(source: SharedSource): boolean {
   return WORK_CLASSES.some(
     (c) => source.held[c] > Math.max(source.target[c], source.demand.running[c]),
@@ -543,4 +770,13 @@ function holdsIdle(source: SharedSource): boolean {
   return WORK_CLASSES.some(
     (c) => source.held[c] > source.demand.running[c] && source.demand.waiting[c] === 0,
   );
+}
+
+/** Whether an error is PostgreSQL's for a lock not had within `lock_timeout` (SQLSTATE 55P03). */
+function lockTimedOut(error: unknown): boolean {
+  for (let current = error; typeof current === "object" && current !== null; ) {
+    if ((current as { code?: unknown }).code === "55P03") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }

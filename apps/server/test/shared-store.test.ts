@@ -1,0 +1,388 @@
+import { randomBytes } from "node:crypto";
+import { datasourceRoutes, runRoutes } from "@novi/core";
+import { type Dialect, postgres } from "@novi/sql";
+import { sql } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Database, rowsOf } from "../src/db/database.ts";
+import { type CachedResult, type EntryMeta, expiryOf } from "../src/pipeline/cache.ts";
+import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pipeline/store.ts";
+import { memoryLogger } from "../src/platform/logger.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
+import { type Cluster, startCluster } from "./support/cluster.ts";
+import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { TEST_KEY } from "./support/server.ts";
+
+/**
+ * The results kept in the application database for every server: what a
+ * write keeps and removes, what a read opens, and that every time an entry
+ * is compared with is the database's.
+ */
+
+let cluster: Cluster | null = null;
+afterEach(async () => {
+  await cluster?.stop();
+  cluster = null;
+});
+
+const resultOf = (text: string, computedAt = Date.now()): CachedResult =>
+  ({
+    collected: {
+      columns: [
+        {
+          name: "n",
+          databaseType: "text",
+          baseType: "string",
+          encoding: "string",
+          data: [text],
+        },
+      ],
+      rowCount: 1,
+      truncated: false,
+      bytes: text.length,
+    },
+    durationMs: 1,
+    computedAt,
+  }) as CachedResult;
+
+const noise = (bytes: number) => randomBytes(bytes).toString("base64");
+
+/** A store on the cluster's database, as a server with this clock and these keys would make it. */
+function storeOn(
+  on: Cluster,
+  options: { maxBytes?: number; key?: Buffer; aheadMs?: number; db?: Database } = {},
+) {
+  const logs = memoryLogger();
+  const store = new DatabaseResultStore({
+    db: options.db ?? on.db,
+    secrets: createSecretBox([options.key ?? TEST_KEY]),
+    logger: logs,
+    clock: { now: () => new Date(Date.now() + (options.aheadMs ?? 0)) },
+    maxBytes: options.maxBytes ?? 64 * 1024 * 1024,
+    codecBytes: 64 * 1024 * 1024,
+  });
+  return { store, logs };
+}
+
+async function versionsOf(on: Cluster) {
+  const [row] = rowsOf(
+    await on.db.execute(
+      sql`select settings_version, metadata_generation, cache_ttl_seconds from data_sources where id = ${on.datasourceId}`,
+    ),
+  );
+  return {
+    settingsVersion: Number(row?.settings_version),
+    metadataGeneration: Number(row?.metadata_generation),
+    ttlSeconds: Number(row?.cache_ttl_seconds ?? 0),
+  };
+}
+
+/** What a run on a server with `now` as its clock keeps a result with. */
+async function metaOf(
+  on: Cluster,
+  kind: EntryMeta["kind"] = "cache",
+  now = Date.now(),
+  generation?: number,
+): Promise<EntryMeta> {
+  const versions = await versionsOf(on);
+  return {
+    datasourceId: on.datasourceId,
+    settingsVersion: versions.settingsVersion,
+    metadataGeneration: generation ?? versions.metadataGeneration,
+    expiresAt: expiryOf(now, versions.ttlSeconds, 1),
+    spread: 1,
+    kind,
+  };
+}
+
+const count = async (on: Cluster, where = sql`true`) =>
+  Number(
+    rowsOf(
+      await on.db.execute(sql`select count(*)::int as n from stored_results where ${where}`),
+    )[0]?.n,
+  );
+
+const setGeneration = (on: Cluster, generation: number) =>
+  on.db.execute(
+    sql`update data_sources set metadata_generation = ${generation} where id = ${on.datasourceId}`,
+  );
+
+describe("the shared result store", () => {
+  it("keeps the current generation's entries when a run of an older one writes late, and keeps nothing for it", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on);
+    const { metadataGeneration: older } = await versionsOf(on);
+    // A sync finished: runs that loaded the source after it write entries of the new generation.
+    await setGeneration(on, older + 1);
+    await store.write("current A", resultOf("a"), await metaOf(on));
+    await store.write("current B", resultOf("b"), await metaOf(on));
+    // A run that loaded the source before the sync finishes last.
+    const late = await store.write(
+      "late",
+      resultOf("late"),
+      await metaOf(on, "cache", Date.now(), older),
+    );
+    expect(late).toBeNull();
+    const kept = rowsOf(
+      await on.db.execute(sql`select metadata_generation as g from stored_results order by g`),
+    );
+    expect(kept.map((row) => Number(row.g))).toEqual([older + 1, older + 1]);
+  });
+
+  it("removes only the entries of an older connection or metadata when it tidies", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on);
+    const { metadataGeneration: first } = await versionsOf(on);
+    await store.write("before the sync", resultOf("old"), await metaOf(on));
+    await setGeneration(on, first + 1);
+    await store.write("after the sync", resultOf("new"), await metaOf(on));
+    await tidyStoredResults(on.db, 64 * 1024 * 1024);
+    const kept = rowsOf(
+      await on.db.execute(sql`select metadata_generation as g from stored_results`),
+    );
+    expect(kept.map((row) => Number(row.g))).toEqual([first + 1]);
+  });
+
+  it("keeps a handed-over result larger than the bound for its waiters, and evicts only cached ones", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on, { maxBytes: 1024 * 1024 });
+    const handed = await store.write(
+      "handed",
+      resultOf(noise(3_000_000)),
+      await metaOf(on, "handover"),
+    );
+    expect(handed).not.toBeNull();
+    // Cached entries within the bound, the oldest used first.
+    await store.write("cached 1", resultOf(noise(150_000)), await metaOf(on));
+    await on.db.execute(
+      sql`update stored_results set used_at = now() - interval '1 hour' where kind = 'cache'`,
+    );
+    await store.write("cached 2", resultOf(noise(150_000)), await metaOf(on));
+    await store.write("cached 3", resultOf(noise(150_000)), await metaOf(on));
+    await tidyStoredResults(on.db, 1024 * 1024);
+    expect(handed && (await store.read(handed))).not.toBeNull();
+    // Three cached entries of about 200 KB stored fit in 1 MB; with a bound of 450 KB, the oldest goes.
+    await tidyStoredResults(on.db, 450 * 1024);
+    expect(await store.find("cached 1")).toBeNull();
+    expect(await store.find("cached 2")).not.toBeNull();
+    expect(await store.find("cached 3")).not.toBeNull();
+    expect(handed && (await store.read(handed))).not.toBeNull();
+    // A cached result larger than a quarter of the bound is not kept.
+    expect(await store.write("too large", resultOf(noise(3_000_000)), await metaOf(on))).toBeNull();
+  });
+
+  it("gives one execution to three servers waiting when the store is smaller than the result", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: 5,
+      delayMs: 30,
+      runLimits: { sharedCacheBytes: 100 },
+    });
+    const on = cluster;
+    const gate = opening();
+    on.source.hold = () => gate.promise;
+    const query = on.native("select 'wide' as n");
+    const runs = [0, 1, 2].map((server) => run(on, server, "analyst", query));
+    await waitFor(() =>
+      on.servers.every((server) => server.novi.services.pipeline.executions.waiters === 1),
+    );
+    on.source.hold = undefined;
+    gate.open();
+    const answers = await Promise.all(runs);
+    expect(answers.map((answer) => answer.error)).toEqual([null, null, null]);
+    expect(on.source.received).toHaveLength(1);
+  });
+
+  it("opens an entry only under its own key: rows moved under another key are not read", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const { store } = storeOn(on);
+    const a = await store.write("key of person A", resultOf("rows of A"), await metaOf(on));
+    const b = await store.write("key of person B", resultOf("rows of B"), await metaOf(on));
+    // Someone who can write the database, without the secret key, swaps the two rows' keys.
+    await on.db.execute(sql`update stored_results set key = 'swapping' where id = ${a?.id}`);
+    await on.db.execute(
+      sql`update stored_results set key = ${store.storedKey("key of person A")} where id = ${b?.id}`,
+    );
+    await on.db.execute(
+      sql`update stored_results set key = ${store.storedKey("key of person B")} where id = ${a?.id}`,
+    );
+    const found = await store.find("key of person A");
+    expect(found).not.toBeNull();
+    expect(found && (await store.read(found))).toBeNull();
+    // An entry that does not open is removed.
+    expect(await count(on, sql`id = ${b?.id}`)).toBe(0);
+    // With another secret key, the same cache key is another stored key, and an entry does not open.
+    const other = storeOn(on, { key: Buffer.alloc(32, 9) }).store;
+    expect(other.storedKey("key of person B")).not.toBe(store.storedKey("key of person B"));
+    const kept = await store.write("kept", resultOf("kept"), await metaOf(on));
+    expect(kept && (await other.read(kept))).toBeNull();
+  });
+
+  it("times entries by the database's clock, whatever the clock of the server that wrote them", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 2 });
+    const on = cluster;
+    const right = storeOn(on).store;
+    // A server whose clock is an hour ahead keeps a result with a lifetime of 2 seconds.
+    const hour = 60 * 60_000;
+    const ahead = storeOn(on, { aheadMs: hour }).store;
+    const computed = Date.now() + hour;
+    const written = await ahead.write(
+      "ahead",
+      resultOf("ahead", computed),
+      await metaOf(on, "cache", computed),
+    );
+    expect(written).not.toBeNull();
+    // A server whose clock is an hour behind keeps another.
+    const behind = storeOn(on, { aheadMs: -hour }).store;
+    const earlier = Date.now() - hour;
+    await behind.write("behind", resultOf("behind", earlier), await metaOf(on, "cache", earlier));
+    // Each is served now, by a server with the right clock, with what is left of its life.
+    const found = await right.find("ahead");
+    expect(found).not.toBeNull();
+    expect((found?.expiresAt ?? 0) - Date.now()).toBeLessThanOrEqual(2_000);
+    expect(await right.find("behind")).not.toBeNull();
+    await sleep(2_500);
+    // And neither once its lifetime has passed.
+    expect(await right.find("ahead")).toBeNull();
+    expect(await right.find("behind")).toBeNull();
+  });
+
+  it("serves nothing kept under a lifetime that was lowered or turned off", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 5,
+      delayMs: 10,
+      cacheTtlSeconds: 86_400,
+    });
+    const on = cluster;
+    const admin = on.client(0, "admin");
+    const query = on.native("select 'daily' as n");
+    const patch = async (cacheTtlSeconds: number | null) => {
+      const response = await admin.call(datasourceRoutes.update, {
+        params: { id: on.datasourceId },
+        body: { cacheTtlSeconds },
+      });
+      expect(response.status).toBe(200);
+    };
+    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
+    expect((await run(on, 1, "analyst", query)).result?.cachedAt).not.toBeNull();
+    expect(on.source.received).toHaveLength(1);
+    // Lowered from a day to a second: what was kept for a day is not served.
+    await patch(1);
+    await sleep(1_200);
+    expect((await run(on, 1, "analyst", query)).result?.cachedAt).toBeNull();
+    expect(on.source.received).toHaveLength(2);
+    // Turned off: nothing is kept or served.
+    await patch(null);
+    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
+    expect((await run(on, 1, "analyst", query)).result?.cachedAt).toBeNull();
+    expect(on.source.received).toHaveLength(4);
+    expect(await count(on, sql`kind = 'cache'`)).toBe(0);
+    // Turned on again: computed afresh, then served.
+    await patch(60);
+    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
+    expect((await run(on, 1, "analyst", query)).result?.cachedAt).not.toBeNull();
+    expect(on.source.received).toHaveLength(5);
+  });
+
+  it("tidies in the background, at most once in its interval, and a failed tidy fails no write", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    let tidies = 0;
+    let failing = true;
+    // The database as the store sees it: every statement of a tidy (outside a transaction) fails.
+    const db = new Proxy(on.db, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver);
+        if (property === "delete" || property === "execute") {
+          return (...args: unknown[]) => {
+            if (property === "delete") tidies++;
+            if (failing) throw new Error("The database refused the tidy.");
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const { store, logs } = storeOn(on, { db });
+    const first = await store.write("one", resultOf("one"), await metaOf(on));
+    expect(first).not.toBeNull();
+    await waitFor(() =>
+      logs.lines.some(
+        (line) => line.msg === "Tidying the stored results failed; the next write tries again.",
+      ),
+    );
+    expect(tidies).toBe(1);
+    failing = false;
+    // Writes within the interval wait for it to end: one tidy for all of them.
+    const second = await store.write("two", resultOf("two"), await metaOf(on));
+    await store.write("three", resultOf("three"), await metaOf(on));
+    expect(second).not.toBeNull();
+    await sleep(200);
+    expect(tidies).toBe(1);
+    expect(TIDY_EVERY_MS).toBeGreaterThan(200);
+    await store.stop();
+    expect(await count(on)).toBe(3);
+  });
+
+  it("keeps apart results of values bound differently, though their text is the same", {
+    timeout: 60_000,
+  }, async () => {
+    // An engine whose driver types each parameter from its kind: the text says nothing of it.
+    const typedByDriver: Dialect = {
+      ...postgres,
+      bind: (index, value) => ({ text: `$${index}`, value }),
+    };
+    cluster = await startCluster({
+      servers: 1,
+      statementLimit: 5,
+      cacheTtlSeconds: 600,
+      dialect: typedByDriver,
+    });
+    const on = cluster;
+    const client = on.client(0, "analyst");
+    const ask = async (type: "text" | "date") => {
+      const response = await client.call(runRoutes.adHoc, {
+        body: {
+          query: {
+            type: "native",
+            version: 1,
+            datasourceId: on.datasourceId,
+            text: "select {{day}} as day",
+            tags: [{ name: "day", kind: "value", type }],
+          },
+          parameters: { day: "2026-01-02" },
+        },
+      });
+      expect(response.status).toBe(200);
+      return String(response.body);
+    };
+    // The same text and the same value: a date the second time, not text.
+    expect(await ask("text")).toContain('"cachedAt":null');
+    expect(await ask("date")).toContain('"cachedAt":null');
+    expect(on.source.received).toHaveLength(2);
+    expect(on.source.received[0]?.text).toBe(on.source.received[1]?.text);
+    expect(on.source.received[0]?.params).toEqual(on.source.received[1]?.params);
+    expect(await ask("date")).not.toContain('"cachedAt":null');
+    expect(on.source.received).toHaveLength(2);
+  });
+});
