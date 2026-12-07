@@ -1,6 +1,7 @@
 # Looking at the dashboard dashboard.steps built, at every size: answered,
-# its menu, full screen, while its answers come, and when they cannot. Run
-# it after dashboard.steps, signed in as the same administrator:
+# its menu, full screen, while its answers come, and when they cannot; then
+# what a card offers while the reading of its question's new revision comes.
+# Run it after dashboard.steps, signed in as the same administrator:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
 #     --sizes desktop,phone --script scripts/walkthroughs/dashboard-view.steps
@@ -49,3 +50,34 @@
   wait=500
   shot=06-failed
   api-reset
+
+# A card's answer for a newer revision of its question offers only what
+# the reading of that revision builds. Someone filters the question to big
+# orders; the cards are refreshed and the dashboard read again, while the
+# page's own reading of the question is slow: the menu a click opens says
+# it is loading, then See these Orders opens the rows the bars counted.
+/
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ breakouts: [{ name: "status", expr: { type: "column", name: "status" } }], aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Orders by status, offered", collectionId: me.user.personalCollectionId, query, visualization: { type: "bar", settings: {} } }) })).json(); const board = await (await fetch("/api/v1/dashboards", { method: "POST", headers, body: JSON.stringify({ name: "What a card offers", collectionId: me.user.personalCollectionId }) })).json(); const saved = await fetch(`/api/v1/dashboards/${board.id}`, { method: "PUT", headers, body: JSON.stringify({ revision: board.revision, name: board.name, description: null, parameters: [], tabs: [], cards: [{ id: crypto.randomUUID(), tabId: null, x: 0, y: 0, w: 12, h: 6, kind: "question", questionId: made.id }] }) }); if (!saved.ok) throw new Error(`Saving the dashboard: ${saved.status}`); sessionStorage.setItem("walkthrough.offered", made.id); location.assign(`/dashboard/${board.id}`); })()
+  expect=role=region[name="Orders by status, offered"]
+  expect=css=.viz-chart [role=figure]
+  wait=3000
+  eval=(async () => { const id = sessionStorage.getItem("walkthrough.offered"); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); const big = { type: "call", fn: ">", args: [{ type: "column", name: "total" }, { type: "literal", value: 100 }] }; const query = { ...read.query, stages: [{ ...read.query.stages[0], filters: [big] }] }; const saved = await fetch(`/api/v1/questions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: read.revision, name: "Big orders by status, offered", query }) }); if (!saved.ok) throw new Error(`Their save: ${saved.status}`); })()
+  delay=**/api/v1/questions/*=8000
+  click=role=button[name="Refresh" s]
+  expect=role=region[name="Big orders by status, offered"]
+  expect-none=css=[data-card-id] [data-stale]
+  expect=css=.viz-chart [role=figure]
+  wait=500
+  focus=css=.viz-chart [role=figure]
+  press=ArrowRight
+  press=Enter
+  expect=role=menu[name="Explore this value"] >> text=Loading the choices
+  expect-none=role=menuitem[name="See these Orders"]
+  shot=07-offers-waiting
+  expect=role=menuitem[name="See these Orders"]
+  wait=300
+  shot=08-offers
+  online=**/api/v1/questions/*
+  click=role=menuitem[name="See these Orders"]
+  expect=css=.viz-grid
+  eval=(() => { const q = new URL(location.href).searchParams.get("q"); const id = q.slice(q.indexOf(".") + 1); const kept = JSON.parse(JSON.parse(sessionStorage.getItem(`novi.question-draft.${id}`)).text); const filters = JSON.stringify(kept.query.stages.flatMap((stage) => stage.filters ?? [])); if (!filters.includes('"total"')) throw new Error(`See these Orders lost the question's filter: ${filters}`); })()
