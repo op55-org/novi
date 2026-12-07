@@ -1,7 +1,7 @@
 import { type FormValue, type SessionNeeds, valueAt } from "@novi/core";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { GATE_SQL_MODE } from "../src/drivers/mysql-family/driver.ts";
+import { GATE_SQL_MODE, PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
   type Connection,
   collect,
@@ -321,6 +321,10 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
            (1, '0000-00-00', '0000-00-00 00:00:00', '0000-00-00 00:00:00', '0000-00-00'),
            (2, '2024-00-10', '2024-05-00 10:00:00', NULL, '2024-00-10 is text'),
            (3, '2024-05-10', '2024-05-10 10:00:00', '2024-05-10 10:00:00', 'plain')`,
+        // Days the month does not have, which ALLOW_INVALID_DATES stores as written.
+        "SET SESSION sql_mode = 'ALLOW_INVALID_DATES'",
+        `INSERT INTO odd_dates VALUES
+           (4, '2024-02-31', '2023-02-29 10:00:00', NULL, '2024-02-31')`,
         "SET SESSION sql_mode = DEFAULT",
         `CREATE TABLE oddities (id INT PRIMARY KEY, bit1 BIT(1), bit12 BIT(12), tiny TINYINT(1),
            doc JSON, place POINT, mood ENUM('z', 'a', 'm'), moods SET('z', 'a', 'm'),
@@ -375,15 +379,50 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect((await connection.test()).version).toMatch(new RegExp(`^${target.name} \\d+\\.\\d+`));
     });
 
-    it("reads a date that names no day as missing, by the column's type, and leaves text alone", async () => {
+    it("answers its own product's probe, and not the other's", async () => {
+      const admin = await administer(target);
+      try {
+        const answer = async (product: "MySQL" | "MariaDB") => {
+          try {
+            const [rows] = await admin.query({ sql: PROBES[product].sql, rowsAsArray: true });
+            return PROBES[product].answer((rows as unknown[][])[0] ?? []);
+          } catch (error) {
+            return `refused: ${(error as { errno?: number }).errno}`;
+          }
+        };
+        const own = target.name;
+        const other = own === "MariaDB" ? "MySQL" : "MariaDB";
+        expect(await answer(own)).toBe("yes");
+        expect(await answer(other)).toMatch(/^refused: \d+$/);
+      } finally {
+        await admin.end();
+      }
+    });
+
+    it("reads a date that names no day as missing, never as another day, by the column's type, and leaves text alone", async () => {
       const { column } = await rowsOf(
         connection,
         "SELECT day, local_ts, instant, label FROM odd_dates ORDER BY id",
       );
-      expect(column("day").values).toEqual([null, null, Date.parse("2024-05-10T00:00:00Z")]);
-      expect(column("local_ts").values).toEqual([null, null, Date.parse("2024-05-10T10:00:00Z")]);
-      expect(column("instant").values).toEqual([null, null, Date.parse("2024-05-10T10:00:00Z")]);
-      expect(column("label").values).toEqual(["0000-00-00", "2024-00-10 is text", "plain"]);
+      expect(column("day").values).toEqual([null, null, Date.parse("2024-05-10T00:00:00Z"), null]);
+      expect(column("local_ts").values).toEqual([
+        null,
+        null,
+        Date.parse("2024-05-10T10:00:00Z"),
+        null,
+      ]);
+      expect(column("instant").values).toEqual([
+        null,
+        null,
+        Date.parse("2024-05-10T10:00:00Z"),
+        null,
+      ]);
+      expect(column("label").values).toEqual([
+        "0000-00-00",
+        "2024-00-10 is text",
+        "plain",
+        "2024-02-31",
+      ]);
     });
 
     it("names a TIMESTAMP's column as one, so a native question reads it as an instant", async () => {
@@ -552,6 +591,82 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       } finally {
         await source.close();
         await own.drop();
+      }
+    });
+
+    it("lists a database's tables a page of names at a time", async () => {
+      const own = await fixture(target, "names", (q) =>
+        Array.from(
+          { length: 25 },
+          (_, index) => `CREATE TABLE ${q(`n${String(index).padStart(2, "0")}`)} (id INT)`,
+        ),
+      );
+      const admin = await administer(target);
+      try {
+        // Every statement the listing sends, from the server's general log.
+        await admin.query("SET GLOBAL log_output = 'TABLE'");
+        await admin.query("TRUNCATE TABLE mysql.general_log");
+        await admin.query("SET GLOBAL general_log = 1");
+        const source = await target
+          .driver()
+          .connect(settings(target, own.database, own.user), context());
+        const names: string[] = [];
+        try {
+          for await (const page of source.introspect()) names.push(...page.map((t) => t.name));
+        } finally {
+          await admin.query("SET GLOBAL general_log = 0");
+          await source.close();
+        }
+        expect(names).toHaveLength(25);
+        const [logged] = await admin.query(
+          "SELECT CONVERT(argument USING utf8mb4) AS text FROM mysql.general_log WHERE CONVERT(argument USING utf8mb4) LIKE '%information_schema.TABLES%'",
+        );
+        const texts = (logged as { text: string }[]).map((row) => row.text);
+        // Each statement that lists names asks for a page of them; none asks for all.
+        const listing = texts.filter((text) => /^SELECT TABLE_NAME FROM/.test(text.trim()));
+        expect(listing.length).toBeGreaterThan(0);
+        for (const text of listing) expect(text).toMatch(/LIMIT \d+$/);
+        expect(texts.some((text) => /TABLE_TYPE.*WHERE TABLE_SCHEMA = \S+$/s.test(text))).toBe(
+          false,
+        );
+      } finally {
+        await admin.query("SET GLOBAL log_output = DEFAULT");
+        await admin.query("TRUNCATE TABLE mysql.general_log");
+        await admin.end();
+        await own.drop();
+      }
+    });
+
+    it("ends a cancelled catalog read's wait for a connection, and gives a late one back", async () => {
+      const source = await target
+        .driver()
+        .connect(settings(target, base.database, base.user, { maxConnections: 1 }), context());
+      try {
+        // A run holds the pool's one connection until its rows are read.
+        const holding = await source.run(
+          { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
+          { runId: runId(), signal: signal(), timeoutMs: 30_000 },
+        );
+        const controller = new AbortController();
+        const started = Date.now();
+        const listing = (async () => {
+          for await (const _ of source.introspect({ signal: controller.signal })) {
+            // Nothing is listed: the cancel comes first.
+          }
+        })();
+        setTimeout(() => controller.abort(), 200);
+        await expect(listing).rejects.toMatchObject({
+          code: "query-cancelled",
+          message: "Reading the tables was cancelled.",
+        });
+        expect(Date.now() - started).toBeLessThan(2000);
+        for await (const _ of holding.batches) {
+          // Read to the end, which gives the connection back.
+        }
+        // The connection that reached the cancelled read late went back to the pool.
+        expect((await rowsOf(source, "SELECT 2 AS two")).column("two").values).toEqual([2]);
+      } finally {
+        await source.close();
       }
     });
 

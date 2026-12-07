@@ -15,7 +15,7 @@ import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { dataSources, tables } from "../db/schema.ts";
+import { dataSources, storedResults, tables } from "../db/schema.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -297,6 +297,7 @@ export async function updateDatasource(
   },
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, ...fields } = changes;
+  let lifetimeChanged = false;
   const connectionChanged = await services.db.transaction(async (tx) => {
     const [current] = await tx
       .select()
@@ -305,6 +306,8 @@ export async function updateDatasource(
       .for("update");
     if (!current) throw new NoviError("not-found", NOT_FOUND);
     const timeZoneChanged = fields.timeZone !== undefined && fields.timeZone !== current.timeZone;
+    lifetimeChanged =
+      fields.cacheTtlSeconds !== undefined && fields.cacheTtlSeconds !== current.cacheTtlSeconds;
     const changesConnection = fields.settings !== undefined || timeZoneChanged;
     const schemasChanged =
       fields.schemas !== undefined &&
@@ -377,6 +380,8 @@ export async function updateDatasource(
       throw error;
     }
     if (changesConnection || schemasChanged) await queueSync(services, tx, id);
+    // Results kept under the old lifetime would be served by it: they go with it.
+    if (lifetimeChanged) await tx.delete(storedResults).where(eq(storedResults.datasourceId, id));
     await audit(services, tx, actor, {
       action: "datasource.update",
       entityType: "datasource",
@@ -386,6 +391,8 @@ export async function updateDatasource(
     return changesConnection;
   });
   if (connectionChanged) await services.connections.invalidate(id);
+  // This server's copies go too; other servers' are served only while the shared entry is there.
+  if (lifetimeChanged) await services.pipeline.cache.forget(id);
   return describeDatasource(services, checker, id);
 }
 

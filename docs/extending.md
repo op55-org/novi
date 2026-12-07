@@ -713,7 +713,12 @@ covers. What most often needs care:
   an expression, and how a comparison with a constant is written on the
   column as stored so the engine can still skip data. A double type that
   can hold infinity or not a number is read with those as missing
-  (`finiteRead`). The compiler applies it on every path a column is read.
+  (`finiteRead`); a number offered as true or false is read as "not
+  zero"; a time the engine holds that names no day is missing, with
+  `present` saying so on the stored column for filters. Text can be read
+  here too, as the MySQL family does, with `compare` for one value and
+  `key` for joins. The compiler applies it on every path a column is
+  read, times included (before `time.read`).
 - **Placeholders** (`bind`, `namesParams`): set `namesParams` where a
   placeholder names its parameter by number, so a value bound more than
   once is sent once. State the transport's real limits (`maxParams`,
@@ -845,6 +850,7 @@ What MySQL and MariaDB taught, first run against a server:
 | Ask | MySQL, MariaDB | Novi |
 | --- | --- | --- |
 | Is one dialect enough for two products on one protocol? | No: functions (`REGEXP_LIKE`), limits (a `DECIMAL`'s 30 or 38 places), case tables, the range of `CONVERT_TZ`, and error numbers differ | One family module; each product its own file, dialect, and driver; the connection test refuses the other product's server |
+| Does a version string say which product it is? | Not always: a proxy may report none or its own, a build may leave "MariaDB" out, and forks look like MySQL | Probes only one product answers, of what its dialect writes; the version only as a second opinion |
 | Where may an alias appear in `ORDER BY`? | MariaDB reads an alias inside an expression (`(c0 IS NULL)`) as the input's column of that name, and refuses an aggregate's | Outputs by their expressions (`orderByOutputs`) |
 | What does a pattern's `$` match? | The end, or just before a final newline (PCRE, ICU) | `(?!(?s:.))` in its place |
 | Does a regular expression keep case? | MariaDB's follows the collation | `(?-i)` before the pattern |
@@ -854,9 +860,11 @@ What MySQL and MariaDB taught, first run against a server:
 | How is a statement's time limited? | MySQL's `max_execution_time` in milliseconds; MariaDB's `max_statement_time` in seconds | Each product's setting, beside the dialect's |
 | Does the process list say what a statement read? | MariaDB 10.6 updates `EXAMINED_ROWS` only when it ends | The tests check that a stopped statement has left the process list |
 | How many small rows fit a read-ahead bounded by bytes? | Hundreds of thousands, and taking each from the front of an array moved the rest | The read-ahead bounded by rows too, taken by index |
-| What is a zero date? | `0000-00-00`, and a zero month or day, where the SQL mode lets them be stored | Missing, by the column's type; text is never looked at |
+| What is a zero date? | `0000-00-00`, a zero month or day, and with `ALLOW_INVALID_DATES` a day the month does not have, where the SQL mode lets them be stored; the server orders them among real days and compares them in ranges | Missing, by the column's type, in the driver and in SQL (`storedRead`, with the day checked beside each range); text is never looked at |
+| Is a `BOOLEAN` a boolean? | `TINYINT(1)`: any small number, and the server treats any but 0 as true in a condition, but groups and compares the numbers | Read as "not zero" (`storedRead`), so -1, 1, and 2 are one true |
 | How does the client check a certificate for an address? | `mysql2` names no server to TLS for an IP address, so checks against "localhost" | Verified TLS needs a host name |
-| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table for `TABLE_ROWS` and keys | One `SELECT` a table by equality, joined by `UNION ALL`, a page at a time; no row estimates |
+| Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind, comment, `TABLE_ROWS`, and keys | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, and keys; no row estimates |
+| Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
 An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate

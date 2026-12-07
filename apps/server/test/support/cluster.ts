@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import {
   attr,
@@ -12,34 +13,51 @@ import {
   type StructuredQuery,
   userRoutes,
 } from "@novi/core";
-import { postgres } from "@novi/sql";
+import { type Dialect, postgres } from "@novi/sql";
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import pg from "pg";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { type DatabaseHandle, embeddedDatabase } from "../../src/db/database.ts";
+import {
+  type Database,
+  type DatabaseHandle,
+  embeddedDatabase,
+  openPostgresDatabase,
+} from "../../src/db/database.ts";
+import * as schema from "../../src/db/schema.ts";
 import { noSignals, type SignalChannel, type Signals } from "../../src/db/signals.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { ClusterTiming } from "../../src/jobs/servers.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
-import { memoryLogger } from "../../src/platform/logger.ts";
+import { SHARES_LOCK_SPACE } from "../../src/pipeline/shares.ts";
+import { type Logger, memoryLogger } from "../../src/platform/logger.ts";
 import { createPasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
 import { type CountingState, countingState, createCountingDriver } from "./counting-driver.ts";
 import { permissiveContext } from "./fake-driver.ts";
 import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
+import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
 
 /**
- * Several Novi servers on one application database, in one process: one
- * PGlite that every server reaches through a handle of its own, sharing
- * with the others as servers on one PostgreSQL do (rows, row locks,
- * advisory locks), all reading one slow data source that counts the
- * statements it receives. PGlite runs one statement and one transaction at
- * a time, which is a stricter order than PostgreSQL's, and has no `LISTEN`
- * between servers: signals are a bus in the process, or none.
+ * Several Novi servers on one application database, in one process, all
+ * reading one slow data source that counts the statements it receives. The
+ * database is either of two, by `ClusterOptions.database`:
  *
- * (PGlite served over the wire protocol cannot stand in here: its
- * multiplexer interleaves the protocol messages of concurrent connections,
- * so two servers' statements corrupt each other. PostgreSQL mode's own
- * driver is tested over the wire with one connection, in
+ * | Database | Each server reaches it through | Signals |
+ * | --- | --- | --- |
+ * | `pglite` (the default) | A handle of its own on one PGlite, which `kill` cuts | A bus in the process (`bus`), or none (`none`) |
+ * | `postgres` | Its own pools on a database made for the cluster on the PostgreSQL server at `NOVI_TEST_POSTGRES_URL` | `LISTEN` and `NOTIFY` |
+ *
+ * PGlite runs one statement at a time, and a transaction excludes every
+ * other statement of every server, a stricter order than PostgreSQL's;
+ * `stage.ts` holds statements and lets transactions interleave to stage
+ * what PostgreSQL allows in between. Three servers in one process also
+ * share one clock and one event loop.
+ *
+ * (PGlite served over the wire protocol cannot stand in for PostgreSQL
+ * here: its multiplexer interleaves the protocol messages of concurrent
+ * connections, so two servers' statements corrupt each other. PostgreSQL
+ * mode's own driver is tested over the wire with one connection, in
  * `postgres-mode.test.ts`.)
  *
  * | Person | Data |
@@ -49,27 +67,147 @@ import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.
  * | emea, apac | `query` on `orders`, limited to their `region` |
  */
 
+/** The PostgreSQL server the cluster tests may also run on; null when none is named. */
+export const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
+
+/** The databases the cluster tests run on here: PGlite, and PostgreSQL when a server is named. */
+export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
+  POSTGRES_URL === null ? ["pglite"] : ["pglite", "postgres"];
+
+export type ClusterDatabaseKind = "pglite" | "postgres";
+
 export interface ClusterServer {
   novi: NoviApp;
   database: DatabaseHandle;
+  /** How the database lists its connections, each name starting so (PostgreSQL only). */
+  name: string | null;
+  /** What holds its statements (PGlite only). */
+  stage: Stage;
   logs: ReturnType<typeof memoryLogger>;
   /** Whether it was killed or retired: it no longer reaches the database. */
   dead: boolean;
 }
 
+/** A server's way to the database, and what ends it. */
+interface Reach {
+  database: DatabaseHandle;
+  name: string | null;
+  signals: Signals;
+  stage: Stage;
+  /** Ends every connection of the server at once: each statement it sends afterwards fails. */
+  cut(): Promise<void>;
+  /** Closes what the server opened, once it has stopped. */
+  close(): Promise<void>;
+}
+
+/** Where the cluster's servers keep their shared rows. */
+interface ClusterDatabase {
+  kind: ClusterDatabaseKind;
+  /** Where another process reaches it (PostgreSQL only). */
+  url: string | null;
+  /** The test's own way in, to look at rows; never cut. */
+  db: Database;
+  /** Advisory locks of interleaved transactions (PGlite in interleaved mode only). */
+  locks: AdvisoryLocks | null;
+  migrate(): Promise<void>;
+  open(index: number, logger: Logger): Promise<Reach>;
+  close(): Promise<void>;
+}
+
+const EMPTY_RESULT = { rows: [], fields: [], affectedRows: 0 };
+
+/** The question every statement through a cut handle answers. */
+const gone = () => Promise.reject(new Error("Connection terminated: the server is gone."));
+
 /**
- * A server's own way to the shared PGlite, which `cut` ends: every
- * statement it sends afterwards fails, as on a connection that is gone.
+ * A server's own way to the shared PGlite: its statements pass its stage,
+ * and once `cut` every statement it sends fails, as on a connection that
+ * is gone. With `locks`, its transactions interleave (`stage.ts`).
  */
-function reachOf(client: PGlite): { handle: PGlite; cut(): void } {
+function reachOf(
+  client: PGlite,
+  stage: ServerStage,
+  locks: AdvisoryLocks | null,
+): { handle: PGlite; cut(): void } {
   let cut = false;
-  const gone = () => Promise.reject(new Error("Connection terminated: the server is gone."));
+  const where = () => new Error().stack ?? "";
+  const send = async <T>(text: string, work: () => Promise<T>): Promise<T> => {
+    await stage.before(text, () => "");
+    if (cut) return gone();
+    return work();
+  };
+  type Query = (text: string, params?: unknown[], options?: unknown) => Promise<unknown>;
+  type Exec = (text: string, options?: unknown) => Promise<unknown>;
+  /** A transaction's statements, each passing the stage. */
+  const staged = (tx: { query: Query; exec: Exec }) => ({
+    ...tx,
+    query: (text: string, params?: unknown[], options?: unknown) =>
+      send(text, () => tx.query(text, params, options)),
+    exec: (text: string, options?: unknown) => send(text, () => tx.exec(text, options)),
+  });
+  const interleaved = async (callback: (tx: unknown) => Promise<unknown>) => {
+    const held: (() => void)[] = [];
+    let lockTimeoutMs = 0;
+    let closed = false;
+    const query: Query = (text, params, options) =>
+      send(text, async () => {
+        const lowered = text.trimStart().toLowerCase();
+        if (lowered.startsWith("set transaction")) return EMPTY_RESULT;
+        if (lowered.includes("set_config('lock_timeout'")) {
+          lockTimeoutMs = Number(params?.[0] ?? 0);
+          return EMPTY_RESULT;
+        }
+        if (lowered.includes("pg_advisory_xact_lock(")) {
+          held.push(
+            await (locks as AdvisoryLocks).acquire(JSON.stringify(params ?? []), lockTimeoutMs),
+          );
+          return EMPTY_RESULT;
+        }
+        return client.query(text, params as never, options as never);
+      });
+    const tx = {
+      query,
+      exec: (text: string, options?: unknown) =>
+        send(text, () => client.exec(text, options as never)),
+      sql: () => {
+        throw new Error("Interleaved transactions take query and exec only.");
+      },
+      rollback: async () => {
+        closed = true;
+      },
+      get closed() {
+        return closed;
+      },
+    };
+    try {
+      return await callback(tx);
+    } finally {
+      closed = true;
+      for (const release of held) release();
+    }
+  };
   const handle = new Proxy(client, {
     get(target, property) {
       if (property === "close") return async () => {};
-      if (["query", "exec", "transaction", "sql"].includes(String(property))) {
-        const method = Reflect.get(target, property, target) as (...args: unknown[]) => unknown;
-        return (...args: unknown[]) => (cut ? gone() : method.apply(target, args));
+      if (property === "query") {
+        return (text: string, params?: unknown[], options?: unknown) =>
+          send(text, () => target.query(text, params as never, options as never));
+      }
+      if (property === "exec") {
+        return (text: string, options?: unknown) =>
+          send(text, () => target.exec(text, options as never));
+      }
+      if (property === "sql") {
+        return (...args: unknown[]) =>
+          cut ? gone() : (target.sql as (...a: unknown[]) => unknown).apply(target, args);
+      }
+      if (property === "transaction") {
+        return async (callback: (tx: unknown) => Promise<unknown>) => {
+          await stage.before("begin", where);
+          if (cut) return gone();
+          if (locks !== null) return interleaved(callback);
+          return target.transaction((tx) => callback(staged(tx as never)));
+        };
       }
       const value = Reflect.get(target, property, target) as unknown;
       return typeof value === "function" ? value.bind(target) : value;
@@ -83,10 +221,114 @@ function reachOf(client: PGlite): { handle: PGlite; cut(): void } {
   };
 }
 
+/** One PGlite in the process, which every server reaches through a handle of its own. */
+async function pgliteDatabase(
+  signals: "bus" | "none",
+  transactions: "serial" | "interleaved",
+): Promise<ClusterDatabase> {
+  const pglite = await PGlite.create();
+  const bus = signals === "bus" ? signalBus() : () => noSignals;
+  const locks = transactions === "interleaved" ? new AdvisoryLocks() : null;
+  return {
+    kind: "pglite",
+    url: null,
+    db: drizzlePglite({ client: pglite, schema }) as unknown as Database,
+    locks,
+    migrate: () => embeddedDatabase(pglite).migrate(),
+    async open() {
+      const stage = new ServerStage();
+      const reach = reachOf(pglite, stage, locks);
+      return {
+        database: embeddedDatabase(reach.handle),
+        name: null,
+        signals: bus(),
+        stage,
+        cut: async () => reach.cut(),
+        close: async () => reach.cut(),
+      };
+    },
+    close: () => pglite.close(),
+  };
+}
+
+const noStage: Stage = {
+  hold() {
+    throw new Error(
+      "Statements are held on PGlite only; a PostgreSQL server interleaves them itself.",
+    );
+  },
+};
+
+/** A database of its own on the PostgreSQL server at `url`, dropped when the cluster stops. */
+async function postgresDatabase(url: string): Promise<ClusterDatabase> {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  const name = `novi_test_${randomBytes(6).toString("hex")}`;
+  // The name is made here of letters and digits; quoted as an identifier all the same.
+  await admin.query(`create database "${name}"`);
+  const target = new URL(url);
+  target.pathname = `/${name}`;
+  const own = await openPostgresDatabase(target.toString(), { poolSize: 2, name: `${name}-test` });
+  const terminate = (prefix: string) =>
+    admin.query(
+      "select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and application_name like $2",
+      [name, `${prefix}%`],
+    );
+  return {
+    kind: "postgres",
+    url: target.toString(),
+    db: own.db,
+    locks: null,
+    migrate: () => own.migrate(),
+    async open(index, logger) {
+      const serverName = `${name}-${index}`;
+      const database = await openPostgresDatabase(target.toString(), {
+        poolSize: 4,
+        logger,
+        name: serverName,
+      });
+      const signals = database.signals(logger);
+      let closed = false;
+      const close = async () => {
+        if (closed) return;
+        closed = true;
+        await signals.close();
+        await database.close();
+      };
+      return {
+        database,
+        name: serverName,
+        signals,
+        stage: noStage,
+        async cut() {
+          await terminate(serverName);
+          await close().catch(() => undefined);
+        },
+        close,
+      };
+    },
+    async close() {
+      await own.close();
+      await admin.query(`drop database if exists "${name}" with (force)`);
+      await admin.end();
+    },
+  };
+}
+
 export type Person = "admin" | "analyst" | "emea" | "apac";
 
 export interface Cluster {
+  kind: ClusterDatabaseKind;
+  /** Where another process reaches the database (PostgreSQL only). */
+  url: string | null;
   servers: ClusterServer[];
+  /** The test's own way into the database, to look at rows. */
+  db: Database;
+  /**
+   * Takes the source's lock as a session stuck inside a rebalance would
+   * (interleaved transactions on PGlite only); returns what gives it back.
+   */
+  holdSourceLock(): Promise<() => void>;
   source: CountingState;
   /** The data source's id. */
   datasourceId: string;
@@ -111,6 +353,13 @@ export interface Cluster {
 
 export interface ClusterOptions {
   servers: number;
+  /** The database the servers share: PGlite unless given. */
+  database?: ClusterDatabaseKind;
+  /**
+   * On PGlite: `serial` (the default), each transaction excluding every
+   * other statement; `interleaved`, as under read committed (`stage.ts`).
+   */
+  transactions?: "serial" | "interleaved";
   /** The data source's statement limit. */
   statementLimit: number;
   delayMs?: number;
@@ -120,6 +369,8 @@ export interface ClusterOptions {
   signals?: "bus" | "none";
   /** Seconds the source caches results; none when absent. */
   cacheTtlSeconds?: number;
+  /** How the source's statements are written: PostgreSQL's dialect unless given. */
+  dialect?: Dialect;
 }
 
 /** Signals delivered in this process to every server, as PostgreSQL's would be. */
@@ -154,38 +405,48 @@ export const FAST_TIMING: ClusterTiming = {
 };
 
 export async function startCluster(options: ClusterOptions): Promise<Cluster> {
-  const pglite = await PGlite.create();
+  const kind = options.database ?? "pglite";
+  if (kind === "postgres" && POSTGRES_URL === null) {
+    throw new Error("Name a PostgreSQL server in NOVI_TEST_POSTGRES_URL to run the cluster there.");
+  }
+  const shared =
+    kind === "postgres"
+      ? await postgresDatabase(POSTGRES_URL as string)
+      : await pgliteDatabase(options.signals ?? "none", options.transactions ?? "serial");
+  await shared.migrate();
   const config = loadConfig({
     NOVI_SITE_URL: ORIGIN,
     NOVI_DATABASE_URL: "postgres://novi@db.internal/novi",
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
   });
   const source = countingState(options.delayMs ?? 200);
-  const bus = options.signals === "bus" ? signalBus() : () => noSignals;
   const passwords = createPasswordHasher({ cost: { ln: 4, r: 8, p: 1 } });
   const servers: ClusterServer[] = [];
-  const cuts: (() => void)[] = [];
+  const reaches: Reach[] = [];
   const startServer = async (): Promise<ClusterServer> => {
-    const reach = reachOf(pglite);
-    const database = embeddedDatabase(reach.handle);
-    cuts.push(reach.cut);
-    if (servers.length === 0) await database.migrate();
     const logs = memoryLogger("warn");
+    const reach = await shared.open(servers.length, logs);
+    reaches.push(reach);
+    const { database } = reach;
     const novi = createApp({
       config,
       db: database.db,
       ready: database.ready,
-      engines: [{ driver: createCountingDriver(source), dialect: postgres }],
+      engines: [{ driver: createCountingDriver(source), dialect: options.dialect ?? postgres }],
       connectContext: permissiveContext,
       logger: logs,
       secrets: createSecretBox([TEST_KEY]),
       passwords,
       validateResponses: true,
-      cluster: { signals: bus(), timing: { ...FAST_TIMING, ...options.timing } },
+      cluster: {
+        signals: reach.signals,
+        heartbeat: database.heartbeat,
+        timing: { ...FAST_TIMING, ...options.timing },
+      },
       ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     });
     await novi.start();
-    const server = { novi, database, logs, dead: false };
+    const server = { novi, database, name: reach.name, stage: reach.stage, logs, dead: false };
     servers.push(server);
     return server;
   };
@@ -266,7 +527,16 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   Object.assign(source, countingState(source.delayMs));
 
   return {
+    kind,
+    url: shared.url,
     servers,
+    db: shared.db,
+    async holdSourceLock() {
+      if (shared.locks === null) {
+        throw new Error("The source's lock is held by a test on interleaved PGlite only.");
+      }
+      return shared.locks.acquire(JSON.stringify([SHARES_LOCK_SPACE, created.id]), 0);
+    },
     source,
     datasourceId: created.id,
     client(server, person) {
@@ -285,7 +555,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
     async kill(index) {
       const server = servers[index] as ClusterServer;
       server.dead = true;
-      cuts[index]?.();
+      await reaches[index]?.cut();
     },
     async add() {
       await startServer();
@@ -296,11 +566,14 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       if (server.dead) return;
       server.dead = true;
       await server.novi.close();
-      cuts[index]?.();
+      await reaches[index]?.close();
     },
     async stop() {
-      for (const server of servers) await server.novi.close();
-      await pglite.close();
+      for (const [index, server] of servers.entries()) {
+        await server.novi.close();
+        await reaches[index]?.close();
+      }
+      await shared.close();
     },
   };
 }

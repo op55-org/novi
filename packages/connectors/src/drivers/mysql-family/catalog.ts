@@ -38,13 +38,22 @@ const text = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
 /**
+ * A table's name as the catalog orders and compares it a page at a time: by
+ * code point, whatever the catalog's own collation (names are of the Basic
+ * Multilingual Plane, so this is also the order of `byCodePoint`).
+ */
+const NAME = "CONVERT(TABLE_NAME USING utf8mb4) COLLATE utf8mb4_bin";
+
+/**
  * The tables and views of `schemas` (the source's own database when none is
  * named), a page at a time, each schema's together and in order of schema
- * and then name. A schema's names are read once; each page then reads its
- * own tables' columns and keys, so a listing that stops early has asked for
- * nothing past its page, and cancelling (`signal`) stops before the next
- * statement (the driver's `ask` stops the one under way). Row estimates are
- * not read: neither product keeps them where reading them is free.
+ * and then name. Each page lists the next names after the last page's
+ * (which opens no table), then reads only those tables' kinds, comments,
+ * columns, and keys, so neither Novi nor the server holds every table at
+ * once, and a listing that stops early has asked for nothing past its
+ * page. Cancelling (`signal`) stops before the next statement (the
+ * driver's `ask` stops the one under way). Row estimates are not read:
+ * neither product keeps them where reading them is free.
  */
 export async function* readCatalog(
   ask: CatalogAsk,
@@ -52,6 +61,9 @@ export async function* readCatalog(
   signal: AbortSignal | undefined,
   pageSize = PAGE_SIZE,
 ): AsyncGenerator<IntrospectedTable[]> {
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+    throw new Error(`A page of tables must hold a whole number of them, not ${pageSize}.`);
+  }
   const cancelled = () => {
     if (signal?.aborted) {
       throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
@@ -68,31 +80,49 @@ export async function* readCatalog(
     ].sort(byCodePoint);
   }
   for (const schema of wanted) {
-    cancelled();
-    const listed = await ask(
-      "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?",
-      [schema],
-    );
-    const relations = listed
-      .map(([name, type, comment]) => ({
-        name: String(name),
-        view: type === "VIEW" || type === "SYSTEM VIEW",
-        comment: text(comment),
-      }))
-      .sort((a, b) => byCodePoint(a.name, b.name));
-    for (let start = 0; start < relations.length; start += pageSize) {
+    let after: string | null = null;
+    for (;;) {
       cancelled();
-      yield await readPage(ask, schema, relations.slice(start, start + pageSize));
+      const names = await ask(
+        `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?${after === null ? "" : ` AND ${NAME} > ?`} ORDER BY ${NAME} LIMIT ${pageSize}`,
+        after === null ? [schema] : [schema, after],
+      );
+      const page = names.map(([name]) => String(name));
+      if (page.length === 0) break;
+      cancelled();
+      const tables = await readPage(ask, schema, page);
+      if (tables.length > 0) yield tables;
+      if (page.length < pageSize) break;
+      after = page[page.length - 1] as string;
     }
   }
 }
 
-/** One page of a schema's tables, with their columns and keys. */
+/** One page of a schema's tables, named in order, with their kinds, comments, columns, and keys. */
 async function readPage(
   ask: CatalogAsk,
   schema: string,
-  relations: readonly { name: string; view: boolean; comment: string | null }[],
+  names: readonly string[],
 ): Promise<IntrospectedTable[]> {
+  const kinds = perTable(
+    "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES",
+    schema,
+    names,
+  );
+  const described = new Map<string, { view: boolean; comment: string | null }>();
+  const foldedKinds = new Map<string, { view: boolean; comment: string | null }>();
+  for (const [name, type, comment] of await ask(kinds.sql, kinds.values)) {
+    const kind = { view: type === "VIEW" || type === "SYSTEM VIEW", comment: text(comment) };
+    described.set(String(name), kind);
+    foldedKinds.set(String(name).toLowerCase(), kind);
+  }
+  // A table dropped since its name was listed is left out. Where names
+  // ignore case, a lookup by name may give it in another case.
+  const relations = names.flatMap((name) => {
+    const found = described.get(name) ?? foldedKinds.get(name.toLowerCase());
+    return found === undefined ? [] : [{ name, ...found }];
+  });
+  if (relations.length === 0) return [];
   const tables = new Map<string, IntrospectedTable>();
   const folded = new Map<string, IntrospectedTable>();
   for (const relation of relations) {

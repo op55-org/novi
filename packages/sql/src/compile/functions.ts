@@ -92,11 +92,20 @@ function storedComparison(value: Compiled, other: Compiled, operator: Comparison
 }
 
 /**
- * Text read from a stored type, equal to a constant or to a column stored
- * alike, compared as stored (`StoredText`), so the engine can use the
- * column's indexes. Undefined where it must be compared as text.
+ * A column read from a stored type, equal to a constant or to a column
+ * stored alike, compared as stored (`StoredText`, and `StoredRead` with a
+ * `key`), so the engine can use the column's indexes. Undefined where it
+ * must be compared as read.
  */
 function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
+  const own = value.storedRead;
+  if (
+    own?.key !== undefined &&
+    other.storedRead !== undefined &&
+    other.storedRead.key === own.key
+  ) {
+    return sql`(${own.column} = ${other.storedRead.column})`;
+  }
   const text = value.storedText;
   if (text === undefined) return undefined;
   const same = other.storedText;
@@ -133,19 +142,29 @@ const notEqual: FunctionWriter = (context) => {
 /**
  * `value IN (…)`, split into several joined by `OR` past the dialect's
  * longest list. The missing constant in the list matches a missing value.
- * Text read from a stored type compares each value as one value is
- * compared (`storedEquality`), so the engine can still use the column.
+ * A column read from a stored type that compares each value as stored its
+ * own way (`StoredText`, or a `StoredRead` that is not equal as stored)
+ * compares each value as one value is compared, so the engine can still
+ * use the column.
  */
 const inList: FunctionWriter = (context) => {
   const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
   const missing = all.some(isNull);
   const values = all.filter((value) => !isNull(value));
   const parts: Sql[] = [];
+  const read = subject.storedRead;
   if (subject.time !== undefined) {
     for (const value of values) parts.push(context.time.compare("=", subject, value));
-  } else if (subject.storedText !== undefined) {
+  } else if (
+    subject.storedText !== undefined ||
+    (read?.compare !== undefined && read.equalsAsStored !== true)
+  ) {
     for (const value of values) {
-      parts.push(storedEquality(subject, value) ?? sql`(${subject.sql} = ${value.sql})`);
+      parts.push(
+        storedEquality(subject, value) ??
+          storedComparison(subject, value, "=") ??
+          sql`(${subject.sql} = ${value.sql})`,
+      );
     }
   } else {
     // Constants are compared with a column as stored where that is the same (`StoredRead`).

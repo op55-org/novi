@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Collected } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
+import type { ClaimedWrite } from "./claims.ts";
 
 /**
  * Results kept for data sources that allow it (a cache lifetime set on the
@@ -14,7 +15,9 @@ import type { ColumnDecoding } from "@novi/core";
  *   tables or fields, and kept in the database, so every server sees it:
  *   a cached `SELECT *` is not served after its table changed);
  * - the statement's text and its bound values, which include each row
- *   policy as applied (user attributes become bound values);
+ *   policy as applied (user attributes become bound values), with what
+ *   each value stands for (a date and text of the same characters bind
+ *   differently);
  * - the policies as applied, again, so the key says what it covers even
  *   for a statement that would read them some other way;
  * - the report and source time zones and the week start;
@@ -37,6 +40,8 @@ export interface CacheKeyParts {
   metadataGeneration: number;
   text: string;
   params: readonly unknown[];
+  /** What each value stands for, which decides how the source binds it. */
+  kinds: readonly string[];
   /** Each table's row policy as applied, by table. */
   policies: Readonly<Record<string, unknown>>;
   reportTimeZone: string;
@@ -68,8 +73,14 @@ export interface EntryMeta {
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds: when it expires, for a store in this server's memory. */
   expiresAt: number;
+  /**
+   * The part of its source's cache lifetime it lives (`expirySpread`): a
+   * store in the application database sets its expiry from the lifetime the
+   * database holds when it is written, by the database's clock.
+   */
+  spread: number;
   /**
    * `cache`: served to later runs until it expires. `handover`: kept only
    * for the runs on other servers waiting for it, never served as cached.
@@ -105,9 +116,17 @@ export interface ResultStore {
   read(entry: StoredEntry): Promise<CachedResult | null>;
   /**
    * Keeps a result for `key`, replacing the cached one (for `kind: "cache"`).
-   * Returns the entry, or null when it was not kept (too large, or the store failed).
+   * Returns the entry, or null when it was not kept (too large, or the store
+   * failed). With `claim`, the result is kept only while the claim holds,
+   * in one transaction with ending the claim; when it no longer holds,
+   * nothing is kept and `ClaimLost` is thrown.
    */
-  write(key: string, result: CachedResult, meta: EntryMeta): Promise<StoredEntry | null>;
+  write(
+    key: string,
+    result: CachedResult,
+    meta: EntryMeta,
+    claim?: ClaimedWrite,
+  ): Promise<StoredEntry | null>;
   /**
    * An entry by its id, for runs that waited on another server's execution
    * of the statement whose cache key is `key`.
@@ -115,6 +134,8 @@ export interface ResultStore {
   handed(id: string, key: string): Promise<StoredEntry | null>;
   /** Removes every entry of a data source. */
   forget(datasourceId: string): Promise<void>;
+  /** Ends its background work; waits for what is under way. */
+  stop(): Promise<void>;
   /** Bytes it holds in this server's memory, about. */
   readonly memoryBytes: number;
 }
@@ -225,6 +246,8 @@ export class MemoryResultStore implements ResultStore {
     this.#entries.clear();
     this.#bytes = 0;
   }
+
+  async stop(): Promise<void> {}
 }
 
 /** About how many bytes a collected result takes in memory. */
@@ -243,14 +266,20 @@ function resultBytes(collected: Collected): number {
 }
 
 /**
- * When an entry of a source with a cache lifetime of `ttlSeconds`, computed
- * at `computedAt`, expires: the lifetime less a random part of up to 5% of
- * it, so the cards of a dashboard computed together do not all expire at
- * the same moment. Never later than the lifetime.
+ * The part of its source's cache lifetime an entry lives: the whole less a
+ * random part of up to 5%, so the cards of a dashboard computed together do
+ * not all expire at the same moment. Never more than the whole.
  */
-export function expiryOf(computedAt: number, ttlSeconds: number, random = Math.random()): number {
-  const lifetime = ttlSeconds * 1000;
-  return computedAt + Math.round(lifetime * (1 - 0.05 * random));
+export function expirySpread(random = Math.random()): number {
+  return 1 - 0.05 * random;
+}
+
+/**
+ * When an entry of a source with a cache lifetime of `ttlSeconds`, computed
+ * at `computedAt`, expires, living `spread` of the lifetime.
+ */
+export function expiryOf(computedAt: number, ttlSeconds: number, spread = expirySpread()): number {
+  return computedAt + Math.round(ttlSeconds * 1000 * spread);
 }
 
 /**

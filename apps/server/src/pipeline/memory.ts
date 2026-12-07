@@ -51,19 +51,26 @@ export class ResultMemory {
   /**
    * Reserves `bytes` (at most the whole limit), waiting while there is no
    * room. Aborting `signal` while waiting gives up with `query-cancelled`;
-   * waiting too long, with `rate-limited`.
+   * waiting too long, with `rate-limited`. `waitUntil` (as
+   * `performance.now()`) ends the wait sooner, for a run that already
+   * waited for its turn.
    */
-  async reserve(bytes: number, signal: AbortSignal): Promise<MemoryHold> {
+  async reserve(bytes: number, signal: AbortSignal, waitUntil?: number): Promise<MemoryHold> {
     if (signal.aborted) throw new NoviError("query-cancelled", "The query was cancelled.");
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
     if (this.#waiting.length === 0 && this.#held + wanted <= this.#limit) return this.#hold(wanted);
+    const waitMs = Math.min(
+      this.#waitMs,
+      (waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
+    );
+    if (waitMs <= 0) throw busy(this.#waitMs);
     return new Promise<MemoryHold>((resolve, reject) => {
       const waiter: Waiter = {
         bytes: wanted,
         resolve,
         reject,
         signal,
-        timer: setTimeout(() => this.#leave(waiter, busy(this.#waitMs)), this.#waitMs),
+        timer: setTimeout(() => this.#leave(waiter, busy(this.#waitMs)), waitMs),
         onAbort: () =>
           this.#leave(waiter, new NoviError("query-cancelled", "The query was cancelled.")),
       };

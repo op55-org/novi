@@ -1,9 +1,17 @@
-import type { Expr } from "@novi/core";
-import { call, col, lit } from "@novi/core";
-import { resolveRelativeTimes } from "@novi/query";
+import type {
+  Expr,
+  NativeQuery,
+  QueryColumn,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+} from "@novi/core";
+import { call, col, lit, metadataFrom } from "@novi/core";
+import { describe as describeQuery, resolve, resolveRelativeTimes } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Engine, openEngines } from "./engines.ts";
-import { type EngineId, tableQuery } from "./fixtures.ts";
+import { compile, renderNative } from "../src/index.ts";
+import { decode, type Engine, openEngines } from "./engines.ts";
+import { DATASOURCE, type EngineId, nativeTable, SCHEMAS, tableQuery } from "./fixtures.ts";
 import { everywhere, utc } from "./harness.ts";
 
 /**
@@ -384,5 +392,251 @@ describe("relative dates", () => {
       { reportTimeZone: NY },
     );
     expect(rows).toEqual([[3], [4], [5]]);
+  });
+});
+
+describe("times the server holds that name no day", () => {
+  /**
+   * Where its SQL mode lets it, a MySQL or MariaDB server holds the zero
+   * date, a zero month or day, and a day the month does not have. None is a
+   * day, so each is missing wherever a question reads the column: shown,
+   * counted, found by "is missing", filtered, and grouped, through a
+   * table, a hand-written question, a saved question, and a field filter.
+   */
+  const TABLE = "no_days";
+  const ROWS: [number, string | null, string | null, string | null][] = [
+    [1, "2024-05-10", "2024-05-10 10:00:00", "2024-05-10 10:00:00"],
+    [2, "0000-00-00", "0000-00-00 00:00:00", "0000-00-00 00:00:00"],
+    [3, "2024-00-10", "2024-00-10 12:00:00", null],
+    [4, "2024-05-00", "2024-05-00 01:00:00", null],
+    [5, "2024-02-31", "2024-02-31 10:00:00", null],
+    [6, "2023-02-29", "2023-02-29 00:00:00", null],
+    [7, "0000-05-10", "0000-05-10 00:00:00", null],
+    [8, null, null, null],
+    [9, "2024-02-29", "2024-02-29 00:00:00", "2024-02-29 00:00:00"],
+  ];
+  /** The rows each column holds a day in. */
+  const DAYS = [1, 9];
+  const COLUMNS: [string, "date" | "datetime", string, "date" | "local" | "instant"][] = [
+    ["day", "date", "date", "date"],
+    ["wall", "datetime", "datetime(3)", "local"],
+    ["at", "datetime", "timestamp(3)", "instant"],
+  ];
+  const holding = () =>
+    engines.filter((engine) => engine.id === "mariadb" || engine.id === "mysql");
+
+  beforeAll(async () => {
+    for (const engine of holding()) {
+      const table = nativeTable(engine, TABLE);
+      const mode = String(engine.dialect.session?.settings?.sql_mode ?? "");
+      await engine.raw("SET SESSION sql_mode = 'ALLOW_INVALID_DATES'", []);
+      await engine.raw(
+        `CREATE TABLE ${table} (id INT, ${COLUMNS.map(([name, , type]) => `${name} ${type} NULL`).join(", ")})`,
+        [],
+      );
+      for (const row of ROWS) await engine.raw(`INSERT INTO ${table} VALUES (?, ?, ?, ?)`, row);
+      await engine.raw("SET SESSION sql_mode = ?", [mode]);
+    }
+  });
+
+  const relation = (engine: EngineId): RelationInfo => ({
+    schema: SCHEMAS[engine],
+    name: TABLE,
+    displayName: TABLE,
+    columns: [
+      ["id", "integer", "int", null] as const,
+      ...COLUMNS.map(([name, type, sql, storage]) => [name, type, sql, storage] as const),
+    ].map(([name, baseType, databaseType, temporalStorage]) => ({
+      name,
+      displayName: name,
+      baseType,
+      databaseType,
+      semanticType: null,
+      temporalStorage,
+      primaryKey: false,
+      foreignKey: null,
+      visibility: "visible",
+      display: null,
+      fingerprint: null,
+    })),
+  });
+
+  type Through = "table" | "native question" | "saved question";
+
+  /** One step over the table, read as `through`: its rows as the engine gives them, and decoded. */
+  async function ask(engine: Engine, stage: Stage, through: Through) {
+    const own = relation(engine.id);
+    const native: NativeQuery = {
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      text: `select * from ${nativeTable(engine, TABLE)}`,
+      tags: [],
+    };
+    // A hand-written question's columns, as the driver names their types.
+    const columns: QueryColumn[] = own.columns.map((column) => ({
+      name: column.name,
+      displayName: column.name,
+      baseType: column.baseType,
+      kind: "raw",
+      role: "dimension",
+      databaseType: (column.databaseType ?? "").replace(/\(\d\)$/, ""),
+    }));
+    const metadata = metadataFrom([own], { native: { name: "Native", columns } });
+    const query = (source: StructuredQuery["source"], stages: Stage[]): StructuredQuery => ({
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source,
+      stages,
+    });
+    const table = { type: "table" as const, schema: SCHEMAS[engine.id], table: TABLE };
+    const savedQuery = query(table, [{}]);
+    const saved = resolve(savedQuery, metadata);
+    const outer =
+      through === "table"
+        ? query(table, [stage])
+        : query(
+            { type: "question", questionId: through === "saved question" ? "saved" : "native" },
+            [stage],
+          );
+    const savedColumns = describeQuery(savedQuery, metadata);
+    const resolved = resolve(
+      outer,
+      metadataFrom([own], {
+        native: { name: "Native", columns },
+        saved: { name: "Saved", columns: savedColumns },
+      }),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const compiled = compile(resolved, engine.dialect, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      questions: {
+        native: { type: "native", query: native, values: {} },
+        saved: { type: "structured", resolved: saved },
+      },
+    });
+    const raw = await engine.raw(compiled.request.text, compiled.request.params);
+    const decoded = raw.map((row) =>
+      row.map((value, index) =>
+        decode(value, compiled.decoding[index] ?? { baseType: "unknown" }, {
+          reportTimeZone: "UTC",
+          sourceTimeZone: "UTC",
+        }),
+      ),
+    );
+    return { raw, decoded };
+  }
+
+  const ids = (rows: unknown[][]) => rows.map((row) => Number(row[0]));
+  const others = ROWS.map(([id]) => id).filter((id) => !DAYS.includes(id));
+
+  it.each(["table", "native question", "saved question"] as const)(
+    "are missing read through a %s",
+    async (through) => {
+      for (const engine of holding()) {
+        for (const [name, type] of COLUMNS) {
+          const x = col(name);
+          const day = (text: string) => lit(text, type === "date" ? "date" : "datetime");
+          const label = { engine: engine.id, column: name };
+          const shown = await ask(
+            engine,
+            { fields: [col("id"), x], orderBy: [{ by: col("id"), direction: "asc" }] },
+            through,
+          );
+          expect({
+            ...label,
+            present: shown.raw.filter((row) => row[1] !== null).map((row) => Number(row[0])),
+          }).toEqual({ ...label, present: DAYS });
+          const counted = await ask(
+            engine,
+            { aggregations: [{ name: "n", expr: call("count", [x]) }] },
+            through,
+          );
+          expect({ ...label, counted: Number(counted.raw[0]?.[0]) }).toEqual({
+            ...label,
+            counted: DAYS.length,
+          });
+          const filtered = async (filter: Expr) =>
+            ids(
+              (
+                await ask(
+                  engine,
+                  {
+                    filters: [filter],
+                    fields: [col("id")],
+                    orderBy: [{ by: col("id"), direction: "asc" }],
+                  },
+                  through,
+                )
+              ).raw,
+            );
+          expect({ ...label, missing: await filtered(call("is-null", [x])) }).toEqual({
+            ...label,
+            missing: others,
+          });
+          expect({ ...label, before: await filtered(call("<", [x, day("2025-01-01")])) }).toEqual({
+            ...label,
+            before: DAYS,
+          });
+          expect({
+            ...label,
+            february: await filtered(
+              call("between", [x, lit("2024-02-01", "date"), lit("2024-02-29", "date")]),
+            ),
+          }).toEqual({ ...label, february: [9] });
+          const years = await ask(
+            engine,
+            {
+              breakouts: [{ name: "y", expr: call("time-bucket", [x], { unit: "year" }) }],
+              aggregations: [{ name: "n", expr: call("count", []) }],
+            },
+            through,
+          );
+          expect({ ...label, years: years.decoded }).toEqual({
+            ...label,
+            years: [
+              [utc("2024-01-01T00:00:00Z"), DAYS.length],
+              [null, ROWS.length - DAYS.length],
+            ],
+          });
+        }
+      }
+    },
+  );
+
+  it("are missing to a hand-written question's field filter", async () => {
+    for (const engine of holding()) {
+      for (const [name] of COLUMNS) {
+        const query: NativeQuery = {
+          type: "native",
+          version: 1,
+          datasourceId: DATASOURCE,
+          text: `select id from ${nativeTable(engine, TABLE)} t where {{when}} order by id`,
+          tags: [
+            {
+              name: "when",
+              kind: "field-filter",
+              type: "date-range",
+              field: { schema: SCHEMAS[engine.id], table: TABLE, column: name, alias: "t" },
+            },
+          ],
+        };
+        const info = relation(engine.id).columns.find((column) => column.name === name);
+        const rendered = renderNative(
+          query,
+          { when: { type: "absolute", from: "2024-02-01", to: "2024-02-29" } },
+          engine.dialect,
+          { reportTimeZone: "UTC", weekStart: 1, now: Date.now(), field: () => info },
+        );
+        const rows = await engine.raw(rendered.text, rendered.params);
+        expect({ engine: engine.id, column: name, ids: ids(rows) }).toEqual({
+          engine: engine.id,
+          column: name,
+          ids: [9],
+        });
+      }
+    }
   });
 });

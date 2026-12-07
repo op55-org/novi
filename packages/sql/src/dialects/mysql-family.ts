@@ -1,4 +1,4 @@
-import { formatLocal } from "@novi/core";
+import { type BaseType, formatLocal } from "@novi/core";
 import {
   binWriter,
   likePattern,
@@ -12,7 +12,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
-  StoredText,
+  StoredRead,
   TextMatch,
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -51,7 +51,7 @@ import {
  * clock. Instants reach the driver as ISO text with `Z`.
  *
  * Text is compared, grouped, and sorted by its code points, whatever a
- * column's collation (`storedText`): each text column is read as `utf8mb4`
+ * column's collation (`storedRead`): each text column is read as `utf8mb4`
  * under the product's binary collation without padding, and the session's
  * own collation is that one, so constants compare the same way. A filter
  * for one value still compares the stored column first, so its index
@@ -77,6 +77,12 @@ export interface MysqlProduct {
    * times grows the statement by a step, not a multiple.
    */
   convertible(instant: Sql): Sql;
+  /**
+   * The last instant `CONVERT_TZ` converts with a named zone, to the
+   * second, as the server running the statement has it. Both products'
+   * range starts at `FIRST_CONVERTIBLE`.
+   */
+  lastConvertible: Sql;
   /** A `utf8mb4` collation that orders by code point and keeps trailing spaces. */
   binaryCollation: string;
   /** A `utf8mb4` collation whose `LOWER` and `UPPER` map case by fixed tables. */
@@ -101,6 +107,9 @@ export function regex(pattern: string): string {
 }
 
 const zone = (name: string): Sql => param(name, "zone");
+
+/** The first instant either product converts with a named zone (`CONVERT_TZ`). */
+const FIRST_CONVERTIBLE = raw("CAST('1970-01-01 00:00:01' AS DATETIME(6))");
 const datetime = (value: Sql): Sql => sql`CAST(${value} AS DATETIME(6))`;
 const EPOCH = raw("CAST('1970-01-01 00:00:00' AS DATETIME(6))");
 
@@ -127,6 +136,33 @@ const DOUBLE_MAX_DIGITS = "17976931348623157";
 
 /** The offset at the end of ISO text, as `firstMatch` finds it. */
 const OFFSET = "(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$";
+
+/** A text type's character set and collation, as the driver writes them into its database type. */
+const TEXT_TYPE =
+  /^(?:(?:var)?char|(?:tiny|medium|long)?text|enum|set)\b(?:.*\bcharacter set (\w+))?(?:.*\bcollate (\w+))?/i;
+
+/**
+ * Binary collations without padding, under which stored text is equal
+ * exactly when its characters are: MariaDB's `_nopad_bin` collations and
+ * MySQL's `utf8mb4_0900_bin`. Other `_bin` collations ignore trailing spaces.
+ */
+const NO_PAD_BINARY = /(?:_nopad_bin|^utf8mb4_0900_bin)$/i;
+
+/** The types that hold a calendar day, which the server may hold with no day named. */
+const DATE_TYPE = /^(?:date|datetime|timestamp)\b/i;
+
+/**
+ * Whether a stored `DATE`, `DATETIME`, or `TIMESTAMP` names a day: a year
+ * from 1, a month, and a day the month has. Where the SQL mode allows, the
+ * server holds the zero date (`0000-00-00`), a zero month or day
+ * (`2024-00-10`), and, with `ALLOW_INVALID_DATES`, a day the month does not
+ * have (`2024-02-31`); each reads its parts as stored. `LAST_DAY` gives a
+ * month's last day by the calendar, or missing for a month it cannot read,
+ * so any part missing makes the whole false. The driver checks the same
+ * of a value it reads (`namesADay` in the family's driver).
+ */
+const namesADay = (value: Sql): Sql =>
+  sql`(YEAR(${value}) >= 1 AND MONTH(${value}) >= 1 AND DAY(${value}) >= 1 AND DAY(${value}) <= DAY(LAST_DAY(${value})))`;
 
 /**
  * Builds the dialect of one product. Everything here runs with the same
@@ -155,17 +191,23 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * (`later`): each found with a conversion from UTC, the direction both
    * products document, so neither relies on what a conversion from a zone
    * gives at a clock change. Offsets are whole seconds in the time zone
-   * tables. Both are missing where an offset is outside the range the
-   * server converts, rather than read on UTC's clock.
+   * tables. A day before or after that is past an end of the range the
+   * server converts is probed at that end instead, which no change lies
+   * beyond for the server: a reading near an end is still read, and one
+   * past it is missing where it is read (`fromLocal`, `shownLocal`).
    */
   function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
     const at = zone(name);
-    const read = (day: Sql) => {
-      const probe = product.convertible(sql`(${local} ${day} INTERVAL 1 DAY)`);
+    const read = (probe: Sql) => {
       const offset = sql`TIMESTAMPDIFF(SECOND, ${probe}, CONVERT_TZ(${probe}, '+00:00', ${at}))`;
       return sql`(${local} - INTERVAL ${offset} SECOND)`;
     };
-    return { earlier: read(raw("-")), later: read(raw("+")) };
+    const before = product.convertible(sql`(${local} - INTERVAL 1 DAY)`);
+    const after = product.convertible(sql`(${local} + INTERVAL 1 DAY)`);
+    return {
+      earlier: read(sql`COALESCE(${before}, ${FIRST_CONVERTIBLE})`),
+      later: read(sql`COALESCE(${after}, ${product.lastConvertible})`),
+    };
   }
 
   /**
@@ -175,13 +217,16 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * reading again and the offset a day before does not (the reading is
    * after a change that day); otherwise the offset before stands, which
    * is the first instant of a reading shown twice and reads a skipped
-   * reading with the offset before the change.
+   * reading with the offset before the change. Missing where that instant
+   * is outside the range the server converts.
    */
   function fromLocal(local: Sql, name: string): Sql {
     if (name === "UTC") return local;
     const { earlier, later } = readWithOffsets(local, name);
     const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
-    return sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`;
+    return product.convertible(
+      sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`,
+    );
   }
 
   /**
@@ -194,8 +239,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    */
   function shownLocal(local: Sql, name: string): Sql {
     const { earlier, later } = readWithOffsets(local, name);
-    const at = zone(name);
-    return sql`(CASE WHEN CONVERT_TZ(${later}, '+00:00', ${at}) = ${local} THEN ${local} ELSE CONVERT_TZ(${earlier}, '+00:00', ${at}) END)`;
+    return sql`(CASE WHEN ${toLocal(later, name)} = ${local} THEN ${local} ELSE ${toLocal(earlier, name)} END)`;
   }
 
   /**
@@ -331,10 +375,6 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     }),
   };
 
-  /** A text type's character set and collation, as the driver writes them into its database type. */
-  const textType =
-    /^(?:(?:var)?char|(?:tiny|medium|long)?text|enum|set)\b(?:.*\bcharacter set (\w+))?(?:.*\bcollate (\w+))?/i;
-
   /**
    * Every text column (`CHAR`, `VARCHAR`, the `TEXT`s, `ENUM`, `SET`) read
    * as `utf8mb4` by code point (`asText`): compared, grouped, sorted, and
@@ -344,10 +384,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * column first, so its index serves it, then the text exactly; the
    * column's character set and collation (from its database type) make
    * the value comparable with it, so text it cannot hold is unequal,
-   * never an error.
+   * never an error. Columns under one binary collation without padding
+   * are equal exactly when their text is, so a join of two compares them
+   * as stored.
    */
-  function storedText(column: Sql, databaseType: string): StoredText | undefined {
-    const found = textType.exec(databaseType);
+  function textRead(column: Sql, databaseType: string): StoredRead | undefined {
+    const found = TEXT_TYPE.exec(databaseType);
     if (found === null) return undefined;
     const text = asText(column);
     const [, charset, collation] = found;
@@ -359,15 +401,66 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     return {
       sql: text,
       column,
-      equals: (value) => sql`(${column} = ${stored(value)} AND ${text} = ${value})`,
+      key: NO_PAD_BINARY.test(collation) ? `${charset} ${collation}`.toLowerCase() : undefined,
+      compare: (operator, constant) =>
+        operator === "="
+          ? sql`(${column} = ${stored(constant.sql)} AND ${text} = ${constant.sql})`
+          : sql`(${text} ${raw(operator)} ${constant.sql})`,
     };
+  }
+
+  /**
+   * How a stored column is read (`Dialect.storedRead`): text by code point
+   * (`textRead`); a number offered as true or false (`TINYINT(1)`,
+   * `BIT(1)`) as "not zero", so -1 and 2 are the true that 1 is wherever
+   * the question reads them, and missing stays missing; and a `DATE`,
+   * `DATETIME`, or `TIMESTAMP` that names no day as missing
+   * (`namesADay`). A filter for false compares the stored number with
+   * zero, and one on a time compares the stored column and checks the day
+   * beside it, so indexes still serve both.
+   */
+  function storedRead(
+    column: Sql,
+    stored: { baseType: BaseType; databaseType: string | undefined },
+  ): StoredRead | undefined {
+    const type = stored.databaseType;
+    if (stored.baseType === "string")
+      return type === undefined ? undefined : textRead(column, type);
+    if (stored.baseType === "boolean") {
+      const read = sql`(${column} <> 0)`;
+      return {
+        sql: read,
+        column,
+        compare: (operator, constant) => {
+          const value = constant.literal?.value;
+          if (operator === "=" && typeof value === "boolean") {
+            return value ? read : sql`(${column} = 0)`;
+          }
+          return sql`(${read} ${raw(operator)} ${constant.sql})`;
+        },
+      };
+    }
+    if (
+      (stored.baseType === "date" || stored.baseType === "datetime") &&
+      type !== undefined &&
+      DATE_TYPE.test(type)
+    ) {
+      const present = namesADay(column);
+      return { sql: sql`(CASE WHEN ${present} THEN ${column} END)`, column, present };
+    }
+    return undefined;
   }
 
   const dialect: Dialect = {
     id: product.id,
     displayName: product.displayName,
     maxParams: 65_535,
-    // A derived table with a LIMIT is never merged into the query around it.
+    // A derived table with a LIMIT is never merged into the query around it:
+    // it is materialized, as both products do with any they do not merge.
+    // MariaDB 10.6 has no hint for one derived table (NO_MERGE arrives in
+    // 12.1, and `derived_merge=off` would materialize every derived table of
+    // the statement, row policies' too); MySQL's NO_MERGE is written in the
+    // query around it, where a fence is not, and materializes as well.
     fence: "LIMIT 18446744073709551615",
     maxInList: 65_535,
     joinStrategies: new Set(["left", "inner", "right"]),
@@ -492,7 +585,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     // `(c0 IS NULL)` reads an input's column c0 before the select's alias, and
     // MariaDB refuses an aggregate's alias there.
     orderByOutputs: "expression",
-    storedText,
+    storedRead,
     // Exact operands would divide with a limited scale (`div_precision_increment`).
     divide: (a, b) => guardedDivide(sql`CAST(${a} AS DOUBLE)`, sql`CAST(${b} AS DOUBLE)`),
     intDivide: (a, b) => sql`(${a} DIV ${b})`,

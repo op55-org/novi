@@ -40,18 +40,24 @@ async function valueOn(expr: Expr) {
 const RECENT = /[\u1c89\u1c8a\u2c2f\u2c5f\ua7c0-\ua7ff]/u;
 
 /**
- * Letters the case tables of an engine's collation leave as they are: MySQL
- * maps case by Unicode 9.0's tables and MariaDB by 5.2's (the newest each
- * has on every version Novi supports), so a letter Unicode gave a case
- * later, or whose other case is one, keeps its case there. Each list is
- * the letters whose simple mappings differ between that Unicode version
- * and Node's.
+ * The differences in case, not agreement: every character of the shared
+ * case tables (`case.ts`, Unicode's simple mappings as the Node that runs
+ * Novi has them) that MySQL or MariaDB maps otherwise, and no other. Each
+ * maps case by the tables of a collation fixed by name: MySQL by Unicode
+ * 9.0's, MariaDB by 5.2's, the newest each has on every version Novi
+ * supports. A letter Unicode gave a case later, or whose other case is
+ * one, keeps its case there: MariaDB leaves `Ɦ` (Unicode 6.1) as it is, so
+ * `contains("Ɦ", "ɦ")` ignoring case is false; MySQL leaves Georgian's
+ * `ა` as it is (its capital arrived in Unicode 11). MariaDB's list is what
+ * a MariaDB 10.6 server gives; MySQL's is worked out from the Unicode
+ * versions each letter's case arrived in, and checked only on a MySQL
+ * server. A newer Node, with newer tables, adds letters to both.
  */
-const OLDER_TABLES: Partial<Record<EngineId, RegExp>> = {
+const CASE_DIFFERENCES: Partial<Record<EngineId, RegExp>> = {
   mariadb:
-    /[\u019b\u025c\u0261\u0264-\u0266\u026a\u026c\u0282\u0287\u029d\u029e\u037f\u03f3\u0526-\u052f\u10c7\u10cd\u10d0-\u10fa\u10fd-\u10ff\u13a0-\u13f5\u13f8-\u13fd\u1c80-\u1c8a\u1c90-\u1cba\u1cbd-\u1cbf\u1d8e\u2c2f\u2c5f\u2cf2\u2cf3\u2d27\u2d2d\ua660\ua661\ua698-\ua69b\ua78d\ua790-\ua794\ua796-\ua7ae\ua7b0-\ua7dc\ua7f5\ua7f6\uab53\uab70-\uabbf]/u,
+    /[\u019b\u025c\u0261\u0264-\u0266\u026a\u026c\u0282\u0287\u029d\u029e\u037f\u03f3\u0526-\u052f\u10c7\u10cd\u10d0-\u10fa\u10fd-\u10ff\u13a0-\u13f5\u13f8-\u13fd\u1c80-\u1c8a\u1c90-\u1cba\u1cbd-\u1cbf\u1d8e\u2c2f\u2c5f\u2cf2\u2cf3\u2d27\u2d2d\ua660\ua661\ua698-\ua69b\ua78d\ua790-\ua794\ua796-\ua7ae\ua7b0-\ua7dc\ua7f5\ua7f6\uab53\uab70-\uabbf\u{104b0}-\u{104d3}\u{104d8}-\u{104fb}\u{10570}-\u{105bc}\u{10c80}-\u{10cb2}\u{10cc0}-\u{10cf2}\u{10d50}-\u{10d85}\u{118a0}-\u{118df}\u{16e40}-\u{16e7f}\u{16ea0}-\u{16ed3}\u{1e900}-\u{1e943}]/u,
   mysql:
-    /[\u019b\u0264\u0282\u10d0-\u10fa\u10fd-\u10ff\u1c89\u1c8a\u1c90-\u1cba\u1cbd-\u1cbf\u1d8e\u2c2f\u2c5f\ua794\ua7b8-\ua7dc\ua7f5\ua7f6]/u,
+    /[\u019b\u0264\u0282\u10d0-\u10fa\u10fd-\u10ff\u1c89\u1c8a\u1c90-\u1cba\u1cbd-\u1cbf\u1d8e\u2c2f\u2c5f\ua794\ua7b8-\ua7dc\ua7f5\ua7f6\u{10570}-\u{105bc}\u{10d50}-\u{10d85}\u{16e40}-\u{16e7f}\u{16ea0}-\u{16ed3}]/u,
 };
 
 const mappings = new Map<CharTable, Map<string, string>>();
@@ -127,41 +133,104 @@ describe("part of text", () => {
   });
 });
 
+/** `lower` and `upper` of each character, as `engine` maps it. */
+async function caseOn(engine: Engine, chars: readonly string[]): Promise<[string, string][]> {
+  const mapped: [string, string][] = [];
+  // In slices, to keep each statement's text small.
+  for (let start = 0; start < chars.length; start += 500) {
+    const slice = chars.slice(start, start + 500);
+    const text = slice.join(" ");
+    const query = tableQuery(engine.id, "events", {
+      custom: [
+        { name: "lower", expr: call("lower", [lit(text)]) },
+        { name: "upper", expr: call("upper", [lit(text)]) },
+      ],
+      filters: [call("=", [col("id"), lit(1)])],
+      fields: [
+        { type: "custom", name: "lower" } as never,
+        { type: "custom", name: "upper" } as never,
+      ],
+    });
+    const compiled = compileFor(engine, query);
+    const rows = await run(engine, compiled.request, compiled.decoding, {
+      reportTimeZone: "UTC",
+      sourceTimeZone: "UTC",
+    });
+    const [lower, upper] = (tidy(rows)[0] ?? []).map((value) => String(value).split(" "));
+    for (let index = 0; index < slice.length; index++) {
+      mapped.push([lower?.[index] ?? "", upper?.[index] ?? ""]);
+    }
+  }
+  return mapped;
+}
+
 describe("case", () => {
-  it("maps every cased character by the shared case tables on every engine", async () => {
+  it("maps every cased letter by the shared case tables, on every engine that uses them", async () => {
     expect(CASED.length).toBeGreaterThan(2000);
     const lowers = lowerTable();
     const uppers = upperTable();
-    for (const engine of engines) {
-      const older = OLDER_TABLES[engine.id];
-      const letters = CASED.filter((char) => {
-        const all = char + mapped(char, lowers) + mapped(char, uppers);
-        return older === undefined || !older.test(all);
+    for (const engine of engines.filter((each) => CASE_DIFFERENCES[each.id] === undefined)) {
+      const got = await caseOn(engine, CASED);
+      expect({ engine: engine.id, mapped: got }).toEqual({
+        engine: engine.id,
+        mapped: CASED.map((char) => [mapped(char, lowers), mapped(char, uppers)]),
       });
-      // In slices, to keep each statement's text small.
-      for (let start = 0; start < letters.length; start += 500) {
-        const text = letters.slice(start, start + 500).join(" ");
-        const query = tableQuery(engine.id, "events", {
-          custom: [
-            { name: "lower", expr: call("lower", [lit(text)]) },
-            { name: "upper", expr: call("upper", [lit(text)]) },
-          ],
-          filters: [call("=", [col("id"), lit(1)])],
-          fields: [
-            { type: "custom", name: "lower" } as never,
-            { type: "custom", name: "upper" } as never,
-          ],
-        });
-        const compiled = compileFor(engine, query);
-        const rows = await run(engine, compiled.request, compiled.decoding, {
-          reportTimeZone: "UTC",
-          sourceTimeZone: "UTC",
-        });
-        expect({ engine: engine.id, rows: tidy(rows) }).toEqual({
-          engine: engine.id,
-          rows: [[mapped(text, lowers), mapped(text, uppers)]],
-        });
-      }
+    }
+  });
+
+  it("differs on MySQL and MariaDB in the letters listed, and in no others of the shared tables", async () => {
+    const lowers = lowerTable();
+    const uppers = upperTable();
+    const chars = [...new Set([...lowers.from, ...uppers.from, ...lowers.to, ...uppers.to])].sort(
+      (a, b) => (a.codePointAt(0) as number) - (b.codePointAt(0) as number),
+    );
+    for (const engine of engines) {
+      const listed = CASE_DIFFERENCES[engine.id];
+      if (listed === undefined) continue;
+      const got = await caseOn(engine, chars);
+      const differ = chars.filter((char, index) => {
+        const [lower, upper] = got[index] as [string, string];
+        return lower !== mapped(char, lowers) || upper !== mapped(char, uppers);
+      });
+      expect({ engine: engine.id, differ }).toEqual({
+        engine: engine.id,
+        differ: chars.filter((char) =>
+          listed.test(char + mapped(char, lowers) + mapped(char, uppers)),
+        ),
+      });
+    }
+  });
+
+  it("gives the documented examples of the differences", async () => {
+    for (const engine of engines) {
+      const listed = CASE_DIFFERENCES[engine.id];
+      const keeps = (char: string) => listed?.test(char) === true;
+      const ask = async (expr: Expr) => {
+        const rows = await run(
+          engine,
+          compileFor(
+            engine,
+            tableQuery(engine.id, "events", {
+              custom: [{ name: "v", expr }],
+              filters: [call("=", [col("id"), lit(1)])],
+              fields: [{ type: "custom", name: "v" } as never],
+            }),
+          ).request,
+          [{ baseType: "unknown" }],
+          { reportTimeZone: "UTC", sourceTimeZone: "UTC" },
+        );
+        return rows[0]?.[0];
+      };
+      const label = { engine: engine.id };
+      const hooked = await ask(call("contains", [lit("Ɦ"), lit("ɦ")]));
+      expect({ ...label, contains: Boolean(Number(hooked) || hooked === true) }).toEqual({
+        ...label,
+        contains: !keeps("Ɦ"),
+      });
+      expect({ ...label, upper: await ask(call("upper", [lit("ა")])) }).toEqual({
+        ...label,
+        upper: keeps("ა") ? "ა" : "Ა",
+      });
     }
   });
 

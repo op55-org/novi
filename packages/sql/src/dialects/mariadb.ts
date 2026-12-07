@@ -1,4 +1,4 @@
-import { sql } from "../sql.ts";
+import { raw, sql } from "../sql.ts";
 import { quoted } from "./common.ts";
 import { mysqlFamily } from "./mysql-family.ts";
 
@@ -22,6 +22,9 @@ export const mariadb = mysqlFamily({
   // so the first second of 1970 is outside too.
   convertible: (instant) =>
     sql`FROM_UNIXTIME(UNIX_TIMESTAMP(FROM_UNIXTIME(UNIX_TIMESTAMP(${instant} - INTERVAL 1 SECOND)) + INTERVAL 1 SECOND))`,
+  // FROM_UNIXTIME gives missing past the range's end: 2^32 - 1 seconds where
+  // the server takes them (11.5 and later, 64-bit), else 2^31 - 1.
+  lastConvertible: raw("COALESCE(FROM_UNIXTIME(4294967295), FROM_UNIXTIME(2147483647))"),
   // NO PAD, by code point.
   binaryCollation: "utf8mb4_nopad_bin",
   // Unicode 5.2's case tables: the newest every supported version has.

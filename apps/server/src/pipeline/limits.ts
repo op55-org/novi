@@ -123,6 +123,12 @@ export interface EnterOptions {
   signal: AbortSignal;
   /** Called once if the run has to wait for a place, before it waits. */
   onWait?: (() => void) | undefined;
+  /**
+   * When the run's wait for its turn ends, as `performance.now()`, if
+   * sooner than `queueWaitMs` from now: a run that already waited (on
+   * another run's execution) waits only what is left of its own time.
+   */
+  waitUntil?: number | undefined;
 }
 
 interface Waiter {
@@ -240,6 +246,15 @@ export class RunGate {
         throw this.#refusal("source");
       }
     }
+    const waitMs = Math.min(
+      this.#limits.queueWaitMs,
+      (options.waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
+    );
+    if (waitMs <= 0) {
+      // Its time to wait for a turn is spent: refused for the limit it would wait on.
+      if (holdsUser && user !== null) this.#giveUser(user);
+      throw this.#refusal(holdsUser || user === null ? "source" : "user");
+    }
     options.onWait?.();
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
@@ -259,7 +274,7 @@ export class RunGate {
               waiter,
               this.#refusal(waiter.holdsUser || user === null ? "source" : "user"),
             ),
-          this.#limits.queueWaitMs,
+          waitMs,
         ),
         onAbort: () => this.#leave(waiter, cancelled()),
       };

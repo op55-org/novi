@@ -5,6 +5,7 @@ import {
   bucketIsSpan,
   call,
   col,
+  formatLocal,
   lit,
   metadataFrom,
   parseTime,
@@ -12,7 +13,7 @@ import {
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, STATEMENT_TOO_LARGE } from "../src/index.ts";
+import { compile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
@@ -235,29 +236,19 @@ async function rowsOn(
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
-/**
- * The same rows from every engine, numbers as numbers. Engines in `except`
- * are not asked; with `refusable`, an engine may refuse the question as
- * too large to run, and is left out.
- */
+/** The same rows from every engine, numbers as numbers. Engines in `except` are not asked. */
 async function everywhere(
   table: Table,
   stage: StructuredQuery["stages"][number] | ((engine: EngineId) => StructuredQuery),
   zone: string,
   report = "UTC",
-  options: { except?: ReadonlySet<EngineId>; refusable?: boolean } = {},
+  options: { except?: ReadonlySet<EngineId> | undefined } = {},
 ): Promise<number[][]> {
   const found: { engine: EngineId; rows: number[][] }[] = [];
   for (const engine of engines) {
     if (options.except?.has(engine.id)) continue;
     const asked = typeof stage === "function" ? stage(engine.id) : stage;
-    let rows: Value[][];
-    try {
-      rows = await rowsOn(engine, table, asked, zone, report);
-    } catch (error) {
-      if (options.refusable && (error as Error).message === STATEMENT_TOO_LARGE) continue;
-      throw error;
-    }
+    const rows = await rowsOn(engine, table, asked, zone, report);
     found.push({ engine: engine.id, rows: rows.map((row) => row.map(Number)) });
   }
   const first = found[0]?.rows ?? [];
@@ -266,6 +257,9 @@ async function everywhere(
 }
 
 const byId = { fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" as const }] };
+
+/** Engines whose dialect names no fence (`Dialect.fence`). */
+const NO_FENCE: ReadonlySet<EngineId> = new Set(["redshift"]);
 const unchanged = (expr: Expr) => call("time-add", [expr, lit(0)], { unit: "minute" });
 
 describe("wall-clock readings in zones whose changes are not an hour (R2)", () => {
@@ -411,15 +405,23 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
         }
         chains.push({ name: `c${chains.length}`, steps });
       }
+      // Long chains: each move a step of its own, computed once.
+      for (const length of [5, 10]) {
+        const steps: [number, TimeUnit][] = [];
+        for (let step = 0; step < length; step++) {
+          steps.push([between(random, -3, 3), pick(random, UNITS)]);
+        }
+        chains.push({ name: `c${chains.length}`, steps });
+      }
       const expr = (steps: [number, TimeUnit][]): Expr =>
         steps.reduce<Expr>(
           (moved, [amount, unit]) => call("time-add", [moved, lit(amount)], { unit }),
           col("at"),
         );
-      // A chain a statement: on Redshift, MySQL, and MariaDB, where a reading is
-      // checked with conversions from UTC alone, each move by days binds the zone
-      // a dozen times and multiplies the statement by eight or nine, so a chain
-      // of four moves may be refused as too large to run there (R7).
+      // A chain a statement, each move computed once in a subquery of its
+      // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
+      // too large to run. Redshift names no fence, and its stand-in's planner
+      // merges the subqueries back: it is asked chains of up to four moves.
       for (const chain of chains) {
         const some = [chain];
         const rows = await everywhere(
@@ -431,7 +433,7 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
           },
           zone,
           zone,
-          { refusable: chain.steps.length >= 4 },
+          { except: chain.steps.length > 4 ? NO_FENCE : undefined },
         );
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
@@ -588,6 +590,131 @@ describe("times outside the range a server converts", () => {
           converted[index] ? startOf(parseTime(wall, "UTC") as number, "day", NY, 1) : null,
         ]),
       });
+    }
+  });
+});
+
+describe("times near the ends of the range a server converts", () => {
+  const FIRST = Date.parse("1970-01-01T00:00:01Z");
+  /**
+   * The range each engine converts with a named zone: MariaDB 10.6's ends
+   * at 2038-01-19 03:14:07 UTC, MySQL's (8.0.28 and later, 64-bit) at
+   * 3001-01-18 23:59:59. Other engines convert every instant here, and are
+   * asked at MariaDB's ends (ClickHouse's times end in 2299).
+   */
+  const RANGES: Partial<Record<EngineId, [number, number]>> = {
+    mariadb: [FIRST, Date.parse("2038-01-19T03:14:07.999Z")],
+    mysql: [FIRST, Date.parse("3001-01-18T23:59:59.999Z")],
+  };
+  const ends = (engine: EngineId) =>
+    RANGES[engine] ?? [FIRST, Date.parse("2038-01-19T03:14:07.999Z")];
+  const HOUR = 3_600_000;
+  /** Within two days of an end, either side. */
+  const AROUND = [
+    -47 * HOUR,
+    -24 * HOUR,
+    -12 * HOUR,
+    -HOUR,
+    -1000,
+    0,
+    1000,
+    HOUR,
+    12 * HOUR,
+    24 * HOUR,
+    47 * HOUR,
+  ];
+  /** A data source's zone and a report's, west and east of UTC. */
+  const PAIRS: [string, string][] = [
+    [NY, "Europe/Berlin"],
+    ["Europe/Berlin", NY],
+    ["Asia/Tokyo", "Pacific/Honolulu"],
+    ["Pacific/Honolulu", "Asia/Tokyo"],
+  ];
+
+  it("read a reading inside the range as core does, and only one outside it as missing", async () => {
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      const range = RANGES[engine.id] ?? [-Infinity, Infinity];
+      const instants = [first, last].flatMap((end) => AROUND.map((step) => end + step));
+      const rows = PAIRS.flatMap(([source], pair) =>
+        instants.map((at, index) => [
+          pair * 100 + index + 1,
+          formatLocal(at, source).replace("T", " "),
+        ]),
+      );
+      const types = TYPES[engine.id];
+      await engine.create(
+        "edges",
+        [
+          ["id", types.id],
+          ["wall", types.wall],
+        ],
+        rows,
+      );
+      const metadata = metadataFrom([relation(engine.id, "edges", "wall")]);
+      for (const [pair, [source, report]] of PAIRS.entries()) {
+        const resolved = resolve(
+          {
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: SCHEMAS[engine.id], table: "edges" },
+            stages: [
+              {
+                ...byId,
+                filters: [call("between", [col("id"), lit(pair * 100 + 1), lit(pair * 100 + 99)])],
+                custom: [
+                  // The reading as an instant, read on the report zone's clock, and its day there.
+                  {
+                    name: "instant",
+                    expr: call("time-add", [col("wall"), lit(0)], { unit: "minute" }),
+                  },
+                  {
+                    name: "reading",
+                    expr: call("time-add", [col("wall"), lit(0)], { unit: "day" }),
+                  },
+                  { name: "day", expr: call("time-bucket", [col("wall")], { unit: "day" }) },
+                ],
+                fields: [
+                  col("id"),
+                  { type: "custom", name: "instant" },
+                  { type: "custom", name: "reading" },
+                  { type: "custom", name: "day" },
+                ],
+              },
+            ],
+          },
+          metadata,
+        );
+        expect(resolved.diagnostics).toEqual([]);
+        const settings = { reportTimeZone: report, sourceTimeZone: source, weekStart: 1 as const };
+        const compiled = compile(resolved, engine.dialect, settings);
+        const got = await run(engine, compiled.request, compiled.decoding, settings);
+        const expected = instants.map((at, index) => {
+          const inside = at >= (range[0] as number) && at <= (range[1] as number);
+          return [
+            pair * 100 + index + 1,
+            ...(inside
+              ? [iso(at), iso(at), iso(startOf(at, "day", report, 1))]
+              : [null, null, null]),
+          ];
+        });
+        expect({
+          engine: engine.id,
+          source,
+          report,
+          rows: got.map((row) =>
+            row.map((value, column) =>
+              column === 0 ? Number(value) : value === null ? null : iso(Number(value)),
+            ),
+          ),
+        }).toEqual({
+          engine: engine.id,
+          source,
+          report,
+          rows: expected,
+        });
+      }
     }
   });
 });

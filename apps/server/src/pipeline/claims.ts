@@ -3,7 +3,7 @@ import { stoppedError } from "@novi/connectors";
 import { type ErrorCode, errorBodySchema, NoviError, type RunState } from "@novi/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
-import type { Database } from "../db/database.ts";
+import type { Database, Executor } from "../db/database.ts";
 import { executionWaiters, servers, sharedExecutions } from "../db/schema.ts";
 import type { Signals } from "../db/signals.ts";
 import type { Membership } from "../jobs/servers.ts";
@@ -21,17 +21,23 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   A server that does not get the claim waits for the outcome instead.
  * - **The lease.** The server holding a claim renews its lease on every
  *   heartbeat, never past the run's deadline (with a grace of one lease):
- *   a server that dies holds the key for at most one lease.
+ *   a server that dies holds the key for at most one lease. The deadline
+ *   moves with the run's (it grows by the run's wait for a place). Times
+ *   are the database's: a deadline is sent as what is left of it.
  * - **Waiting.** A waiting server writes a row in `execution_waiters` while
  *   it has runs waiting, and looks at the claim when signalled (`LISTEN`)
  *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
  *   not reach it. Its runs leave on their own deadlines. When the claim has
  *   lapsed or was given up, the waiter claims the key itself.
  * - **The outcome.** The runner stores its result where every server reads
- *   it and marks the claim done with that entry, or marks it failed with
- *   its error (sealed: it may hold the database's own words). Waiters serve
- *   either. A runner that is stopped before an outcome (its own runs all
- *   left and no server waits, or it is shutting down) gives the claim up.
+ *   it and marks the claim done with that entry, in one transaction that
+ *   happens only while its token still holds the claim (`ClaimedWrite`): a
+ *   runner whose claim was taken over (its lease lapsed) stores nothing,
+ *   and gives its result to its own waiters alone. Or it marks the claim
+ *   failed with its error (sealed: it may hold the database's own words).
+ *   Waiters serve either. A runner that is stopped before an outcome (its
+ *   own runs all left and no server waits, or it is shutting down), or
+ *   whose run was refused for a reason of its own, gives the claim up.
  * - **Cancelling.** The runner cancels the statement only when no run waits
  *   on it anywhere: when its own last run leaves, it asks whether any other
  *   server has a waiter row, and again whenever told one left. When it
@@ -45,12 +51,35 @@ export type Outcome =
   /** No live claim: the waiter may claim the key itself. */
   | { type: "free" };
 
+/**
+ * A claim a stored result ends: the store writes the result only while
+ * the claim holds, in one transaction with ending it.
+ */
+export interface ClaimedWrite {
+  /** Locks the claim's row in `tx`; whether this claim still holds it, unended. */
+  holds(tx: Executor): Promise<boolean>;
+  /** Ends the claim with the entry, in `tx`. */
+  done(tx: Executor, entryId: string): Promise<void>;
+  /** Called once that transaction committed: the waiters are told. */
+  committed(): Promise<void>;
+  /** Called when the claim no longer held: this server stops holding it, and leaves its row be. */
+  lost(): void;
+}
+
+/** Thrown by a store's write whose claim no longer holds: nothing was stored. */
+export class ClaimLost extends Error {}
+
 /** A claim this server holds. */
 export interface Claim {
-  /** Says the statement has its place and runs (waiters report it). */
-  running(): Promise<void>;
-  /** Ends the claim with the result stored as `entryId`. */
+  /**
+   * Says the statement has its place and runs (waiters report it), and that
+   * its run's time is now up at `deadline` (`Date.now()` milliseconds).
+   */
+  running(deadline: number): Promise<void>;
+  /** Ends the claim with a result already stored as `entryId`. */
   done(entryId: string): Promise<void>;
+  /** Stores a result and ends the claim with it, in one transaction, while the claim holds. */
+  readonly write: ClaimedWrite;
   /** Ends the claim with the error every waiter gets. */
   failed(error: NoviError): Promise<void>;
   /** Gives the claim up without an outcome: a waiter claims the key again. */
@@ -121,22 +150,40 @@ export class Claims {
     return this.#secrets.digest("execution", key);
   }
 
+  /** The run's deadline by the database's clock: what is left of it from now. */
+  #deadlineAt(deadline: number) {
+    return sql`now() + make_interval(secs => ${Math.max(0, deadline - Date.now()) / 1000})`;
+  }
+
   #leaseUntil(deadline: number) {
     const { leaseMs } = this.#membership.timing;
-    return sql`least(now() + make_interval(secs => ${leaseMs / 1000}), ${new Date(deadline + leaseMs).toISOString()}::timestamptz)`;
+    return sql`least(now() + make_interval(secs => ${leaseMs / 1000}), now() + make_interval(secs => ${(Math.max(0, deadline - Date.now()) + leaseMs) / 1000}))`;
   }
 
   /**
    * Claims `key` for this server, for a run whose time is up at `deadline`
    * (`Date.now()` milliseconds). Null when another server's claim holds it.
    * While this server's own row may have lapsed (its heartbeat is late), it
-   * waits for the heartbeat, up to one lease, then refuses with `rate-limited`.
+   * waits for the heartbeat, up to one lease (and no later than `waitUntil`,
+   * as `performance.now()`), then refuses with `rate-limited`.
    */
-  async claim(key: string, datasourceId: string, deadline: number): Promise<Claim | null> {
+  async claim(
+    key: string,
+    datasourceId: string,
+    deadline: number,
+    waitUntil = Number.POSITIVE_INFINITY,
+  ): Promise<Claim | null> {
     const current =
       !this.#stopped &&
       (await this.#membership.whenCurrent(
-        Math.min(this.#membership.timing.leaseMs, Math.max(0, deadline - Date.now())),
+        Math.max(
+          0,
+          Math.min(
+            this.#membership.timing.leaseMs,
+            deadline - Date.now(),
+            waitUntil - performance.now(),
+          ),
+        ),
       ));
     if (!current) {
       throw new NoviError(
@@ -153,7 +200,7 @@ export class Claims {
       claimToken: token,
       status: "waiting" as const,
       leaseExpiresAt: this.#leaseUntil(deadline),
-      deadlineAt: new Date(deadline),
+      deadlineAt: this.#deadlineAt(deadline),
       entryId: null,
       error: null,
       finishedAt: null,
@@ -194,15 +241,49 @@ export class Claims {
       }
       await this.#signals.publish("novi_executions", stored);
     };
+    const open = and(mine, inArray(sharedExecutions.status, ["waiting", "running"]));
     return {
-      running: async () => {
+      running: async (deadline) => {
         try {
-          await this.#db.update(sharedExecutions).set({ status: "running" }).where(mine);
+          await this.#db
+            .update(sharedExecutions)
+            .set({
+              status: "running",
+              deadlineAt: this.#deadlineAt(deadline),
+              leaseExpiresAt: this.#leaseUntil(deadline),
+            })
+            .where(open);
         } catch (error) {
           this.#logger.warn("Marking a claimed statement as running failed.", { error });
         }
       },
       done: (entryId) => end({ status: "done", entryId }),
+      write: {
+        holds: async (tx) => {
+          const rows = await tx
+            .select({ key: sharedExecutions.key })
+            .from(sharedExecutions)
+            .where(open)
+            .for("update");
+          return rows.length > 0;
+        },
+        done: async (tx, entryId) => {
+          await tx
+            .update(sharedExecutions)
+            .set({ status: "done", entryId, finishedAt: sql`now()` })
+            .where(mine);
+        },
+        committed: async () => {
+          if (ended) return;
+          ended = true;
+          this.#held.delete(stored);
+          await this.#signals.publish("novi_executions", stored);
+        },
+        lost: () => {
+          ended = true;
+          this.#held.delete(stored);
+        },
+      },
       failed: (error) =>
         end({
           status: "failed",
@@ -397,14 +478,21 @@ export class Claims {
     this.#poll.unref();
   }
 
-  /** On each heartbeat: renews the leases of the claims this server holds. */
+  /**
+   * On each heartbeat: renews the leases of the claims this server holds,
+   * up to the run's deadline and a lease more. A run still waiting for its
+   * place is not held to the deadline it claimed with: its deadline grows
+   * by that wait, which its own time for a turn bounds.
+   */
   async #renew(): Promise<void> {
     if (this.#held.size === 0) return;
     const { leaseMs } = this.#membership.timing;
+    const lease = sql`make_interval(secs => ${leaseMs / 1000})`;
     await this.#db
       .update(sharedExecutions)
       .set({
-        leaseExpiresAt: sql`least(now() + make_interval(secs => ${leaseMs / 1000}), ${sharedExecutions.deadlineAt} + make_interval(secs => ${leaseMs / 1000}))`,
+        leaseExpiresAt: sql`case when ${sharedExecutions.status} = 'waiting' then now() + ${lease}
+          else least(now() + ${lease}, ${sharedExecutions.deadlineAt} + ${lease}) end`,
       })
       .where(
         and(
