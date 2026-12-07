@@ -9,10 +9,11 @@ import {
   lit,
   metadataFrom,
   parseTime,
+  resolveDateRange,
   startOf,
   zonedParts,
 } from "@novi/core";
-import { drills, resolve } from "@novi/query";
+import { drills, resolve, resolveRelativeTimes } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
@@ -874,6 +875,76 @@ describe("time buckets a change of the clock splits, or whose first reading it s
         }
       }
     }
+  }, 300_000);
+});
+
+describe("relative periods at a change of the clock", () => {
+  type Options = {
+    direction: "current" | "last" | "next";
+    amount: number;
+    unit: "hour" | "day";
+    includeCurrent: boolean;
+  };
+
+  /** The period's rows on every engine, against the rows whose bucket core counts in it. */
+  async function holds(zone: string, now: number, options: Options): Promise<void> {
+    const asked = (engine: EngineId): StructuredQuery =>
+      resolveRelativeTimes(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine], table: "splits" },
+          stages: [{ ...byId, filters: [call("time-relative", [col("at")], options)] }],
+        },
+        now,
+        zone,
+        1,
+      );
+    const { from, to } = resolveDateRange({ type: "relative", ...options }, now, zone, 1);
+    const context = { zone, now: iso(now), ...options };
+    const except = OWN_CLOCK[zone] ?? new Set<EngineId>();
+    const rows = await everywhere("splits", asked, zone, zone, { except });
+    const ids = SPLIT_INSTANTS.flatMap((at, index) => {
+      const start = startOf(at, options.unit, zone, 1);
+      return (from === null || start >= from) && (to === null || start < to) ? [[index + 1]] : [];
+    });
+    expect({ ...context, rows }).toEqual({ ...context, rows: ids });
+  }
+
+  it("select exactly the rows their buckets count, current, last, and next, with and without the current one", async () => {
+    for (const [zone, changes] of Object.entries(SPLITS)) {
+      for (const change of changes) {
+        for (const now of [change - 30 * 60_000, change + 10 * 60_000, change + 30 * 60_000]) {
+          for (const unit of ["hour", "day"] as const) {
+            for (const [direction, includeCurrent] of [
+              ["current", true],
+              ["last", false],
+              ["last", true],
+              ["next", false],
+              ["next", true],
+            ] as const) {
+              await holds(zone, now, { direction, amount: 1, unit, includeCurrent });
+            }
+          }
+        }
+      }
+    }
+    // Chatham's current hour as its clock goes back from 03:45 to 02:45, which
+    // was two clock hours; St John's last seven days after its clock went
+    // back from 00:01 to 23:01, which left out a row of 31 October.
+    await holds(CHATHAM, Date.parse("2026-04-04T13:30:00Z"), {
+      direction: "current",
+      amount: 1,
+      unit: "hour",
+      includeCurrent: true,
+    });
+    await holds(ST_JOHNS, Date.parse("2009-11-01T03:40:00Z"), {
+      direction: "last",
+      amount: 7,
+      unit: "day",
+      includeCurrent: false,
+    });
   }, 300_000);
 });
 

@@ -622,7 +622,7 @@ every edit on generated queries broken in each of these ways.
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
-| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants. It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
+| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -726,7 +726,11 @@ such tables for both directions.
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
   unit, so filters compare the stored column and cached results stay valid
-  until the unit turns.
+  until the unit turns. A relative period selects exactly the rows its
+  buckets count (R3): where a change of the clock sends readings back
+  across one of its ends (Chatham's going back from 03:45 to 02:45 crosses
+  the 03:00 hour), that end compares the bucket itself, and the other stays
+  a range of the column.
 - In results every time is an instant in epoch milliseconds. A calendar day
   and the start of a bucket are the first moment of that day or bucket in
   the report zone. The result carries the zone, and charts and tables write
