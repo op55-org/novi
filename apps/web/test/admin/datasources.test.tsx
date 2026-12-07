@@ -189,6 +189,16 @@ describe("adding a data source from nothing", () => {
     );
   });
 
+  it("keeps toasts off the row of buttons that ends the form, Connect among them", async () => {
+    const api = new FakeNovi();
+    openApp("/admin/datasources/new?engine=sqlite", api);
+    const connect = await screen.findByRole("button", { name: "Connect" });
+    // Toasts rise above what is marked so (ui/Toast.tsx): here the whole row, not only Connect.
+    const row = connect.closest("[data-toast-clear]");
+    expect(row).not.toBeNull();
+    expect(row?.contains(screen.getByRole("button", { name: "Test connection" }))).toBe(true);
+  });
+
   it("asks for an account that can only read only where the engine cannot be held to reading", async () => {
     // PostgreSQL runs each query in a read-only transaction: no words needed.
     openApp("/admin/datasources/new?engine=postgres", new FakeNovi());

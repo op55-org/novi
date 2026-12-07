@@ -621,7 +621,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         />
       </div>
 
-      <div className="ds-form__actions">
+      <div className="ds-form__actions" data-toast-clear="">
         {cancel}
         <Button
           onClick={testNow}
