@@ -31,6 +31,7 @@ import {
   RotateCw,
   Rows3,
   Search,
+  Share2,
   Text,
   Timer,
   Undo2,
@@ -68,6 +69,9 @@ import {
   Notice,
   useToast,
 } from "../../ui/index.ts";
+import { isShared, reaches } from "../collections/audience.ts";
+import { invalidateContent } from "../collections/dialogs.tsx";
+import { type LeftBehind, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
@@ -405,10 +409,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       );
       const columns =
         card?.kind === "question" && card.question.available ? card.question.resultColumns : [];
-      local.set(owned.id, draftQuestion(owned, dashboard.id, columns));
+      local.set(owned.id, draftQuestion(owned, dashboard, columns));
     }
     return local;
-  }, [draft.questions, draft.cards, unsaved, dashboard.id]);
+  }, [draft.questions, draft.cards, unsaved, dashboard]);
   // A click asks for them at once: what it offers waits for them.
   const [menu, setMenu] = useState<MenuState | null>(null);
   const cardQuestions = useCardQuestions(
@@ -573,6 +577,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     ownedByDashboard: question.dashboardId === dashboard.id,
     canEdit: question.dashboardId === dashboard.id ? dashboard.actions.edit : question.actions.edit,
     revision: question.revision,
+    audience: question.audience,
   });
 
   // A card answered for another revision of its question: the dashboard and the question are read
@@ -685,7 +690,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     };
     const added = await withMetadata(
       queryClient,
-      draftQuestion(owned, dashboard.id, returned.resultColumns),
+      draftQuestion(owned, dashboard, returned.resultColumns),
     );
     const shown: ShownQuestion = {
       available: true,
@@ -699,6 +704,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       canEdit: true,
       // Not saved yet, it runs as its query, which no revision is asked of.
       revision: owned.revision ?? 1,
+      audience: dashboard.audience,
     };
     const showing = latestState.current.present.cards.filter(
       (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,
@@ -1063,6 +1069,52 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     [parametersById, editing, runValues, dashboard.id, questionCards, cardQuestions.byId],
   );
 
+  // -- Sharing --
+  const [sharing, setSharing] = useState(false);
+  /** The questions on it, as saved, that people who can open what `readers` can open could not. */
+  const leftBehind = useCallback(
+    (readers: Dashboard["audience"]): LeftBehind[] => {
+      const behind = new Map<string, LeftBehind>();
+      for (const card of dashboard.cards) {
+        if (card.kind !== "question" || !card.question.available) continue;
+        const question = card.question;
+        if (question.ownedByDashboard || reaches(question.audience, readers)) continue;
+        behind.set(card.questionId, {
+          id: card.questionId,
+          name: question.name,
+          revision: question.revision,
+          canMove: question.canEdit,
+        });
+      }
+      return [...behind.values()];
+    },
+    [dashboard.cards],
+  );
+  /** Moves the questions given, then the dashboard unless it is there: the routes Move uses. */
+  const shareTo = async (to: string, along: readonly LeftBehind[]) => {
+    for (const question of along) {
+      await call(questionRoutes.move, {
+        params: { id: question.id },
+        body: { revision: question.revision, collectionId: to },
+      });
+    }
+    if (to !== dashboard.collectionId) {
+      await call(dashboardRoutes.move, {
+        params: { id: dashboard.id },
+        body: { revision: dashboard.revision, collectionId: to },
+      });
+    }
+    await Promise.all([
+      invalidateContent(queryClient),
+      queryClient.invalidateQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+      }),
+    ]);
+  };
+  // Its author is told when its readers would find questions on it they cannot open.
+  const unseen =
+    dashboard.actions.edit && isShared(dashboard.audience) ? leftBehind(dashboard.audience) : [];
+
   // -- The page --
   const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
@@ -1220,6 +1272,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         icon={fullScreen.on ? <Minimize /> : <Maximize />}
         onClick={fullScreen.toggle}
       />
+      <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setSharing(true)}>
+        {t("Share")}
+      </Button>
       {dashboard.actions.edit && !phone ? (
         <Button
           icon={<Pencil aria-hidden />}
@@ -1350,6 +1405,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             {dashboard.archived ? (
               <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
             ) : null}
+            {!editing && unseen.length > 0 ? (
+              <Notice
+                role="note"
+                action={
+                  <Button size="compact" onClick={() => setSharing(true)}>
+                    {t("Share")}
+                  </Button>
+                }
+              >
+                {t("People who open it cannot see {count} of its questions.", {
+                  count: unseen.length,
+                })}
+              </Notice>
+            ) : null}
             <FilterBar
               parameters={draft.parameters}
               timeZone={timeZone}
@@ -1476,6 +1545,17 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             search: { q: draftAddress(keep, questionDraft(query)) },
           });
         }}
+      />
+      <ShareDialog
+        open={sharing}
+        onOpenChange={setSharing}
+        kind="dashboard"
+        name={dashboard.name}
+        collectionId={dashboard.collectionId}
+        path={`/dashboard/${dashboard.id}`}
+        canMove={dashboard.actions.move}
+        leftBehind={leftBehind}
+        move={shareTo}
       />
       <ConflictDialog
         open={conflict}

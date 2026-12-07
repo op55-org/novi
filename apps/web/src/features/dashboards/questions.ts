@@ -1,4 +1,5 @@
 import {
+  type Dashboard,
   datasourceRoutes,
   type OwnedQuestion,
   type QueryColumn,
@@ -199,7 +200,7 @@ const NONE: ReadonlyMap<string, Question> = new Map();
  */
 export function draftQuestion(
   owned: OwnedQuestion,
-  dashboardId: string,
+  dashboard: Pick<Dashboard, "id" | "audience">,
   columns: QueryColumn[],
 ): Question {
   return {
@@ -207,7 +208,7 @@ export function draftQuestion(
     name: owned.name,
     description: owned.description,
     collectionId: null,
-    dashboardId,
+    dashboardId: dashboard.id,
     datasourceId: owned.query.datasourceId,
     query: owned.query,
     visualization: owned.visualization,
@@ -221,6 +222,8 @@ export function draftQuestion(
     actions: { rename: false, edit: false, move: false, trash: false, restore: false },
     canEditQuery: false,
     dependents: 0,
+    // It is opened by whoever may open its dashboard.
+    audience: dashboard.audience,
   };
 }
 

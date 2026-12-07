@@ -278,6 +278,14 @@ A question is shown, and edited, as a sentence of parts:
   column".
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
+- **Share** is in the header while viewing, as on a saved question's
+  page: who can open it, in one sentence; its link to copy; and, where
+  only its owner can open it, a move to a collection others can open,
+  chosen there. The questions on it that its new readers could not open
+  are named and move with it, in the same act. While a shared dashboard
+  holds questions its readers cannot open, its editors see it said once,
+  above the cards, with Share. Where the person may add to no shared
+  collection, Share says to ask an administrator.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or break out by another field.
@@ -305,6 +313,11 @@ A question is shown, and edited, as a sentence of parts:
   connect to it."
 - Empty screens invite, in one line with one action: "No dashboards yet."
   and **New dashboard**.
+- **Who can open it** is said wherever a collection is offered or shown,
+  in a word or two: "Only you", "Everyone", or the groups' names. A
+  picker says it of what is chosen and beside each choice; the sidebar
+  where it differs from the collection above; a collection's page under
+  its title ("Everyone can open it").
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."

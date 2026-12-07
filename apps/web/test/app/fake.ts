@@ -423,6 +423,7 @@ export class FakeBrowserNovi {
       createdAt: NOW,
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -446,6 +447,7 @@ export class FakeBrowserNovi {
       actions: this.thingActions(personId, row),
       canEditQuery: false,
       dependents: 0,
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -560,7 +562,14 @@ export class FakeBrowserNovi {
         );
       const own = [...this.collections.values()].find((row) => row.ownerId === who);
       const collections = [...tops, ...(own ? [own] : [])].map((row) => this.node(who, row));
-      return ok({ collections });
+      // As the server: somewhere not personal and not in the trash that they may add to.
+      const canAddShared = [...this.collections.values()].some(
+        (row) =>
+          (this.path(row.id).at(-1)?.ownerId ?? null) === null &&
+          !this.inTrash(row.id) &&
+          this.level(who, row.id) === "edit",
+      );
+      return ok({ collections, canAddShared });
     }
     if (route === "POST /api/v1/collections") return this.create(who, body);
     if (route === "POST /api/v1/dashboards") {

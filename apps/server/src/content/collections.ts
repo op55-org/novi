@@ -239,7 +239,7 @@ export async function collectionTops(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   subject: UserSubject,
-): Promise<CollectionTreeNode[]> {
+): Promise<{ collections: CollectionTreeNode[]; canAddShared: boolean }> {
   const granted = checker.isAdmin
     ? []
     : rowsOf(
@@ -256,10 +256,13 @@ export async function collectionTops(
   const candidates = [...new Set([ROOT_COLLECTION_ID, ...granted])];
   const levels = await checker.collectionLevels(candidates);
   const tops: { id: string; name: string; parentId: string | null }[] = [];
+  // A shared collection takes on its level only where a grant of theirs is: one of these, or none.
+  let canAddShared = checker.isAdmin;
   for (const id of candidates) {
     const path = await checker.collectionPath(id);
     const node = path[0];
     if (!node || path.some((step) => step.archivedAt !== null)) continue;
+    if (levels.get(id) === "edit") canAddShared = true;
     if (!contentAllows(levels.get(id) ?? "none", "view")) continue;
     if (
       node.parentId !== null &&
@@ -282,7 +285,7 @@ export async function collectionTops(
     const [node] = await checker.collectionPath(own.id);
     if (node) tops.push({ id: node.id, name: node.name, parentId: null });
   }
-  return treeNodes(services, checker, tops);
+  return { collections: await treeNodes(services, checker, tops), canAddShared };
 }
 
 /**

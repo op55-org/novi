@@ -2195,6 +2195,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at a time, in the order they came. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
+- **Share**, on a saved question's page and in a dashboard's header,
+  says who can open it from the `audience` the server sends with it, and
+  copies its link. It never changes a grant: where only its owner can open
+  it, it moves it to a collection the person may add to and others can
+  open, through the routes Move uses; a dashboard's questions its new
+  readers could not open (each card's question carries its own
+  `audience`) move first, the dashboard last, so its readers never meet a
+  card left behind. The tree's answer says whether the person may add to
+  any shared collection (`canAddShared`), so Share can say whom to ask.
+  **Add to dashboard** on a saved question opens a dashboard the person
+  may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.

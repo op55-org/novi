@@ -25,7 +25,18 @@ import {
 } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Code,
+  Ellipsis,
+  FolderInput,
+  LayoutDashboard,
+  Redo2,
+  Share2,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -59,6 +70,8 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
+import { ShareDialog } from "../collections/ShareDialog.tsx";
+import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -404,7 +417,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     [request, name, toast],
   );
   const [dialog, setDialog] = useState<
-    "save" | "save-as" | "dashboard" | "sql" | "move" | "trash" | null
+    | "save"
+    | "save-as"
+    | "dashboard"
+    | "sql"
+    | "move"
+    | "trash"
+    | "share"
+    | "add-to-dashboard"
+    | null
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
@@ -654,7 +675,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
   const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
 
+  // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
+  // own is shared with its dashboard.
+  const placed = question !== null && question.collectionId !== null && !forDashboard;
   const moreEntries: MenuEntry[] = [];
+  if (placed && !question.archived) {
+    moreEntries.push({
+      label: t("Add to dashboard"),
+      icon: <LayoutDashboard aria-hidden />,
+      onSelect: () => setDialog("add-to-dashboard"),
+    });
+  }
   if (canWriteNative && metadata && !broken) {
     moreEntries.push({
       label: t("View the SQL"),
@@ -713,6 +744,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             onClick={redo}
           />
         </>
+      ) : null}
+      {placed && !question.archived ? (
+        <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
+          {t("Share")}
+        </Button>
       ) : null}
       {moreEntries.length > 0 ? (
         <Menu
@@ -973,6 +1009,27 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });
           }}
+        />
+      ) : null}
+      {question?.collectionId ? (
+        <ShareDialog
+          open={dialog === "share"}
+          onOpenChange={(open) => setDialog(open ? "share" : null)}
+          kind="question"
+          name={question.name}
+          collectionId={question.collectionId}
+          path={`/question/${question.id}`}
+          canMove={question.actions.move}
+          move={(to) => moveTo(to)}
+          conflict={conflict?.at === "move" ? choiceOf(conflict) : null}
+        />
+      ) : null}
+      {question ? (
+        <AddToDashboardDialog
+          open={dialog === "add-to-dashboard"}
+          onOpenChange={(open) => setDialog(open ? "add-to-dashboard" : null)}
+          questionId={question.id}
+          collectionId={question.collectionId}
         />
       ) : null}
       {question ? (

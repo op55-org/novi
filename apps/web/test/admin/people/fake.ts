@@ -582,7 +582,10 @@ export class FakePeopleNovi {
       const tops = this.collections.filter(
         (node) => node.parentId === null || !ids.has(node.parentId),
       );
-      return ok({ collections: tops.map((node) => this.withChildren(node)) });
+      return ok({
+        collections: tops.map((node) => this.withChildren(node)),
+        canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
     }
     const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);
     if (method === "GET" && children?.[1]) {

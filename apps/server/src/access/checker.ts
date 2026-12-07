@@ -367,6 +367,14 @@ export class AccessChecker {
     return dashboard?.collectionId ?? null;
   }
 
+  /** Who can open what is in one collection; administrators alone for one that does not exist. */
+  async collectionAudience(id: string | null): Promise<CollectionAudience> {
+    if (id === null) return { kind: "groups", groups: [], more: 0 };
+    return (
+      (await this.collectionAudiences([id])).get(id) ?? { kind: "groups", groups: [], more: 0 }
+    );
+  }
+
   /** The subject's content level on a question: its collection's, or its dashboard's collection's. */
   async questionContentLevel(place: QuestionPlace): Promise<ContentLevel> {
     const collectionId = await this.questionCollection(place);

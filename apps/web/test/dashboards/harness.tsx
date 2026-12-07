@@ -1,6 +1,7 @@
 import {
   type Card,
   type CardInput,
+  type CollectionNode,
   call,
   col,
   type Dashboard,
@@ -102,6 +103,7 @@ export function question(
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
     dependents: 0,
+    audience: { kind: "everyone" },
   };
 }
 
@@ -173,6 +175,7 @@ export function shownOf(saved: Question): Extract<Card, { kind: "question" }>["q
     visualization: saved.visualization,
     resultColumns: saved.resultColumns,
     ownedByDashboard: saved.dashboardId !== null,
+    audience: saved.audience,
     // The dashboard's own question may be changed by whoever may edit the dashboard.
     canEdit: saved.dashboardId !== null || saved.actions.edit,
     revision: saved.revision,
@@ -246,6 +249,22 @@ export class FakeDashboardApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
+  /**
+   * The collections the person may see, each with who can open it: the
+   * dashboard's (shared) and the person's own. A move refuses one the
+   * person may not add to, and what moves takes who can open where it goes.
+   */
+  collections: CollectionNode[] = [
+    {
+      id: "0193b000-0000-7000-8000-000000000002",
+      name: "Shop",
+      parentId: null,
+      personalOwnerId: null,
+      canEdit: true,
+      hasChildren: false,
+      audience: { kind: "everyone" },
+    },
+  ];
   questions = new Map<string, Question>(
     Object.values(QUESTIONS).map((entry) => [entry.question.id, entry.question]),
   );
@@ -468,6 +487,101 @@ export class FakeDashboardApi {
     }
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) {
       return this.refuseDashboard ?? ok(this.board);
+    }
+    if (route === "GET /api/v1/collections") {
+      return ok({
+        collections: this.collections,
+        canAddShared: this.collections.some(
+          (node) => node.canEdit && node.personalOwnerId === null,
+        ),
+      });
+    }
+    const collectionGet = /^GET \/api\/v1\/collections\/([^/]+)$/.exec(route);
+    if (collectionGet?.[1]) {
+      const node = this.collections.find((each) => each.id === collectionGet[1]);
+      if (!node) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such collection, or you do not have access to it.",
+        );
+      }
+      return ok({
+        id: node.id,
+        name: node.name,
+        description: null,
+        parentId: node.parentId,
+        personalOwnerId: node.personalOwnerId,
+        path: [],
+        archived: false,
+        revision: 1,
+        actions: {
+          rename: node.canEdit,
+          edit: node.canEdit,
+          move: false,
+          trash: false,
+          restore: false,
+        },
+        audience: node.audience,
+      });
+    }
+    const questionMove = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
+    if (questionMove?.[1]) {
+      const found = this.questions.get(questionMove[1]);
+      if (!found) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      }
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      const to = this.collections.find((node) => node.id === body.collectionId);
+      if (!to?.canEdit) {
+        return refuse(
+          403,
+          "forbidden",
+          "You can see this collection but not change it. Ask an administrator for edit access.",
+        );
+      }
+      const moved = {
+        ...found,
+        collectionId: to.id,
+        audience: to.audience,
+        revision: found.revision + 1,
+      };
+      this.questions.set(moved.id, moved);
+      this.board = {
+        ...this.board,
+        cards: this.board.cards.map((card) =>
+          card.kind === "question" && card.questionId === moved.id
+            ? { ...card, question: shownOf(moved) }
+            : card,
+        ),
+      };
+      return ok(moved);
+    }
+    if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/move`) {
+      if (body.revision !== this.board.revision) {
+        return refuse(409, "conflict", "Someone changed this dashboard since you opened it.");
+      }
+      const to = this.collections.find((node) => node.id === body.collectionId);
+      if (!to?.canEdit) {
+        return refuse(
+          403,
+          "forbidden",
+          "You can see this collection but not change it. Ask an administrator for edit access.",
+        );
+      }
+      this.board = {
+        ...this.board,
+        collectionId: to.id,
+        audience: to.audience,
+        revision: this.board.revision + 1,
+      };
+      return ok(this.board);
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`)
       return this.save(body as unknown as DashboardDocument);

@@ -163,9 +163,16 @@ export const collectionRoutes = {
   tree: defineRoute({
     method: "GET",
     path: "/api/v1/collections",
-    response: z.strictObject({ collections: z.array(collectionNodeSchema) }),
+    response: z.strictObject({
+      collections: z.array(collectionNodeSchema),
+      /**
+       * Whether the person may put things in some collection that is not
+       * personal and not in the trash: somewhere others can open them.
+       */
+      canAddShared: z.boolean(),
+    }),
     summary:
-      "The tops of the collection tree as the person may see it, not in the trash: the root, each collection whose parent they may not see (by name), and their own personal collection. What each holds comes from `children`.",
+      "The tops of the collection tree as the person may see it, not in the trash: the root, each collection whose parent they may not see (by name), and their own personal collection. What each holds comes from `children`. Says too whether they may add to any collection that is not personal.",
   }),
   children: defineRoute({
     method: "GET",

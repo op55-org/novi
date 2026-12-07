@@ -41,9 +41,9 @@ import { search, searchCollections } from "./search.ts";
 
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
-  router.route(collectionRoutes.tree, async ({ subject }) => ({
-    collections: await collectionTops(services, accessFor(services, subject), subject),
-  }));
+  router.route(collectionRoutes.tree, async ({ subject }) =>
+    collectionTops(services, accessFor(services, subject), subject),
+  );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
     return { collections: part.items, nextCursor: part.nextCursor };

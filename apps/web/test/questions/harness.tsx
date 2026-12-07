@@ -2,6 +2,7 @@ import type {
   CollectionNode,
   DatasourceSummary,
   FilterValues,
+  Item,
   Me,
   Question,
   ResultSet,
@@ -66,6 +67,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
     dependents: 0,
+    audience: { kind: "personal" },
   };
 }
 
@@ -101,6 +103,8 @@ export class FakeQuestionApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
+  /** Dashboards search finds, with what the person may do to each. */
+  dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
   collections: CollectionNode[] = [
@@ -299,13 +303,25 @@ export class FakeQuestionApi {
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
-      // Nothing to find here, in parts as the server gives them: a cursor it never gave is refused.
-      const part = partOf([], call.query);
+      // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const type = call.query?.get("type");
+      const found = this.dashboards.filter(
+        (item) =>
+          (type === null || type === undefined || type === item.type) &&
+          item.name.toLowerCase().includes(words),
+      );
+      const part = partOf(found, call.query);
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
-    if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
+    if (route === "GET /api/v1/collections") {
+      return ok({
+        collections: this.collections,
+        canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
+    }
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {
       const list = this.fieldValues.get(values[1]);
@@ -377,6 +393,10 @@ export class FakeQuestionApi {
         ...found,
         collectionId: String(body.collectionId),
         revision: found.revision + 1,
+        // As the server: who can open it is who can open where it now is.
+        audience:
+          this.collections.find((each) => each.id === body.collectionId)?.audience ??
+          found.audience,
       };
       this.questions.set(next.id, next);
       return ok(next);
