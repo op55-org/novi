@@ -50,7 +50,7 @@ const FORM: FormSpec = {
           placeholder: "https://login.example.com",
           required: true,
         },
-        { kind: "text", key: "clientId", label: "Client id", required: true },
+        { kind: "text", key: "clientId", label: "Client ID", required: true },
         { kind: "secret", key: "clientSecret", label: "Client secret" },
         {
           kind: "text",
