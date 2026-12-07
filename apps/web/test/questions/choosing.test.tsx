@@ -193,6 +193,53 @@ describe("someone else saved the question first", () => {
   );
 });
 
+describe("two saves in turn, both refused", () => {
+  useBoxes(1200, 800);
+
+  it("asks about each in turn, and neither is left on its way", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await MINE.query.make(user);
+    api.saveAsSomeoneElse(ID, THEIRS.description.change);
+
+    // A rename, held; Save changes waits its turn behind it.
+    const changes = api.wire.hold("PATCH", new RegExp(`/api/v1/questions/${ID}$`));
+    await MINE.name.make(user);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(changes.count()).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    changes.end();
+
+    // The rename's choice first; the save's after it.
+    const first = await asked();
+    expect(first.textContent).toContain("Your changes to the name are not saved yet.");
+    await user.click(
+      within(first).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    expect(await screen.findByText("Renamed")).toBeDefined();
+    const second = await waitFor(() => {
+      const dialog = screen.getByRole("dialog", { name: ASKED });
+      expect(dialog.textContent).toContain("Your changes to what it asks are not saved yet.");
+      return dialog;
+    });
+    await user.click(
+      within(second).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeDefined();
+
+    // The name field is no longer on its way, and every change stands.
+    const title = screen.getByRole("textbox", { name: "Question name" });
+    expect(title.getAttribute("aria-busy")).toBeNull();
+    expect(saved(api)).toMatchObject({
+      name: "Mine",
+      description: "Counted by them",
+      query: limited(10),
+    });
+  });
+});
+
 describe("the choice put aside", () => {
   useBoxes(1200, 800);
 

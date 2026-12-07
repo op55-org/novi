@@ -120,6 +120,8 @@ export interface QuestionEditorProps {
  * stay: what they changed, what the person changed, and the two ways on.
  */
 interface PageConflict {
+  /** Which refusal it answers, for drawing each choice afresh. */
+  id: number;
   /** Over the page, or in the place of the move dialog the save came from. */
   at: "page" | "move";
   /** The question as they saved it. */
@@ -434,7 +436,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   );
 
   // -- Someone else saved first: the person chooses, and the page acts --
-  const [conflict, setConflict] = useState<PageConflict | null>(null);
+  // One choice at a time, in the order the refusals came: a save that waited behind a refused one
+  // in turn may be refused too, and each keeps its own question until the person answers it.
+  const [conflicts, setConflicts] = useState<readonly PageConflict[]>([]);
+  const conflict = conflicts[0] ?? null;
+  const asking = useRef(0);
   /**
    * Reads the question as someone else saved it and asks the person, over
    * the page or in the place of the dialog the save came from. `from` is
@@ -444,7 +450,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const askAboutTheirs = async (
     from: SavedVersion | undefined,
     mine: readonly QuestionPart[],
-    choice: Omit<PageConflict, "theirs" | "changed" | "mine">,
+    choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
     const read = apiQuery(questionRoutes.get, { params: { id: question.id } });
@@ -455,14 +461,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     const version = theirs ? savedVersion(theirs) : null;
     if (!version) return null;
     known.current.set(version.revision, version);
-    setConflict({
+    asking.current += 1;
+    const next: PageConflict = {
       ...choice,
+      id: asking.current,
       theirs: version,
       changed: from
         ? changedParts(from, version).map((part) => partLabel(part, version))
         : undefined,
       mine: mine.map(partWords),
-    });
+    };
+    setConflicts((waiting) => [...waiting, next]);
     return version;
   };
   /** The choice as the conflict dialog and the dialogs that take it in their place ask it. */
@@ -471,7 +480,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     changed: asked.changed,
     mine: asked.mine,
     onClose: () => {
-      setConflict(null);
+      setConflicts((waiting) => waiting.filter((each) => each !== asked));
       asked.putAside?.();
     },
     onKeepMine: async () => {
@@ -993,7 +1002,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           }}
         />
       ) : null}
-      {conflict?.at === "page" ? <ConflictDialog open {...choiceOf(conflict)} /> : null}
+      {conflict?.at === "page" ? (
+        <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
+      ) : null}
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {
