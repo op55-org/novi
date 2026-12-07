@@ -138,7 +138,7 @@ export function CollectionPage() {
     <Page title={name} crumbs={crumbs}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
-      {items.error ? (
+      {items.error && !items.moreFailed ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
           error={items.error}
@@ -162,7 +162,12 @@ export function CollectionPage() {
               <ListSkeleton />
             </Loading>
           ) : (
-            <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+            <LoadMore
+              hasMore={items.hasMore}
+              onMore={items.loadMore}
+              loading={items.loadingMore}
+              failed={items.moreFailed}
+            />
           )}
         </>
       )}

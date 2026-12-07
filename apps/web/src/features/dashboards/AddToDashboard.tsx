@@ -8,6 +8,7 @@ import {
   Button,
   Dialog,
   DialogFooter,
+  ErrorState,
   LoadMore,
   SkeletonText,
   useListNavigation,
@@ -133,8 +134,16 @@ export function AddToDashboardDialog({
                 hasMore={found.hasMore}
                 onMore={found.loadMore}
                 loading={found.loadingMore}
+                failed={found.moreFailed}
               />
-              {items.length === 0 && !found.hasMore ? (
+              {found.error && found.items.length === 0 ? (
+                <ErrorState
+                  size="small"
+                  title={t("Novi could not load the dashboards")}
+                  error={found.error}
+                  onRetry={found.refetch}
+                />
+              ) : items.length === 0 && !found.hasMore ? (
                 <p className="dash-picker__none">
                   {search === ""
                     ? t("No dashboards you can edit yet.")

@@ -365,6 +365,13 @@ alone, and its one action.
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 
+A list read a part at a time is never drawn as empty because a part
+failed: a first part that failed is the Error state, and a later one says
+"The rest of the list could not be loaded." under what was read, with
+Retry, and is not asked for again by scrolling. A reading a menu or panel
+waits for (what a click on a card offers, what a filter can be wired to)
+is the same: failed, it says why with Retry in its place.
+
 Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not
 drawn, then values cut off, then settings not used), and where there are

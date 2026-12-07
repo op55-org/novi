@@ -5,7 +5,7 @@ import { Folder, FolderOpen, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { apiQuery, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Link, LoadMore, Skeleton } from "../../ui/index.ts";
+import { Button, Link, LoadMore, Skeleton } from "../../ui/index.ts";
 import { audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
 import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
@@ -109,7 +109,11 @@ export function CollectionTree() {
   );
 }
 
-/** What one collection holds, drawn as rows of the list it is in: the root's, at the top. */
+/**
+ * What one collection holds, drawn as rows of the list it is in: the root's,
+ * at the top. A first part that could not be read says so, with Retry, as a
+ * nested level does: never drawn as a collection with nothing in it.
+ */
 function Level({ id, draw }: { id: string; draw: (list: readonly CollectionNode[]) => ReactNode }) {
   const parts = useListParts(
     collectionRoutes.children,
@@ -123,12 +127,27 @@ function Level({ id, draw }: { id: string; draw: (list: readonly CollectionNode[
       </li>
     );
   }
+  if (parts.error && parts.items.length === 0) {
+    return (
+      <li className="app-tree__error">
+        <span>{t("Collections could not be loaded.")}</span>{" "}
+        <Button size="compact" variant="quiet" onClick={parts.refetch}>
+          {t("Retry")}
+        </Button>
+      </li>
+    );
+  }
   return (
     <>
       {draw(parts.items)}
       {parts.hasMore ? (
         <li>
-          <LoadMore hasMore onMore={parts.loadMore} loading={parts.loadingMore} />
+          <LoadMore
+            hasMore
+            onMore={parts.loadMore}
+            loading={parts.loadingMore}
+            failed={parts.moreFailed}
+          />
         </li>
       ) : null}
     </>

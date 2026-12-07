@@ -340,6 +340,56 @@ describe("the sidebar's collections", () => {
   });
 });
 
+describe("a list that could not be read", () => {
+  const unavailable = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+
+  it("says the sidebar's first level failed, with Retry, never as nothing there", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile(
+      "GET",
+      new RegExp(`/api/v1/collections/${ROOT_COLLECTION_ID}/children$`),
+      unavailable,
+    );
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByText("Collections could not be loaded.")).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: "Sales" })).toBeNull();
+    recover();
+    await user.click(within(nav).getByRole("button", { name: "Retry" }));
+    expect(await within(nav).findByRole("link", { name: "Sales" })).toBeTruthy();
+    expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
+  });
+
+  it("says a later part of a collection failed, keeps what was read, and reads it again on Retry", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    for (let index = 1; index <= 60; index++) {
+      api.addThing("question", `Report ${String(index).padStart(2, "0")}`, sales);
+    }
+    const tab = openTab(api, `/collection/${sales}`);
+    const table = await tab.page().findByRole("table", { name: "What is in this collection" });
+    await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(50));
+    const recover = api.wire.failWhile("GET", /\/collections\/[^/]+\/items$/, unavailable);
+    await user.click(tab.page().getByRole("button", { name: "Show more" }));
+    expect(await tab.page().findByText("The rest of the list could not be loaded.")).toBeTruthy();
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(50);
+    recover();
+    await user.click(tab.page().getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(60));
+    expect(tab.page().queryByText("The rest of the list could not be loaded.")).toBeNull();
+  });
+
+  it("says the trash failed rather than empty", async () => {
+    const { api } = office();
+    api.wire.failWhile("GET", /^\/api\/v1\/trash$/, unavailable);
+    const tab = openTab(api, "/trash");
+    expect(await tab.page().findByText("Novi could not load the trash")).toBeTruthy();
+    expect(tab.page().queryByText("The trash is empty")).toBeNull();
+  });
+});
+
 describe("the collection picker", () => {
   it("says it failed and offers Retry, then shows the tree", async () => {
     const user = userEvent.setup();

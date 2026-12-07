@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
 import {
   COLLECTION_ID,
@@ -25,6 +26,21 @@ afterEach(() => {
 });
 
 const QUESTION = "0193b000-0000-7000-8000-00000000d001";
+
+/** A dashboard as search lists it, which the person may edit or only see. */
+const dashboardItem = (id: string, name: string, edit: boolean): Item => ({
+  type: "dashboard",
+  id,
+  name,
+  description: null,
+  collectionId: OTHER_COLLECTION_ID,
+  dashboardId: null,
+  display: null,
+  archived: false,
+  updatedAt: "2026-12-05T10:00:00.000Z",
+  revision: 1,
+  actions: { rename: edit, edit, move: edit, trash: edit, restore: false },
+});
 
 function shop() {
   const api = new FakeQuestionApi();
@@ -106,22 +122,9 @@ describe("adding a saved question to a dashboard", () => {
 
   it("offers the dashboards the person may edit, and opens the one chosen with the question on it", async () => {
     const api = shop();
-    const dashboard = (id: string, name: string, edit: boolean): Item => ({
-      type: "dashboard",
-      id,
-      name,
-      description: null,
-      collectionId: OTHER_COLLECTION_ID,
-      dashboardId: null,
-      display: null,
-      archived: false,
-      updatedAt: "2026-12-05T10:00:00.000Z",
-      revision: 1,
-      actions: { rename: edit, edit, move: edit, trash: edit, restore: false },
-    });
     api.dashboards = [
-      dashboard("0193b000-0000-7000-8000-00000000e001", "Sales overview", true),
-      dashboard("0193b000-0000-7000-8000-00000000e002", "Board pack", false),
+      dashboardItem("0193b000-0000-7000-8000-00000000e001", "Sales overview", true),
+      dashboardItem("0193b000-0000-7000-8000-00000000e002", "Board pack", false),
     ];
     const tab = openQuestion(api, `/question/${QUESTION}`);
     const user = userEvent.setup();
@@ -138,5 +141,25 @@ describe("adding a saved question to a dashboard", () => {
       ),
     );
     expect(tab.router.state.location.search).toMatchObject({ add: QUESTION });
+  });
+
+  it("says the dashboards could not be loaded, with Retry, never that there are none", async () => {
+    const api = shop();
+    api.dashboards = [
+      dashboardItem("0193b000-0000-7000-8000-00000000e001", "Sales overview", true),
+    ];
+    openQuestion(api, `/question/${QUESTION}`);
+    const user = userEvent.setup();
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/search$/, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Add to dashboard" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add to dashboard" });
+    expect(await within(dialog).findByText("Novi could not load the dashboards")).toBeDefined();
+    expect(within(dialog).queryByText(/No dashboards/)).toBeNull();
+    recover();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    expect(await within(dialog).findByRole("option", { name: "Sales overview" })).toBeDefined();
   });
 });

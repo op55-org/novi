@@ -305,7 +305,12 @@ function Found({
       ))}
       {parts.hasMore ? (
         <li>
-          <LoadMore hasMore onMore={parts.loadMore} loading={parts.loadingMore} />
+          <LoadMore
+            hasMore
+            onMore={parts.loadMore}
+            loading={parts.loadingMore}
+            failed={parts.moreFailed}
+          />
         </li>
       ) : null}
     </ul>

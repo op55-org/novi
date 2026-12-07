@@ -289,6 +289,8 @@ export class FakeDashboardApi {
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
   refuseDashboard: Answer | null = null;
+  /** Answers every search with this instead, when set. */
+  refuseSearch: Answer | null = null;
   /** Answers every read of a question with this instead, when set. */
   refuseQuestionReads: Answer | null = null;
   /**
@@ -440,6 +442,7 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({ datasourceId: DATASOURCE, tables: [orders, customers] });
     }
+    if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {
       const search = url.searchParams.get("q")?.toLowerCase() ?? "";
       const recent = route === "GET /api/v1/recents";
