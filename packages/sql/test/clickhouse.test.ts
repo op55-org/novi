@@ -53,6 +53,25 @@ describe("ClickHouse statements", () => {
     expect(exact.text).toBe("{p1:Decimal(38, 2)}");
   });
 
+  it("sum a column of 32 bits in 64, missing for a group of 2^32 rows or more, and a wider one in 128", () => {
+    const summed = (column: string) =>
+      compile(
+        resolve(
+          tableQuery("clickhouse", "orders", {
+            aggregations: [{ name: "s", expr: call("sum", [col(column)]) }],
+          }),
+          metadataFrom(relations("clickhouse")),
+        ),
+        clickhouse,
+        { reportTimeZone: "UTC", weekStart: 1 },
+      ).request.text;
+    // `quantity` is an Int32, `id` an Int32, `total` a Decimal.
+    expect(summed("quantity")).toContain(
+      "if(count() < 4294967296, sumOrNull(toInt64(t0.`quantity`)), NULL)",
+    );
+    expect(summed("total")).not.toContain("count()");
+  });
+
   it("quote names as ClickHouse reads them, backslashes included", () => {
     expect(clickhouse.quoteIdentifier("plain")).toBe("`plain`");
     expect(clickhouse.quoteIdentifier("a`b")).toBe("`a\\`b`");

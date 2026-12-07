@@ -1,5 +1,5 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { quantileOf, roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type {
   ClockPart,
   Compiled,
@@ -12,6 +12,7 @@ import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
 import { exactWriters } from "./clickhouse-exact.ts";
 import {
+  divisionOperands,
   engineError,
   errorField,
   FOLD_FROM,
@@ -24,6 +25,7 @@ import {
   NUMBER_GRAMMAR,
   nullsLast,
   quoted,
+  quotientOf,
   scaleOf,
   spaced,
 } from "./common.ts";
@@ -276,10 +278,12 @@ const variance =
 /** A quantile between values (as `PERCENTILE_CONT`); missing over no rows. */
 const quantile =
   (fraction: Sql): FunctionWriter =>
-  (context) => ({
-    sql: sql`quantileExactInclusiveOrNull(${fraction})(toFloat64(${first(context).sql}))`,
-    type: "float",
-  });
+  (context) =>
+    quantileOf(
+      context,
+      (value) => sql`quantileExactInclusiveOrNull(${fraction})(${value})`,
+      (value) => sql`toFloat64(${value})`,
+    );
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
@@ -314,7 +318,10 @@ const functions: Record<string, FunctionWriter> = {
   "count-distinct": (context) => ({ sql: sql`uniqExact(${first(context).sql})`, type: "integer" }),
   "approx-distinct": (context) => ({ sql: sql`uniq(${first(context).sql})`, type: "integer" }),
   ...exactWriters({
-    sum: (value) => sql`sumOrNull(${value})`,
+    // Over a group of the step's groupings, which holds a row, `sum` is
+    // missing exactly where the values are (a column that can hold none
+    // has a value in each row); over a whole step it is 0 for no rows.
+    sum: (value, context) => (context.inGroups ? sql`sum(${value})` : sql`sumOrNull(${value})`),
     min: orNull("min", true),
     max: orNull("max", true),
     roundDouble: (context) => {
@@ -497,20 +504,24 @@ export const clickhouse: Dialect = {
   // number a double holds is bound as one.
   storedRead: (column, stored) =>
     stored.baseType === "float"
-      ? finiteRead(
-          column,
-          sql`ifNotFinite(${column}, NULL)`,
-          raw("-inf"),
-          raw("inf"),
-          (constant) =>
-            typeof constant.literal?.value === "number" &&
-            Number.isSafeInteger(constant.literal.value)
-              ? param(constant.literal.value, "number")
-              : constant.sql,
+      ? finiteRead(column, raw("-inf"), raw("inf"), (constant) =>
+          typeof constant.literal?.value === "number" &&
+          Number.isSafeInteger(constant.literal.value)
+            ? param(constant.literal.value, "number")
+            : constant.sql,
         )
       : undefined,
   finite: (value) => sql`ifNotFinite(${value}, NULL)`,
-  divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
+  overflow: "infinity",
+  divide: (a, b) => {
+    const [dividend, divisor] = divisionOperands(
+      clickhouse,
+      (value) => sql`toFloat64(${value})`,
+      a,
+      b,
+    );
+    return quotientOf(dividend, divisor, b, (value) => sql`nullIf(${value}, 0)`);
+  },
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,
   toInteger: (value) => sql`toInt64(${value})`,

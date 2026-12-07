@@ -17,12 +17,12 @@ import type {
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  divisionOperands,
   engineError,
   errorField,
   FOLD_FROM,
   FOLD_KEEP,
   FOLD_TO,
-  guardedDivide,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -31,9 +31,11 @@ import {
   plainOutput,
   quoted,
   quoteWith,
+  quotientOf,
   scaleOf,
   spaced,
 } from "./common.ts";
+import { groupArithmetic, rootOfVariance } from "./doubles.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -102,6 +104,19 @@ export const MYSQL_FAMILY_SQL_MODE =
  * pattern that ends there; the end is written as "no character follows"
  * instead.
  */
+/**
+ * An aggregate whose result is never infinite here: neither product stores
+ * an infinity, and a row's arithmetic fails rather than leave the range, so
+ * the smallest and largest of doubles are finite, and are not read as past
+ * the range where they are the largest double (`finite`).
+ */
+const neverInfinite =
+  (writer: FunctionWriter | undefined): FunctionWriter =>
+  (context) => {
+    if (writer === undefined) return context.unsupported("This aggregate is not offered here.");
+    return { ...writer(context), nonFinite: false };
+  };
+
 export function regex(pattern: string): string {
   return pattern.endsWith("$") ? `${pattern.slice(0, -1)}(?!(?s:.))` : pattern;
 }
@@ -163,6 +178,29 @@ const DATE_TYPE = /^(?:date|datetime|timestamp)\b/i;
  */
 const namesADay = (value: Sql): Sql =>
   sql`(YEAR(${value}) >= 1 AND MONTH(${value}) >= 1 AND DAY(${value}) >= 1 AND DAY(${value}) <= DAY(LAST_DAY(${value})))`;
+
+/**
+ * Whether no date that names no day sorts from the day `from` to the day
+ * `to` (both included). The server orders such dates among real ones: a
+ * zero day before its month's first (`2021-03-00`), a day the month does
+ * not have after its last (`2021-02-31`), a zero month before January
+ * (`2021-00-10`), and year 0 before every other. So a range within a
+ * month that holds none of those needs no check that its dates name a day.
+ */
+function namesDaysBetween(from: string | undefined, to: string | undefined): boolean {
+  if (from === undefined || to === undefined) return false;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const low = day.exec(from);
+  const high = day.exec(to);
+  if (low === null || high === null) return false;
+  const [y1, m1] = [Number(low[1]), Number(low[2])];
+  const [y2, m2] = [Number(high[1]), Number(high[2])];
+  if (to < from) return true;
+  if (y1 < 1 || y1 !== y2 || m1 !== m2) return false;
+  const last = new Date(Date.UTC(y1, m1, 0)).getUTCDate();
+  // Within one month: the only dates that name no day sort before its 1st or after its last.
+  return Number(low[3]) >= 1 && Number(high[3]) <= last;
+}
 
 /**
  * Builds the dialect of one product. Everything here runs with the same
@@ -315,7 +353,9 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
 
   const functions: Record<string, FunctionWriter> = {
     ...without(STANDARD_FUNCTIONS),
-    ...widenedArithmetic(wide),
+    ...groupArithmetic(widenedArithmetic(wide)),
+    min: neverInfinite(STANDARD_FUNCTIONS.min),
+    max: neverInfinite(STANDARD_FUNCTIONS.max),
     bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
     concat: (context) => ({
       sql: sql`CONCAT(${join(
@@ -446,7 +486,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       DATE_TYPE.test(type)
     ) {
       const present = namesADay(column);
-      return { sql: sql`(CASE WHEN ${present} THEN ${column} END)`, column, present };
+      return {
+        sql: sql`(CASE WHEN ${present} THEN ${column} END)`,
+        column,
+        present,
+        presentBetween: namesDaysBetween,
+      };
     }
     return undefined;
   }
@@ -586,8 +631,27 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     // MariaDB refuses an aggregate's alias there.
     orderByOutputs: "expression",
     storedRead,
+    // Neither product stores an infinity or not a number, but a sum, an
+    // average, or a variance of doubles past the range gives one inside a
+    // select, and a derived table holds it as the largest double (one that
+    // is not a number, as its negative). So exactly the largest is read as
+    // past the range: a sum, an average, or a variance of that size is at
+    // the range's edge, where missing is allowed (`min` and `max` are never
+    // infinite here, and keep it).
+    finite: (value) => sql`(CASE WHEN ABS(${value}) < ${raw(DOUBLE_MAX)} THEN ${value} END)`,
+    overflow: "error",
+    double: (value) => sql`CAST(${value} AS DOUBLE)`,
+    expansions: { stddev: rootOfVariance },
     // Exact operands would divide with a limited scale (`div_precision_increment`).
-    divide: (a, b) => guardedDivide(sql`CAST(${a} AS DOUBLE)`, sql`CAST(${b} AS DOUBLE)`),
+    divide: (a, b) => {
+      const [dividend, divisor] = divisionOperands(
+        dialect,
+        (value) => sql`CAST(${value} AS DOUBLE)`,
+        a,
+        b,
+      );
+      return quotientOf(dividend, divisor, b, (value) => sql`NULLIF(${value}, 0)`);
+    },
     intDivide: (a, b) => sql`(${a} DIV ${b})`,
     truncate: (value) => sql`TRUNCATE(${value}, 0)`,
     toInteger: (value) => sql`CAST(${value} AS SIGNED)`,

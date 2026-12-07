@@ -1,9 +1,9 @@
 import { formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
-  doubleAverage,
   likePattern,
   powerWriter,
+  quantileOf,
   roundDigits,
   roundLarge,
   STANDARD_FUNCTIONS,
@@ -21,7 +21,6 @@ import {
   errorField,
   extractPart,
   finiteRead,
-  guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -33,6 +32,10 @@ import {
   spaced,
   sqlstateError,
 } from "./common.ts";
+import { averageBySum, groupArithmetic } from "./doubles.ts";
+
+const INFINITY = raw("CAST('Infinity' AS DOUBLE PRECISION)");
+const NEGATIVE_INFINITY = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
 
 /**
  * Amazon Redshift, provisioned and serverless. Redshift speaks PostgreSQL's
@@ -242,10 +245,12 @@ function percentile(fraction: number): FunctionWriter {
   if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
     throw new Error(`A percentile is a number from 0 to 1, not ${fraction}.`);
   }
-  return (context) => ({
-    sql: sql`PERCENTILE_CONT(${raw(String(fraction))}) WITHIN GROUP (ORDER BY CAST(${first(context).sql} AS DOUBLE PRECISION))`,
-    type: "float",
-  });
+  return (context) =>
+    quantileOf(
+      context,
+      (value) => sql`PERCENTILE_CONT(${raw(String(fraction))}) WITHIN GROUP (ORDER BY ${value})`,
+      (value) => sql`CAST(${value} AS DOUBLE PRECISION)`,
+    );
 }
 
 /**
@@ -278,7 +283,7 @@ const functions: Record<string, FunctionWriter> = {
   // stable computation, and a stable one cannot be written in one aggregate
   // (aggregates and window functions cannot be nested), so neither is offered.
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
-  ...guardedArithmetic(widenedArithmetic(wide), (value) => sql`CAST(${value} AS DOUBLE PRECISION)`),
+  ...groupArithmetic(widenedArithmetic(wide)),
   bin: binWriter(undefined, wide),
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
@@ -344,10 +349,10 @@ const functions: Record<string, FunctionWriter> = {
     return { sql: sql`DLOG10(CASE WHEN ${value} > 0 THEN ${value} END)`, type: "float" };
   },
   // AVG of whole numbers is a whole number in Redshift, and of decimals keeps their scale.
-  avg: (context) =>
-    first(context).type === "float"
-      ? doubleAverage(context)
-      : { sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`, type: "float" },
+  avg: (context) => ({
+    sql: sql`AVG(CAST(${first(context).sql} AS DOUBLE PRECISION))`,
+    type: "float",
+  }),
   median: percentile(0.5),
   percentile: (context) => percentile(Number(context.call.options.p))(context),
   "approx-distinct": (context) => ({
@@ -415,6 +420,7 @@ export const redshift: Dialect = {
   maxInList: 10_000,
   // No fence: the only ones Redshift's planner is known to respect (LIMIT,
   // OFFSET) make it gather a subquery's rows in one place.
+  mergesSubqueries: true,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier: quoteWith('"'),
@@ -532,7 +538,7 @@ export const redshift: Dialect = {
   },
   aggregateConflict,
   orderKey: nullsLast,
-  divide: doubleDivide,
+  divide: (a, b) => doubleDivide(redshift, a, b),
   quotient: doubleQuotient,
   // DIV() is not in Redshift; whole numbers divided are truncated toward zero.
   intDivide: (a, b) => sql`(CAST(${a} AS BIGINT) / CAST(${b} AS BIGINT))`,
@@ -540,13 +546,14 @@ export const redshift: Dialect = {
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
   textMatch,
   storedText,
-  storedRead: (column, stored) => {
-    if (stored.baseType !== "float") return undefined;
-    const negative = raw("CAST('-Infinity' AS DOUBLE PRECISION)");
-    const positive = raw("CAST('Infinity' AS DOUBLE PRECISION)");
-    const read = sql`(CASE WHEN ${column} > ${negative} AND ${column} < ${positive} THEN ${column} END)`;
-    return finiteRead(column, read, negative, positive);
-  },
+  storedRead: (column, stored) =>
+    stored.baseType === "float" ? finiteRead(column, NEGATIVE_INFINITY, INFINITY) : undefined,
+  finite: (value) =>
+    sql`(CASE WHEN ${value} > ${NEGATIVE_INFINITY} AND ${value} < ${INFINITY} THEN ${value} END)`,
+  overflow: "error",
+  double: (value) => sql`CAST(${value} AS DOUBLE PRECISION)`,
+  // As PostgreSQL's, Redshift's average of doubles may keep their squares.
+  expansions: { avg: averageBySum },
   // IS TRUE is accepted only in a WHERE clause.
   definite: (condition, negate) =>
     negate ? sql`(NOT COALESCE(${condition}, FALSE))` : sql`COALESCE(${condition}, FALSE)`,

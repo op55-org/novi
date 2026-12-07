@@ -341,48 +341,111 @@ is offered only where the engine has an approximate distinct count
 (DuckDB); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
-missing inside the statement, not infinite or not a number, so it is
-missing to every later step, and a result too small to hold is zero.
-Engines that hold infinity (DuckDB, ClickHouse, SQLite) pass
-each double that can leave the range through `Dialect.finite`. On engines
-that fail instead (PostgreSQL, Redshift), each sum, difference, product,
-and quotient is guarded before the engine computes it (`guardedSum`,
-`guardedProduct`, `exactDivide` in `dialects/common.ts`), and no step of a
-guard can fail whatever the values. The edge is where IEEE 754 rounding
-puts it: a result past the range is one that rounds to infinity, and a
-product too small to hold is one of at most 2^-1075, decided exactly (by
-Dekker's product where its 53 bits round to 2^-1075 itself). Powers and
-exponentials are within a few units in the last place of the exact value,
-as engines' math libraries give them, so a result within that of the
-largest double may be it or missing. `exp`'s edges are decided by its
-argument; a power's by its logarithm, and within 10^-9 of an edge by the
-product of its square root with itself (`powerWriter`).
+never infinite or not a number in an answer, and never so to a later step:
+it is missing, or the question fails with the message for a number too
+large. Which, depends on where it is computed:
 
-MySQL and MariaDB do not keep this yet: reading text, division, powers,
-and exponentials give missing there as everywhere, and a sum, a difference,
-a product, or an aggregate of doubles past the range fails. Planned: their
-dialect writes the same guards.
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| --- | --- | --- |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
+| For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
+| Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
+| `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL and Redshift, and the answer is missing on MySQL and MariaDB |
 
-A sum or an average of doubles is computed in two parts that never leave
-the range on the way: values of at least 2^-900 scaled by 2^-64 (exactly),
-and the rest as they are (`doubleSum`, `doubleAverage`). So it is missing
-only where its value is past the range: the average of four 1e308 is 1e308
-on every engine, and their sum is missing.
+Dividing by zero, or by a divisor that is not finite, is missing. The
+edge of the per-group guards is where IEEE 754 rounding puts it: a result
+past the range is one that rounds to infinity, and a product too small to
+hold is one of at most 2^-1075, decided exactly (by Dekker's product where
+its 53 bits round to 2^-1075 itself). Powers and exponentials are within a
+few units in the last place of the exact value, as engines' math libraries
+give them, so a result within that of the largest double may be it or
+missing. `exp`'s edges are decided by its argument; a power's by its
+logarithm, and within 10^-9 of an edge by the product of its square root
+with itself (`powerWriter`).
+
+The compiler marks each value that may not be finite (a stored double, a
+result of arithmetic on an engine that holds infinity, a sum, an average,
+a variance, a smallest or largest of doubles: `Compiled.nonFinite`) and
+makes it missing through `Dialect.finite` only where something would tell
+it apart: a comparison, a function that would make it finite, a grouping,
+a sort, a step after. An answer's own columns are read as the engine gives
+them, and the driver turns a value that is not finite into missing
+(`nonFinite`), so a plain sum is the engine's `SUM` and nothing more.
+
+That is an edge, stated: for each row, arithmetic of doubles is left to
+the engine, because guarding it costs past the budget below: guarded on
+each row, a weighted average of a million rows took three times the plain
+statement's time on PostgreSQL and four on SQLite.
+
+**What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
+rows of ordinary values, on every engine the tests run, a ratio of two
+sums, a margin, growth, a weighted average, and a sum for each group take
+at most 1.15 times the plain statement a person would write, and their
+text is at most 30 times the plain text. A step that groups is written as
+two selects where something combines its aggregates: the inner one groups
+and computes each grouping and each distinct aggregate once, as the
+engine's own aggregate of the column as stored, so an index, a sort key,
+or a projection that serves the plain aggregate still serves it; the one
+around it computes what combines them once for each group, sorts, and
+limits (`compile/groups.ts`).
+
+**Aggregates of doubles.** No aggregate is infinite or not a number inside
+a statement or in an answer, and none fails for the size of its values but
+where an engine's own sum fails a running total past the range (below).
+Over finite values each is near its exact value:
+
+- `sum` is the engine's own `SUM`: within `n · 2^-53 · Σ|x|` of the exact
+  sum of `n` values. `avg` is the engine's own `AVG`, except on PostgreSQL
+  and Redshift, whose `AVG` fails on values far apart, where it is `sum`
+  over `count`.
+- `median` and `percentile` interpolate between halves of the values,
+  doubled after (`quantileOf`), so the value between two finite values
+  near the largest double is finite.
+- `variance` and `stddev` are the engine's own sample statistics, missing
+  where the variance leaves the range; on MySQL and MariaDB `stddev` is the
+  root of the variance (MariaDB's own gives the largest double there).
+  Where the engine computes the squares of the values (PostgreSQL), a value
+  of more than 2^440 makes them missing: the variance of four 1e308 is
+  missing there and 0 elsewhere.
+- On MySQL and MariaDB a derived table holds a sum, an average, or a
+  variance past the range as the largest double, so one of exactly the
+  largest double is read as past the range (`Dialect.finite`), as is the
+  negative of it, which a variance that is not a number becomes.
+
+`packages/sql/test/aggregates.test.ts` holds every aggregate of the
+registry to this, on every engine, over values that are not finite placed
+first, last, and apart among 300,000 rows read by several threads, shown
+and passed to a step after. Where a group holds a stored infinity or not a
+number, or its running total leaves the range, an aggregate is missing or
+the answer over the group's finite values, as each engine gives it; that
+is an edge, stated:
+
+| Aggregate | SQLite | DuckDB | PostgreSQL | Redshift | ClickHouse | MySQL, MariaDB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `count`, `count-distinct`, `approx-distinct` of the column | Count an infinity (not a number is stored as missing) | Count them | Count them | Count them | Count them | Store neither |
+| `sum`, `avg` with an infinity or not a number | Missing; not a number is left out | Missing | Missing | Missing | Missing | |
+| `sum`, `avg` whose running total leaves the range | Missing | Missing | Fails (`NUMBER_OVERFLOW`) | Fails | Missing | Missing |
+| `min` | Missing with minus infinity | The same | The same | The same | The same | |
+| `max` | Missing with infinity | Missing with infinity or not a number | The same as DuckDB | The same | Missing with infinity; not a number is left out | |
+| `variance`, `stddev` with an infinity or not a number | Over the finite values | Missing | Missing | Not offered | Missing | |
+| `median`, `percentile` | Not offered | Over the finite values | The same | The same | The same | Not offered |
+| `count-if`, `sum-if`, `share` | Over the finite values | The same | The same | The same | The same | |
 
 **Stored values read as missing.** A dialect may read a stored column
 through an expression (`Dialect.storedRead`), on every path a column is
 read: a table's, a hand-written question's, a saved question's, a field
 filter's, and each subquery that passes the column on. A double stored as
-an infinity or as not a number is read as missing on every engine that
-stores one (PostgreSQL, Redshift, DuckDB, ClickHouse; SQLite stores not a
-number as missing): counted as missing, found by "is missing", left out of
-sums and comparisons, and grouped with the missing. A comparison with a
-constant compares the column as stored, bounded by the infinity on the far
-side (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
-still apply. Every double a statement computes from stored columns is
-therefore finite or missing; only a hand-written question run on its own
-returns what the database holds, and its driver reports a value that is
-not finite as missing (`nonFinite`).
+an infinity or as not a number (PostgreSQL, Redshift, DuckDB, ClickHouse;
+SQLite stores not a number as missing) is missing wherever a statement
+would tell it apart: found by "is missing", false in comparisons, grouped
+with the missing, and missing in an answer. A comparison with a constant
+compares the column as stored, bounded by the infinity on the far side
+(`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
+still apply. Aggregates read the column as stored, so they cost what the
+plain aggregate does: each is missing over such a value, or the answer
+over the finite values, as the table above says. A hand-written question run on its own returns what the database
+holds, and its driver reports a value that is not finite as missing
+(`nonFinite`).
 
 The same hook reads MySQL's and MariaDB's other stored values as they
 are shown:
@@ -429,23 +492,35 @@ custom columns visit each once.
 A dialect's writer may also write an argument more than once: a guard
 tests a double before computing with it, a reading is converted through
 the offsets either side of it. An argument it repeats whose SQL is 500
-characters or more is computed once, as a custom column of the step in a
-subquery before the step's own (`compile/share.ts`), found by compiling the
-step once on trial. So a chain of guarded arithmetic, or of moved times,
-grows linearly too: ten moves of a time, by a day and an hour in turn, are
-1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, 13 KB
-on Redshift, and 26 KB on MariaDB (whose conversions from UTC alone check
-a reading's offsets either side and the range of the server's zones). A value bound more than once in a statement (a zone, an
-amount) is sent once where the dialect's placeholders number their
-parameters (`RenderTarget.namesParams`: all but MySQL's `?`). Only a part that reads a column and holds no aggregate
-is taken out; a chain over an aggregate still multiplies, and is refused
-past the budget. Redshift names no fence (the ones its planner is known to
-respect gather a subquery's rows in one place), so its planner may merge
-such subqueries back; the PostgreSQL stand-in for it does, and runs out of
-memory on a chain of eight guarded sums, five quotients, or four products
-of doubles, or of five moved times. DuckDB expands `NULLIF` into a
-`CASE` that copies its argument where the compiler cannot see it, so its
-dialect writes no `NULLIF` around a computed value.
+characters or more (64 in the select around a step that groups, where
+each part is computed once for each group) is computed once, as a custom
+column of the step in a subquery before the step's own
+(`compile/share.ts`), found by compiling the step once on trial. So a
+chain of guarded arithmetic, or of moved times, grows linearly too: ten
+moves of a time, by a day and an hour in turn, are 1 to 4 KB on SQLite,
+DuckDB, and PostgreSQL, 7 KB on ClickHouse, 27 KB on MariaDB, and 32 KB on
+MySQL (whose conversions from UTC alone check a reading's offsets either
+side and the range of the server's zones). A value bound more than once in
+a statement (a zone, an amount) is sent once where the dialect's
+placeholders number their parameters (`RenderTarget.namesParams`: all but
+MySQL's `?`).
+
+Redshift names no fence (the ones its planner is known to respect gather
+a subquery's rows in one place), so its planner may merge such subqueries
+back, copying each part into each of its uses
+(`Dialect.mergesSubqueries`). The compiler works out the size of the
+statement so copied, and refuses one past 1,000,000 characters
+(`MAX_MERGED_SIZE`) before it runs: "This question's formulas build on
+each other too deeply for Amazon Redshift to compute. Use fewer steps in
+one formula, or compute part of it in a custom column of a step before."
+On the PostgreSQL stand-in for Redshift, that allows three moved times in
+a zone, five guarded sums of aggregates, two products, and three
+quotients, each answering in under 50 ms on a million rows; without the
+refusal, the stand-in ran out of memory on eight sums, four products, five
+quotients, or four moved times. What a cluster's planner merges, and how
+far, is not known until one is run (`running.md`). DuckDB expands
+`NULLIF` into a `CASE` that copies its argument where the compiler cannot
+see it, so its dialect writes no `NULLIF` around a computed value.
 
 ### Native queries
 

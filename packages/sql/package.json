@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --exclude test/cost.test.ts && vitest run test/cost.test.ts"
   },
   "dependencies": {
     "@novi/core": "workspace:*",

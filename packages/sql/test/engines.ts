@@ -611,19 +611,6 @@ async function openRedshift(): Promise<Engine> {
 }
 
 /**
- * Engines whose dialect does not keep doubles in range (R6): a sum, a
- * difference, a product, or an aggregate of doubles past a double's range
- * fails on MySQL and MariaDB, where the other engines give missing. The
- * tests of that rule ask the engines that keep it (`keepingRange`).
- */
-const FAILS_PAST_RANGE: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
-
-/** The engines that keep double arithmetic in range. */
-export function keepingRange(engines: readonly Engine[]): Engine[] {
-  return engines.filter((engine) => !FAILS_PAST_RANGE.has(engine.id));
-}
-
-/**
  * Opens every engine with the fixture data: the embedded ones, ClickHouse
  * and MariaDB when they are here, Redshift, and MySQL when a server is named.
  */

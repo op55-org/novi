@@ -12,7 +12,7 @@ import {
 } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
-import { compileFor, everywhere } from "./harness.ts";
+import { compileFor, everywhere, runOn } from "./harness.ts";
 
 /**
  * R7: nothing a question holds makes the compiler do unbounded work. Custom
@@ -119,12 +119,35 @@ describe("the statement budget", () => {
     if (result.ok) expect(result.request.text.length).toBeLessThan(100_000);
   });
 
-  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
-    // Over an aggregate, nothing can be computed before the step: each level doubles.
+  it("computes an aggregate once, and what is built on it once for each group, linearly", () => {
+    // Each square root tests its argument before computing it: over the
+    // groups, each level is computed once in a select of its own.
     let expr: Expr = call("sum", [col("total")]);
     for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
     const resolved = resolve(
       tableQuery("postgres", "orders", { aggregations: [{ name: "root", expr }] }),
+      metadataFrom(relations("postgres")),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const { result, ms, heapMb } = measure(() =>
+      tryCompile(resolved, postgres, { reportTimeZone: "UTC", weekStart: 1 }),
+    );
+    expect(ms).toBeLessThan(1000);
+    expect(heapMb).toBeLessThan(8);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.request.text.length).toBeLessThan(100_000);
+      expect(result.request.text.match(/SUM\(/g)?.length).toBe(1);
+    }
+  });
+
+  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
+    // A condition is never computed before the step; a list holding the
+    // missing value repeats its subject, so each level doubles.
+    let expr: Expr = call("=", [col("total"), lit(1)]);
+    for (let level = 0; level < 60; level++) expr = call("in", [expr, lit(true), lit(null)]);
+    const resolved = resolve(
+      tableQuery("postgres", "orders", { fields: [col("id")], filters: [expr] }),
       metadataFrom(relations("postgres")),
     );
     expect(resolved.diagnostics).toEqual([]);
@@ -222,12 +245,21 @@ describe("bound values and moved times", () => {
       fields: [custom("moved")],
     });
 
+  /**
+   * The most moves of a chain an engine computes: each move reads the one
+   * before several times, so where the planner merges the subqueries the
+   * moves are computed in (`Dialect.mergesSubqueries`), each level copies
+   * the one before into each use, and past three the statement is refused.
+   */
+  const most = (engine: Engine) => (engine.dialect.mergesSubqueries === true ? 3 : 10);
+
   it("grows a chain of moved times by a step each, in text and in values, on every engine", async () => {
     for (const engine of engines) {
       const size = (steps: number) => {
         const { request } = compileFor(engine, chain(steps)(engine.id), NY);
         return { text: request.text.length, values: request.params.length };
       };
+      if (most(engine) < 10) continue;
       const [one, five, ten] = [size(1), size(5), size(10)];
       // Linear: the last five steps add about what the four before them did.
       for (const measure of ["text", "values"] as const) {
@@ -240,24 +272,44 @@ describe("bound values and moved times", () => {
         });
       }
     }
-    // Ten moves answer on every engine but Redshift's stand-in, whose planner
-    // merges the subqueries the moves are computed in (no fence), and copies
-    // each into its uses: it answers two.
-    const late = (await everywhere(
-      engines.filter((engine) => engine.dialect.fence !== undefined || engine.id !== "redshift"),
-      chain(10),
-      NY,
-    )) as unknown[][];
     const early = await everywhere(engines, chain(2), NY);
-    // Order 1 was made at 2026-01-05 09:00 New York: five days and five hours on.
-    expect(late.map((row) => Number(row[0]) - Number(early[0]?.[0]))).toEqual([
-      (4 * 24 + 4) * 3_600_000,
-    ]);
+    for (const engine of engines) {
+      const steps = most(engine);
+      const late = (await runOn([engine], chain(steps), NY)).get(engine.id);
+      // Order 1 was made at 2026-01-05 09:00 New York: past the first two
+      // moves, a day for each odd move and an hour for each even one.
+      const days = Math.ceil((steps - 2) / 2);
+      const hours = Math.floor((steps - 2) / 2);
+      expect({ engine: engine.id, moved: Number(late?.[0]?.[0]) - Number(early[0]?.[0]) }).toEqual({
+        engine: engine.id,
+        moved: (days * 24 + hours) * 3_600_000,
+      });
+    }
+  });
+
+  it("refuses a chain of moved times past what the engine's planner computes, in the person's words", () => {
+    for (const engine of engines) {
+      const steps = most(engine) + 1;
+      const resolved = resolve(chain(steps)(engine.id), metadataFrom(relations(engine.id)));
+      const result = tryCompile(resolved, engine.dialect, { weekStart: 1, ...NY });
+      expect({
+        engine: engine.id,
+        refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
+      }).toEqual({
+        engine: engine.id,
+        refused:
+          steps > 10
+            ? []
+            : [
+                `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+              ],
+      });
+    }
   });
 
   it("sends a value bound more than once as one, where the engine numbers its parameters", () => {
     for (const engine of engines) {
-      const { request } = compileFor(engine, chain(10)(engine.id), NY);
+      const { request } = compileFor(engine, chain(most(engine))(engine.id), NY);
       const sent = request.params.map((value, index) => `${request.kinds[index]}:${String(value)}`);
       // The zone, the amounts, and the order's id: each sent once.
       expect({ engine: engine.id, repeated: sent.length - new Set(sent).size }).toEqual({

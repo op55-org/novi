@@ -7,7 +7,9 @@ import type {
   FunctionWriter,
   TextMatch,
 } from "../dialect.ts";
+import { exactDivide } from "../dialects/doubles.ts";
 import { join, numberParam, param, raw, type Sql, sql } from "../sql.ts";
+import { bounded } from "./expr.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
 /**
@@ -104,7 +106,9 @@ function storedEquality(value: Compiled, other: Compiled): Sql | undefined {
     other.storedRead !== undefined &&
     other.storedRead.key === own.key
   ) {
-    return sql`(${own.column} = ${other.storedRead.column})`;
+    // Columns read so are equal as stored where they are present (a double that is finite).
+    const equal = sql`(${own.column} = ${other.storedRead.column})`;
+    return own.present === undefined ? equal : sql`(${equal} AND ${own.present})`;
   }
   const text = value.storedText;
   if (text === undefined) return undefined;
@@ -294,13 +298,15 @@ const coalesce: FunctionWriter = (context) => {
  * (as a dialect writes it: cast to its widest whole-number type that fails
  * rather than wraps, or to one that holds every result): an engine that
  * computes in the operands' own type would fail on two small numbers whose
- * sum it could hold, or wrap. Other numbers are written as they are.
+ * sum it could hold, or wrap. Other numbers are written as they are, and so
+ * is a whole number computed with a double, which the engine makes a
+ * double first.
  */
 export function widenedArithmetic(
   wide: (value: Compiled, context: CallContext) => Sql,
 ): Record<"+" | "-" | "*" | "abs", FunctionWriter> {
   const operand = (value: Compiled, context: CallContext): Sql =>
-    value.type === "integer" ? wide(value, context) : value.sql;
+    value.type === "integer" && context.call.type !== "float" ? wide(value, context) : value.sql;
   const infixWide =
     (operator: string): FunctionWriter =>
     (context) =>
@@ -403,7 +409,9 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
     param(value, Number.isSafeInteger(value) ? "integer" : "number");
   // An edge is a whole number over a power of ten: never past the range,
   // nor too small to hold (`binWriter` refuses bins that would be).
-  const exact = dialect.quotient ?? dialect.divide;
+  const exact =
+    dialect.quotient ??
+    ((a: Sql, b: Sql) => dialect.divide({ sql: a, type: "unknown" }, { sql: b, type: "unknown" }));
   const edge = (index: Sql) => {
     const scaled = sql`(${index} * ${constant(edges.a)} + ${constant(edges.b)})`;
     return edges.p === 1 ? scaled : exact(scaled, constant(edges.p));
@@ -415,7 +423,7 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
   // to divide by the width without becoming zero has the floor of its sign.
   const quotient =
     dialect.quotient === undefined
-      ? dialect.divide(difference, width)
+      ? dialect.divide({ sql: difference, type: "unknown" }, { sql: width, type: "unknown" })
       : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
   const guess = sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
@@ -460,7 +468,7 @@ export function powerWriter(ln: string): FunctionWriter {
     const e = exponent.sql;
     const defined = sql`(CASE WHEN (${b} < 0 AND ${e} <> FLOOR(${e})) OR (${b} = 0 AND ${e} < 0) THEN NULL ELSE ${b} END)`;
     const power = sql`POWER(${defined}, ${e})`;
-    if (context.dialect.finite) return typed(power, "float");
+    if (context.dialect.overflow === "infinity") return typed(power, "float");
     // e × ln|b| past `bound`, or below it, decided by dividing, which cannot leave the range.
     const log = sql`NULLIF(${raw(ln)}(CASE WHEN ${b} <> 0 THEN ABS(${b}) END), 0)`;
     const past = (bound: string) =>
@@ -505,61 +513,64 @@ const infix =
     typed(sql`(${join(args(context), ` ${operator} `)})`, context.call.type);
 
 /**
+ * A quantile's argument halved, so the step a continuous quantile takes
+ * between two values (`lo + (hi - lo) × f`) cannot leave a double's range,
+ * and the quantile is doubled after: for every normal double the halves
+ * and the doubling are exact, so the quantile is the one the engine
+ * computes over the values themselves. Where the engine fails a product too
+ * small to hold (`overflow` is `error`), the smallest double, whose half is
+ * one, is made zero instead.
+ */
+export function halved(value: Sql, dialect: Dialect): Sql {
+  if (dialect.overflow === "infinity") return sql`(${value} * 0.5)`;
+  return sql`(CASE WHEN ABS(${value}) > ${raw("4.9406564584124654e-324")} THEN ${value} * 0.5 ELSE ${value} * 0 END)`;
+}
+
+/**
+ * A continuous quantile (`median`, `percentile`) of doubles, finite for
+ * finite values: `quantile` is the engine's aggregate of what it is given,
+ * which is the value halved (`halved`), and the result is doubled.
+ */
+export function quantileOf(
+  context: CallContext,
+  quantile: (value: Sql) => Sql,
+  double: (value: Sql) => Sql = (value) => value,
+): Compiled {
+  const value = double((context.args[0] as Compiled).sql);
+  return { sql: sql`(${quantile(halved(value, context.dialect))} * 2)`, type: "float" };
+}
+
+/**
+ * The largest magnitude a value of a variance or a standard deviation may
+ * have, 2^440 (about 2.8e132): the running sums an engine keeps of larger
+ * values, and of their squared distances from the mean, can leave a
+ * double's range over a table's rows. Where a group holds a larger value,
+ * or one that is not finite, its variance and standard deviation are
+ * missing (`varianceOf`).
+ */
+export const VARIANCE_BOUND = 2 ** 440;
+
+/**
+ * A variance or standard deviation (`aggregate`, the engine's) of values
+ * bounded by `VARIANCE_BOUND`: a larger value, or one that is not finite,
+ * is given to it as `poison`, which makes the result not finite (made
+ * missing where it is used), where the engine's own aggregate would fail
+ * or make a number up.
+ */
+export function varianceOf(
+  context: CallContext,
+  aggregate: (value: Sql) => Sql,
+  poison: Sql,
+): Compiled {
+  const value = (context.args[0] as Compiled).sql;
+  const bounded = sql`(CASE WHEN ABS(${value}) > ${raw(String(VARIANCE_BOUND))} THEN ${poison} ELSE ${value} END)`;
+  return { sql: aggregate(bounded), type: "float", nonFinite: true };
+}
+
+/**
  * An aggregate of one value. With `keepTime` (the smallest and largest) the
  * result is the time it picks, picked in time order (`TimeOps.sortable`).
  */
-/**
- * Sums of doubles that never pass a double's range on the way, so a sum or
- * an average whose value fits is that value on every engine, and one whose
- * value does not is missing (`Dialect.finite`, or the guard where the
- * engine would fail). Values of at least 2^-900 are summed scaled by 2^-64,
- * which is exact for each (none becomes subnormal) and leaves room for 2^64
- * of the largest; the rest are summed as they are, and cannot reach the
- * range. The two are put together at the end. `sum` is the dialect's sum
- * aggregate; the second part is missing exactly where no value is present.
- */
-function scaledSums(value: Sql, sum: (value: Sql) => Sql): { large: Sql; small: Sql } {
-  const scaled = sql`ABS(${value}) >= ${raw(String(2 ** -900))}`;
-  return {
-    large: sum(sql`(CASE WHEN ${scaled} THEN ${value} * ${raw(String(2 ** -64))} ELSE 0 END)`),
-    small: sum(sql`(CASE WHEN ${scaled} THEN 0 ELSE ${value} END)`),
-  };
-}
-
-/** `large` scaled back by 2^64 and `small` added: missing past the range, before an engine that fails it computes it. */
-function scaledBack(large: Sql, small: Sql, dialect: Dialect): Sql {
-  const back = sql`(${large} * ${raw(String(2 ** 64))} + ${small})`;
-  if (dialect.finite) return back;
-  return sql`(CASE WHEN ABS(${large}) >= ${raw(String(2 ** 960))} THEN NULL ELSE ${back} END)`;
-}
-
-/** The sum of doubles (`scaledSums`). */
-export function doubleSum(
-  context: CallContext,
-  sum: (value: Sql) => Sql = (value) => sql`SUM(${value})`,
-): Compiled {
-  const { large, small } = scaledSums((context.args[0] as Compiled).sql, sum);
-  return { sql: scaledBack(large, small, context.dialect), type: "float" };
-}
-
-/** The average of doubles: each part of their sum (`scaledSums`) over their count. */
-export function doubleAverage(
-  context: CallContext,
-  sum: (value: Sql) => Sql = (value) => sql`SUM(${value})`,
-  count: (value: Sql) => Sql = (value) => sql`COUNT(${value})`,
-): Compiled {
-  const value = (context.args[0] as Compiled).sql;
-  const { large, small } = scaledSums(value, sum);
-  const { dialect } = context;
-  // The scaled part over the count stays in range and far from zero (it is
-  // zero, or at least 2^-1016 over fewer than 2^59 rows); the rest may not.
-  const scaled = (dialect.quotient ?? dialect.divide)(large, sql`NULLIF(${count(value)}, 0)`);
-  return {
-    sql: scaledBack(scaled, dialect.divide(small, count(value)), dialect),
-    type: "float",
-  };
-}
-
 const aggregate =
   (name: string, keepTime = false): FunctionWriter =>
   (context) => {
@@ -642,7 +653,14 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   },
   "/": (context) => {
     const [dividend, divisor] = context.args as [Compiled, Compiled];
-    return typed(context.dialect.divide(dividend.sql, divisor.sql), "float");
+    const { dialect } = context;
+    // Once for each group, an engine that fails a quotient past the range is guarded.
+    const double = dialect.double;
+    if (context.perGroup && double !== undefined) {
+      const operand = (value: Compiled) => (value.type === "float" ? value.sql : double(value.sql));
+      return typed(exactDivide(operand(dividend), operand(bounded(divisor, dialect))), "float");
+    }
+    return typed(dialect.divide(dividend, divisor), "float");
   },
   abs: simple("ABS"),
   floor: wholeOr("FLOOR"),
@@ -658,7 +676,10 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   },
   exp: (context) => {
     const value = (context.args[0] as Compiled).sql;
-    return typed(context.dialect.finite ? sql`EXP(${value})` : guardedExp(value), "float");
+    return typed(
+      context.dialect.overflow === "infinity" ? sql`EXP(${value})` : guardedExp(value),
+      "float",
+    );
   },
 
   case: caseWriter,
@@ -672,12 +693,8 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   },
   "count-distinct": (context) =>
     typed(sql`COUNT(DISTINCT ${(context.args[0] as Compiled).sql})`, "integer"),
-  sum: (context) =>
-    (context.args[0] as Compiled).type === "float" ? doubleSum(context) : aggregate("SUM")(context),
-  avg: (context) =>
-    (context.args[0] as Compiled).type === "float"
-      ? doubleAverage(context)
-      : aggregate("AVG")(context),
+  sum: aggregate("SUM"),
+  avg: aggregate("AVG"),
   min: aggregate("MIN", true),
   max: aggregate("MAX", true),
   stddev: aggregate("STDDEV_SAMP"),

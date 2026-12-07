@@ -737,16 +737,29 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
-- **No infinity inside a statement** (`finite`): an engine whose double
-  arithmetic gives infinity past the largest double names how a value is
-  made missing instead, and the compiler passes every double result that
-  can overflow through it. An engine that fails such arithmetic leaves it
-  out, and writes `+`, `-`, `*`, and `/` of doubles through the guards in
-  `dialects/common.ts` (`guardedArithmetic`, `exactDivide`), declares a
-  `quotient` for divisions the compiler knows need none, and gets powers,
-  exponentials, sums, and averages guarded by the standard writers. Bind an exact number as written or refuse it with
-  `numberOutOfRange`, never saturate or round it, and map the engine's
-  error for a number past its range to `numberOverflow`.
+- **No infinity inside a statement** (`finite`, `overflow`, `divide`):
+  name how a double is made missing where it is not finite, and whether
+  the engine's arithmetic gives infinity past the largest double
+  (`overflow: "infinity"`) or fails (`"error"`). The compiler marks each
+  value that may not be finite and passes it through `finite` only where a
+  later use would tell it apart; it leaves arithmetic for each row to the
+  engine. `divide` makes a quotient missing for a divisor of zero or one
+  that is not finite (`Compiled.nonFinite` says which may be). An engine
+  that fails names `double`, the cast to its double type, and writes `+`,
+  `-`, `*`, and `/` through `groupArithmetic` in `dialects/doubles.ts`, so
+  arithmetic computed once for each group is guarded and never fails;
+  where one of its aggregates of doubles fails on values in range, write it
+  as a formula of others (`expansions`: PostgreSQL's `avg` is `sum` over
+  `count`). Median and percentile go through `quantileOf`, and a variance
+  that squares its values through `varianceOf`. Bind an exact number as
+  written or refuse it with `numberOutOfRange`, never saturate or round
+  it, and map the engine's error for a number past its range to
+  `numberOverflow`. `packages/sql/test/cost.test.ts` holds the result to
+  the cost budget, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
+- **Subqueries merged back** (`mergesSubqueries`): set it where the
+  planner merges a subquery into the query around it and no `fence` stops
+  it, so a statement that would grow past what the planner can hold is
+  refused before it runs.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
   R2 says for a change of any size, checking a candidate instant by the
   reading it shows rather than assuming an hour; where the engine does not

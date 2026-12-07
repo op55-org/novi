@@ -282,12 +282,61 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${toInstant(value)} ${raw(operator)} ${param(at, "instant")})`;
   };
 
+  /**
+   * A condition on a stored column compared as stored, with the check that
+   * it is present (`StoredRead.present`) once for the whole range, or not
+   * at all where the range holds only days that are (`presentBetween`) or
+   * is one day. Undefined where the column is not compared as stored.
+   */
+  const storedCondition = (condition: Condition, value: Compiled): Sql | undefined => {
+    const read = value.storedRead;
+    if (value.stored === undefined || read?.present === undefined || condition.kind === "none") {
+      return undefined;
+    }
+    const compare = (operator: Comparison, at: number) =>
+      compareStored(
+        operator,
+        value.stored as NonNullable<Compiled["stored"]>,
+        at,
+        value.databaseType,
+      );
+    const parts: Sql[] = [];
+    let from: string | undefined;
+    let to: string | undefined;
+    if (condition.kind === "point") {
+      const part = compare("=", condition.at);
+      if (part === undefined) return undefined;
+      parts.push(part);
+      from = formatDay(condition.at, report);
+      to = from;
+    } else {
+      for (const [bound, operator, end] of [
+        [condition.from, condition.from?.inclusive ? ">=" : ">", "from"],
+        [condition.to, condition.to?.inclusive ? "<=" : "<", "to"],
+      ] as const) {
+        if (bound === undefined) continue;
+        const part = compare(operator, bound.at);
+        if (part === undefined) return undefined;
+        parts.push(part);
+        if (end === "from") from = formatDay(bound.at, report);
+        else to = formatDay(bound.at, report);
+      }
+    }
+    const dates = value.stored.storage === "date";
+    if (!dates || read.presentBetween?.(from, to) !== true) parts.push(read.present);
+    return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
+  };
+
   /** A condition on a value, as SQL. */
   const conditionSql = (
     condition: Condition,
     value: Compiled,
     compareAt: (operator: Comparison, value: Compiled, at: number) => Sql,
   ): Sql => {
+    if (compareAt === compareInstant) {
+      const stored = storedCondition(condition, value);
+      if (stored !== undefined) return stored;
+    }
     switch (condition.kind) {
       case "none":
         return FALSE();
@@ -306,9 +355,19 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
 
   /** A time compared with a date or time constant. */
   const compareConstant = (operator: Comparison, value: Compiled, constant: Compiled): Sql => {
+    const condition = constantCondition(operator, value, constant);
+    return condition === undefined ? FALSE() : conditionOn(condition, value);
+  };
+
+  /** The condition `value op constant` puts on the value, or undefined where the constant names no time. */
+  const constantCondition = (
+    operator: Comparison,
+    value: Compiled,
+    constant: Compiled,
+  ): Condition | undefined => {
     const literal = constant.literal as NonNullable<Compiled["literal"]>;
     let at = instantOf(literal);
-    if (at === null) return FALSE();
+    if (at === null) return undefined;
     // A date compared with an instant is compared with the instant's day (R4).
     if (value.time === "date" && literal.as === "datetime")
       at = startOf(at, "day", report, weekStart);
@@ -325,6 +384,12 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       };
       condition = day[operator];
     } else condition = conditionOf(operator, at);
+    return condition;
+  };
+
+  /** A condition on a time as SQL: through the buckets it was made from, where it can be. */
+  const conditionOn = (given: Condition, value: Compiled): Sql => {
+    let condition = given;
     let subject = value;
     while (subject.bucket) {
       const { unit, of } = subject.bucket;
@@ -373,6 +438,25 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return conditionSql(condition, bucket, compareLabel);
   };
 
+  const between = (value: Compiled, from: Compiled, to: Compiled): Sql => {
+    const low = constantCondition(">=", value, from);
+    const high = constantCondition("<", value, to);
+    if (low === undefined || high === undefined) return FALSE();
+    if (low.kind === "none" || high.kind === "none") return FALSE();
+    // `>=` gives a range from its constant on, `<` one up to its constant.
+    if (
+      low.kind !== "range" ||
+      high.kind !== "range" ||
+      low.to !== undefined ||
+      high.from !== undefined
+    ) {
+      return sql`(${conditionOn(low, value)} AND ${conditionOn(high, value)})`;
+    }
+    if (low.from !== undefined && high.to !== undefined && low.from.at >= high.to.at)
+      return FALSE();
+    return conditionOn({ kind: "range", from: low.from, to: high.to }, value);
+  };
+
   const isTimeConstant = (value: Compiled): boolean =>
     value.literal !== undefined &&
     typeof value.literal.value === "string" &&
@@ -405,7 +489,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${toInstant(left)} ${op} ${toInstant(right)})`;
   };
 
-  return { toInstant, toReportLocal, shown, compare, sortable };
+  return { toInstant, toReportLocal, shown, compare, between, sortable };
 }
 
 /**
@@ -645,6 +729,11 @@ const timeBucket: FunctionWriter = (context) => {
       bucket,
     };
   }
+  // A date's day is the date as it is read: grouped as stored, so an index
+  // or a sort key on the column still serves it.
+  if (unit === "day" && value.time === "date" && context.call.type === "date") {
+    return { ...value, type: "date", bucket, reading: "ordered" };
+  }
   const local = context.time.toReportLocal(value);
   const truncated = t.truncate(local, unit, weekStartParam(context));
   return { ...timeResult(context.call, truncated, t.localToDate), bucket, reading: "ordered" };
@@ -751,6 +840,12 @@ const timeAdd: FunctionWriter = (context) => {
 /** A time in a half-open range: from (included) up to (not included). */
 const timeRange: FunctionWriter = (context) => {
   const [value, from, to] = context.args as [Compiled, Compiled, Compiled];
+  const constant = (end: Compiled) =>
+    typeof end.literal?.value === "string" &&
+    (end.literal.as === "date" || end.literal.as === "datetime");
+  if (constant(from) && constant(to) && value.literal === undefined) {
+    return { sql: context.time.between(value, from, to), type: "boolean" };
+  }
   const conditions: Sql[] = [];
   if (from.literal?.value !== null) conditions.push(context.time.compare(">=", value, from));
   if (to.literal?.value !== null) conditions.push(context.time.compare("<", value, to));

@@ -56,7 +56,8 @@ const isChunk = (part: Chunk | Sql): part is Chunk => "kind" in part;
 /** What a placeholder and its value count towards a statement's size. */
 const PARAM_SIZE = 8;
 
-function chunkSize(chunk: Chunk): number {
+/** What a chunk counts towards a statement's size. */
+export function chunkSize(chunk: Chunk): number {
   switch (chunk.kind) {
     case "text":
       return chunk.text.length;

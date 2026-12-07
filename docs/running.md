@@ -544,7 +544,12 @@ a cluster shows:
   data;
 - whether filters written as ranges of a stored column skip blocks by
   their zone maps;
-- how custom columns are planned without a fence;
+- how custom columns are planned without a fence: whether the planner
+  merges each select of parts computed once into the selects that read it,
+  and how many moved times, guarded sums, products, and quotients of
+  aggregates a question may chain before it runs out of memory, against the
+  limit the compiler refuses past (`MAX_MERGED_SIZE`: three moved times in
+  a zone, five sums, two products, three quotients on the stand-in);
 - cancelling over the protocol;
 - the type OIDs of Redshift's own types;
 - the catalog on a serverless workgroup;

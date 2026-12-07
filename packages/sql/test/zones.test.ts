@@ -13,7 +13,7 @@ import {
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
@@ -236,6 +236,26 @@ async function rowsOn(
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
+/** Why `engine` refuses a stage on `table` before it runs, or nothing when it compiles. */
+function refusedOn(
+  engine: Engine,
+  table: Table,
+  stage: StructuredQuery["stages"][number],
+  zone: string,
+): string[] {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: SCHEMAS[engine.id], table },
+    stages: [stage],
+  };
+  const resolved = resolve(query, metadataOn(engine.id));
+  const settings = { reportTimeZone: zone, sourceTimeZone: zone, weekStart: 1 as const };
+  const result = tryCompile(resolved, engine.dialect, settings);
+  return result.ok ? [] : result.diagnostics.map((diagnostic) => diagnostic.message);
+}
+
 /** The same rows from every engine, numbers as numbers. Engines in `except` are not asked. */
 async function everywhere(
   table: Table,
@@ -258,8 +278,6 @@ async function everywhere(
 
 const byId = { fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" as const }] };
 
-/** Engines whose dialect names no fence (`Dialect.fence`). */
-const NO_FENCE: ReadonlySet<EngineId> = new Set(["redshift"]);
 const unchanged = (expr: Expr) => call("time-add", [expr, lit(0)], { unit: "minute" });
 
 describe("wall-clock readings in zones whose changes are not an hour (R2)", () => {
@@ -420,21 +438,32 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
         );
       // A chain a statement, each move computed once in a subquery of its
       // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
-      // too large to run. Redshift names no fence, and its stand-in's planner
-      // merges the subqueries back: it is asked chains of up to four moves.
+      // too large to run. Where the planner merges the subqueries back
+      // (`Dialect.mergesSubqueries`), a chain of three moves answers, and a
+      // longer one answers or is refused before it runs, in the person's words.
       for (const chain of chains) {
         const some = [chain];
-        const rows = await everywhere(
-          "moments",
-          {
-            custom: some.map((chain) => ({ name: chain.name, expr: expr(chain.steps) })),
-            fields: [col("id")],
-            orderBy: [{ by: col("id"), direction: "asc" }],
-          },
-          zone,
-          zone,
-          { except: chain.steps.length > 4 ? NO_FENCE : undefined },
-        );
+        const stage = {
+          custom: some.map((chain) => ({ name: chain.name, expr: expr(chain.steps) })),
+          fields: [col("id")],
+          orderBy: [{ by: col("id"), direction: "asc" as const }],
+        };
+        const refusing = new Set<EngineId>();
+        for (const engine of engines) {
+          const refused = refusedOn(engine, "moments", stage, zone);
+          if (refused.length === 0) continue;
+          refusing.add(engine.id);
+          expect({ engine: engine.id, steps: chain.steps.length, refused }).toEqual({
+            engine: engine.id,
+            steps: expect.toSatisfy(
+              (steps: number) => steps > 3 && engine.dialect.mergesSubqueries === true,
+            ),
+            refused: [
+              `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+            ],
+          });
+        }
+        const rows = await everywhere("moments", stage, zone, zone, { except: refusing });
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
           const differ = some.flatMap((chain, column) => {

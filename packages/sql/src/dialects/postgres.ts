@@ -1,7 +1,9 @@
 import {
   binWriter,
+  quantileOf,
   roundDigits,
   STANDARD_FUNCTIONS,
+  varianceOf,
   widenedArithmetic,
 } from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
@@ -12,7 +14,6 @@ import {
   doubleQuotient,
   extractPart,
   finiteRead,
-  guardedArithmetic,
   ISO_LOCAL,
   ISO_ZONED,
   likeMatch,
@@ -26,8 +27,12 @@ import {
   sqlstateError,
   translateFold,
 } from "./common.ts";
+import { averageBySum, groupArithmetic } from "./doubles.ts";
 
 /** PostgreSQL, and engines that speak its SQL. */
+
+const INFINITY = raw("CAST('Infinity' AS double precision)");
+const NEGATIVE_INFINITY = raw("CAST('-Infinity' AS double precision)");
 
 const zone = (name: string): Sql => param(name, "zone");
 
@@ -64,7 +69,7 @@ const wide = (value: Compiled): Sql => sql`CAST(${value.sql} AS bigint)`;
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
-  ...guardedArithmetic(widenedArithmetic(wide), (value) => sql`CAST(${value} AS double precision)`),
+  ...groupArithmetic(widenedArithmetic(wide)),
   bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
   concat: (context) => ({
     sql: sql`CONCAT(${join(
@@ -91,14 +96,17 @@ const functions: Record<string, FunctionWriter> = {
       type: context.call.type,
     };
   },
-  median: (context) => ({
-    sql: sql`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${(context.args[0] as Compiled).sql})`,
-    type: "float",
-  }),
-  percentile: (context) => ({
-    sql: sql`PERCENTILE_CONT(${param(Number(context.call.options.p), "number")}) WITHIN GROUP (ORDER BY ${(context.args[0] as Compiled).sql})`,
-    type: "float",
-  }),
+  median: (context) =>
+    quantileOf(context, (value) => sql`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ${value})`),
+  percentile: (context) =>
+    quantileOf(
+      context,
+      (value) =>
+        sql`PERCENTILE_CONT(${param(Number(context.call.options.p), "number")}) WITHIN GROUP (ORDER BY ${value})`,
+    ),
+  // PostgreSQL's variance fails where its running sums leave the range.
+  variance: (context) => varianceOf(context, (value) => sql`VAR_SAMP(${value})`, INFINITY),
+  stddev: (context) => varianceOf(context, (value) => sql`STDDEV_SAMP(${value})`, INFINITY),
   "to-number": (context) => {
     const value = context.args[0] as Compiled;
     if (value.type !== "string")
@@ -240,14 +248,15 @@ export const postgres: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) => {
-    if (stored.baseType !== "float") return undefined;
-    const negative = raw("CAST('-Infinity' AS double precision)");
-    const positive = raw("CAST('Infinity' AS double precision)");
-    const read = sql`(CASE WHEN ${column} > ${negative} AND ${column} < ${positive} THEN ${column} END)`;
-    return finiteRead(column, read, negative, positive);
-  },
-  divide: doubleDivide,
+  storedRead: (column, stored) =>
+    stored.baseType === "float" ? finiteRead(column, NEGATIVE_INFINITY, INFINITY) : undefined,
+  finite: (value) =>
+    sql`(CASE WHEN ${value} > ${NEGATIVE_INFINITY} AND ${value} < ${INFINITY} THEN ${value} END)`,
+  overflow: "error",
+  double: (value) => sql`CAST(${value} AS double precision)`,
+  // PostgreSQL's own average of doubles fails where the squares it keeps leave the range.
+  expansions: { avg: averageBySum },
+  divide: (a, b) => doubleDivide(postgres, a, b),
   quotient: doubleQuotient,
   intDivide: (a, b) => sql`DIV(${a}, ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
