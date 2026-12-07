@@ -24,6 +24,9 @@ import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
  * run: a join on a double key, a chain of ten operations, and chains of
  * moved times in a zone, against the same moves in UTC. A chain of ten
  * moved times takes tens of seconds over a million rows on some engines.
+ * With `NOVI_COST_ONLY` naming a pattern, only the questions whose name it
+ * matches are timed, and with `NOVI_COST_ENGINES` (`mariadb,postgres`) only
+ * those engines.
  */
 
 const ROWS = 1_000_000;
@@ -36,6 +39,14 @@ const ATTEMPTS = 3;
 /** Rounds of a reported question. */
 const REPORTED_ROUNDS = 3;
 const REPORT = process.env.NOVI_COST_REPORT;
+const ONLY = process.env.NOVI_COST_ONLY;
+const ENGINES = process.env.NOVI_COST_ENGINES?.split(",").filter((id) => id !== "");
+/** Whether `engine` is timed in this run (`NOVI_COST_ENGINES`). */
+const chosen = (engine: { id: string }): boolean =>
+  ENGINES === undefined || ENGINES.length === 0 || ENGINES.includes(engine.id);
+/** Whether `question` is timed in this run (`NOVI_COST_ONLY`). */
+const asked = (question: { name: string }): boolean =>
+  ONLY === undefined || ONLY === "" || new RegExp(ONLY).test(question.name);
 
 interface Types {
   int: string;
@@ -290,17 +301,18 @@ function plainMoved(engine: EngineId, days: number, hours: number): string {
     case "sqlite":
       return plainFrom(
         engine,
-        `MAX(STRFTIME('%Y-%m-%dT%H:%M:%fZ', at, '+${days} days', '+${hours} hours'))`,
+        `MAX(STRFTIME('%Y-%m-%dT%H:%M:%fZ', "at", '+${days} days', '+${hours} hours'))`,
       );
     case "duckdb":
-      return plainFrom(engine, `MAX(at + INTERVAL '${days} days' + INTERVAL '${hours} hours')`);
+      // \`AT\` is a keyword in DuckDB.
+      return plainFrom(engine, `MAX("at" + INTERVAL '${days} days' + INTERVAL '${hours} hours')`);
     case "clickhouse":
-      return plainFrom(engine, `max(addHours(addDays(at, ${days}), ${hours}))`);
+      return plainFrom(engine, `max(addHours(addDays(\`at\`, ${days}), ${hours}))`);
     case "mariadb":
     case "mysql":
-      return plainFrom(engine, `MAX(at + INTERVAL ${days} DAY + INTERVAL ${hours} HOUR)`);
+      return plainFrom(engine, `MAX(\`at\` + INTERVAL ${days} DAY + INTERVAL ${hours} HOUR)`);
     default:
-      return plainFrom(engine, `MAX(at + INTERVAL '${days} days ${hours} hours')`);
+      return plainFrom(engine, `MAX("at" + INTERVAL '${days} days ${hours} hours')`);
   }
 }
 
@@ -330,7 +342,7 @@ const REPORTED: Question[] = [
     stage: { aggregations: [{ name: "s", expr: sum(chained().expr) }] },
     plain: (engine) => plainFrom(engine, `SUM(${chained().plain})`),
   },
-  ...[1, 2, 5, 10].map(
+  ...[1, 2, 3, 5, 10].map(
     (steps): Question => ({
       name: `${steps} moved times`,
       stage: { aggregations: [{ name: "m", expr: call("max", [moved(steps)]) }] },
@@ -343,7 +355,7 @@ const REPORTED: Question[] = [
 let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
-  for (const engine of engines) {
+  for (const engine of engines.filter(chosen)) {
     const types = TYPES[engine.id];
     await engine.create(
       "facts",
@@ -374,7 +386,7 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => {
   for (const engine of engines) {
-    await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+    if (chosen(engine)) await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
     await engine.close();
   }
 });
@@ -488,8 +500,8 @@ afterAll(() => {
 
 describe("what the rules about values ordinary tables do not hold cost", () => {
   it(`keeps each budgeted question within ${BUDGET} times the plain statement's time`, async () => {
-    for (const engine of engines) {
-      for (const question of BUDGETED) {
+    for (const engine of engines.filter(chosen)) {
+      for (const question of BUDGETED.filter(asked)) {
         const result = await measure(engine, question, ATTEMPTS, ROUNDS);
         measured.push(result);
         expect
@@ -506,8 +518,8 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
   it.runIf(REPORT !== undefined && REPORT !== "")(
     "times a join on a double, a chain of operations, and chains of moved times, or refuses them",
     async () => {
-      for (const engine of engines) {
-        for (const question of REPORTED) {
+      for (const engine of engines.filter(chosen)) {
+        for (const question of REPORTED.filter(asked)) {
           const result = await measure(engine, question, 1, REPORTED_ROUNDS);
           measured.push(result);
           expect({

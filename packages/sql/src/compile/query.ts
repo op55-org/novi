@@ -177,6 +177,16 @@ function customsUsed(expr: ResolvedExpr, into: Set<number>): Set<number> {
   return into;
 }
 
+/** The columns of the stage's scope an expression reads itself, not through custom columns. */
+function columnsRead(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
+  const stack: ResolvedExpr[] = [expr];
+  while (stack.length > 0) {
+    const next = stack.pop() as ResolvedExpr;
+    if (next.kind === "column") into.set(columnKey(next.column), next.column);
+    else if (next.kind === "call") stack.push(...next.args);
+  }
+}
+
 /** The columns of the stage's scope an expression reads, custom columns' definitions included. */
 function columnsUsed(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
   const stack: ResolvedExpr[] = [expr];
@@ -789,12 +799,39 @@ export class QueryCompiler {
               column.read.info.primaryKey,
           )
         : [];
+    const limit =
+      final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
+    const unordered = final && this.options.unordered === true;
     // Where the order the input keeps is read: the input, or the last of the layers.
     let carrier = input.alias;
     if (layered) {
+      // Rows pass one for one from the first layer to the stage's select
+      // when it neither groups nor filters on a custom column; then the
+      // limit picks its rows in the first layer, in the table's key order
+      // that completes the stage's own, and the layers after compute their
+      // columns for those rows only.
+      const firstRows =
+        limit !== undefined &&
+        !stage.grouped &&
+        !perGroup &&
+        (how.groupKeys === undefined || how.groupKeys < 0) &&
+        remaining.every((filter) => filter.level < 0) &&
+        stage.orderBy.length === 0 &&
+        how.inherited.length === 0 &&
+        (unordered || tableKey.length > 0)
+          ? {
+              rows: limit,
+              order: unordered
+                ? []
+                : tableKey.map((column) =>
+                    dialect.orderKey(bounded(inputReader.column(column), dialect).sql, "asc"),
+                  ),
+            }
+          : undefined;
       const layers = this.layers(stage, levels, deepest, {
         reader: inputReader,
         from,
+        limit: firstRows,
         filters: remaining,
         carry: how.inherited.map((key) => key.alias),
         columns: tableKey,
@@ -942,12 +979,9 @@ export class QueryCompiler {
       );
     }
 
-    const limit =
-      final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
     // Order matters only where rows leave the statement or a limit picks them,
     // and there it is complete: rows that tie on what the person sorted by
     // are told apart by the groupings, the table's key, or every column.
-    const unordered = final && this.options.unordered === true;
     if (!unordered && (final || limit !== undefined)) {
       const covered = new Set(
         keys.flatMap((key) => (key.output === undefined ? [] : [key.output])),
@@ -1074,11 +1108,15 @@ export class QueryCompiler {
    * The selects that compute a stage's custom columns level by level: the
    * first reads the stage's input and joins and computes the custom columns
    * that read no others; each next one reads the one before and computes the
-   * next level. Every column the stage reads is passed through, a table's
+   * next level. A column the stage reads is passed through, a table's
    * column as it is stored, so filters on it in later selects still compare
-   * the column, and so are the input's sort columns (`carry`). A filter goes
-   * into the first select where everything it reads exists; those reading
-   * the deepest level stay for the stage's own select.
+   * the column, and so are the input's sort columns (`carry`); each select
+   * passes on only the columns and custom columns a select after it reads,
+   * so a chain of custom columns carries one value from select to select,
+   * not every one before it. A filter goes into the first select where
+   * everything it reads exists; those reading the deepest level stay for
+   * the stage's own select. Where `limit` is given, the first select keeps
+   * only those rows, and the stage's own select orders and limits again.
    */
   private layers(
     stage: ResolvedStage,
@@ -1091,6 +1129,8 @@ export class QueryCompiler {
       carry: readonly string[];
       /** Columns the stage reads beyond its expressions (the table's key). */
       columns: readonly ScopeColumn[];
+      /** The rows the first select keeps, in this order, where the stage's limit picks them there. */
+      limit?: { rows: number; order: readonly Sql[] } | undefined;
       input: string;
       perGroup: boolean;
     },
@@ -1111,6 +1151,36 @@ export class QueryCompiler {
     const columnAlias = new Map(columns.map((column, index) => [columnKey(column), `a${index}`]));
     const customAlias = (index: number) => `k${index}`;
 
+    // The last select that reads each column and custom column; the stage's
+    // own select, after the layers, is `own`.
+    const own = deepest + 1;
+    const lastColumn = new Map<string, number>();
+    const lastCustom = new Map<number, number>();
+    const readAt = (expr: ResolvedExpr, level: number) => {
+      const read = new Map<string, ScopeColumn>();
+      columnsRead(expr, read);
+      for (const key of read.keys())
+        lastColumn.set(key, Math.max(lastColumn.get(key) ?? -1, level));
+      for (const index of customsUsed(expr, new Set())) {
+        lastCustom.set(index, Math.max(lastCustom.get(index) ?? -1, level));
+      }
+    };
+    stage.custom.forEach((named, index) => {
+      readAt(named.expr, levels[index] ?? 0);
+    });
+    for (const filter of filters) readAt(filter.expr, filter.level + 1);
+    for (const expr of [
+      ...stage.breakouts.map((named) => named.expr),
+      ...stage.aggregations.map((named) => named.expr),
+      ...stage.outputs.map((output) => output.expr),
+      ...stage.orderBy.map((order) => order.expr),
+    ]) {
+      readAt(expr, own);
+    }
+    for (const column of start.columns) lastColumn.set(columnKey(column), own);
+    /** Whether the select at `level` passes `key` on: a select after it reads it. */
+    const passesColumn = (key: string, level: number) => (lastColumn.get(key) ?? -1) > level;
+
     let reader = inputReader;
     let from = start.from;
     let carrier = start.input;
@@ -1125,6 +1195,7 @@ export class QueryCompiler {
       const select: Sql[] = [];
       // Columns pass through as stored, so a later select reads them as a table's.
       for (const column of columns) {
+        if (!passesColumn(columnKey(column), level)) continue;
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
         const stored =
@@ -1132,13 +1203,14 @@ export class QueryCompiler {
         select.push(sql`${stored} AS ${raw(alias)}`);
       }
       for (const index of known.keys()) {
+        if ((lastCustom.get(index) ?? -1) <= level) continue;
         const value = known.get(index) as Compiled;
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
       }
       for (const name of carry) select.push(sql`${raw(carrier)}.${raw(name)} AS ${raw(name)}`);
       const computed = new Map<number, Compiled>();
       stage.custom.forEach((named, index) => {
-        if (levels[index] !== level) return;
+        if (levels[index] !== level || (lastCustom.get(index) ?? -1) <= level) return;
         const value = compiler.compile(named.expr);
         computed.set(index, value);
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
@@ -1150,7 +1222,13 @@ export class QueryCompiler {
       const body = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
       if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
       const fence = this.statement.dialect.fence;
-      if (fence !== undefined) body.push(raw(fence));
+      if (level === 0 && start.limit !== undefined) {
+        // A limit keeps the planner from merging the select as a fence does.
+        if (start.limit.order.length > 0) {
+          body.push(sql`ORDER BY ${join([...start.limit.order], ", ")}`);
+        }
+        body.push(this.statement.dialect.limit(start.limit.rows));
+      } else if (fence !== undefined) body.push(raw(fence));
       from = sql`(${join(body, "\n")}) AS ${raw(alias)}`;
       carrier = alias;
       for (const [index, value] of computed) known.set(index, value);
@@ -1158,14 +1236,21 @@ export class QueryCompiler {
       const kinds = new Map<number, Compiled>(known);
       known.clear();
       for (const [index, value] of kinds) {
+        if ((lastCustom.get(index) ?? -1) <= level) continue;
         const reference = sql`${raw(alias)}.${raw(customAlias(index))}`;
         this.merged.set(reference, this.mergedSize(value.sql));
         known.set(index, { sql: reference, ...carried(value) });
       }
+      const passedOn = level;
       reader = {
         column: (column) => {
           const passed = columnAlias.get(columnKey(column));
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
+          if (!passesColumn(columnKey(column), passedOn)) {
+            throw new Error(
+              `The column ${column.name} is read after the select that passed it on last.`,
+            );
+          }
           const reference = sql`${raw(alias)}.${raw(passed)}`;
           if (column.read.type === "table") return this.storedColumn(reference, column);
           const original = inputReader.column(column);

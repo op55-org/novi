@@ -36,6 +36,13 @@ const doubling = (steps: number) =>
     expr: step === 0 ? col("total") : call("+", [custom(`c${step - 1}`), custom(`c${step - 1}`)]),
   }));
 
+/** A question's SQL on PostgreSQL. */
+const onPostgres = (query: StructuredQuery): string =>
+  compile(resolve(query, metadataFrom(relations("postgres"))), postgres, {
+    reportTimeZone: "UTC",
+    weekStart: 1,
+  }).request.text;
+
 /** Milliseconds `work` takes, and the heap it leaves grown, in megabytes. */
 function measure<T>(work: () => T): { result: T; ms: number; heapMb: number } {
   const heapBefore = process.memoryUsage().heapUsed;
@@ -95,6 +102,56 @@ describe("custom columns built on each other", () => {
     );
     // Totals over 500 / 32 = 15.625: 20, 100, and 42.
     expect(rows).toEqual([["big", (20 + 100 + 42) * 32]]);
+  });
+
+  it("compute a limited question's chain for the rows its limit keeps, and the same rows", async () => {
+    const chained = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: doubling(4),
+        filters: [call("not-null", [col("total")])],
+        fields: [col("id"), custom("c3")],
+        limit: 3,
+      });
+    const plain = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: [{ name: "eight", expr: call("*", [col("total"), lit(8)]) }],
+        filters: [call("not-null", [col("total")])],
+        fields: [col("id"), custom("eight")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+        limit: 3,
+      });
+    // The first select keeps the three rows, in the table's key order;
+    // the selects after it compute their levels for those rows.
+    const text = onPostgres(chained("postgres"));
+    expect(text.slice(text.indexOf('FROM "public"."orders"'))).toMatch(
+      /^FROM "public"\."orders" AS t0\nWHERE [^\n]*\nORDER BY t0\."id" ASC NULLS LAST\nLIMIT 3\)/,
+    );
+    // The stage lists its other custom columns after its fields.
+    const fields = (rows: unknown[][]) => rows.map((row) => row.slice(0, 2));
+    const rows = fields(await everywhere(engines, chained));
+    expect(rows).toEqual(await everywhere(engines, plain));
+    expect(rows).toHaveLength(3);
+    // A filter on a custom column keeps the limit for the stage's own select.
+    const filtered = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: doubling(4),
+        filters: [call(">", [custom("c3"), lit(100)])],
+        fields: [col("id"), custom("c3")],
+        limit: 2,
+      });
+    expect(onPostgres(filtered("postgres"))).not.toMatch(/LIMIT 2\)/);
+    const kept = fields(await everywhere(engines, filtered));
+    expect(kept).toEqual(
+      await everywhere(engines, (engine) =>
+        tableQuery(engine, "orders", {
+          custom: [{ name: "eight", expr: call("*", [col("total"), lit(8)]) }],
+          filters: [call(">", [custom("eight"), lit(100)])],
+          fields: [col("id"), custom("eight")],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+          limit: 2,
+        }),
+      ),
+    );
   });
 });
 

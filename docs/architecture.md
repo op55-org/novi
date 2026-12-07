@@ -493,8 +493,14 @@ Custom columns built on each other are computed once each, one subquery
 per level of dependency, so a chain in which each uses the one before twice
 grows the statement linearly. A dialect whose planner would merge those
 subqueries back, copying each definition into its uses, names a `fence`
-that stops it (`OFFSET 0` on PostgreSQL). The query library's walks over
-custom columns visit each once.
+that stops it (`OFFSET 0` on PostgreSQL). Each subquery passes on only
+the columns and custom columns a later one reads, so a chain carries one
+value from level to level, not every one before it. Where rows pass one
+for one from the first subquery to the step's own select (the step
+neither groups nor filters on a custom column, and keeps the table's key
+order or none), the step's row limit picks its rows in the first, so the
+levels after it are computed for those rows only. The query library's
+walks over custom columns visit each once.
 
 A dialect's writer may also write an argument more than once: a guard
 tests a double before computing with it, a reading is converted through
@@ -504,10 +510,19 @@ each part is computed once for each group) is computed once, as a custom
 column of the step in a subquery before the step's own
 (`compile/share.ts`), found by compiling the step once on trial. So a
 chain of guarded arithmetic, or of moved times, grows linearly too: ten
-moves of a time, by a day and an hour in turn, are 1 to 4 KB on SQLite,
-DuckDB, and PostgreSQL, 7 KB on ClickHouse, 27 KB on MariaDB, and 32 KB on
+moves of a time, by a day and an hour in turn, are 1 to 3 KB on SQLite,
+DuckDB, and PostgreSQL, 7 KB on ClickHouse, 26 KB on MariaDB, and 31 KB on
 MySQL (whose conversions from UTC alone check a reading's offsets either
-side and the range of the server's zones). A value bound more than once in
+side and the range of the server's zones). Its cost grows by about a move's
+each move, so no chain is refused for its length on these engines: over a
+million instants, the latest moved one, five, and ten times in a zone takes
+27, 124, and 243 ms on DuckDB, 0.5, 3.6, and 6.3 s on PostgreSQL (PGlite),
+6, 22, and 39 ms on ClickHouse, and 2.4, 8.3, and 15 s on MariaDB; SQLite,
+whose zones are functions Novi gives it, takes 19 s for one move and 157 s
+for five. A wall-clock column read in a named zone starts higher on
+MariaDB, whose conversions of a reading repeat it: one move is 34 KB and
+12 s over a million rows, and each further move adds about 0.8 s
+(`running.md`, "Before MySQL's status changes", has how to time them). A value bound more than once in
 a statement (a zone, an amount) is sent once where the dialect's
 placeholders number their parameters (`RenderTarget.namesParams`: all but
 MySQL's `?`).
@@ -522,9 +537,11 @@ each other too deeply for Amazon Redshift to compute. Use fewer steps in
 one formula, or compute part of it in a custom column of a step before."
 On the PostgreSQL stand-in for Redshift, that allows three moved times in
 a zone, five guarded sums of aggregates, two products, and three
-quotients, each answering in under 50 ms on a million rows; without the
-refusal, the stand-in ran out of memory on eight sums, four products, five
-quotients, or four moved times. What a cluster's planner merges, and how
+quotients; without the refusal, the stand-in ran out of memory on eight
+sums, four products, five quotients, or four moved times. Over a million
+rows the stand-in takes 5.8 s for the latest time moved once in a zone and
+47 s for twice, where PostgreSQL takes 0.5 and 2.1, since its planner
+copies each move into each of its uses. What a cluster's planner merges, and how
 far, is not known until one is run (`running.md`). DuckDB expands
 `NULLIF` into a `CASE` that copies its argument where the compiler cannot
 see it, so its dialect writes no `NULLIF` around a computed value.
