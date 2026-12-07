@@ -178,6 +178,12 @@ describe("a rename someone else got ahead of", () => {
     expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
       "Description",
     );
+    // Focus starts on the choice that loses nothing.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+      ),
+    );
     // Nothing of theirs was overwritten, and only the name was sent, over the revision read.
     const sent = api.callsTo("PATCH", /^\/api\/v1\/collections\//);
     expect(sent.map((call) => call.body)).toEqual([{ revision: 1, name: "Revenue" }]);

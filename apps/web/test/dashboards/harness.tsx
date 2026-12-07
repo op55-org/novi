@@ -7,6 +7,7 @@ import {
   type DashboardDocument,
   type FieldOrigin,
   type FilterValues,
+  type Me,
   type OwnedQuestion,
   type ParameterValues,
   type Query,
@@ -21,6 +22,7 @@ import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
+import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
 import { registry } from "../visualization/harness.tsx";
 import { partOf } from "../wire.ts";
@@ -236,6 +238,13 @@ export class Gate {
  * be made to answer late (`runsGate`, `savesGate`), as a slow server does.
  */
 export class FakeDashboardApi {
+  /**
+   * Who is signed in; null for no one, when every request but the status
+   * and signing in is refused as `unauthenticated`, as the server does.
+   */
+  person: Me | null = me(true);
+  /** Who may sign in, each with `PASSWORD`. */
+  people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
   questions = new Map<string, Question>(
     Object.values(QUESTIONS).map((entry) => [entry.question.id, entry.question]),
@@ -272,6 +281,8 @@ export class FakeDashboardApi {
   savesGate = new Gate();
   /** Closed: reads of the dashboard answer once it is released. */
   readsGate = new Gate();
+  /** Closed: reads of a question answer once it is released. */
+  questionReadsGate = new Gate();
   /** Set to make a search's first part hold nothing, with more to come. */
   searchEmptyFirst = false;
   runs: RunCall[] = [];
@@ -298,6 +309,16 @@ export class FakeDashboardApi {
     const route = `${method} ${url.pathname}`;
 
     const signal = init?.signal ?? null;
+    const open =
+      route === "GET /api/v1/auth/status" ||
+      route === "POST /api/v1/auth/sign-in" ||
+      route === "POST /api/v1/auth/sign-out";
+    if (this.person === null && !open) {
+      return new Response(
+        JSON.stringify({ error: { code: "unauthenticated", message: "Sign in to continue." } }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    }
     const dashboardRun = /^POST \/api\/v1\/dashboards\/([^/]+)\/run$/.exec(route);
     if (dashboardRun) return this.streamCards(body ?? {}, signal);
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
@@ -317,6 +338,9 @@ export class FakeDashboardApi {
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
+    if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
+      await this.questionReadsGate.pass(signal);
+    }
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -371,9 +395,26 @@ export class FakeDashboardApi {
 
   private route(method: string, url: URL, route: string, body: Record<string, unknown>): Answer {
     if (route === "GET /api/v1/auth/status") {
-      return ok({ setupRequired: false, signedIn: true, siteName: "Novi", methods: [] });
+      return ok({
+        setupRequired: false,
+        signedIn: this.person !== null,
+        siteName: "Novi",
+        methods: [{ id: "password", name: "Email and password", shape: "credentials" }],
+      });
     }
-    if (route === "GET /api/v1/me") return ok(me(true));
+    if (route === "POST /api/v1/auth/sign-in") {
+      const person = this.people.find((each) => each.user.email === body.email);
+      if (!person || body.password !== PASSWORD) {
+        return refuse(401, "invalid-credentials", "That email and password do not match.");
+      }
+      this.person = person;
+      return ok(person);
+    }
+    if (route === "POST /api/v1/auth/sign-out") {
+      this.person = null;
+      return ok({ ok: true });
+    }
+    if (route === "GET /api/v1/me" && this.person) return ok(this.person);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [datasource] });
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({ datasourceId: DATASOURCE, tables: [orders, customers] });

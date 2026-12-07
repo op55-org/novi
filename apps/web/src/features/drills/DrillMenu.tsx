@@ -27,6 +27,12 @@ export interface DrillMenuProps {
   onClose: () => void;
   /** Where focus goes back to: what had it when the click came from the keyboard. */
   returnTo: HTMLElement | null;
+  /**
+   * What the click allows is not known yet: the page waits for what it
+   * builds it from (a reading of the question the answer is for). The
+   * menu says so, and is busy, until it is.
+   */
+  waiting?: boolean;
 }
 
 const ICONS: Record<Drill["kind"], ReactNode> = {
@@ -42,7 +48,15 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
  * another column. Escape closes it and returns focus to the chart or table
  * when the click came from the keyboard.
  */
-export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo }: DrillMenuProps) {
+export function DrillMenu({
+  drills,
+  actions,
+  anchor,
+  onDrill,
+  onClose,
+  returnTo,
+  waiting = false,
+}: DrillMenuProps) {
   const open = drills !== null && anchor !== null;
   const own = actions ?? [];
   const container = useFloatingContainer();
@@ -78,12 +92,19 @@ export function DrillMenu({ drills, actions, anchor, onDrill, onClose, returnTo 
           sideOffset={4}
           collisionPadding={8}
           aria-label={t("Explore this value")}
+          // Named by its label, not by the hidden anchor Radix would name it by.
+          aria-labelledby={undefined}
+          aria-busy={waiting || undefined}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
           }}
         >
-          {drills?.length === 0 && own.length === 0 ? (
+          {waiting ? (
+            <DropdownMenu.Label className="ui-floating__label" role="status">
+              {t("Loading the choices")}
+            </DropdownMenu.Label>
+          ) : drills?.length === 0 && own.length === 0 ? (
             <DropdownMenu.Label className="ui-floating__label">
               {t("Nothing to explore from here.")}
             </DropdownMenu.Label>

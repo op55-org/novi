@@ -21,7 +21,8 @@ import {
  * Saving a question someone else saved since it was opened: the draft
  * keeps the revision it was started from, whatever the page reads in the
  * background, so Save meets the server's conflict instead of putting the
- * person's draft over the other person's work.
+ * person's draft over the other person's work, and the page asks whose
+ * changes stay (`choosing.test.tsx`).
  */
 
 afterEach(() => {
@@ -29,6 +30,8 @@ afterEach(() => {
 });
 
 const ID = "0193b000-0000-7000-8000-00000000b001";
+/** The choice the page asks when someone else saved first. */
+const THEIRS_FIRST = "Someone else saved this question";
 
 /** Count of rows from Orders, saved at revision 1. */
 function shop() {
@@ -80,9 +83,7 @@ describe("a question someone else saved since it was opened", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(1));
     expect(api.updates[0]).toMatchObject({ revision: 1 });
-    expect(
-      await screen.findByText(/Someone saved this question after you opened it/),
-    ).toBeDefined();
+    expect(await screen.findByRole("dialog", { name: THEIRS_FIRST })).toBeDefined();
     // Their work stands.
     expect(api.questions.get(ID)?.query).toEqual(theirQuery(counted));
   });
@@ -106,9 +107,7 @@ describe("a question someone else saved since it was opened", () => {
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(1));
     expect(api.updates[0]).toMatchObject({ revision: 1 });
-    expect(
-      await screen.findByText(/Someone saved this question after you opened it/),
-    ).toBeDefined();
+    expect(await screen.findByRole("dialog", { name: THEIRS_FIRST })).toBeDefined();
   });
 
   it("keeps the revision a draft was started from through back, someone else's save, a reload, and forward", async () => {
@@ -138,9 +137,7 @@ describe("a question someone else saved since it was opened", () => {
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(1));
     expect(api.updates[0]).toMatchObject({ revision: 2 });
-    expect(
-      await screen.findByText(/Someone saved this question after you opened it/),
-    ).toBeDefined();
+    expect(await screen.findByRole("dialog", { name: THEIRS_FIRST })).toBeDefined();
     expect(api.questions.get(ID)?.query).toEqual(theirQuery(counted));
   });
 
@@ -353,9 +350,7 @@ describe("a rename and Save changes of one question", () => {
 
     await waitFor(() => expect(api.updates).toHaveLength(2));
     expect(api.updates[1]).toMatchObject({ revision: 2 });
-    expect(
-      await screen.findByText(/Someone saved this question after you opened it/),
-    ).toBeDefined();
+    expect(await screen.findByRole("dialog", { name: THEIRS_FIRST })).toBeDefined();
     expect(api.questions.get(ID)).toMatchObject({
       name: "Ten orders",
       revision: 3,
