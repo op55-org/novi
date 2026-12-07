@@ -24,6 +24,8 @@ export interface CardActions {
   editQuestion(cardId: string): void;
   /** Removes a card from the draft, saying so with Undo. */
   remove(cardId: string): void;
+  /** Shows a card's answer at the window's size, inside the dashboard, until Escape or Back. */
+  expand(cardId: string): void;
   /** Says something to assistive technology: where a card moved. */
   announce(text: string): void;
 }

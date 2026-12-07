@@ -273,6 +273,13 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **Expand**, first in a card's menu, shows the answer on screen at the
+  window's size inside the dashboard: with the dashboard's filters (said
+  under its title), as a chart or a table, with its download and the
+  drills a click offers, from the same reading and answer as the card. The
+  address names it (`expand`), so Back closes it as Escape does; on a phone
+  it fills the screen. "Open the question" goes to the saved question as
+  saved.
 - **Editing** is the same page: nothing moves. The header's actions become
   Undo, Redo, **Add** (a saved question, a new question, text, a heading,
   a link, a tab), **Discard**, and **Save**; cards are dragged by their

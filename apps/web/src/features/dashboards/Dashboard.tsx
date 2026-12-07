@@ -18,7 +18,7 @@ import {
 } from "@novi/core";
 import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   Heading,
@@ -82,6 +82,7 @@ import {
   type VisualizationClickEvent,
 } from "../visualization/index.ts";
 import { HeadingCard, LinkCard, LinkDialog, TextCard } from "./cards/ContentCards.tsx";
+import { ExpandedCard } from "./cards/ExpandedCard.tsx";
 import { QuestionCard } from "./cards/QuestionCard.tsx";
 import {
   type CardActions,
@@ -1109,9 +1110,48 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     });
   };
 
+  // -- A card's answer at the window's size, named in the address so Back closes it --
+  const router = useRouter();
+  const expandedId = typeof search.expand === "string" ? search.expand : null;
+  // The card this page opened, which Back leaves; one opened from an address is closed in place.
+  const expandedHere = useRef<string | null>(null);
+  useEffect(() => {
+    if (expandedId === null) expandedHere.current = null;
+  }, [expandedId]);
+  const expandCard = (cardId: string) => {
+    expandedHere.current = cardId;
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) => ({ ...previous, expand: cardId }),
+    });
+  };
+  const closeExpanded = () => {
+    if (expandedId !== null && expandedHere.current === expandedId) {
+      expandedHere.current = null;
+      router.history.back();
+      return;
+    }
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) => {
+        const { expand: _expand, ...rest } = previous;
+        return rest;
+      },
+      replace: true,
+    });
+  };
+  const expanded = editing
+    ? undefined
+    : draft.cards.find(
+        (each): each is QuestionCardData =>
+          each.id === expandedId && each.kind === "question" && each.question.available,
+      );
+  // What floats over the expanded answer (the menu a click on it opens) goes inside it.
+  const [expandedBox, setExpandedBox] = useState<HTMLElement | null>(null);
+
   // The page's actions as cards see them: one object, reading the page's latest state.
-  const latest = useRef({ onClick, onDownload, editOwned, editing, removeCard });
-  latest.current = { onClick, onDownload, editOwned, editing, removeCard };
+  const latest = useRef({ onClick, onDownload, editOwned, editing, removeCard, expandCard });
+  latest.current = { onClick, onDownload, editOwned, editing, removeCard, expandCard };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
@@ -1124,6 +1164,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       replaceQuestion: (cardId) => setPicker({ mode: "replace", cardId }),
       editQuestion: (cardId) => latest.current.editOwned(cardId),
       remove: (cardId) => latest.current.removeCard(cardId),
+      expand: (cardId) => latest.current.expandCard(cardId),
       announce: setAnnouncement,
     }),
     [],
@@ -1653,36 +1694,50 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           }}
         />
       ) : null}
-      <DrillMenu
-        drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
-        waiting={menuOffers?.waiting === true}
-        failure={
-          menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
-            ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
-            : undefined
-        }
-        actions={
-          menuOffers && !menuOffers.waiting
-            ? menuOffers.filters.map((filter) => ({
-                label: t("Filter this dashboard by {filter}", { filter: filter.label }),
-                onSelect: () => {
-                  setMenu(null);
-                  setValue(filter.parameter, filter.value);
-                },
-              }))
-            : undefined
-        }
-        anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
-        returnTo={menu?.returnTo ?? null}
-        onClose={() => setMenu(null)}
-        onDrill={(query) => {
-          setMenu(null);
-          void navigate({
-            to: "/question/new",
-            search: { q: draftAddress(keep, questionDraft(query)) },
-          });
-        }}
-      />
+      {expanded ? (
+        <DashboardContext.Provider value={environment}>
+          <ExpandedCard
+            card={expanded}
+            saved={routeOf(expanded).kind === "card"}
+            filtered={filtered(expanded)}
+            planned={plannedKeys.get(expanded.id) ?? null}
+            onClose={closeExpanded}
+            onContainer={setExpandedBox}
+          />
+        </DashboardContext.Provider>
+      ) : null}
+      <FloatingContainer element={expanded ? expandedBox : null}>
+        <DrillMenu
+          drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
+          waiting={menuOffers?.waiting === true}
+          failure={
+            menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
+              ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
+              : undefined
+          }
+          actions={
+            menuOffers && !menuOffers.waiting
+              ? menuOffers.filters.map((filter) => ({
+                  label: t("Filter this dashboard by {filter}", { filter: filter.label }),
+                  onSelect: () => {
+                    setMenu(null);
+                    setValue(filter.parameter, filter.value);
+                  },
+                }))
+              : undefined
+          }
+          anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
+          returnTo={menu?.returnTo ?? null}
+          onClose={() => setMenu(null)}
+          onDrill={(query) => {
+            setMenu(null);
+            void navigate({
+              to: "/question/new",
+              search: { q: draftAddress(keep, questionDraft(query)) },
+            });
+          }}
+        />
+      </FloatingContainer>
       <ShareDialog
         open={sharing}
         onOpenChange={setSharing}
