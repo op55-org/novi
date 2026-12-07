@@ -2098,7 +2098,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   mine (Undo brings a draft back). Put aside, the draft stays on its
   revision, through a reload: the saved version a draft with changes was
   started from is kept in the tab beside it (`question-saved.…`), so the
-  page still knows what each side changed.
+  page still knows what each side changed. Saves that waited in turn
+  behind a refused one may be refused too: the page asks about each, one
+  at a time, in the order they came. On every screen, the choice opens
+  with focus on keeping the person's changes, so Enter alone never
+  discards them.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
