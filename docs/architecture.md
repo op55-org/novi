@@ -441,7 +441,14 @@ would tell it apart: found by "is missing", false in comparisons, grouped
 with the missing, and missing in an answer. A comparison with a constant
 compares the column as stored, bounded by the infinity on the far side
 (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
-still apply. Aggregates read the column as stored, so they cost what the
+still apply. Two such columns compared for equality (a join's key)
+compare as stored, with one bounded by the infinities beside it, so an
+index serves the join (SQLite looks each key up; PostgreSQL joins on the
+bare columns). A group or a sort by such a column is by the column made
+missing where it is not finite, which merges the infinities with the
+missing: no index order or sort key serves it, so SQLite and PostgreSQL
+sort or hash those rows themselves and ClickHouse does not read in its
+sort key's order. Aggregates read the column as stored, so they cost what the
 plain aggregate does: each is missing over such a value, or the answer
 over the finite values, as the table above says. A hand-written question run on its own returns what the database
 holds, and its driver reports a value that is not finite as missing

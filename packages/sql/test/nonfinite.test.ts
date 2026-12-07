@@ -309,3 +309,80 @@ describe("doubles stored infinite or not a number", () => {
     }
   });
 });
+
+describe("a join on two stored doubles", () => {
+  /** 1,000 keys and 10,000 facts, with an infinity of each sign and not a number in both. */
+  const SPECIAL = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN];
+
+  it("compares the columns as stored, so an index serves it, and never matches a value that is not finite", async () => {
+    for (const engine of engines) {
+      const type = TYPES[engine.id].x;
+      const schema = SCHEMAS[engine.id];
+      await engine.create(
+        "dim",
+        [["x", type]],
+        [...Array.from({ length: 1000 }, (_, n) => [n]), ...SPECIAL.map((value) => [value])],
+      );
+      await engine.create(
+        "facts",
+        [["x", type]],
+        [
+          ...Array.from({ length: 10_000 }, (_, n) => [n % 1000]),
+          ...SPECIAL.map((value) => [value]),
+        ],
+      );
+      const qualified = (name: string) => (schema === null ? `"${name}"` : `"${schema}"."${name}"`);
+      if (engine.id === "sqlite" || engine.id === "postgres") {
+        await engine.raw(`CREATE INDEX dim_x ON ${qualified("dim")} (x)`, []);
+        await engine.raw(`CREATE INDEX facts_x ON ${qualified("facts")} (x)`, []);
+      }
+      if (engine.id === "postgres") await engine.raw(`ANALYZE`, []);
+      const only = relation(engine.id).columns.filter((column) => column.name === "x");
+      const metadata = metadataFrom(
+        ["dim", "facts"].map((name) => ({ ...relation(engine.id), name, columns: only })),
+      );
+      const query: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema, table: "facts" },
+        stages: [
+          {
+            joins: [
+              {
+                alias: "d",
+                source: { type: "table", schema, table: "dim" },
+                strategy: "inner",
+                on: call("=", [x, { type: "column", name: "x", join: "d" }]),
+              },
+            ],
+            aggregations: [{ name: "n", expr: call("count", []) }],
+          },
+        ],
+      };
+      const compiled = compile(resolve(query, metadata), engine.dialect, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+      });
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+      const rows = await run(engine, compiled.request, compiled.decoding, zones);
+      // Each fact matches its one key; the infinities and not a number match nothing.
+      expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[10_000]] });
+      const { text, params } = compiled.request;
+      if (engine.id === "sqlite") {
+        const plan = (await engine.raw(`EXPLAIN QUERY PLAN ${text}`, params))
+          .map((row) => String(row[3]))
+          .join("\n");
+        // One side is read through the other's index, by equality.
+        expect(plan).toMatch(/SEARCH t\d USING (COVERING )?INDEX \w+ \(x=\?\)/);
+      }
+      if (engine.id === "postgres") {
+        const plan = (await engine.raw(`EXPLAIN ${text}`, params))
+          .map((row) => String(row[0]))
+          .join("\n");
+        // The join's condition is on the bare columns, which an index's order serves.
+        expect(plan).toMatch(/Cond: \(t\d\.x = t\d\.x\)/);
+      }
+    }
+  }, 60_000);
+});
