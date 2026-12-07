@@ -253,10 +253,12 @@ A question is shown, and edited, as a sentence of parts:
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
-- Joins ("with Products"), custom columns, and further stages are added
-  from a "More" menu and then read as part of the sentence.
-- **View the SQL** shows what the sentence compiles to. **Convert to SQL**
-  turns the question into a SQL question; that cannot be turned back.
+- Joins ("with Products"), custom columns, and further stages read as
+  part of the sentence and can be removed there. Adding them, from a
+  "More" menu, is planned.
+- **View the SQL** shows what the sentence compiles to. Planned: **Convert
+  to SQL** turns the question into a SQL question; that cannot be turned
+  back.
 
 ## Dashboards
 
@@ -323,9 +325,10 @@ A cluttered screen is a failed one. Before adding words, remove some.
 
 Explanations, background, and how-to belong in the documentation site
 (planned, separate from the app); until it is written,
-[guide-notes.md](guide-notes.md) collects them by screen. The app links to it from one Help entry,
-and from a "Learn more" link only where a decision has consequences a
-person cannot undo or see: who can read what, credentials, deleting.
+[guide-notes.md](guide-notes.md) collects them by screen. Planned with the site: the app
+links to it from one Help entry, and from a "Learn more" link only where a
+decision has consequences a person cannot undo or see: who can read what,
+credentials, deleting.
 
 ## States
 

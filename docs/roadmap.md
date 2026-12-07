@@ -31,7 +31,7 @@ layers finished one at a time.
 | Sharing | Public links; signed embedding in other sites; PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Dashboards by email or Slack on a schedule; alerts when a question's result crosses a threshold. |
 | Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
-| Content | Version history and restore; verified content; search across descriptions and SQL. |
+| Content | Version history and restore; verified content; search across the text of SQL questions (names and descriptions are searched today). |
 | Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
 | Extensions | Loading third-party drivers and visualizations from packages named in configuration. |
 | Languages | Translations of the interface. |

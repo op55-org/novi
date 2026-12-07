@@ -114,7 +114,7 @@ The application database holds:
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, locale, session lifetimes. |
+| Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). |
 | Audit event | Who did what to which entity, when, from where. |
@@ -123,8 +123,10 @@ The application database holds:
 
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
-  by `core`'s schemas. Each carries a `version`; a version this release does
-  not know is refused, and upgrades are functions with tests.
+  by `core`'s schemas. Queries and revision snapshots carry a `version`; a
+  version this release does not know is refused. Planned: a version on
+  visualization settings and on a dashboard's parameters, and upgrades as
+  functions with tests (no stored document has needed one yet).
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
   collection, a person, the instance settings (a counter kept with them), or
@@ -249,8 +251,10 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number; the builder edits two (summarize, then filter and sort the
-summary).
+number. The builder makes one stage (summaries, groupings, filters,
+sorting, a limit) and shows the parts of any query it is given; adding a
+second stage, a join, a custom column, or a saved question as the data is
+planned in the builder and exists in the query library.
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -338,7 +342,7 @@ range of its type (1e100 to two places is 1e100; a double from 1e19 is
 already whole, and its digits are rounded as a whole decimal). A number
 constant past 64 bits (1e100) is a double. `approx-distinct`
 is offered only where the engine has an approximate distinct count
-(DuckDB); it is not additive.
+(DuckDB, ClickHouse, Redshift); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
 missing inside the statement, not infinite or not a number, so it is
@@ -758,7 +762,7 @@ written in, registered with the server as one entry
 | --- | --- |
 | `structured`, `native` | Whether it runs compiled questions, and SQL people write. |
 | `schemas`, `foreignKeys` | Whether tables live in schemas, and whether it reports foreign keys. |
-| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The admin screen shows it; nothing promises more. |
+| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The engines route answers it; showing it on the admin screen is planned. Nothing promises more. |
 | `readOnly` | How firmly a run is kept from writing: a read-only transaction rolled back, a connection opened read-only, each statement in the engine's read-only mode, or only the credentials. |
 | `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
 | `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
@@ -899,8 +903,9 @@ own read-only mode where it has no transactions (ClickHouse's
 `readonly = 2`, which refuses writes and schema changes whatever the
 account may do); and only one statement is accepted per run, through the
 engine's prepared statement protocol or its single-statement requests. A
-driver's `capabilities` say which of these it enforces, and the admin
-screen shows it.
+driver's `capabilities` say which of these it enforces. The admin
+screen warns where only the credentials keep a run from writing; showing
+the rest there is planned.
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
@@ -1434,8 +1439,8 @@ bounded.
 
 | Rule | How | Status |
 | --- | --- | --- |
-| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
-| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists in the server; the filter controls and lists from another column are planned |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads a bounded number of rows, within a time budget per statement and per source (the rows are taken in a fixed order, which on a table without a key the engine can use means reading and sorting all of it until the time budget stops it: taking any rows, unordered, is planned), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
+| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
@@ -1443,7 +1448,7 @@ bounded.
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
-| Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Queued or running, heartbeat, and cancellation exist; what a run read, its id in the engine, and what a driver says of cancelling come with the warehouse engines |
+| Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
 | Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
@@ -1464,8 +1469,10 @@ bounded.
   one table per result however many charts show it.
 - The limits in [Running a query](#running-a-query) cap what any one
   answer may hold. Larger answers are not a larger limit: a pivot has a
-  limit on cells and is grouped and paged in the database (Herceg's remote
-  grid); a long series is bucketed to its chart; all rows are a download.
+  limit on cells and groups the bounded result in the browser (grouping
+  and paging it in the database, through Herceg's remote grid, is
+  planned, as is bucketing a long series to its chart); all rows are a
+  download.
   A binary encoding of result columns comes with the first of these that
   needs it.
 - More people are served by more servers on one application database;
@@ -1845,8 +1852,9 @@ scheduled reports will use. A drawing can be written as SVG
   (planned: OIDC; later SAML), credentials (passwords; later LDAP), and
   per-request (later: API keys, a trusted proxy header).
 
-Who is asking is a *subject*: a user today; an API key, an embedded view,
-a public link, or the system itself later. Access rules take a subject.
+Who is asking is a *subject*: a user, or the system itself (profiling);
+later an API key, an embedded view, or a public link. Access rules take a
+subject.
 
 ## Access
 
@@ -2007,10 +2015,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent and pinned items; onboarding when empty. |
+| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. The sign-in area is a placeholder until OpenID Connect is built. |
 | Sign-in | `/auth/*`, `/setup` | |
@@ -2242,7 +2250,7 @@ proxy in front, new versions, backups, and AWS.
 | A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes | The provider registry |
+| A sign-in method | A provider of one of the three shapes (the registry and the password provider exist; the routes that would use a redirect or a per-request provider are planned) | The provider registry |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
 | A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
