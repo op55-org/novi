@@ -289,6 +289,8 @@ export class FakeDashboardApi {
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
   refuseDashboard: Answer | null = null;
+  /** Answers every read of a question with this instead, when set. */
+  refuseQuestionReads: Answer | null = null;
   /**
    * Makes the dashboard's run fail as a whole, as a server does: the request
    * never reaches it, or the stream ends before it answers every card.
@@ -470,6 +472,7 @@ export class FakeDashboardApi {
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {
+      if (this.refuseQuestionReads) return this.refuseQuestionReads;
       const found = this.questions.get(questionGet[1]);
       return found
         ? ok(found)

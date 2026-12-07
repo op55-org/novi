@@ -1,7 +1,7 @@
 import "./drills.css";
 import type { StructuredQuery } from "@novi/core";
 import type { Drill } from "@novi/query";
-import { ChevronRight, Filter, Rows3, Split, ZoomIn } from "lucide-react";
+import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { t } from "../../i18n/index.ts";
@@ -33,6 +33,8 @@ export interface DrillMenuProps {
    * menu says so, and is busy, until it is.
    */
   waiting?: boolean;
+  /** What the click allows could not be worked out: why, and a way to try again. */
+  failure?: { message: string; onRetry: () => void } | undefined;
 }
 
 const ICONS: Record<Drill["kind"], ReactNode> = {
@@ -56,6 +58,7 @@ export function DrillMenu({
   onClose,
   returnTo,
   waiting = false,
+  failure,
 }: DrillMenuProps) {
   const open = drills !== null && anchor !== null;
   const own = actions ?? [];
@@ -104,6 +107,23 @@ export function DrillMenu({
             <DropdownMenu.Label className="ui-floating__label" role="status">
               {t("Loading the choices")}
             </DropdownMenu.Label>
+          ) : failure ? (
+            <>
+              <DropdownMenu.Label className="ui-floating__label" role="alert">
+                {failure.message}
+              </DropdownMenu.Label>
+              <DropdownMenu.Item
+                className="ui-item"
+                onSelect={(event) => {
+                  // The menu stays, and says what the new reading allows once it comes.
+                  event.preventDefault();
+                  failure.onRetry();
+                }}
+              >
+                <RotateCw aria-hidden />
+                <span className="ui-item__label">{t("Retry")}</span>
+              </DropdownMenu.Item>
+            </>
           ) : drills?.length === 0 && own.length === 0 ? (
             <DropdownMenu.Label className="ui-floating__label">
               {t("Nothing to explore from here.")}

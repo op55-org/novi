@@ -199,6 +199,8 @@ type Offers =
       waiting: false;
       drills: Drill[];
       filters: ReturnType<typeof clickFilters>;
+      /** The reading the offers are built from could not be had: why. */
+      failed?: unknown;
     };
 
 /** The address of a dashboard: its filters by slug, and the page's own keys. */
@@ -519,6 +521,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [draft.cards, cardQuestions.byId],
   );
+
+  // A card whose question could not be read says so where it would be wired, with Retry.
+  const cardFailures = new Map<string, string>();
+  for (const card of draft.cards) {
+    if (card.kind !== "question" || cardQuestions.byId.has(card.questionId)) continue;
+    const failed = cardQuestions.failures.get(card.questionId);
+    if (failed !== undefined) cardFailures.set(card.id, messageOf(failed));
+  }
 
   const questionCards = useMemo(
     () =>
@@ -944,7 +954,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     );
     const state = runner.snapshot(cardId);
     const entry = card ? readingFor(card, state) : undefined;
-    if (!card || !entry) return { waiting: true };
+    if (!card) return { waiting: true };
+    if (!entry) {
+      const failed = cardQuestions.failures.get(card.questionId);
+      return failed === undefined
+        ? { waiting: true }
+        : { waiting: false, drills: [], filters: [], failed };
+    }
     const snapshot = state.run;
     const answered = snapshot && snapshot.status !== "failed" ? snapshot.result : undefined;
     const columns: readonly ResultColumn[] = answered?.columns ?? [];
@@ -1011,7 +1027,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [menu, menuRun]);
   // Waiting for the reading of the revision the answer is for: an older one is read again; a newer
   // one means the dashboard is behind it, and is read again, so the card runs for it.
+  // It goes on whenever the reading or the answer's revision changes, not only when the menu opens.
   const waitingFor = menu && menuOffers?.waiting ? menu.cardId : null;
+  const waitingCard = draft.cards.find((each) => each.id === waitingFor);
+  const readRevision =
+    waitingCard?.kind === "question"
+      ? cardQuestions.byId.get(waitingCard.questionId)?.question.revision
+      : undefined;
+  const answerRevision = waitingFor === null ? null : runner.snapshot(waitingFor).revision;
   useEffect(() => {
     if (waitingFor === null) return;
     const card = latestState.current.present.cards.find((each) => each.id === waitingFor);
@@ -1027,7 +1050,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     void queryClient.invalidateQueries({
       queryKey: apiKey(questionRoutes.get, { params: { id: card.questionId } }),
     });
-  }, [waitingFor]);
+  }, [waitingFor, readRevision, answerRevision]);
 
   const onDownload = (cardId: string, format: DownloadFormat) => {
     const card = draft.cards.find(
@@ -1533,6 +1556,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 saved={savedIds.has(panelFilter.id)}
                 cards={questionCards}
                 targets={targetsByCard(panelFilter.type)}
+                failures={cardFailures}
+                onRetry={cardQuestions.retry}
                 error={saveErrors.get(panelFilter.id)}
                 source={sourceFor(panelFilter)}
                 dispatch={dispatch}
@@ -1591,6 +1616,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <DrillMenu
         drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
         waiting={menuOffers?.waiting === true}
+        failure={
+          menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
+            ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
+            : undefined
+        }
         actions={
           menuOffers && !menuOffers.waiting
             ? menuOffers.filters.map((filter) => ({
