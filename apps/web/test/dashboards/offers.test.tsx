@@ -1,0 +1,157 @@
+import { call, col, dashboardRoutes, lit, type Question, type StructuredQuery } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
+import { readDraftAddress } from "../../src/features/questions/draft.ts";
+import { useBoxes } from "../visualization/harness.tsx";
+import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
+import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+
+/**
+ * Everything a card offers from its answer (its drills, and the filter a
+ * click sets) is built from the reading of the card's question that the
+ * answer is for, by its revision. Where the page holds no reading of that
+ * revision yet, what the click offers waits for it, and says so: never
+ * built from another revision's query.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const CARD = "0193b000-0000-7000-8000-0000000f0101";
+const status = parameter("Status", "text", {
+  id: "status",
+  values: { source: "targets" },
+  multiple: true,
+});
+const before = QUESTIONS.byStatus.question;
+const bigOnly = call(">", [col("total"), lit(100)]);
+const after: Question = {
+  ...before,
+  name: "Big orders by status",
+  revision: 2,
+  query: {
+    ...(before.query as StructuredQuery),
+    stages: [{ ...(before.query as StructuredQuery).stages[0], filters: [bigOnly] }],
+  } as StructuredQuery,
+};
+
+/** A dashboard of "Orders by status", wired to a Status filter. */
+function shop() {
+  const api = new FakeDashboardApi();
+  api.board = dashboard({
+    parameters: [status],
+    cards: [
+      questionCard(
+        shownOf(before),
+        { x: 0, y: 0, w: 12, h: 7 },
+        {
+          id: CARD,
+          questionId: before.id,
+          wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+        },
+      ),
+    ],
+  });
+  return api;
+}
+
+/** Someone saves the question as "Big orders by status", counting orders over 100 only. */
+function someoneFiltersIt(api: FakeDashboardApi) {
+  api.questions.set(after.id, after);
+  api.board = {
+    ...api.board,
+    cards: api.board.cards.map((card) =>
+      card.kind === "question" && card.id === CARD ? { ...card, question: shownOf(after) } : card,
+    ),
+  };
+}
+
+async function figureOf(name: string) {
+  const card = await screen.findByRole("region", { name });
+  return waitFor(() => {
+    const found = card.querySelector<HTMLElement>("[role=figure]");
+    if (!found) throw new Error("The bar chart is not drawn yet.");
+    return found;
+  });
+}
+
+describe("what a card's answer offers", () => {
+  useBoxes(1200, 800);
+
+  it("waits for the reading of the revision its answer is for, then offers that one's drills", async () => {
+    const api = shop();
+    const tab = openDashboard(api);
+    await figureOf("Orders by status");
+    // The page has read the question, at revision 1, for what clicks mean.
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
+    );
+
+    // Someone filters it; the dashboard is read again, the page's reading of the question is held.
+    someoneFiltersIt(api);
+    api.questionReadsGate.close();
+    await act(() =>
+      tab.queryClient.invalidateQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: DASHBOARD_ID } }),
+      }),
+    );
+    await figureOf("Big orders by status");
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    const card = screen.getByRole("region", { name: "Big orders by status" });
+    await waitFor(() => expect(card.querySelector("[data-stale], [aria-busy=true]")).toBeNull());
+    (await figureOf("Big orders by status")).focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    // Nothing built from revision 1: the menu waits, and says so.
+    expect(within(menu).getByText("Loading the choices")).toBeDefined();
+    expect(menu.getAttribute("aria-busy")).toBe("true");
+    expect(within(menu).queryAllByRole("menuitem")).toEqual([]);
+
+    api.questionReadsGate.release();
+    const see = await within(menu).findByRole("menuitem", { name: "See these Orders" });
+    expect(menu.getAttribute("aria-busy")).toBeNull();
+    expect(
+      within(menu).getByRole("menuitem", { name: "Filter this dashboard by Status is Paid" }),
+    ).toBeDefined();
+    await user.click(see);
+
+    // The rows it opens are the rows the number counted: revision 2's filter, and the bar's.
+    await waitFor(() => expect(tab.router.state.location.pathname).toBe("/question/new"));
+    const q = (tab.router.state.location.search as { q?: string }).q ?? "";
+    const opened = readDraftAddress(tab.keep, q);
+    if (opened.kind !== "draft") throw new Error(`The drill opened ${opened.kind}.`);
+    const filters = JSON.stringify(opened.draft.query.stages.flatMap((stage) => stage.filters));
+    expect(filters).toContain(JSON.stringify(bigOnly));
+    expect(filters).toContain('"Paid"');
+  });
+
+  it("offers no download of an answer that is out of date", async () => {
+    const api = shop();
+    openDashboard(api);
+    await figureOf("Orders by status");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
+    expect(await screen.findByRole("menuitem", { name: "CSV" })).toBeDefined();
+    await user.keyboard("{Escape}");
+
+    // The question changed and the dashboard is not read again yet: the answer, for revision 2,
+    // is not the answer to the card as the page shows it.
+    api.questions.set(after.id, after);
+    api.readsGate.close();
+    api.questionReadsGate.close();
+    await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Refresh" }));
+    const card = screen.getByRole("region", { name: "Orders by status" });
+    await waitFor(() => expect(card.querySelector("[data-stale]")).not.toBeNull());
+    await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
+    await screen.findByRole("menuitem", { name: "Open the question" });
+    expect(screen.queryByRole("menuitem", { name: "CSV" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "JSON lines" })).toBeNull();
+    api.readsGate.release();
+    api.questionReadsGate.release();
+  });
+});

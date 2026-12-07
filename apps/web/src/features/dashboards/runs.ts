@@ -93,6 +93,14 @@ export interface CardRunState {
    * plans now is out of date, from the moment the page plans another.
    */
   answered: string | null;
+  /**
+   * The revision of the saved question the answer shown ran, as the
+   * server said (or as it was asked for, where it said none); null for an
+   * answer to a query the page composed, and before the first answer.
+   * What the card offers from its answer is built from a reading of the
+   * question at this revision.
+   */
+  revision: number | null;
 }
 
 const IDLE: CardRunState = {
@@ -103,6 +111,7 @@ const IDLE: CardRunState = {
   failedWithStream: false,
   outOfDate: false,
   answered: null,
+  revision: null,
 };
 
 /** A card's state once a run of it is let go: the answer it had, or none. */
@@ -149,6 +158,8 @@ interface Batch {
   keys: Map<string, string>;
   /** The key each card was asked with, as the page planned it. */
   asked: Map<string, string>;
+  /** The revision of its question each card was asked for. */
+  revisions: Map<string, number | undefined>;
   /** Cards with no answer yet. */
   pending: Set<string>;
 }
@@ -466,6 +477,7 @@ export class DashboardRunner {
       controller,
       keys: new Map(entries.map((entry) => [entry.id, this.#fullKey(entry)])),
       asked: new Map(entries.map((entry) => [entry.id, entry.key])),
+      revisions: new Map(entries.map((entry) => [entry.id, entry.revision])),
       pending: new Set(entries.map((entry) => entry.id)),
     };
     this.#batch = batch;
@@ -535,10 +547,12 @@ export class DashboardRunner {
             const expected = this.#entries.get(id)?.revision;
             const outOfDate =
               expected !== undefined && event.revision !== undefined && event.revision !== expected;
+            const asked = batch.revisions.get(id);
             settle(id, {
               run: { status: "done", result: event.result },
               finishedAt: Date.now(),
               outOfDate,
+              revision: event.revision ?? asked ?? null,
             });
             if (outOfDate) this.#onOtherRevision?.(id);
             break;

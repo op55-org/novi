@@ -68,7 +68,7 @@ import {
   Notice,
   useToast,
 } from "../../ui/index.ts";
-import { type ClickAction, DrillMenu } from "../drills/index.ts";
+import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -133,7 +133,13 @@ import {
   useCardQuestions,
   withMetadata,
 } from "./questions.ts";
-import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
+import {
+  type CardRoute,
+  type CardRunState,
+  cardKey,
+  DashboardRunner,
+  type PlannedCard,
+} from "./runs.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearStashedEdit,
@@ -162,12 +168,31 @@ const REFRESH_MINUTES = [0, 1, 5, 15, 60] as const;
 type Picker = { mode: "add" } | { mode: "replace"; cardId: string } | null;
 type Panel = { kind: "filter"; id: string } | { kind: "visualization"; cardId: string } | null;
 
+/**
+ * A click on a card's answer, whose menu is open. What it offers is worked
+ * out as the page draws, from the reading of the question the answer is
+ * for, so it waits for that reading and follows it when it comes.
+ */
 interface MenuState {
-  drills: Drill[];
-  actions: ClickAction[];
-  anchor: VisualizationClickEvent["anchor"];
+  cardId: string;
+  event: VisualizationClickEvent;
+  /** The answer clicked: the menu closes when the card shows another. */
+  run: CardRunState["run"];
   returnTo: HTMLElement | null;
 }
+
+/**
+ * What a click on a card's answer offers: its drills and the dashboard's
+ * filters it can set, built from the reading of the card's question the
+ * answer is for; `waiting` while the page holds no reading of it.
+ */
+type Offers =
+  | { waiting: true }
+  | {
+      waiting: false;
+      drills: Drill[];
+      filters: ReturnType<typeof clickFilters>;
+    };
 
 /** The address of a dashboard: its filters by slug, and the page's own keys. */
 type DashboardSearch = Record<string, unknown>;
@@ -378,7 +403,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
     return local;
   }, [draft.questions, draft.cards, unsaved, dashboard.id]);
-  const cardQuestions = useCardQuestions(questionIds, editing || settled, localQuestions);
+  // A click asks for them at once: what it offers waits for them.
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const cardQuestions = useCardQuestions(
+    questionIds,
+    editing || settled || menu !== null,
+    localQuestions,
+  );
 
   // -- Editing --
   const [panel, setPanel] = useState<Panel>(null);
@@ -388,7 +419,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
-  const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusCard, setFocusCard] = useState<string | null>(null);
 
   const blocker = useBlocker({
@@ -832,20 +862,33 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // -- Clicks: a filter wired to the column clicked, and the drills --
-  const onClick = (cardId: string, event: VisualizationClickEvent) => {
+  /**
+   * The reading of a card's question that the answer shown on it is for:
+   * the page's reading of the same revision, or, for a question the draft
+   * made or changed, the draft's own. Undefined while the page holds none.
+   */
+  const readingFor = (card: QuestionCardData, state: CardRunState): CardQuestion | undefined => {
+    const entry = cardQuestions.byId.get(card.questionId);
+    if (!entry) return undefined;
+    if (state.revision === null) return routeOf(card).kind === "query" ? entry : undefined;
+    return entry.question.revision === state.revision ? entry : undefined;
+  };
+  /** What a click on a card's answer offers, from the answer and the reading it is for. */
+  const offersFor = (cardId: string, event: VisualizationClickEvent): Offers => {
     const card = draft.cards.find(
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
     );
-    if (!card) return;
-    const snapshot = runner.snapshot(cardId).run;
-    const columns: readonly ResultColumn[] =
-      snapshot && snapshot.status !== "failed" ? (snapshot.result?.columns ?? []) : [];
-    const entry = cardQuestions.byId.get(card.questionId);
+    const state = runner.snapshot(cardId);
+    const entry = card ? readingFor(card, state) : undefined;
+    if (!card || !entry) return { waiting: true };
+    const snapshot = state.run;
+    const answered = snapshot && snapshot.status !== "failed" ? snapshot.result : undefined;
+    const columns: readonly ResultColumn[] = answered?.columns ?? [];
     const saved = savedCards.get(card.id);
     const wiring = saved?.kind === "question" ? saved.wiring : [];
     const wired = wiring.flatMap((wire) => {
       const parameter = parametersById.get(wire.parameterId);
-      if (!parameter || !entry) return [];
+      if (!parameter) return [];
       const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
         (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
       );
@@ -857,23 +900,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       wired,
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
       // A range is written in the zone of the answer it was brushed on.
-      (from, to) =>
-        rangeWords(
-          from,
-          to,
-          (snapshot && snapshot.status !== "failed" ? snapshot.result?.timeZone : undefined) ??
-            timeZone,
-        ),
+      (from, to) => rangeWords(from, to, answered?.timeZone ?? timeZone),
     );
-    // Brushing a time axis sets the date range at once.
-    const brushed =
-      event.kind === "range"
-        ? filters.find((each) => each.parameter.type === "date-range")
-        : undefined;
-    if (brushed) {
-      setValue(brushed.parameter, brushed.value);
-      return;
-    }
     let found: Drill[] = [];
     if (canExplore(entry)) {
       const applied = applyParameters(
@@ -886,28 +914,56 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       );
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
-          timeZone:
-            snapshot && snapshot.status !== "failed" ? snapshot.result?.timeZone : undefined,
+          timeZone: answered?.timeZone,
         });
       }
+    }
+    return { waiting: false, drills: found, filters };
+  };
+  const onClick = (cardId: string, event: VisualizationClickEvent) => {
+    if (!draft.cards.some((each) => each.id === cardId && each.kind === "question")) return;
+    // Brushing a time axis sets the date range at once, when what it means is known; until the
+    // reading it is built from comes, the menu waits for it, and offers it.
+    const offers = offersFor(cardId, event);
+    const brushed =
+      event.kind === "range" && !offers.waiting
+        ? offers.filters.find((each) => each.parameter.type === "date-range")
+        : undefined;
+    if (brushed) {
+      setValue(brushed.parameter, brushed.value);
+      return;
     }
     const returnTo =
       event.cause === "keyboard" && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    setMenu({
-      drills: found,
-      actions: filters.map((filter) => ({
-        label: t("Filter this dashboard by {filter}", { filter: filter.label }),
-        onSelect: () => {
-          setMenu(null);
-          setValue(filter.parameter, filter.value);
-        },
-      })),
-      anchor: event.anchor,
-      returnTo,
-    });
+    setMenu({ cardId, event, run: runner.snapshot(cardId).run, returnTo });
   };
+  const menuRun = useCardRun(runner, menu?.cardId ?? null);
+  const menuOffers = menu && menuRun === menu.run ? offersFor(menu.cardId, menu.event) : null;
+  // The answer clicked was replaced (a run, a refresh): what its menu offered is gone with it.
+  useEffect(() => {
+    if (menu && menuRun !== menu.run) setMenu(null);
+  }, [menu, menuRun]);
+  // Waiting for the reading of the revision the answer is for: an older one is read again; a newer
+  // one means the dashboard is behind it, and is read again, so the card runs for it.
+  const waitingFor = menu && menuOffers?.waiting ? menu.cardId : null;
+  useEffect(() => {
+    if (waitingFor === null) return;
+    const card = latestState.current.present.cards.find((each) => each.id === waitingFor);
+    const revision = runner.snapshot(waitingFor).revision;
+    if (card?.kind !== "question" || revision === null) return;
+    const read = cardQuestions.byId.get(card.questionId)?.question.revision;
+    if (read !== undefined && read > revision) {
+      void queryClient.invalidateQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+      });
+      return;
+    }
+    void queryClient.invalidateQueries({
+      queryKey: apiKey(questionRoutes.get, { params: { id: card.questionId } }),
+    });
+  }, [waitingFor]);
 
   const onDownload = (cardId: string, format: DownloadFormat) => {
     const card = draft.cards.find(
@@ -1391,9 +1447,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         />
       ) : null}
       <DrillMenu
-        drills={menu?.drills ?? null}
-        actions={menu?.actions}
-        anchor={menu?.anchor ?? null}
+        drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
+        waiting={menuOffers?.waiting === true}
+        actions={
+          menuOffers && !menuOffers.waiting
+            ? menuOffers.filters.map((filter) => ({
+                label: t("Filter this dashboard by {filter}", { filter: filter.label }),
+                onSelect: () => {
+                  setMenu(null);
+                  setValue(filter.parameter, filter.value);
+                },
+              }))
+            : undefined
+        }
+        anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
         returnTo={menu?.returnTo ?? null}
         onClose={() => setMenu(null)}
         onDrill={(query) => {
@@ -1550,4 +1617,15 @@ function useAnswerZone(
     }
     return undefined;
   });
+}
+
+/** The answer a card shows, followed as it changes; null for no card. */
+function useCardRun(runner: DashboardRunner, cardId: string | null): CardRunState["run"] {
+  const subscribe = useCallback(
+    (listener: () => void) => (cardId === null ? () => {} : runner.subscribe(cardId, listener)),
+    [runner, cardId],
+  );
+  return useSyncExternalStore(subscribe, () =>
+    cardId === null ? null : runner.snapshot(cardId).run,
+  );
 }

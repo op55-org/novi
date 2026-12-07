@@ -57,6 +57,12 @@ const storedText = () => JSON.stringify(Object.entries(sessionStorage));
 
 const path = (tab: ReturnType<typeof openQuestion>) => tab.app.location().pathname;
 
+/** A read in the background finds the session over; the page goes to sign in. */
+async function endingFoundBy(tab: ReturnType<typeof openQuestion>) {
+  await act(() => tab.app.queryClient().invalidateQueries());
+  await waitFor(() => expect(path(tab)).toBe("/auth/sign-in"));
+}
+
 /** Ana's unsaved change of the question: the first 10 rows. */
 async function anaChangesIt(user: User) {
   await screen.findByRole("textbox", { name: "Question name" });
@@ -73,10 +79,9 @@ describe("a session that ends without the person's asking", () => {
     const user = userEvent.setup();
     await anaChangesIt(user);
 
-    // The session is ended elsewhere; the next request, the run of her next change, finds out.
+    // The session is ended elsewhere; the next request, a read in the background, finds out.
     api.person = null;
-    await limitTo(user, 100);
-    await waitFor(() => expect(path(tab)).toBe("/auth/sign-in"));
+    await endingFoundBy(tab);
     // Everything else went at once: the answers, and what the page showed.
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     expect(JSON.stringify(tab.app.queryClient().getQueryCache().getAll())).not.toContain(
@@ -86,7 +91,7 @@ describe("a session that ends without the person's asking", () => {
     await signInAs(user, ANA);
     await waitFor(() => expect(path(tab)).toBe(`/question/${ID}`));
     expect(await screen.findByRole("button", { name: "Save changes" })).toBeDefined();
-    expect(await screen.findByRole("button", { name: /^Row limit: .*100/ })).toBeDefined();
+    expect(await screen.findByRole("button", { name: /^Row limit: .*10/ })).toBeDefined();
     expect(screen.queryByText("This unsaved question is not here.")).toBeNull();
 
     // It saves from the revision it was started from.
@@ -103,8 +108,7 @@ describe("a session that ends without the person's asking", () => {
     const draftAt = tab.app.location().href;
 
     api.person = null;
-    await limitTo(user, 100);
-    await waitFor(() => expect(path(tab)).toBe("/auth/sign-in"));
+    await endingFoundBy(tab);
     // Until someone signs in, the tab keeps it, and nothing shows it.
     expect(Object.keys(sessionStorage).some((key) => key.startsWith("novi.question-draft."))).toBe(
       true,

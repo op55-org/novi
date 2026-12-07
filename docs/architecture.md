@@ -2151,7 +2151,16 @@ Every response carries one (`apps/server/src/http/security.ts`).
   cache (`fresh`). An answer carries the request it answers: one to what
   the sentence said before is dimmed and takes no clicks, says nothing of
   its own run (rows, time taken, when), and drills are worked out from the
-  answer's own question. Such an answer is in one of
+  answer's own question. On a dashboard, a card's answer says which
+  revision of its question ran, and what the card offers from it is built
+  from the page's reading of that revision: its drills and the filter a
+  click or a brush sets. While the page holds no reading of it, the menu a
+  click opens says it is loading and offers nothing, the page reads the
+  question (or, when its reading is newer, the dashboard) again, and the
+  menu fills in when it comes. The table view is the answer itself; a
+  download runs the card as the server has it then, so it is offered only
+  while the answer is current; Open the question opens the question, which
+  its page reads anew. Such an answer is in one of
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the

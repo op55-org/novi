@@ -275,6 +275,8 @@ export class FakeDashboardApi {
   savesGate = new Gate();
   /** Closed: reads of the dashboard answer once it is released. */
   readsGate = new Gate();
+  /** Closed: reads of a question answer once it is released. */
+  questionReadsGate = new Gate();
   /** Set to make a search's first part hold nothing, with more to come. */
   searchEmptyFirst = false;
   runs: RunCall[] = [];
@@ -330,6 +332,9 @@ export class FakeDashboardApi {
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
+    if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
+      await this.questionReadsGate.pass(signal);
+    }
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
