@@ -45,9 +45,38 @@ export class KeptWork {
    */
   claim(person: string): void {
     const owner = this.#owner();
-    if (owner?.person === person) return;
+    if (owner?.person === person) {
+      // They are signed in: nothing waits for them any more.
+      if (owner.waiting !== undefined) this.put(OWNER, { person, scope: owner.scope });
+      return;
+    }
     this.clear();
     this.put(OWNER, { person, scope: newScope() });
+  }
+
+  /**
+   * The session ended without the person's asking, and the pages have put
+   * their unsaved work here: it waits for their next sign-in. `work` says
+   * whether a page held unsaved work.
+   */
+  wait(work: boolean): void {
+    const owner = this.#owner();
+    if (typeof owner?.person !== "string") return;
+    this.put(OWNER, { person: owner.person, scope: owner.scope, waiting: { work } });
+  }
+
+  /**
+   * Whom the store waits for, and whether with unsaved work, while no one
+   * is signed in: someone whose session ended without their signing out,
+   * since signing out forgets the store. Null when it is no one's. Read
+   * where no one is signed in (the sign-in page); a session that ended
+   * before the page loaded (it expired while the tab was closed) is known,
+   * but not whether a page held unsaved work then.
+   */
+  waiting(): { person: string; work: boolean } | null {
+    const owner = this.#owner();
+    if (typeof owner?.person !== "string") return null;
+    return { person: owner.person, work: owner.waiting?.work === true };
   }
 
   /**
@@ -65,14 +94,18 @@ export class KeptWork {
     return scope;
   }
 
-  #owner(): { person: string | null; scope: string } | undefined {
+  #owner(): Owner | undefined {
     const value = this.get(OWNER);
     if (typeof value !== "object" || value === null) return undefined;
-    const { person, scope } = value as Record<string, unknown>;
+    const { person, scope, waiting } = value as Record<string, unknown>;
     if (typeof scope !== "string" || (person !== null && typeof person !== "string")) {
       return undefined;
     }
-    return { person, scope };
+    const work =
+      typeof waiting === "object" && waiting !== null
+        ? (waiting as Record<string, unknown>).work === true
+        : undefined;
+    return { person, scope, ...(work === undefined ? {} : { waiting: { work } }) };
   }
 
   /**
@@ -325,6 +358,14 @@ function keptAt(raw: string): number {
 
 /** Where the store records whose it is. */
 const OWNER = "owner";
+
+/** Whose the store is, and what waits for them. */
+interface Owner {
+  person: string | null;
+  scope: string;
+  /** Their session ended without their asking (`wait`), and whether a page held unsaved work. */
+  waiting?: { work: boolean };
+}
 
 /** A random token of 64 bits, in base 36. */
 function newScope(): string {
