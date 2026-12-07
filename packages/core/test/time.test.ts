@@ -9,6 +9,7 @@ import {
   parseTime,
   resolveDateRange,
   shiftBucket,
+  skippedLabelDistances,
   startOf,
   zonedParts,
   zonedToEpoch,
@@ -192,6 +193,46 @@ describe("clock buckets", () => {
     expect(clockStart({ year: 2026, month: 11, day: 1, hour: 1 }, NY)).toBe(
       utc("2026-11-01T05:00:00Z"),
     );
+  });
+
+  it("know how far into a change a bucket's skipped first reading lies, for SQL to find the change", () => {
+    const minutes = (zone: string) =>
+      skippedLabelDistances(zone).map((distance) => distance / 60_000);
+    // Chatham's 03:00 hour 15 minutes into 02:45 to 03:45; Toronto's 31 March
+    // 1919 30 minutes into 23:30 to 00:30; Goose Bay's and St John's 01:00
+    // and 02:00 hours into changes from 00:01 (the 1988 one of two hours).
+    expect(minutes("Pacific/Chatham")).toEqual([15]);
+    expect(minutes("America/Toronto")).toEqual([30]);
+    expect(minutes("America/Goose_Bay")).toEqual([119, 59]);
+    expect(minutes("America/St_Johns")).toEqual([119, 59]);
+    // Changes that start on the hour skip no first reading but their own.
+    expect(minutes(NY)).toEqual([]);
+    expect(minutes("UTC")).toEqual([]);
+    // The first moment is the reading read by R2, less the largest distance
+    // back from which the clock reads the reading or later.
+    for (const [zone, reading] of [
+      ["Pacific/Chatham", { year: 2026, month: 9, day: 27, hour: 3 }],
+      ["America/Toronto", { year: 1919, month: 3, day: 31 }],
+      ["America/Goose_Bay", { year: 1988, month: 4, day: 3, hour: 2 }],
+      ["America/Goose_Bay", { year: 1989, month: 4, day: 2, hour: 1 }],
+    ] as const) {
+      const read = zonedToEpoch(reading, zone);
+      const wall = Date.UTC(
+        reading.year,
+        reading.month - 1,
+        reading.day,
+        "hour" in reading ? reading.hour : 0,
+      );
+      const back = skippedLabelDistances(zone).find(
+        (distance) => read - distance + zoneOffset(read - distance, zone) >= wall,
+      );
+      expect({ zone, reading, start: read - (back ?? 0) }).toEqual({
+        zone,
+        reading,
+        start: clockStart(reading, zone),
+      });
+      expect(back).toBeDefined();
+    }
   });
 
   it("step back over a day the calendar skipped, in every unit, to the bucket before", () => {

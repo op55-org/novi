@@ -10,6 +10,7 @@ import {
   formatLocal,
   parseTime,
   shiftBucket,
+  skippedLabelDistances,
   startOf,
   zoneOffset,
 } from "@novi/core";
@@ -129,6 +130,32 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const source = settings.sourceTimeZone;
   const weekStart = settings.weekStart as WeekStart;
 
+  /** How far a skipped bucket reading can lie past its change, in the report zone (`skippedLabelDistances`). */
+  let distances: readonly number[] | undefined;
+  const labelDistances = (): readonly number[] => {
+    distances ??= skippedLabelDistances(report, weekStart).filter((d) => d % 60_000 === 0);
+    return distances;
+  };
+
+  /**
+   * The first moment of the bucket whose first reading is `label` (R3): the
+   * reading's instant (R2), or where the zone skips the reading part of the
+   * way into a change, the change. Read with the offset before the change,
+   * a skipped reading is its distance past the change's start; the largest
+   * known distance back from it at which the clock reads `label` or later
+   * is the change. Zones with no such distance (most) read it by R2 alone.
+   */
+  const firstMoment = (label: Sql): Sql => {
+    const read = t.fromLocal(label, report);
+    const known = report === "UTC" ? [] : labelDistances();
+    if (known.length === 0) return read;
+    const steps = known.map((distance) => {
+      const back = t.addMinutes(read, param(-distance / 60_000, "integer"));
+      return sql`WHEN ${t.toLocal(back, report)} >= ${label} THEN ${back}`;
+    });
+    return sql`(CASE ${join(steps, " ")} ELSE ${read} END)`;
+  };
+
   const toInstant = (value: Compiled): Sql => {
     switch (value.time ?? "instant") {
       case "instant":
@@ -136,7 +163,9 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       case "source-local":
         return t.fromLocal(value.sql, source);
       case "report-local":
-        return t.fromLocal(value.sql, report);
+        return value.reading === "ordered"
+          ? firstMoment(value.sql)
+          : t.fromLocal(value.sql, report);
       case "date":
         return t.fromLocal(t.dateToLocal(value.sql), report);
     }
@@ -156,8 +185,12 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return t.toLocal(value.sql, report);
       case "report-local":
         // A computed reading may be one the zone skips (the start of a day
-        // whose midnight it skips): read as the instant it stands for (R2).
-        return report === "UTC" || value.reading === "shown" ? value.sql : shown(value.sql);
+        // whose midnight it skips): read as the instant it stands for (R2),
+        // and a bucket's first reading as its first moment (R3).
+        if (report === "UTC" || value.reading === "shown") return value.sql;
+        return value.reading === "ordered" && labelDistances().length > 0
+          ? t.toLocal(firstMoment(value.sql), report)
+          : shown(value.sql);
       case "source-local":
         // A reading the zone skips becomes the reading it stands for, so even
         // in the same zone a stored reading is read as an instant first.
@@ -478,11 +511,16 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         value.time === "date" ? value.sql : t.localToDate(toReportLocal(value));
       return sql`(${day(left)} ${op} ${day(right)})`;
     }
-    // Readings of one kind compare as they read where that is their instants' order.
+    // Readings of one kind compare as they read where that is their instants'
+    // order: a bucket's first reading against another's, not against a
+    // reading shown, which its first moment may show later (R3).
     const same =
       left.time === right.time &&
       (left.time === "date" ||
-        ((left.time === "report-local" || left.time === "source-local") && timeOrdered(left)));
+        ((left.time === "report-local" || left.time === "source-local") &&
+          timeOrdered(left) &&
+          timeOrdered(right) &&
+          (report === "UTC" || left.reading === right.reading)));
     if (same) return sql`(${left.sql} ${op} ${right.sql})`;
     if (left.time === undefined || right.time === undefined)
       return sql`(${left.sql} ${op} ${right.sql})`;

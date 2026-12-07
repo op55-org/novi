@@ -126,8 +126,8 @@ export interface Compiled {
    * reading of a bucket (`time-bucket`), since every reading in a bucket
    * follows it and precedes the next bucket's. A bucket's first reading
    * stands for the bucket's first moment (`clockStart` of `@novi/core`),
-   * which for one the clock skips is the change that skips it; read as an
-   * instant in SQL, it is read by R2.
+   * which for one the clock skips is the change that skips it, and is read
+   * as that moment wherever it is used (`TimeOps.toInstant`).
    */
   reading?: "shown" | "ordered" | undefined;
   /**
