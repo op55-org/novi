@@ -240,6 +240,41 @@ describe("two saves in turn, both refused", () => {
   });
 });
 
+describe("where the choice starts", () => {
+  useBoxes(1200, 800);
+
+  it("on keeping mine, over the page and in a dialog's place: Enter alone never discards", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await MINE.query.make(user);
+    api.saveAsSomeoneElse(ID, THEIRS.visualization.change);
+    await save(user, "query");
+    const dialog = await asked();
+    const keep = within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: ASKED })).toBeNull());
+    expect(screen.getByRole("button", { name: /^Row limit: .*10/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
+
+    // In the move dialog's place too.
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const move = await screen.findByRole("dialog", { name: /^Move “/ });
+    await user.click(await within(move).findByRole("button", { name: /Move to/ }));
+    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    api.saveAsSomeoneElse(ID, THEIRS.description.change);
+    await user.click(within(move).getByRole("button", { name: "Move" }));
+    const inPlace = await asked();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(inPlace).getByRole("button", { name: "Keep my changes on top of theirs" }),
+      ),
+    );
+  });
+});
+
 describe("the choice put aside", () => {
   useBoxes(1200, 800);
 

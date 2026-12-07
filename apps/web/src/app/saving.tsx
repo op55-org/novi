@@ -342,10 +342,12 @@ function ConflictChoice({
         <Button loading={choice.busy === "theirs"} onClick={() => choice.choose("theirs")}>
           {t("Discard my changes")}
         </Button>
+        {/* Focus starts on the choice that loses nothing: Enter alone never discards. */}
         <Button
           variant="primary"
           loading={choice.busy === "mine"}
           onClick={() => choice.choose("mine")}
+          autoFocus
         >
           {t("Keep my changes on top of theirs")}
         </Button>
