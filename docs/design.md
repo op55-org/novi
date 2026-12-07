@@ -181,8 +181,15 @@ stairs, and Novi turns a cell of a table into a point.
   of words, and at most one action.
 - **Toasts** confirm an action in its own words ("Saved", "Moved to the
   trash") with at most one action, such as Undo. One confirmation shows at
-  a time: a newer one takes the place of the one before it. A failure
-  stays beside it until it is dismissed or its time is up.
+  a time: a newer one takes the place of the one before it, and ones
+  without an action that arrive together are one toast that says each
+  ("Renamed. Saved"). A failure stays beside it until it is dismissed or
+  its time is up. Only a toast takes clicks, never the space around it;
+  toasts sit under a dialog's overlay, and rise above a bar low in the
+  window that holds the page's primary action (`data-toast-clear`), at
+  any size.
+- **The line under an answer** says how many rows and when it ran; how
+  long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
   table rows 32 px.
 - **Motion** answers an action: a popover opening, a card settling after a
@@ -294,7 +301,7 @@ A question is shown, and edited, as a sentence of parts:
   collection, Share says to ask an administrator.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
-  see the rows, zoom in, or break out by another field.
+  see the rows, zoom in, or split by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
   dashboard. When the run itself failed (the server could not be
   reached, or the connection closed before the answers arrived), the page

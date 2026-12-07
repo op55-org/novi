@@ -455,13 +455,13 @@ function GroupGrants({
         <p className="perm-group__note">
           {whole.loweredBy.every((grant) => grant.rowPolicy !== undefined)
             ? t("A row policy takes away SQL.")
-            : t("An exception takes away SQL.")}
+            : t("Different access to a table takes away SQL.")}
         </p>
       ) : null}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"
-          aria-label={t("Exceptions for {group}", { group: group.name })}
+          aria-label={t("Where {group}'s access differs", { group: group.name })}
         >
           {exceptions.map((grant) => (
             <ExceptionRow
@@ -560,7 +560,7 @@ function ExceptionRow({
         </p>
         <IconButton
           size="compact"
-          label={t("Remove the exception for {group} on {place}", { group: group.name, place })}
+          label={t("Remove {group}'s different access to {place}", { group: group.name, place })}
           icon={<X />}
           onClick={() =>
             onChange(
@@ -675,13 +675,13 @@ function AddException({
       <PopoverTrigger asChild>
         <IconButton
           size="compact"
-          label={t("Add an exception for {group}", { group: group.name })}
+          label={t("Different access to a table or schema for {group}", { group: group.name })}
           icon={<Plus />}
         />
       </PopoverTrigger>
       <PopoverContent
         className="perm-add__panel"
-        aria-label={t("An exception for {group}", { group: group.name })}
+        aria-label={t("Different access for {group}", { group: group.name })}
       >
         <form
           className="perm-condition"

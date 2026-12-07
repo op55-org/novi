@@ -77,7 +77,7 @@ export function DraftBar({
   return (
     <>
       {dirty ? (
-        <section className="perm-draft" aria-label={t("Changes not saved")}>
+        <section className="perm-draft" aria-label={t("Changes not saved")} data-toast-clear="">
           <span className="perm-draft__count">
             {t("{count} changes not saved", { count: changes.length })}
           </span>

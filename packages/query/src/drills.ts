@@ -148,7 +148,7 @@ export function drills(
         timeZone,
       ).filter((choice) => check(choice.query));
       if (choices.length > 0)
-        result.push({ kind: "breakout", label: "Break out by…", options: choices });
+        result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
   }
   return result;

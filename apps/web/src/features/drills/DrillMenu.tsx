@@ -46,7 +46,7 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 
 /**
  * The menu a click on a result opens, at the place clicked: the page's own
- * actions, then filter by the value, see the rows, zoom in, break out by
+ * actions, then filter by the value, see the rows, zoom in, split by
  * another column. Escape closes it and returns focus to the chart or table
  * when the click came from the keyboard.
  */

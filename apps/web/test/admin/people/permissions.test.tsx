@@ -59,7 +59,7 @@ describe("data permissions", () => {
     const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
     const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
     expect(level.textContent).toBe("can build questions");
-    expect(within(list).getByText("An exception takes away SQL.")).toBeTruthy();
+    expect(within(list).getByText("Different access to a table takes away SQL.")).toBeTruthy();
     // What was chosen is still what the list marks, and can be changed.
     await user.click(level);
     expect(
@@ -71,14 +71,18 @@ describe("data permissions", () => {
 
     // Without the exception, the sentence says SQL again.
     await user.click(
-      within(list).getByRole("button", { name: "Remove the exception for Support on Orders" }),
+      within(list).getByRole("button", { name: "Remove Support's different access to Orders" }),
     );
     expect(level.textContent).toBe("can build questions and write SQL");
     expect(within(list).queryByText(/takes away SQL/)).toBeNull();
 
     // A row policy takes it away too.
-    await user.click(within(list).getByRole("button", { name: "Add an exception for Support" }));
-    const panel = await screen.findByRole("dialog", { name: "An exception for Support" });
+    await user.click(
+      within(list).getByRole("button", {
+        name: "Different access to a table or schema for Support",
+      }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Support" });
     await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Customers" }));
     await choose(user, "What Support may do there", "can build questions");
@@ -113,7 +117,7 @@ describe("data permissions", () => {
     ];
     openApp("/admin/permissions", api);
     const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
-    const exceptions = within(list).getByRole("list", { name: "Exceptions for Everyone" });
+    const exceptions = within(list).getByRole("list", { name: "Where Everyone's access differs" });
     const ordersRow = within(exceptions)
       .getByRole("combobox", { name: "What Everyone may do on Orders" })
       .closest("li");
@@ -138,7 +142,7 @@ describe("data permissions", () => {
     // Removing it is the administrator's choice, saved like any other.
     await user.click(
       within(exceptions).getByRole("button", {
-        name: "Remove the exception for Everyone on Orders",
+        name: "Remove Everyone's different access to Orders",
       }),
     );
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -168,8 +172,10 @@ describe("data permissions", () => {
       screen.getByText("Analysts can build questions and write SQL on Warehouse. Not saved yet."),
     ).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Add an exception for Analysts" }));
-    const panel = await screen.findByRole("dialog", { name: "An exception for Analysts" });
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a table or schema for Analysts" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Analysts" });
     await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Orders" }));
     await choose(user, "What Analysts may do there", "can see saved questions");
@@ -220,7 +226,7 @@ describe("data permissions", () => {
     openApp("/admin/permissions", api);
     await screen.findByRole("list", { name: "Groups on Warehouse" });
     await user.click(
-      screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
+      screen.getByRole("button", { name: "Remove Everyone's different access to Customers" }),
     );
     expect(
       screen.queryByRole("combobox", { name: "What Everyone may do on Customers" }),
@@ -389,7 +395,7 @@ describe("data permissions", () => {
       await screen.findByRole("button", { name: "Rows of Support on Customers: Country is Italy" }),
     ).toBeTruthy();
     await user.click(
-      screen.getByRole("button", { name: "Remove the exception for Everyone on Customers" }),
+      screen.getByRole("button", { name: "Remove Everyone's different access to Customers" }),
     );
     expect(
       await screen.findByText(
@@ -415,8 +421,10 @@ describe("data permissions", () => {
     ];
     openApp("/admin/permissions", api);
     await screen.findByRole("list", { name: "Groups on Warehouse" });
-    await user.click(screen.getByRole("button", { name: "Add an exception for Support" }));
-    const panel = await screen.findByRole("dialog", { name: "An exception for Support" });
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a table or schema for Support" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Support" });
     await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Customers" }));
     await choose(user, "What Support may do there", "can build questions");
@@ -554,8 +562,10 @@ describe("collection permissions", () => {
     expect(
       screen.getByRole("combobox", { name: "What Everyone may do in Our analytics" }).textContent,
     ).toBe("can see");
-    await user.click(screen.getByRole("button", { name: "Add an exception for Finance" }));
-    const panel = await screen.findByRole("dialog", { name: "An exception for Finance" });
+    await user.click(
+      screen.getByRole("button", { name: "Different access to a collection for Finance" }),
+    );
+    const panel = await screen.findByRole("dialog", { name: "Different access for Finance" });
     await user.click(within(panel).getByRole("button", { name: "Collection" }));
     await pickCollection(user, ["Our analytics", "Finance reports"]);
     await choose(user, "What Finance may do there", "can edit");
@@ -592,7 +602,7 @@ describe("collection permissions", () => {
     expect(within(row).queryByText("Changes nothing")).toBeNull();
     await user.click(
       within(row).getByRole("button", {
-        name: "Remove the exception for Everyone on Finance reports",
+        name: "Remove Everyone's different access to Finance reports",
       }),
     );
     expect(

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
+import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
@@ -163,8 +164,8 @@ describe("someone else saved the question first", () => {
           ).toBeDefined();
         }
         await user.click(await screen.findByRole("button", { name: "Save changes" }));
-        expect(await screen.findByText("Saved")).toBeDefined();
-      } else expect(await screen.findByText("Renamed")).toBeDefined();
+        expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+      } else expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
       await waitFor(() => expect(saved(api).revision).toBe(3));
       expect(api.updates.at(-1)).toMatchObject({ revision: 2 });
       expect(MINE[mine].saved(saved(api))).toEqual(MINE[mine].value);
@@ -229,7 +230,7 @@ describe("two saves in turn, both refused", () => {
     await user.click(
       within(first).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );
-    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
     const second = await waitFor(() => {
       const dialog = screen.getByRole("dialog", { name: ASKED });
       expect(dialog.textContent).toContain("Your changes to what it asks are not saved yet.");
@@ -239,7 +240,7 @@ describe("two saves in turn, both refused", () => {
       within(second).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
 
     // The name field is no longer on its way, and every change stands.
     const title = screen.getByRole("textbox", { name: "Question name" });

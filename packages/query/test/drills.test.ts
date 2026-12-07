@@ -46,7 +46,7 @@ describe("drills", () => {
       ["filter", "Sum of Total is more than 120"],
       ["underlying", "See these Orders"],
       ["zoom", "See this month by week"],
-      ["breakout", "Break out by…"],
+      ["breakout", "Split by…"],
     ]);
     for (const drill of result) {
       if (drill.query) valid(drill.query);
