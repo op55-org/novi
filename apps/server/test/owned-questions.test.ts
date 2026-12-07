@@ -497,6 +497,36 @@ describe("a dashboard's own question its saver may not see", () => {
       });
     }
     expect(missing.body).toEqual(answers[0]?.body);
+    // A question of a collection they may not see, listed as the dashboard's own, the same.
+    const elsewhere = await world.seller.call(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...document,
+        cards: [
+          ...document.cards,
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: world.ids.financeQuestion,
+            x: 0,
+            y: 24,
+            w: 4,
+            h: 4,
+          },
+        ],
+        questions: [
+          {
+            id: world.ids.financeQuestion,
+            name: "x",
+            description: null,
+            query: world.orders(),
+            visualization: AUTO_VISUALIZATION,
+          },
+        ],
+      },
+    });
+    expect(elsewhere.body).toEqual(answers[0]?.body);
     // Their save of the rest keeps it, and its card, as they are.
     const saved = await world.seller.ok(dashboardRoutes.save, {
       params: { id: board.id },

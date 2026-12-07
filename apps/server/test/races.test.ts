@@ -1,7 +1,17 @@
-import { call, col, dashboardRoutes, lit, newId, questionRoutes } from "@novi/core";
-import { and, asc, eq } from "drizzle-orm";
+import {
+  AUTO_VISUALIZATION,
+  call,
+  col,
+  collectionRoutes,
+  dashboardRoutes,
+  lit,
+  newId,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { auditEvents, revisions } from "../src/db/schema.ts";
+import { auditEvents, questions, revisions } from "../src/db/schema.ts";
 import { TRANSACTION_TRIES } from "../src/db/transactions.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { openGatedDatabase } from "./support/gate.ts";
@@ -276,6 +286,151 @@ describe("a change the database gives up for another", () => {
       });
       const after = await world.analyst.ok(questionRoutes.get, { params: { id: made.id } });
       expect(after).toMatchObject({ name: "Orders", revision: made.revision });
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("a change that waited while its place changed", () => {
+  it("makes nothing in a collection that went to the trash meanwhile", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const world = await buildWorld({ database });
+    try {
+      for (const kind of ["collection", "question", "dashboard"] as const) {
+        const target = await world.analyst.ok(collectionRoutes.create, {
+          body: { name: `Target ${kind}`, parentId: world.ids.shared },
+        });
+        const held = gate.hold({ transaction: true });
+        const making =
+          kind === "collection"
+            ? world.analyst.call(collectionRoutes.create, {
+                body: { name: "Inside", parentId: target.id },
+              })
+            : kind === "question"
+              ? world.analyst.call(questionRoutes.create, {
+                  body: { name: "Inside", collectionId: target.id, query: world.orders() },
+                })
+              : world.analyst.call(dashboardRoutes.create, {
+                  body: { name: "Inside", collectionId: target.id },
+                });
+        await held.reached;
+        await world.admin.ok(collectionRoutes.trash, {
+          params: { id: target.id },
+          body: { revision: target.revision },
+        });
+        held.release();
+        const answer = await making;
+        expect({ kind, status: answer.status, body: answer.body }).toEqual({
+          kind,
+          status: 409,
+          body: {
+            error: {
+              code: "conflict",
+              message: "That collection is in the trash. Restore it, or choose another collection.",
+            },
+          },
+        });
+        const items = await world.admin.ok(collectionRoutes.items, {
+          params: { id: target.id },
+        });
+        expect(items.items).toEqual([]);
+      }
+    } finally {
+      await world.server.stop();
+    }
+  });
+
+  it("renames nothing over a move it did not read, and restores nothing over a revision since", async () => {
+    const { database, gate } = await openGatedDatabase();
+    const world = await buildWorld({ database });
+    try {
+      const made = await world.analyst.ok(collectionRoutes.create, {
+        body: { name: "Both", parentId: world.ids.shared },
+      });
+      const held = gate.hold({ transaction: true });
+      const renaming = world.analyst.call(collectionRoutes.update, {
+        params: { id: made.id },
+        body: { revision: made.revision, name: "Renamed" },
+      });
+      await held.reached;
+      const moved = await world.admin.ok(collectionRoutes.move, {
+        params: { id: made.id },
+        body: { revision: made.revision, parentId: ROOT_COLLECTION_ID },
+      });
+      held.release();
+      expect((await renaming).status).toBe(409);
+      const now = await world.admin.ok(collectionRoutes.get, { params: { id: made.id } });
+      expect(now).toMatchObject({ name: "Both", parentId: ROOT_COLLECTION_ID });
+      expect(now.revision).toBe(moved.revision);
+
+      const question = await world.analyst.ok(questionRoutes.create, {
+        body: { name: "Bin me", collectionId: world.ids.shared, query: world.orders() },
+      });
+      await world.analyst.ok(questionRoutes.trash, {
+        params: { id: question.id },
+        body: { revision: question.revision },
+      });
+      await world.analyst.fails(
+        questionRoutes.restore,
+        { params: { id: question.id }, body: { revision: question.revision } },
+        "conflict",
+      );
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("a dashboard's save that fails partway", () => {
+  it("leaves nothing of itself, and logs neither the document nor its question", async () => {
+    const world = await buildWorld();
+    try {
+      const board = await world.analyst.ok(dashboardRoutes.create, {
+        body: { name: "Board", collectionId: world.ids.shared },
+      });
+      // The snapshot the save will write last is there already, so its insert fails.
+      await world.server.services.db.execute(sql`
+        insert into revisions (id, entity_type, entity_id, revision, snapshot, created_at)
+        values (gen_random_uuid(), 'dashboard', ${board.id}::uuid, ${board.revision + 1},
+          '{"marker":"KEPT-OUT-OF-LOGS"}'::jsonb, now())`);
+      const before = world.server.logs.lines.length;
+      const own = newId();
+      const answer = await world.analyst.call(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          ...documentOf(board),
+          name: "Board KEPT-OUT-OF-LOGS",
+          cards: [
+            { id: newId(), tabId: null, kind: "question", questionId: own, x: 0, y: 0, w: 4, h: 4 },
+          ],
+          questions: [
+            {
+              id: own,
+              name: "Own KEPT-OUT-OF-LOGS",
+              description: null,
+              query: world.native("select 'KEPT-OUT-OF-LOGS'"),
+              visualization: AUTO_VISUALIZATION,
+            },
+          ],
+        },
+      });
+      expect(answer.status).toBe(500);
+      const made = await world.server.services.db
+        .select({ id: questions.id })
+        .from(questions)
+        .where(eq(questions.id, own));
+      expect(made).toEqual([]);
+      const now = await world.analyst.ok(dashboardRoutes.get, { params: { id: board.id } });
+      expect(now).toMatchObject({ name: "Board", revision: board.revision, cards: [] });
+      const events = await world.server.services.db
+        .select()
+        .from(auditEvents)
+        .where(and(eq(auditEvents.entityId, board.id), eq(auditEvents.action, "dashboard.update")));
+      expect(events).toEqual([]);
+      const lines = world.server.logs.lines.slice(before).map((line) => JSON.stringify(line));
+      expect(lines.some((line) => line.includes("KEPT-OUT-OF-LOGS"))).toBe(false);
+      expect(lines.some((line) => line.includes("revisions_entity_revision_key"))).toBe(true);
     } finally {
       await world.server.stop();
     }
