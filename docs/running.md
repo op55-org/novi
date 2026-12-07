@@ -318,9 +318,11 @@ against one.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
   for true finds all three.
-- A product of two decimals with many digits on both sides of the point
-  can be wrong: the server multiplies in 81 digits and drops digits it
-  has no room for without saying so.
+- A product, sum, or total of decimals whose declared digits are more
+  than the server computes exactly (a `DECIMAL(38, 10)` squared, a total
+  of a `DECIMAL(65, 30)`) is refused, whatever its values: the server
+  would drop digits without saying so. A hand-written question's decimal
+  column the server reports no digits for is not computed with.
 - Median and percentiles are not offered: neither server has them as an
   aggregate.
 - Row counts are not shown in the data model: reading them makes the
@@ -359,7 +361,7 @@ each was written from its documentation.
 | --- | --- |
 | A double's shortest text, and `round` over the whole range, halves included | Typed-column vectors (`packages/sql/test/typed-vectors.test.ts`) |
 | Arithmetic on unsigned columns, `BIGINT UNSIGNED` at its ends | The same |
-| Decimals at their limits: `DECIMAL(65, 30)` at its ends, and `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)`, which MariaDB gets wrong in its whole part | The same, and by hand: is MySQL's product exact or wrong in the same way |
+| Decimals at their limits: `DECIMAL(65, 30)` at its ends; products, sums, differences, and totals of generated decimal types are exact or refused, never near (`dialects/mysql-exact.ts`, MySQL's places 30 where MariaDB's are 38); a hand-written question's decimal column carries the digits the protocol reports | The same, `decimals.test.ts`, and `packages/connectors/test/mysql-family.test.ts`; by hand: MySQL multiplies and adds in nine words as MariaDB does |
 | A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
 | `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
 | The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |

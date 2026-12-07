@@ -36,6 +36,7 @@ import {
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
+import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -351,9 +352,14 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       : sql`CAST(${value.sql} AS SIGNED)`;
   };
 
+  const arithmetic = groupArithmetic(widenedArithmetic(wide));
   const functions: Record<string, FunctionWriter> = {
     ...without(STANDARD_FUNCTIONS),
-    ...groupArithmetic(widenedArithmetic(wide)),
+    ...arithmetic,
+    "*": exactProduct(arithmetic["*"], product.decimalScale),
+    "+": exactSum(arithmetic["+"], product.decimalScale),
+    "-": exactSum(arithmetic["-"], product.decimalScale),
+    sum: exactTotal(STANDARD_FUNCTIONS.sum as FunctionWriter, product.decimalScale),
     min: neverInfinite(STANDARD_FUNCTIONS.min),
     max: neverInfinite(STANDARD_FUNCTIONS.max),
     bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
@@ -414,6 +420,21 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       type: "string",
     }),
   };
+  // What gives a decimal carries its digits, so a product or a sum of it is held to the rule.
+  const writer = (name: string) => functions[name] as FunctionWriter;
+  Object.assign(
+    functions,
+    exactResults({
+      abs: writer("abs"),
+      min: writer("min"),
+      max: writer("max"),
+      round: writer("round"),
+      floor: writer("floor"),
+      ceil: writer("ceil"),
+      coalesce: writer("coalesce"),
+      case: writer("case"),
+    }),
+  );
 
   /**
    * Every text column (`CHAR`, `VARCHAR`, the `TEXT`s, `ENUM`, `SET`) read
@@ -532,7 +553,13 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
               `at most ${product.decimalScale} digits after the point`,
             );
           }
-          return { text: `CAST(? AS DECIMAL(65, ${scale}))`, value };
+          // Declared with its own digits: the servers multiply by declared digits (`mysql-exact.ts`).
+          const whole = (String(value).replace(/^[-+]/, "").split(".")[0] ?? "").replace(/^0+/, "");
+          const precision = Math.max(1, whole.length) + scale;
+          if (precision > 65) {
+            throw numberOutOfRange(product.displayName, String(value), "at most 65 digits");
+          }
+          return { text: `CAST(? AS DECIMAL(${precision}, ${scale}))`, value };
         }
         case "local":
           return { text: "CAST(? AS DATETIME(6))", value: spaced(String(value)) };
