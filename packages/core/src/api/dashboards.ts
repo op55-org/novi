@@ -236,25 +236,38 @@ export const dashboardDocumentSchema = z.strictObject({
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
 
 /** The version of the snapshot format below; a snapshot of another is refused, not guessed at. */
-export const DASHBOARD_SNAPSHOT_VERSION = 1;
+export const DASHBOARD_SNAPSHOT_VERSION = 2;
 
-/**
- * A dashboard as one revision of it was saved: its public document (the
- * cards as saved, with every card's question, overrides, and wiring), the
- * same at every revision, creation included.
- */
-export const dashboardSnapshotSchema = z.strictObject({
-  version: z.literal(DASHBOARD_SNAPSHOT_VERSION),
+const dashboardSnapshotBase = {
   name: z.string(),
   description: z.string().nullable(),
   collectionId: idSchema,
   parameters: z.array(parameterSchema),
   tabs: z.array(tabSchema),
   cards: z.array(cardInputSchema),
-  /** The questions that belong to it, shown by its cards, each at the revision it then had. */
-  questions: z.array(ownedQuestionSchema.required({ revision: true })),
   archived: z.boolean(),
-});
+};
+
+/**
+ * A dashboard as one revision of it was saved: its public document (the
+ * cards as saved, with every card's question, overrides, and wiring), the
+ * same at every revision, creation included. Version 2, which is written,
+ * names the questions that belong to it by id and revision, whose documents
+ * are in their own history; version 1 held their documents, and is read.
+ */
+export const dashboardSnapshotSchema = z.discriminatedUnion("version", [
+  z.strictObject({
+    version: z.literal(1),
+    ...dashboardSnapshotBase,
+    questions: z.array(ownedQuestionSchema.required({ revision: true })),
+  }),
+  z.strictObject({
+    version: z.literal(DASHBOARD_SNAPSHOT_VERSION),
+    ...dashboardSnapshotBase,
+    /** The questions that belong to it, shown by its cards, each at the revision it then had. */
+    questions: z.array(z.strictObject({ id: idSchema, revision: z.number().int().min(1) })),
+  }),
+]);
 export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;
 
 export const dashboardRoutes = {

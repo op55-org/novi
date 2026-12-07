@@ -15,6 +15,7 @@ import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import { queueHistoryPrune } from "./history.ts";
 import type { QuestionRow } from "./items.ts";
 
 /**
@@ -23,7 +24,7 @@ import type { QuestionRow } from "./items.ts";
  * `questionSnapshotSchema` and `dashboardSnapshotSchema`). A snapshot is
  * made from what is stored, as the change's own transaction sees it, and
  * checked against its schema before it is written, so every snapshot reads
- * back as its kind's document.
+ * back as its kind's document. How much of it is kept: `history.ts`.
  */
 
 /** A question's snapshot, from its row as saved. */
@@ -43,7 +44,7 @@ export function questionSnapshot(row: QuestionRow): QuestionSnapshot {
 
 /** Writes the snapshot of a question at the revision its row holds. */
 export async function writeQuestionRevision(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   row: QuestionRow,
   userId: string,
@@ -72,7 +73,7 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
     shown.length === 0
       ? []
       : await tx
-          .select()
+          .select({ id: questions.id, revision: questions.revision })
           .from(questions)
           .where(
             and(
@@ -111,21 +112,14 @@ export async function dashboardSnapshot(tx: Executor, id: string): Promise<Dashb
         wiring: card.wiring,
       };
     }),
-    questions: owned.map((question) => ({
-      id: question.id,
-      name: question.name,
-      description: question.description,
-      query: question.query,
-      visualization: question.visualization,
-      revision: question.revision,
-    })),
+    questions: owned.map((question) => ({ id: question.id, revision: question.revision })),
     archived: row.archivedAt !== null,
   });
 }
 
 /** Writes the snapshot of a dashboard at the revision it holds, as `tx` sees it. */
 export async function writeDashboardRevision(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   id: string,
   revision: number,
@@ -142,7 +136,7 @@ export async function writeDashboardRevision(
  * the snapshot is made whole.
  */
 export async function writePlacedRevision(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   entityType: "question" | "dashboard",
   placed: { id: string; revision: number; collectionId: string | null; archivedAt: Date | null },
@@ -161,7 +155,10 @@ export async function writePlacedRevision(
     where r.entity_type = ${entityType} and r.entity_id = ${placed.id}::uuid
       and r.revision = ${placed.revision - 1}::int
     returning id`);
-  if (rowsOf(result).length > 0) return;
+  if (rowsOf(result).length > 0) {
+    await queueHistoryPrune(services, tx, entityType, placed.id, placed.revision);
+    return;
+  }
   if (entityType === "dashboard") {
     await writeDashboardRevision(services, tx, placed.id, placed.revision, userId);
     return;
@@ -172,7 +169,7 @@ export async function writePlacedRevision(
 }
 
 async function insert(
-  services: Pick<Services, "clock">,
+  services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
   entityType: "question" | "dashboard",
   entityId: string,
@@ -189,4 +186,5 @@ async function insert(
     createdBy: userId,
     createdAt: services.clock.now(),
   });
+  await queueHistoryPrune(services, tx, entityType, entityId, revision);
 }

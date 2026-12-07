@@ -675,7 +675,11 @@ export const revisions = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision)],
+  (t) => [
+    unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
+    // The history's age bound reads the oldest first (`content/history.ts`).
+    index("revisions_created_idx").on(t.createdAt),
+  ],
 );
 
 // ---------------------------------------------------------------------------

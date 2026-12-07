@@ -698,7 +698,7 @@ describe("the history of revisions", () => {
     expect(rows.map((row) => row.revision)).toEqual([1, 2, 3]);
     const snapshots = rows.map((row) => dashboardSnapshotSchema.parse(row.snapshot));
     expect(snapshots[0]).toEqual({
-      version: 1,
+      version: 2,
       name: "Chronicle",
       description: null,
       collectionId: world.ids.shared,
@@ -709,7 +709,7 @@ describe("the history of revisions", () => {
       archived: false,
     });
     expect(snapshots[1]).toEqual({
-      version: 1,
+      version: 2,
       name: "Chronicle",
       description: "Every week",
       collectionId: world.ids.shared,
