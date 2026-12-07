@@ -9,7 +9,16 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { binRange, bucketIsSpan, call, isDateOnly, isTemporal, lit, typeFamily } from "@novi/core";
+import {
+  binRange,
+  bucketIsSpan,
+  call,
+  isDateOnly,
+  isTemporal,
+  lit,
+  typeFamily,
+  ZONED_EVERYWHERE,
+} from "@novi/core";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
@@ -272,14 +281,20 @@ function condition(query: StructuredQuery, click: Click, timeZone: string): Expr
     return value ? call("=", [expr, value]) : undefined;
   }
   // A range stands for a bin or a bucket: compare what was binned or truncated,
-  // where the range holds exactly the bucket's rows; otherwise the bucket itself.
+  // where the range holds exactly the bucket's rows; otherwise the bucket
+  // itself. A bucket reaching outside the instants every engine reads in a
+  // zone is missing for some of them there, so it is compared itself too.
   const bucket = expr.type === "call" && expr.fn === "time-bucket" ? expr : undefined;
   const unit = bucket?.options?.unit as TimeUnit | undefined;
+  const [first, last] = ZONED_EVERYWHERE;
   if (
     bucket !== undefined &&
     unit !== undefined &&
     typeof entry.from === "number" &&
-    !bucketIsSpan(entry.from, unit, timeZone)
+    (!bucketIsSpan(entry.from, unit, timeZone) ||
+      (timeZone !== "UTC" &&
+        unit !== "minute" &&
+        (entry.from < first || (typeof entry.to === "number" && entry.to > last + 1))))
   ) {
     const start = constant(entry.from, "datetime");
     return start ? call("=", [bucket, start]) : undefined;

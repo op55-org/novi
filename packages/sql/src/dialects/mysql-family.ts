@@ -1,4 +1,4 @@
-import { type BaseType, formatLocal } from "@novi/core";
+import { type BaseType, formatLocal, ZONED_EVERYWHERE } from "@novi/core";
 import {
   binWriter,
   likePattern,
@@ -586,6 +586,16 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         }
       },
       ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+      // Every server converts to the end of a 32-bit TIMESTAMP; some further.
+      zoneRange: {
+        surely: ZONED_EVERYWHERE,
+        from: FIRST_CONVERTIBLE,
+        to: sql`(${product.lastConvertible} + INTERVAL 1 SECOND)`,
+        readings: (name) => ({
+          from: toLocal(FIRST_CONVERTIBLE, name),
+          to: sql`(${toLocal(product.lastConvertible, name)} + INTERVAL 1 SECOND)`,
+        }),
+      },
       toLocal,
       fromLocal,
       shownLocal,

@@ -1,10 +1,11 @@
-import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TimeUnit } from "@novi/core";
+import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery, TimeUnit } from "@novi/core";
 import {
   addUnits,
   bucketEnd,
   bucketIsSpan,
   call,
   col,
+  formatDay,
   formatLocal,
   lit,
   metadataFrom,
@@ -247,7 +248,7 @@ afterAll(async () => {
   for (const engine of engines) await engine.close();
 });
 
-type Table = "walls" | "moments" | "splits" | "skips";
+type Table = "walls" | "moments" | "splits" | "skips" | "edgeat" | "edgewest" | "edgeeast";
 
 const metadataOn = (engine: EngineId) =>
   metadataFrom([
@@ -256,6 +257,9 @@ const metadataOn = (engine: EngineId) =>
     relation(engine, "moments", "at"),
     relation(engine, "splits", "at"),
     relation(engine, "skips", "at"),
+    relation(engine, "edgeat", "at"),
+    relation(engine, "edgewest", "wall"),
+    relation(engine, "edgeeast", "wall"),
   ]);
 
 /** Each engine's rows of a stage on `table`, with the wall clock on `zone` and the report on `report`. */
@@ -794,6 +798,244 @@ describe("times near the ends of the range a server converts", () => {
       }
     }
   });
+
+  /** Instants stored as instants: a `DATETIME` on MySQL and MariaDB, whose `TIMESTAMP` ends in 2038. */
+  const instantType = (engine: EngineId) =>
+    engine === "mariadb" || engine === "mysql" ? TYPES[engine].wall : TYPES[engine].at;
+  const REPORTS = ["Europe/Berlin", NY, "Asia/Tokyo", "Pacific/Honolulu"];
+
+  /** The rows of a stage on `table`, its times read on `source`'s clock and reported on `report`'s. */
+  const edgeRows = async (
+    engine: Engine,
+    table: "edgeat" | "edgewest" | "edgeeast",
+    stage: Stage,
+    source: string,
+    report: string,
+  ) =>
+    (
+      await rowsOn(
+        engine,
+        table,
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table },
+          stages: [stage],
+        },
+        source,
+        report,
+      )
+    ).map((row) => row.map((value) => (value === null ? null : Number(value))));
+
+  /**
+   * Days near the ends filtered, clicked, and joined on, against core's
+   * days with the times the engine does not convert missing: the column
+   * `column` of `table` holds `instants` (as instants, or as readings of
+   * `source`'s clock).
+   */
+  async function daysHold(
+    engine: Engine,
+    table: "edgeat" | "edgewest" | "edgeeast",
+    column: string,
+    instants: number[],
+    source: string,
+    report: string,
+  ): Promise<void> {
+    const range = RANGES[engine.id] ?? [-Infinity, Infinity];
+    const day = call("time-bucket", [col(column)], { unit: "day" });
+    const shown = instants.map((at) =>
+      at >= (range[0] as number) && at <= (range[1] as number)
+        ? startOf(at, "day", report, 1)
+        : null,
+    );
+    const ids = (holds: (bucket: number) => boolean) =>
+      shown.flatMap((bucket, index) => (bucket !== null && holds(bucket) ? [[index + 1]] : []));
+    const days = [...new Set(instants.map((at) => startOf(at, "day", report, 1)))];
+    for (const start of days) {
+      const context = { engine: engine.id, table, source, report, day: iso(start) };
+      for (const [op, constant, holds] of [
+        ["=", instant(start), (bucket: number) => bucket === start],
+        [">=", instant(start), (bucket: number) => bucket >= start],
+        ["<", instant(start), (bucket: number) => bucket < start],
+        ["=", lit(formatDay(start, report), "date"), (bucket: number) => bucket === start],
+      ] as const) {
+        const rows = await edgeRows(
+          engine,
+          table,
+          { ...byId, filters: [call(op, [day, constant])] },
+          source,
+          report,
+        );
+        expect({ ...context, op, constant, rows }).toEqual({
+          ...context,
+          op,
+          constant,
+          rows: ids(holds),
+        });
+      }
+      // A click on the day's bar, and the rows behind it.
+      const summary: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: SCHEMAS[engine.id], table },
+        stages: [
+          {
+            breakouts: [{ name: "b", expr: day }],
+            aggregations: [{ name: "count", expr: call("count", []) }],
+          },
+        ],
+      };
+      const behind = drills(
+        summary,
+        [{ column: "b", from: start, to: bucketEnd(start, "day", report) }],
+        metadataOn(engine.id),
+        { timeZone: report },
+      ).find((drill) => drill.kind === "underlying")?.query as StructuredQuery;
+      const clicked = await edgeRows(
+        engine,
+        table,
+        { ...(behind.stages[0] as Stage), ...byId },
+        source,
+        report,
+      );
+      expect({ ...context, clicked }).toEqual({
+        ...context,
+        clicked: ids((bucket) => bucket === start),
+      });
+    }
+    // Each row joined to the rows of its day: never through a missing day.
+    const joined = await edgeRows(
+      engine,
+      table,
+      {
+        joins: [
+          {
+            alias: "o",
+            source: { type: "table", schema: SCHEMAS[engine.id], table },
+            strategy: "inner",
+            on: call("=", [
+              day,
+              call("time-bucket", [{ type: "column", name: column, join: "o" }], {
+                unit: "day",
+              }),
+            ]),
+          },
+        ],
+        fields: [col("id"), { type: "column", name: "id", join: "o" }],
+        orderBy: [
+          { by: col("id"), direction: "asc" },
+          { by: { type: "column", name: "id", join: "o" }, direction: "asc" },
+        ],
+      },
+      source,
+      report,
+    );
+    expect({ engine: engine.id, table, source, report, joined }).toEqual({
+      engine: engine.id,
+      table,
+      source,
+      report,
+      joined: shown.flatMap((bucket, index) =>
+        bucket === null
+          ? []
+          : shown.flatMap((other, o) => (other === bucket ? [[index + 1, o + 1]] : [])),
+      ),
+    });
+  }
+
+  it("filter, drill to, and join on days near each end exactly as they show them, east and west of UTC", async () => {
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      const instants = [first, last].flatMap((end) => AROUND.map((step) => end + step));
+      await engine.create(
+        "edgeat",
+        [
+          ["id", TYPES[engine.id].id],
+          ["at", instantType(engine.id)],
+        ],
+        instants.map((at, index) => [index + 1, iso(at)]),
+      );
+      for (const report of REPORTS) await daysHold(engine, "edgeat", "at", instants, "UTC", report);
+      // Wall-clock times of a zone west and one east of UTC, read in the other.
+      for (const [table, source, report] of [
+        ["edgewest", NY, "Europe/Berlin"],
+        ["edgeeast", "Asia/Tokyo", "Pacific/Honolulu"],
+      ] as const) {
+        await engine.create(
+          table,
+          [
+            ["id", TYPES[engine.id].id],
+            ["wall", TYPES[engine.id].wall],
+          ],
+          instants.map((at, index) => [index + 1, formatLocal(at, source).replace("T", " ")]),
+        );
+        await daysHold(engine, table, "wall", instants, source, report);
+      }
+    }
+  }, 300_000);
+
+  it("select by a bucket the rows whose bucket the engine shows as it, for generated times, zones, and units", async () => {
+    const seed = 20261207;
+    const random = mulberry32(seed);
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      // Times anywhere from 1960 to 2050, and within two days of each end.
+      const instants = Array.from({ length: 40 }, () =>
+        random() < 0.5
+          ? Date.parse("1960-01-01T00:00:00Z") + Math.floor(random() * 90 * 365.25 * 86_400_000)
+          : pick(random, [first, last]) + Math.floor((random() - 0.5) * 4 * 86_400_000),
+      );
+      await engine.create(
+        "generated",
+        [
+          ["id", TYPES[engine.id].id],
+          ["at", instantType(engine.id)],
+        ],
+        instants.map((at, index) => [index + 1, iso(at)]),
+      );
+      for (let round = 0; round < 4; round++) {
+        const report = pick(random, [...REPORTS, CHATHAM, ST_JOHNS, "UTC"]);
+        const unit = pick(random, ["hour", "day", "week", "month", "year"] as const);
+        const bucket = call("time-bucket", [col("at")], { unit });
+        const stage = (extra: Partial<Stage>): StructuredQuery => ({
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table: "generated" },
+          stages: [{ ...byId, ...extra }],
+        });
+        const ask = async (query: StructuredQuery) => {
+          const metadata = metadataFrom([relation(engine.id, "generated", "at")]);
+          const resolved = resolve(query, metadata);
+          expect(resolved.diagnostics).toEqual([]);
+          const settings = { reportTimeZone: report, sourceTimeZone: "UTC", weekStart: 1 as const };
+          const compiled = compile(resolved, engine.dialect, settings);
+          return (await run(engine, compiled.request, compiled.decoding, settings)).map((row) =>
+            row.map((value) => (value === null ? null : Number(value))),
+          );
+        };
+        const shown = await ask(
+          stage({
+            custom: [{ name: "b", expr: bucket }],
+            fields: [col("id"), { type: "custom", name: "b" }],
+          }),
+        );
+        const values = [...new Set(shown.map((row) => row[1]).filter((v) => v !== null))];
+        for (const value of values.slice(0, 6)) {
+          const context = { seed, engine: engine.id, report, unit, value: iso(value as number) };
+          const selected = await ask(
+            stage({ filters: [call("=", [bucket, instant(value as number)])] }),
+          );
+          expect({ ...context, selected }).toEqual({
+            ...context,
+            selected: shown.filter((row) => row[1] === value).map((row) => [row[0]]),
+          });
+        }
+      }
+    }
+  }, 300_000);
 });
 
 describe("time buckets a change of the clock splits, or whose first reading it skips (R3)", () => {

@@ -331,6 +331,28 @@ export interface TimeDialect {
    * convert it. `instant` where absent.
    */
   instantAs?: ((databaseType: string) => "instant" | "local") | undefined;
+  /**
+   * Where a conversion with a zone other than UTC holds only a range of
+   * instants (MySQL's and MariaDB's `CONVERT_TZ`), so a time outside it
+   * reads as missing wherever such a zone reads it. `surely` is a span
+   * every server of the engine converts (epoch milliseconds, both ends
+   * included); `from` (included) and `to` (not included) are the range as
+   * the server running the statement has it, instants written as the
+   * engine compares them with a column stored as instants, and `readings`
+   * the same range as readings of a zone's clock, for a column of
+   * wall-clock times there. A filter on a time's bucket or day rewritten to
+   * a range of the stored column keeps them as bounds on the column where
+   * its range reaches outside `surely`, so it selects exactly the rows
+   * whose bucket is shown. Leave it out where every instant converts.
+   */
+  zoneRange?:
+    | {
+        surely: readonly [number, number];
+        from: Sql;
+        to: Sql;
+        readings(zone: string): { from: Sql; to: Sql };
+      }
+    | undefined;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */

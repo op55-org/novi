@@ -771,6 +771,11 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **A conversion range** (`zoneRange`): where the engine converts with a
+  zone only within a range of instants and reads a time outside it as
+  missing, name the range, so a filter on a bucket or a day rewritten to a
+  range of the stored column keeps it as bounds. Leave it out where every
+  instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,

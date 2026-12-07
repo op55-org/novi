@@ -434,6 +434,17 @@ export function skippedLabelDistances(timeZone: string, weekStart: WeekStart = 1
   return sorted;
 }
 
+/**
+ * The instants every engine reads on a zone's clock, both ends included.
+ * MySQL and MariaDB convert with a zone other than UTC only within a range
+ * (at least this one: the 32-bit `TIMESTAMP`'s), and read a time outside it
+ * as missing there, so its bucket is missing too (`TimeDialect.zoneRange`).
+ */
+export const ZONED_EVERYWHERE: readonly [number, number] = [
+  Date.parse("1970-01-01T00:00:01Z"),
+  Date.parse("2038-01-19T03:14:07.999Z"),
+];
+
 const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>
   a.year === b.year && a.month === b.month && a.day === b.day && (a.hour ?? 0) === (b.hour ?? 0);
 

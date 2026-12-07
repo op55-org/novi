@@ -20,6 +20,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  TimeDialect,
   TimeOps,
   TimeSettings,
 } from "../dialect.ts";
@@ -389,7 +390,67 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   /** A time compared with a date or time constant. */
   const compareConstant = (operator: Comparison, value: Compiled, constant: Compiled): Sql => {
     const condition = constantCondition(operator, value, constant);
-    return condition === undefined ? FALSE() : conditionOn(condition, value);
+    if (condition === undefined) return FALSE();
+    // A date and time against a day is its day in the report zone against it (R4).
+    const byDay = constant.literal?.as === "date" && value.time !== "date" && value.type !== "date";
+    return conditionOn(condition, value, byDay);
+  };
+
+  /**
+   * `written`, a condition on `value` that stands for one on its bucket or
+   * day in the report zone, kept to the instants the engine reads in a zone
+   * (`TimeDialect.zoneRange`), so it holds exactly where the bucket is
+   * shown: as bounds on the stored column where its storage has them, else
+   * as the reading itself being present. Nothing is added where the
+   * condition's instants all lie in the span every server converts, or no
+   * zone but UTC reads the value.
+   */
+  const inZoneRange = (written: Sql, condition: Condition, value: Compiled): Sql => {
+    const range = t.zoneRange;
+    const zoned = report !== "UTC" || (value.time === "source-local" && source !== "UTC");
+    if (range === undefined || !zoned || condition.kind === "none" || value.time === "date") {
+      return written;
+    }
+    const [first, last] = range.surely;
+    const inside =
+      condition.kind === "point"
+        ? condition.at >= first && condition.at <= last
+        : condition.from !== undefined &&
+          condition.to !== undefined &&
+          condition.from.at >= first &&
+          (condition.to.inclusive ? condition.to.at <= last : condition.to.at <= last + 1);
+    if (inside) return written;
+    const bounds = storedBounds(value, range);
+    const kept = bounds ?? sql`(${toReportLocal(value)} IS NOT NULL)`;
+    return sql`(${written} AND ${kept})`;
+  };
+
+  /** The range a zone converts (`TimeDialect.zoneRange`) on a stored column, or undefined for a storage without one. */
+  const storedBounds = (
+    value: Compiled,
+    range: NonNullable<TimeDialect["zoneRange"]>,
+  ): Sql | undefined => {
+    const { from, to } = range;
+    const stored = value.stored;
+    if (stored === undefined) return undefined;
+    const column = stored.column;
+    const within = (low: Sql, high: Sql) => sql`((${column} >= ${low}) AND (${column} < ${high}))`;
+    const seconds = (instant: Sql) => t.epochSeconds(instant, "instant");
+    switch (stored.storage) {
+      case "instant":
+        return within(from, to);
+      case "local": {
+        if (source === "UTC") return within(from, to);
+        const readings = range.readings(source);
+        return within(readings.from, readings.to);
+      }
+      case "epoch-seconds":
+        return within(seconds(from), seconds(to));
+      case "epoch-ms":
+        return within(sql`(${seconds(from)} * 1000)`, sql`(${seconds(to)} * 1000)`);
+      default:
+        return undefined;
+    }
   };
 
   /** The condition `value op constant` puts on the value, or undefined where the constant names no time. */
@@ -420,10 +481,14 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return condition;
   };
 
-  /** A condition on a time as SQL: through the buckets it was made from, where it can be. */
-  const conditionOn = (given: Condition, value: Compiled): Sql => {
+  /**
+   * A condition on a time as SQL: through the buckets it was made from,
+   * where it can be. `byDay`: the condition is one on the time's day.
+   */
+  const conditionOn = (given: Condition, value: Compiled, byDay = false): Sql => {
     let condition = given;
     let subject = value;
+    let zoned = byDay;
     while (subject.bucket) {
       const { unit, of } = subject.bucket;
       const through = throughBuckets(condition, timeBuckets(unit));
@@ -433,11 +498,13 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       if (of !== undefined && boundsExact(through, unit)) {
         condition = through;
         subject = of;
+        zoned = zoned || unit !== "minute";
         continue;
       }
       return labelCondition(through, subject, unit);
     }
-    return conditionSql(condition, subject, compareInstant);
+    const written = conditionSql(condition, subject, compareInstant);
+    return zoned ? inZoneRange(written, condition, subject) : written;
   };
 
   /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */

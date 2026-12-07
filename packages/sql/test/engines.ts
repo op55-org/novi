@@ -333,7 +333,8 @@ async function openClickhouse(): Promise<Engine | null> {
       false,
     );
     // ISO 8601 instants as ClickHouse's parameters read them: UTC readings.
-    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+)?Z$/;
+    // A fraction that is not zero is kept, for a \`DateTime64\`.
+    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+|(\.\d+))?Z$/;
     // One statement, so the table is one part, as a loaded table is.
     if (rows.length === 0) return;
     // Past the thousand values ClickHouse takes as parameters, the rows go in the body.
@@ -354,7 +355,7 @@ async function openClickhouse(): Promise<Engine | null> {
     const params = rows.flatMap((row) =>
       row.map((value, index) =>
         typeof value === "string" && String(typed[index]?.[1]).includes("DateTime")
-          ? value.replace(instant, "$1 $2")
+          ? value.replace(instant, "$1 $2$3")
           : value,
       ),
     );
