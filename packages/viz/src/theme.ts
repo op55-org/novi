@@ -1,4 +1,4 @@
-import type { ThemeSpec } from "herceg";
+import { type ThemeSpec, themePalettes } from "herceg";
 import type { DrawingColors } from "./contracts.ts";
 
 /**
@@ -34,17 +34,16 @@ const FONT =
  * Herceg's categorical palettes for its light and dark themes, slot for
  * slot the same hues (cobalt, persimmon, viridian, violet, red, sky,
  * saffron, orchid), checked by Herceg for color-vision deficiencies and
- * contrast against each surface. Herceg does not export its themes'
- * palettes, so they are repeated here; a test renders a chart in each of
- * Herceg's themes and checks these are still its colors.
+ * contrast against each surface: what Novi draws beside a chart (a
+ * setting's swatch, a tile, a table's bar) takes the chart's colors.
  */
-export const SERIES_PALETTE = {
-  light: ["#3266d6", "#ec6a2c", "#109e7f", "#7651d8", "#e0464f", "#1f8fc8", "#c18300", "#c4489b"],
-  dark: ["#5b8def", "#dc6f3a", "#20a181", "#9478ec", "#e0555d", "#3497cd", "#bf8a12", "#cb5da3"],
-} as const;
+export const SERIES_PALETTE: Readonly<Record<"light" | "dark", readonly string[]>> = {
+  light: themePalettes.light,
+  dark: themePalettes.dark,
+};
 
 /** The number of distinct series colors before they repeat. */
-export const PALETTE_SIZE = SERIES_PALETTE.light.length;
+export const PALETTE_SIZE = Math.min(SERIES_PALETTE.light.length, SERIES_PALETTE.dark.length);
 
 /** How a chart is shown: following the page, or in one mode for output without a page. */
 export type Appearance = "auto" | "light" | "dark";
@@ -140,8 +139,8 @@ export function chromeColors(appearance: Appearance): {
  */
 export function paletteColor(index: number, appearance: Appearance): string {
   const slot = ((index % PALETTE_SIZE) + PALETTE_SIZE) % PALETTE_SIZE;
-  const light = SERIES_PALETTE.light[slot] ?? SERIES_PALETTE.light[0];
-  const dark = SERIES_PALETTE.dark[slot] ?? SERIES_PALETTE.dark[0];
+  const light = SERIES_PALETTE.light[slot] ?? NOVI.light.ink;
+  const dark = SERIES_PALETTE.dark[slot] ?? NOVI.dark.ink;
   if (appearance === "light") return light;
   if (appearance === "dark") return dark;
   return `light-dark(${light}, ${dark})`;

@@ -175,22 +175,38 @@ describe("a stack of values of both signs", () => {
     });
   };
 
-  for (const stack of ["stacked", "normalized"]) {
-    it(`is drawn overlapping when asked ${stack}, and says so beside it`, async () => {
-      const shown = signed();
-      const drawn = await draw("area", shown, { series: "team", stack });
-      expect(drawn.changed.map((issue) => issue.key)).toEqual(["stack"]);
-      expect(drawn.changed[0]?.message).toBe(
-        "Stacking areas needs values of one sign; the values are drawn overlapping.",
-      );
-      // Each series from zero to its own values: Herceg would pile B on A.
-      const read = readDrawing(render(drawn.drawing, shown));
-      expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
-        [-40, 20],
-        [-10, 30],
-      ]);
-    });
-  }
+  it("stacks them as bars are stacked: above zero up from it, below zero down", async () => {
+    // C stands on B in January, and hangs from B in February.
+    const shown = teams([
+      [1, "A", -10],
+      [1, "B", 20],
+      [1, "C", 5],
+      [2, "A", 30],
+      [2, "B", -40],
+      [2, "C", -5],
+    ]);
+    const drawn = await draw("area", shown, { series: "team", stack: "stacked" });
+    expect(drawn.changed).toEqual([]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
+      [-45, 25],
+      [-40, 20],
+      [-10, 30],
+    ]);
+  });
+
+  it("is stacked as it is when asked to 100%, and says so beside it", async () => {
+    const shown = signed();
+    const drawn = await draw("area", shown, { series: "team", stack: "normalized" });
+    expect(drawn.changed.map((issue) => issue.message)).toEqual([
+      "Stacking to 100% needs values of zero or more; the values are stacked as they are.",
+    ]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    expect(spans(read).sort((a, b) => a[0] - b[0])).toEqual([
+      [-40, 20],
+      [-10, 30],
+    ]);
+  });
 
   it("counts as cut off what is drawn past the ends, and only that", async () => {
     const shown = signed();
