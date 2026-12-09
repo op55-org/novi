@@ -2,6 +2,7 @@ import { isNoviError, type ResultSet } from "@novi/core";
 import {
   type Drawn,
   drawWith,
+  noticeTexts,
   type ResultStats,
   type StaleSetting,
   type StoredSettings,
@@ -76,8 +77,9 @@ export interface DrawingViewProps {
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
   /**
-   * The id of the notice beside the drawing, which describes every drawing
-   * but a chart: a chart's own description says what it does not show.
+   * The id of the notice beside the drawing, which describes a tile and a
+   * drawing that draws itself. A chart's own description says what it does
+   * not show, and a grid takes the notices' words as its description.
    */
   describedBy?: string | undefined;
 }
@@ -96,14 +98,17 @@ export function DrawingView({
   const { drawing } = drawn;
   const common = { result, label, onClick, onRender };
   const described = { describedBy };
+  // A grid's description is Herceg's to write, from words: the notices', where the page shows any.
+  const said = describedBy === undefined ? "" : noticeTexts(drawn.notices).join(" ");
+  const description = said === "" ? undefined : said;
   return (
     <DrawBoundary guarding={drawing}>
       {drawing.kind === "chart" ? (
         <ChartView drawing={drawing} {...common} />
       ) : drawing.kind === "grid" ? (
-        <GridView drawing={drawing} headerSort={headerSort} {...common} {...described} />
+        <GridView drawing={drawing} headerSort={headerSort} description={description} {...common} />
       ) : drawing.kind === "pivot" ? (
-        <PivotView drawing={drawing} {...common} {...described} />
+        <PivotView drawing={drawing} description={description} {...common} />
       ) : drawing.kind === "tile" ? (
         <TileView drawing={drawing} {...common} {...described} />
       ) : (
