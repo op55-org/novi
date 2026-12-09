@@ -59,10 +59,6 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} earlier period is not shown.",
     other: "{count} earlier periods are not shown.",
   },
-  "{count} cells have no {column} and show 0.": {
-    one: "{count} cell has no {column} and shows 0.",
-    other: "{count} cells have no {column} and show 0.",
-  },
   "{count} rows go past the ends set for the axis and are cut off.": {
     one: "{count} row goes past the ends set for the axis and is cut off.",
     other: "{count} rows go past the ends set for the axis and are cut off.",

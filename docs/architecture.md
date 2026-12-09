@@ -1612,7 +1612,7 @@ says how.
   it, in its accessible description (a chart's own, which ends with
   them), and in its exports, in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
-  drawn otherwise (cut off, shown as zero, gathered as "Other"), then the
+  drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
   panel and says what is shown instead ("Order could not be used as saved;
   “As in the results” is shown."; "Color of Books could not be used as
@@ -1694,7 +1694,7 @@ How each visualization draws a missing measure:
 | --- | --- |
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
-| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars stack signed, values above zero up from it and below zero down; areas stack only values of one sign, since Herceg piles each layer on the one before: areas of both signs are drawn overlapping, and the settings say so |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
@@ -1706,7 +1706,7 @@ How each visualization draws a missing measure:
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids

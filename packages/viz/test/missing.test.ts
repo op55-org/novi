@@ -504,7 +504,7 @@ describe("a missing measure", () => {
     expect(kitchen?.split(" | ").map((cell) => cell.trim())).toEqual(["Kitchen", "10", ""]);
   });
 
-  it("reads 0 in a pivot whose totals are shown, and the pivot says so", async () => {
+  it("reads nothing in a pivot whose totals are shown, in its cell and in a total of no values", async () => {
     const result = fixtures.makeResult(
       [CATEGORY, { name: "status", displayName: "Status", baseType: "string" }, TOTAL],
       [
@@ -514,8 +514,15 @@ describe("a missing measure", () => {
       ],
     );
     const { drawing } = await draw("pivot", result, { totals: true });
-    expect(drawing.issues?.map((issue) => issue.message)).toEqual([
-      "1 cell has no Total and shows 0.",
+    expect(drawing.issues).toEqual([]);
+    const lines = render(drawing, result)
+      .split("\n")
+      .map((line) => line.split(" | ").map((cell) => cell.trim()));
+    expect(lines).toEqual([
+      ["Category", "Paid", "Refunded", "Total"],
+      ["Kitchen", "10", "", "10"],
+      ["Books", "30", "", "30"],
+      ["Total", "40", "", "40"],
     ]);
   });
 });

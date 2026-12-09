@@ -12,7 +12,8 @@ import { isNameGrouping } from "../../charts/parts.ts";
 import { colorScale } from "../../colors.ts";
 import { columnNamed, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
+import { labelOf } from "../../fields.ts";
+import { asOneSeries, IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -137,8 +138,18 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       if (own?.title) titles[key] = own.title;
     }
     const scale = colorScale(keys, context.theme, overrides);
-    const fields = series ? withSeriesTitles(input.fields, series.name, titles) : input.fields;
-    const name = series ? valueNames(fields, series.name) : (key: string) => titles[key] ?? key;
+    // Herceg colors and names a radar's shapes by their series, and takes
+    // neither for a radar without one: one shape is drawn as the one value
+    // of a series of its own, named as its measure is.
+    const fields = [spokes.name, value.name, ...(series ? [series.name] : [])];
+    let shapes = series?.name ?? "series";
+    while (!series && fields.includes(shapes)) shapes += "_";
+    const rules = series
+      ? withSeriesTitles(input.fields, series.name, titles)
+      : withSeriesTitles(input.fields, shapes, {
+          [value.name]: titles[value.name] ?? labelOf(input.fields, value),
+        });
+    const name = valueNames(rules, shapes);
     const info: SeriesInfo[] = keys.map((key) => ({
       key,
       label: name(key),
@@ -150,10 +161,11 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     const kept = rowsMeeting(input.table, [{ column: value.name, need: "finite" }], issues);
     const place = series ? [spokes.name, series.name] : [spokes.name];
     leaveOutRepeated(input.table, place, kept, issues, spokes.name);
-    const rows = keptRows(input.table, kept, [...place, value.name]);
+    const drawn = keptRows(input.table, kept, fields);
+    const rows = series ? drawn : asOneSeries(drawn, fields, shapes, value.name);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: rules,
       scales: { color: scale },
       legend: legendOption(settings.legend, keys.length, context),
       marks: [
@@ -161,7 +173,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
           id: "radar",
           category: spokes.name,
           value: value.name,
-          ...(series ? { series: series.name } : {}),
+          series: shapes,
         }),
       ],
     };

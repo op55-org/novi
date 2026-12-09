@@ -125,10 +125,10 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
           : wordsOf(context)("(empty)");
       named.push({ match: column.name, missing: empty });
     }
-    // A cell of one row shows its value, none where it has none; sums (for
-    // totals, or cells of several rows) write 0 there, which is counted. A
-    // measure that does not add up is never added: a cell of several of its
-    // rows says so, and its rows are counted.
+    // A cell shows its value, or the sum of its rows' (for totals, or cells
+    // of several rows), and nothing where its rows hold no value. A measure
+    // that does not add up is never added: a cell of several of its rows
+    // says so, and its rows are counted.
     const shared = rowsSharingCells(table, rows.name, pivot.name);
     const cells = settings.totals || shared > 0 ? "sum" : "value";
     const issues = new IssueList(input);
@@ -151,17 +151,11 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
     for (const name of settings.measures) {
       if (apartNames.includes(name)) {
         issues.add("shared", name, shared);
-        const unsaid = cellsWithoutValues(table, rows.name, pivot.name, name, kept, true) > 0;
+        const unsaid = loneCellsWithoutValues(table, rows.name, pivot.name, name, kept) > 0;
         apart.push({
           column: name,
           several: unsaid ? say("Several values or none") : say("Several values"),
         });
-      } else if (cells === "sum") {
-        issues.add(
-          "shown-as-zero",
-          name,
-          cellsWithoutValues(table, rows.name, pivot.name, name, kept),
-        );
       }
     }
     return {
@@ -203,16 +197,15 @@ function rowsSharingCells(table: HercegTable, rows: string, pivot: string): numb
 }
 
 /**
- * How many cells have rows, none of them with a finite value of `measure`,
- * among the rows `kept`; with `alone`, only cells of one row.
+ * How many cells of one row have no finite value of `measure`, among the
+ * rows `kept`.
  */
-function cellsWithoutValues(
+function loneCellsWithoutValues(
   table: HercegTable,
   rows: string,
   pivot: string,
   measure: string,
   kept: Uint8Array,
-  alone = false,
 ): number {
   if (table.kind(measure) !== "number") return 0;
   const values = table.numbers(measure);
@@ -226,7 +219,7 @@ function cellsWithoutValues(
     cells.set(key, cell);
   }
   let count = 0;
-  for (const cell of cells.values()) if (!cell.valued && (!alone || cell.rows === 1)) count++;
+  for (const cell of cells.values()) if (!cell.valued && cell.rows === 1) count++;
   return count;
 }
 
