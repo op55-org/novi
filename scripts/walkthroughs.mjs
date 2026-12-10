@@ -90,6 +90,12 @@ const WALKTHROUGHS = [
     prepare: { script: "admin-people-prepare.mjs" },
   },
   {
+    name: "synced-source",
+    script: "synced-source.steps",
+    sizes: "desktop,phone",
+    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
+  },
+  {
     name: "sign-in",
     script: "sign-in.steps",
     sizes: "desktop",
@@ -218,6 +224,8 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
+      // So does the synced-source walkthrough's stand-in for Azure DevOps.
+      NOVI_SYNC_LOOPBACK_HTTP: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
