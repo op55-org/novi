@@ -3,10 +3,12 @@ import type { Database, Executor } from "./database.ts";
 import { isTransientConflict } from "./errors.ts";
 
 /**
- * Content changes run in transactions that take their locks in one order
- * (`docs/architecture.md`, "Domain model"): the collection tree's lock,
- * then a dashboard's row, then its questions' rows, then collections' own
- * rows. Two changes that still wait on each other (on PostgreSQL, through
+ * Changes run in transactions that take their locks in one order
+ * (`docs/architecture.md`, "Domain model"): for content, the collection
+ * tree's lock, then a dashboard's row, then its questions' rows, then
+ * collections' own rows; for a data source's metadata, the source's row,
+ * then its tables, then their fields; for people, the person, then their
+ * memberships, then the last administrator's lock. Two changes that still wait on each other (on PostgreSQL, through
  * locks the database takes for foreign keys and the like) are told apart
  * by the database, which gives one of them up; that one is run again from
  * the start, a bounded number of times, and then answered as a busy

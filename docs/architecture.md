@@ -196,9 +196,14 @@ The application database holds:
   with the new place), so an administrator can still put it away, and
   answer its outline. Instance settings a release cannot read fall back
   to the defaults.
-- Content changes take their locks in one order (`db/transactions.ts`):
+- Changes take their locks in one order (`db/transactions.ts`). Content:
   the collection tree's lock, then a dashboard's row, then its questions'
-  rows, then collections' own rows. A transaction the database gives up
+  rows, then collections' own rows. A data source's metadata: the source's
+  row, then its tables, then their fields; a save of the source holds its
+  row. People: the person's row (several in order of id), then their
+  memberships, then the last administrator's lock. Rows whose keys do not
+  change are held `FOR NO KEY UPDATE`, which rows referring to them do not
+  wait for. A transaction the database gives up
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
@@ -801,7 +806,7 @@ written in, registered with the server as one entry
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
 | `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
@@ -814,6 +819,7 @@ written in, registered with the server as one entry
 | `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
 | `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
 | `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
+| `resumesListing` | Whether a listing can begin after a given table, so a sync that stopped goes on from there. Every built-in driver does; a pass of a driver that cannot lists from the start. |
 
 - A request is `{ kind: "sql", text, params, kinds }` or a kind of the
   driver's own, so engines that are not SQL fit the same contract with
@@ -981,11 +987,20 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
-   - There is no limit on how many tables a source has. A sync reads in
-     passes of at most 10 minutes, page by page, each page in a
+   - There is no limit on how many tables a source has. A sync (a round)
+     reads in passes of at most 10 minutes, page by page, each page in a
      transaction of its own; when a pass runs out of time, the next one
-     starts within a minute and goes on where it stopped. Each table
-     records the sync that last read it.
+     starts within a minute and goes on where it stopped: its listing
+     begins after the last table the round listed, so a pass costs what it
+     reads, not what came before. Each table records the round that last
+     read it.
+   - A round ends **unfinished** when a pass makes no progress (its
+     listing neither ended nor gave a table the round had not read, as
+     when it fails at the same place each time), or when it began more
+     than 24 hours ago. What it read stands; the next sync reads every
+     table from the start, so a round that ends `ok` has read every table
+     once since it began. The administrator sees "Sync did not finish" and
+     why.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so
@@ -1037,9 +1052,12 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit: sync and edits each lock the rows
-they change and read them inside their transaction, so an edit committed
-at any moment is kept. Sync also records what it read
+declare. A sync never overwrites an edit: every change to a source's tables
+and fields (a sync's page, an edit, putting a property back) holds the
+source's row first and reads what it changes after, so a page and an edit
+wait for each other and an edit committed at any moment is kept. The lock
+is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
+not wait for a page. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are

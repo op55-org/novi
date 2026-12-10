@@ -61,3 +61,56 @@ export async function freshDatabase(): Promise<FreshDatabase> {
     },
   };
 }
+
+/**
+ * A session of the test's own on a database, to hold locks where a test
+ * wants another session to wait, and to see who waits.
+ */
+export interface TestSession {
+  query(text: string, values?: unknown[]): Promise<Record<string, unknown>[]>;
+  /** How many other sessions of the database are waiting for a lock now. */
+  waiting(): Promise<number>;
+  /**
+   * Resolves once `done` says so, or once `count` sessions wait for a lock,
+   * whichever comes first; true when `done` did.
+   */
+  settledOrWaiting(done: () => boolean, count: number): Promise<boolean>;
+  end(): Promise<void>;
+}
+
+export async function testSession(url: string): Promise<TestSession> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  const query = async (text: string, values: unknown[] = []) =>
+    (await client.query(text, values)).rows as Record<string, unknown>[];
+  const waiting = async () => {
+    // Inside a transaction the statistics are read once; this session often is in one.
+    await query("select pg_stat_clear_snapshot()");
+    const [row] = await query(
+      "select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock'",
+    );
+    return Number(row?.n ?? 0);
+  };
+  return {
+    query,
+    waiting,
+    async settledOrWaiting(done, count) {
+      for (;;) {
+        if (done()) return true;
+        if ((await waiting()) >= count) return done();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    end: () => client.end(),
+  };
+}
+
+/** Whether a promise has settled, read at any moment. */
+export function watch<T>(promise: Promise<T>): { promise: Promise<T>; settled: () => boolean } {
+  let settled = false;
+  const watched = promise.finally(() => {
+    settled = true;
+  });
+  watched.catch(() => {});
+  return { promise: watched, settled: () => settled };
+}

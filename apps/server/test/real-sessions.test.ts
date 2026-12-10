@@ -1,0 +1,433 @@
+import {
+  ADMIN_GROUP_ID,
+  datasourceRoutes,
+  groupRoutes,
+  metadataRoutes,
+  newId,
+  type TableMetadata,
+  userRoutes,
+} from "@novi/core";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
+import { rowsOf } from "../src/db/database.ts";
+import { fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
+import type { FakeTable } from "./support/fake-driver.ts";
+import {
+  type FreshDatabase,
+  freshDatabase,
+  hasPostgres,
+  ON_REAL_SESSIONS,
+  type TestSession,
+  testSession,
+  watch,
+} from "./support/postgres.ts";
+import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+
+/**
+ * What only concurrent sessions show, on a PostgreSQL server: PGlite runs
+ * one statement at a time, so there each of these passes whatever the
+ * mechanism. Each test holds a lock of its own in a session of its own
+ * where the race needs a writer to wait, and waits for the database to say
+ * who is waiting, never for a time.
+ *
+ * - Changes to a source's tables and fields hold the source's row first
+ *   (`FOR NO KEY UPDATE`): a sync's page and an administrator's edits wait
+ *   for each other and none is written over, and a run recording an
+ *   execution on the source does not wait for a page.
+ * - A data source's save reads it under its row's lock.
+ * - The last administrator is kept by one lock all such changes take.
+ * - People and memberships are changed in one order, so no two changes
+ *   deadlock.
+ * - Migrations run one at a time under the migration lock.
+ */
+
+const columns = (descriptions: [string, string]): FakeTable["columns"] => [
+  { name: "id", baseType: "integer", primaryKey: true, description: descriptions[0] },
+  { name: "status", baseType: "string", description: descriptions[1] },
+];
+
+describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
+  let database: FreshDatabase;
+  let server: TestServer;
+  let admin: TestClient;
+  let session: TestSession;
+
+  beforeAll(async () => {
+    database = await freshDatabase();
+    server = await createTestServer({ database: await database.open({ poolSize: 10 }) });
+    admin = await server.setupAdmin();
+    server.fake.password = "pw";
+    session = await testSession(database.url);
+  });
+  afterAll(async () => {
+    await session?.end();
+    await server?.stop();
+    await database?.drop();
+  });
+  // A test that failed while this session held a lock lets it go.
+  afterEach(async () => {
+    await session.query("rollback");
+  });
+
+  async function addSource(name: string): Promise<string> {
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name,
+        engine: "fake",
+        settings: { host: "h", database: "d", password: "pw" },
+        access: "query",
+      },
+    });
+    await server.services.db.delete(jobs);
+    return source.id;
+  }
+
+  async function fieldIds(datasourceId: string): Promise<{ id: string; status: string }> {
+    const rows = await server.services.db
+      .select({ id: fields.id, name: fields.name })
+      .from(fields)
+      .innerJoin(tables, eq(tables.id, fields.tableId))
+      .where(eq(tables.datasourceId, datasourceId));
+    const of = (name: string) => rows.find((row) => row.name === name)?.id as string;
+    return { id: of("id"), status: of("status") };
+  }
+
+  /**
+   * Starts a sync pass that stops inside its page's transaction, at its
+   * write of the `id` field, which this session holds; resolves once it
+   * waits there. `release` lets it go on.
+   */
+  async function pageHeldAt(datasourceId: string, idField: string) {
+    await session.query("begin");
+    await session.query("select 1 from fields where id = $1 for share", [idField]);
+    const pass = watch(syncDatasource(server.services, datasourceId));
+    expect(await session.settledOrWaiting(pass.settled, 1)).toBe(false);
+    return {
+      pass,
+      async release() {
+        await session.query("commit");
+        await pass.promise;
+      },
+    };
+  }
+
+  it("keeps an administrator's edit made while a page is written", async () => {
+    server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key", "State"]) }];
+    const id = await addSource("Edited during a page");
+    await syncDatasource(server.services, id);
+    const field = await fieldIds(id);
+    // The database's comments change, so the next page writes both fields.
+    server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key 2", "State 2"]) }];
+
+    const page = await pageHeldAt(id, field.id);
+    const edit = watch(
+      admin.call(metadataRoutes.updateField, {
+        params: { id: field.status },
+        body: { description: "Where the order is" },
+      }),
+    );
+    // The edit waits for the page (two sessions waiting), or it has finished: either way, go on.
+    await session.settledOrWaiting(edit.settled, 2);
+    await page.release();
+    expect((await edit.promise).status).toBe(200);
+
+    const [row] = await server.services.db
+      .select({ description: fields.description, edited: fields.edited })
+      .from(fields)
+      .where(eq(fields.id, field.status));
+    expect(row).toEqual({ description: "Where the order is", edited: ["description"] });
+  });
+
+  it("does not hold up a run recording an execution on the source while a page is written", async () => {
+    server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key", "State"]) }];
+    const id = await addSource("Runs during a page");
+    await syncDatasource(server.services, id);
+    const field = await fieldIds(id);
+    server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key 2", "State 2"]) }];
+
+    const page = await pageHeldAt(id, field.id);
+    const recorded = watch(
+      server.services.db.insert(queryExecutions).values({
+        id: newId(),
+        startedAt: new Date(),
+        datasourceId: id,
+        context: "ad-hoc",
+      }),
+    );
+    // Recorded at once: the insert does not join the page among those waiting.
+    expect(await session.settledOrWaiting(recorded.settled, 2)).toBe(true);
+    await recorded.promise;
+    await page.release();
+  });
+
+  it("keeps both of two edits to one field made at once, so sync keeps the semantic type", async () => {
+    server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key", "State"]) }];
+    const id = await addSource("Two edits");
+    await syncDatasource(server.services, id);
+    const field = await fieldIds(id);
+
+    // The first edit has read the field and waits to write it, at a lock on its row this
+    // session holds; the second is made meanwhile.
+    await session.query("begin");
+    await session.query("select 1 from fields where id = $1 for share", [field.status]);
+    const describing = watch(
+      admin.call(metadataRoutes.updateField, {
+        params: { id: field.status },
+        body: { description: "Where the order is" },
+      }),
+    );
+    expect(await session.settledOrWaiting(describing.settled, 1)).toBe(false);
+    const typing = watch(
+      admin.call(metadataRoutes.updateField, {
+        params: { id: field.status },
+        body: { semanticType: "name" },
+      }),
+    );
+    await session.settledOrWaiting(typing.settled, 2);
+    await session.query("commit");
+    expect((await describing.promise).status).toBe(200);
+    expect((await typing.promise).status).toBe(200);
+
+    const read = async () => {
+      const answer = await admin.ok(metadataRoutes.tables, { params: { id } });
+      const orders = answer.tables.find((each: TableMetadata) => each.name === "orders");
+      return orders?.fields.find((each) => each.name === "status");
+    };
+    expect((await read())?.edited).toEqual(["description", "semanticType"]);
+    await syncDatasource(server.services, id);
+    expect(await read()).toMatchObject({ semanticType: "name", description: "Where the order is" });
+  });
+
+  it("answers every edit made while pages are written, none failing", async () => {
+    const wide = Array.from({ length: 60 }, (_, index) => ({
+      schema: "wide",
+      name: `t${String(index).padStart(3, "0")}`,
+      columns: columns(["Key", "State"]),
+    }));
+    server.fake.tables = wide;
+    server.fake.pageSize = 20;
+    const id = await addSource("Wide");
+    await syncDatasource(server.services, id);
+    const statusFields = (
+      await server.services.db
+        .select({ id: fields.id })
+        .from(fields)
+        .innerJoin(tables, eq(tables.id, fields.tableId))
+        .where(and(eq(tables.datasourceId, id), eq(fields.name, "status")))
+    ).map((row) => row.id);
+    const before = await deadlocks(session);
+    const statuses: number[] = [];
+    for (let round = 0; round < 4; round++) {
+      // The comments change each round, so every page writes every field.
+      server.fake.tables = wide.map((each) => ({
+        ...each,
+        columns: columns([`Key ${round}`, `State ${round}`]),
+      }));
+      const edits: Promise<void>[] = [];
+      server.fake.beforePage = () => {
+        for (let n = 0; n < 6; n++) {
+          const fieldId = statusFields[(round * 7 + n * 11) % statusFields.length] as string;
+          edits.push(
+            admin
+              .call(metadataRoutes.updateField, {
+                params: { id: fieldId },
+                body: { description: `r${round} n${n}` },
+              })
+              .then((answer) => {
+                statuses.push(answer.status);
+              }),
+          );
+        }
+      };
+      await syncDatasource(server.services, id);
+      await Promise.all(edits);
+    }
+    delete server.fake.beforePage;
+    delete server.fake.pageSize;
+    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+    expect(await deadlocks(session)).toBe(before);
+  });
+});
+
+/** How many deadlocks the database has broken so far. */
+async function deadlocks(session: TestSession): Promise<number> {
+  const [row] = await session.query(
+    "select deadlocks::int as n from pg_stat_database where datname = current_database()",
+  );
+  return Number(row?.n ?? 0);
+}
+
+describe.skipIf(!hasPostgres)(`data sources and people ${ON_REAL_SESSIONS}`, () => {
+  let database: FreshDatabase;
+  let server: TestServer;
+  let ada: TestClient;
+  let bea: TestClient;
+  let adaId: string;
+  let beaId: string;
+  let session: TestSession;
+
+  beforeAll(async () => {
+    database = await freshDatabase();
+    server = await createTestServer({ database: await database.open({ poolSize: 10 }) });
+    ada = await server.setupAdmin();
+    bea = await server.addUser(ada, {
+      email: "bea@example.com",
+      name: "Bea Admin",
+      groupIds: [ADMIN_GROUP_ID],
+    });
+    adaId = (await ada.me()).user.id;
+    beaId = (await bea.me()).user.id;
+    server.fake.password = "pw";
+    session = await testSession(database.url);
+  });
+  afterAll(async () => {
+    await session?.end();
+    await server?.stop();
+    await database?.drop();
+  });
+
+  it("takes one of two changes of a source's connection made from one revision, whole", async () => {
+    const source = await ada.ok(datasourceRoutes.create, {
+      body: {
+        name: "Shop",
+        engine: "fake",
+        settings: { host: "h0", database: "d", password: "pw" },
+        access: "query",
+      },
+    });
+    await server.services.db.delete(jobs);
+    const outcomes: string[] = [];
+    for (let round = 0; round < 15; round++) {
+      const current = await ada.ok(datasourceRoutes.get, { params: { id: source.id } });
+      const answers = await Promise.all([
+        ada.call(datasourceRoutes.update, {
+          params: { id: source.id },
+          body: {
+            settings: { host: `a${round}`, database: "d", password: `pa${round}` },
+            settingsVersion: current.settingsVersion,
+          },
+        }),
+        bea.call(datasourceRoutes.update, {
+          params: { id: source.id },
+          body: {
+            settings: { host: `b${round}`, database: "d" },
+            settingsVersion: current.settingsVersion,
+          },
+        }),
+      ]);
+      outcomes.push(
+        answers
+          .map((answer) => answer.status)
+          .sort()
+          .join("+"),
+      );
+      const after = await ada.ok(datasourceRoutes.get, { params: { id: source.id } });
+      expect(after.settingsVersion).toBe(current.settingsVersion + 1);
+    }
+    expect([...new Set(outcomes)]).toEqual(["200+409"]);
+  });
+
+  /** Both active administrators again, as the database has them. */
+  async function bothAdministrators(): Promise<void> {
+    await server.services.db.execute(
+      sql`update users set active = true, deactivated_at = null where id in (${adaId}, ${beaId})`,
+    );
+    for (const id of [adaId, beaId]) {
+      await server.services.db.execute(
+        sql`insert into memberships (group_id, user_id, origin, created_at) values (${ADMIN_GROUP_ID}, ${id}, 'manual', now()) on conflict do nothing`,
+      );
+    }
+  }
+
+  async function activeAdministrators(): Promise<number> {
+    const rows = rowsOf(
+      await server.services.db.execute(
+        sql`select count(distinct u.id)::int as n from memberships m join users u on u.id = m.user_id where m.group_id = ${ADMIN_GROUP_ID} and u.active`,
+      ),
+    );
+    return Number(rows[0]?.n);
+  }
+
+  it("never leaves no administrator when two take each other out of Administrators at once", async () => {
+    const left: number[] = [];
+    for (let round = 0; round < 15; round++) {
+      await bothAdministrators();
+      const answers = await Promise.all([
+        ada.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: beaId } }),
+        bea.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: adaId } }),
+      ]);
+      expect(
+        answers
+          .map((answer) => answer.status)
+          .sort()
+          .join("+"),
+      ).toBe("200+409");
+      left.push(await activeAdministrators());
+    }
+    await bothAdministrators();
+    expect([...new Set(left)]).toEqual([1]);
+  });
+
+  it("changes a person's groups and a group's members at once without a deadlock or a failure", async () => {
+    await bothAdministrators();
+    const group = await makeGroup(ada, "Analysts");
+    const other = await makeGroup(ada, "Sales");
+    const person = await ada.ok(userRoutes.create, {
+      body: { email: "pat@example.com", name: "Pat Person" },
+    });
+    const before = await deadlocks(session);
+    const statuses: number[] = [];
+    for (let round = 0; round < 16; round++) {
+      const { revision } = await ada.ok(userRoutes.get, { params: { id: person.user.id } });
+      const answers = await Promise.all([
+        ada.call(userRoutes.update, {
+          params: { id: person.user.id },
+          body: { revision, groupIds: round % 2 === 0 ? [group, other] : [] },
+        }),
+        round % 2 === 0
+          ? bea.call(groupRoutes.addMember, { params: { id: group, userId: person.user.id } })
+          : bea.call(groupRoutes.removeMember, { params: { id: group, userId: person.user.id } }),
+      ]);
+      statuses.push(...answers.map((answer) => answer.status));
+    }
+    // A save over a newer revision is refused; nothing fails, and nothing deadlocks.
+    expect(statuses.filter((status) => status !== 200 && status !== 409)).toEqual([]);
+    expect(await deadlocks(session)).toBe(before);
+
+    const temp = await ada.ok(userRoutes.create, {
+      body: { email: "quin@example.com", name: "Quin Person" },
+    });
+    const deleting: number[] = [];
+    for (let round = 0; round < 12; round++) {
+      const id = await makeGroup(ada, `Temp ${round}`);
+      await ada.ok(groupRoutes.addMember, { params: { id, userId: temp.user.id } });
+      const answers = await Promise.all([
+        ada.call(groupRoutes.delete, { params: { id } }),
+        bea.call(groupRoutes.removeMember, { params: { id, userId: temp.user.id } }),
+      ]);
+      deleting.push(...answers.map((answer) => answer.status));
+    }
+    expect(deleting.filter((status) => status !== 200 && status !== 404)).toEqual([]);
+    expect(await deadlocks(session)).toBe(before);
+  });
+});
+
+describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
+  it("lets four servers starting at once migrate an empty database, one at a time", async () => {
+    const database = await freshDatabase();
+    try {
+      const servers = await Promise.all([0, 1, 2, 3].map(() => database.open({ poolSize: 2 })));
+      const outcomes = await Promise.allSettled(servers.map((each) => each.migrate()));
+      expect(outcomes.map((outcome) => outcome.status)).toEqual([
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+      ]);
+      for (const each of servers) expect(await each.ready()).toEqual({ ok: true });
+    } finally {
+      await database.drop();
+    }
+  }, 120_000);
+});

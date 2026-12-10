@@ -15,6 +15,7 @@ import {
   querySchema,
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
+  SYNC_STATUSES,
   syncProgressSchema,
   syncSchemasSchema,
   userAttributesSchema,
@@ -347,8 +348,6 @@ export const memberships = pgTable(
 // ---------------------------------------------------------------------------
 // Data sources and their metadata
 // ---------------------------------------------------------------------------
-
-export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
 
 export const dataSources = pgTable(
   "data_sources",

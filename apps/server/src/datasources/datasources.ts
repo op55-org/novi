@@ -16,6 +16,7 @@ import { writeInitialGrant } from "../access/grants.ts";
 import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -298,12 +299,14 @@ export async function updateDatasource(
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, ...fields } = changes;
   let lifetimeChanged = false;
-  const connectionChanged = await services.db.transaction(async (tx) => {
+  const connectionChanged = await transaction(services.db, async (tx) => {
+    // The source first (`holdSource`'s order); no key of it changes, so runs recording
+    // executions on it do not wait.
     const [current] = await tx
       .select()
       .from(dataSources)
       .where(eq(dataSources.id, id))
-      .for("update");
+      .for("no key update");
     if (!current) throw new NoviError("not-found", NOT_FOUND);
     const timeZoneChanged = fields.timeZone !== undefined && fields.timeZone !== current.timeZone;
     lifetimeChanged =
