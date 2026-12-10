@@ -50,7 +50,7 @@ import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
-import { queryLanguage } from "../engines.ts";
+import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -622,22 +622,25 @@ async function load(context: RunContext): Promise<void> {
       `This server has no driver for the engine "${source.engine}". It may have been removed from this build.`,
     );
   }
-  if (query.type === "structured" ? !driver.capabilities.structured : !driver.capabilities.native) {
+  // What the engine takes is said by the names of its languages (`EngineDefinition.languages`).
+  const takes = languageNames(engine);
+  const dialect = engine.dialect ?? null;
+  if (query.type === "structured" && (!driver.capabilities.structured || dialect === null)) {
     throw new NoviError(
       "unsupported",
-      query.type === "structured"
+      takes === null
         ? "This data source cannot run questions built without SQL."
-        : "This data source does not take questions written by hand.",
+        : `This data source cannot run questions built without SQL. Write the question in ${takes}, which its engine takes.`,
     );
   }
-  const dialect = engine.dialect ?? null;
-  if (query.type === "structured" && dialect === null)
-    throw new NoviError("unsupported", "Novi cannot write queries for this data source's engine.");
+  if (query.type === "native" && !driver.capabilities.native) {
+    throw new NoviError("unsupported", "This data source does not take questions written by hand.");
+  }
   const language = query.type === "native" ? queryLanguage(engine, query.language) : undefined;
   if (query.type === "native" && language === undefined) {
     throw new NoviError(
       "unsupported",
-      `This data source does not take questions written in ${query.language ?? "its own language"}. Write it in one its engine takes.`,
+      `This data source does not take questions written in “${query.language ?? ""}”. Write it in ${takes ?? "a language its engine takes"}.`,
     );
   }
   // Values are bound, never written into a statement's text: an engine that

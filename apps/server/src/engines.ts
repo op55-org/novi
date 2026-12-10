@@ -119,6 +119,19 @@ export function queryLanguage(
   return id === undefined ? languages[0] : languages.find((language) => language.id === id);
 }
 
+/**
+ * The names of the languages an engine's questions may be written in by
+ * hand, as one phrase for a sentence (`SQL or InfluxQL`); null when it takes
+ * none.
+ */
+export function languageNames(engine: EngineDefinition): string | null {
+  if (!engine.driver.capabilities.native) return null;
+  const names = engineLanguages(engine).map((language) => language.displayName);
+  if (names.length === 0) return null;
+  const last = names.pop() as string;
+  return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+}
+
 /** What an engine's dialect needs of the sessions its driver opens; nothing when it takes no SQL. */
 export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
   return engine.dialect?.session ?? {};

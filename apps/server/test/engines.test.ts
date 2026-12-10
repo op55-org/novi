@@ -470,8 +470,7 @@ describe("an engine's languages", () => {
     });
     expect(sql).toMatchObject({
       code: "unsupported",
-      message:
-        "This data source does not take questions written in sql. Write it in one its engine takes.",
+      message: "This data source does not take questions written in “sql”. Write it in ToyQL.",
     });
     const structured = await runError(admin, runRoutes.adHoc, {
       body: {
@@ -484,7 +483,11 @@ describe("an engine's languages", () => {
         },
       },
     });
-    expect(structured.code).toBe("unsupported");
+    expect(structured).toMatchObject({
+      code: "unsupported",
+      message:
+        "This data source cannot run questions built without SQL. Write the question in ToyQL, which its engine takes.",
+    });
     expect(received).toEqual(["toyql", "toyql"]);
   });
 

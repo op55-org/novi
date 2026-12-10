@@ -675,9 +675,11 @@ curl -fLO https://dl.influxdata.com/influxdb/releases/influxdb3-core-3.12.3_darw
 tar -xzf influxdb3-core-3.12.3_darwin_arm64.tar.gz -C tmp/engines/influxdb3 --strip-components 1
 pnpm --filter @novi/sql test          # the compiler's suites on the server
 pnpm --filter @novi/connectors test   # the driver's conformance suite
+pnpm --filter @novi/server test       # an agent's question in InfluxQL
 ```
 
-Without it, those tests are skipped and say so.
+Without it, those tests are skipped and say so, and the walkthrough of
+adding an InfluxDB source is skipped.
 
 ## Single sign-on
 

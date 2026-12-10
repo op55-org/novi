@@ -2,6 +2,7 @@ import { describeTableInput, describeTableOutput } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
+import { engineTakes } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
 /** One table: its fields with their types and meanings, its keys, and what its engine supports. */
@@ -9,7 +10,7 @@ export const describeTable = defineTool({
   name: "describe_table",
   title: "Describe a table",
   description:
-    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports, including the functions a query document may call there. Use the field names in query documents.",
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents.",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
@@ -75,7 +76,7 @@ export const describeTable = defineTool({
       },
       engine: {
         name: driver?.displayName ?? "an engine this server does not have",
-        structured: driver?.capabilities.structured ?? false,
+        ...engineTakes(engine),
         sql: driver?.capabilities.native ?? false,
         functions: engine?.dialect
           ? [...context.services.pipeline.supported(engine.dialect)].sort()

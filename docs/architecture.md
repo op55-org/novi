@@ -2433,13 +2433,23 @@ checker decides as for the person, then narrows:
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
 | `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
-| `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
+| `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
+
+A query written by hand names its `language` as the source's languages
+list it, or is in the engine's first, as everywhere ([Native
+queries](#native-queries)). What the tools say of an engine and what they
+refuse come from its declaration: `check_query` and `run_query` refuse a
+language the engine does not take, and a question built without SQL on an
+engine with no dialect, in the pipeline's words, naming the languages it
+takes. A dashboard's own question written by hand keeps its language
+through a draft and its publishing; `draft_question` takes questions built
+without SQL only.
 
 A tool that holds rows is not offered where results may hold metadata
 alone. A call goes through `callTool`: the call is counted against the
