@@ -5,7 +5,6 @@ import {
   classCaps,
   type Demand,
   LocalPlaces,
-  noneByClass,
   reservedFor,
   settle,
   type WorkClass,
@@ -236,12 +235,24 @@ describe("dividing a source's limit", () => {
 
   it("never holds more than the limit with the others, and never less than what runs", () => {
     const caps = classCaps(5, 1);
-    const target = { ...noneByClass(), question: 3 };
-    const others = { ...noneByClass(), question: 4 };
-    // Only one place is free: the target of 3 waits for the others to give theirs back.
-    expect(settle(5, caps, noneByClass(), target, others).question).toBe(1);
+    const demands = [demand("me", 3), demand("other", 4)];
+    const given = [3, 2];
+    // Only one place is free: the part of 3 waits for the other to give its places back.
+    expect(settle(5, caps, demands, given, [0, 4], "me").question).toBe(1);
     // Statements running are held whatever the others hold.
-    const running = { ...noneByClass(), question: 2 };
-    expect(settle(5, caps, running, target, others).question).toBe(2);
+    expect(settle(5, caps, demands, given, [2, 4], "me").question).toBe(2);
+  });
+
+  it("hands a place nobody holds to the server the division serves first", () => {
+    const caps = classCaps(5, 1);
+    // Server x holds more than its part; y and z each hold one of the two they are owed.
+    const demands = [demand("x", 2), demand("y", 2, 1_000), demand("z", 2, 2_000)];
+    const given = allocate(5, caps, demands);
+    expect(given).toEqual([1, 2, 2]);
+    const holding = [2, 1, 1];
+    // Every server computes the same hand-out: y, waiting longest, takes the free place.
+    expect(settle(5, caps, demands, given, holding, "y").question).toBe(2);
+    expect(settle(5, caps, demands, given, holding, "z").question).toBe(1);
+    expect(settle(5, caps, demands, given, holding, "x").question).toBe(2);
   });
 });

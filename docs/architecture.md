@@ -218,7 +218,11 @@ The application database holds:
   row. People: the person's row (several in order of id), then their
   memberships, then the last administrator's lock. Rows whose keys do not
   change are held `FOR NO KEY UPDATE`, which rows referring to them do not
-  wait for. A transaction the database gives up
+  wait for, but for a change of a source's cache lifetime, which holds
+  the source's row `FOR UPDATE` so that a result being written under the
+  old lifetime (which holds the row `FOR KEY SHARE` before its entries)
+  is written before the change removes the source's entries, or reads the
+  new lifetime. A transaction the database gives up
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
@@ -232,6 +236,15 @@ The application database holds:
   | gave a transaction up for another (`40P01`, `40001`, after the tries above), ended a lock wait at `lock_timeout` (`55P03`), or cancelled a statement (`57014`) | Someone else was changing the same things at the same moment. Try again. |
   | lost the connection the request ran on (ended by an administrator, a restart, a failover, a proxy, or the idle-in-transaction limit; class `08`; a reset socket) | The server lost its connection to its database for a moment, and nothing was changed. Try again. |
   | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
+  | gave the request no connection in time (every one of the pool's held for longer than it waits, or a new one not opened) | The server could not reach its database in time: its connections were all busy, or the database did not answer. Nothing was changed. Try again in a moment. |
+
+  What an error is follows from where it came from, not from what it
+  looks like: the application database's pool marks every error it or
+  its connections raise, and only those are answered this way. An error a
+  data source's driver throws without describing it (a reset socket, a
+  fault of the driver) is the data source's: a person reads that Novi
+  could not reach the data source, an administrator the driver's own
+  words.
 
   Every connection a pool opens listens for its own loss for its whole
   life, idle or held, so a lost connection fails the work that held it
@@ -849,7 +862,7 @@ Engine requirements the dialects rely on:
 | Engine | Needs |
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
-| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
+| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables, but for `ß`, which `upper` makes `ẞ` on every database (databases differ on it), and text is ordered by the database's collation: the tests run on a database of PostgreSQL 17's built-in `C.UTF-8` (code point order, Unicode's simple case mappings), where both agree with the other engines; on one of `en_US.UTF-8` text orders as that locale does, and macOS's tables also map titlecase letters and some Greek ones otherwise. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, with the message for a number past what the engine holds: a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
@@ -1090,7 +1103,10 @@ written in, registered with the server as one entry
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB), until the run's own
   time limit with its margin has passed (`RunControl.engineLimit`), the
-  longest Novi would have let the statement run. The pipeline counts
+  longest Novi would have let the statement run. Where servers share a
+  source's limit, the place stays this server's part meanwhile, and a run
+  on another server waits for it; that wait is the run's own, counted
+  against its time for a turn as any wait for a place. The pipeline counts
   stops (`Pipeline.stops`) and logs each that was not confirmed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
@@ -1467,8 +1483,9 @@ up). The statement is cancelled when no run waits on it on any server
 within that run's time. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running
 out) ends that run alone: the execution passes to the next run waiting on
-it, which starts it as itself and waits only what is left of its own time
-for a turn. Only what the statement did (it failed, its source refused it)
+it, which starts it as itself and waits what is left of its own time for a
+turn: the time it spent waiting on another run's execution, on this server
+or another, is not counted against it. Only what the statement did (it failed, its source refused it)
 reaches every run sharing it. A finished execution is not kept: later runs
 read the cache, if there is one.
 
@@ -1497,7 +1514,8 @@ server; it is authorized as any run.
 - An entry expires by its source's cache lifetime less a random part of
   up to 5% of it, so the cards of a dashboard computed together do not
   expire together. Changing a source's cache lifetime removes its
-  entries; a source that no longer caches keeps none.
+  entries, with any being written under the old lifetime as it changes;
+  a source that no longer caches keeps none.
 - An entry read in the last tenth of its lifetime (at least 1 second, at
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it
@@ -1514,9 +1532,12 @@ server; it is authorized as any run.
   connection settings and metadata generation are still those it was
   computed with; entries of older ones are removed, as are those that
   expired, and all of a source's with the source. Each server tidies in
-  the background after it writes, at most once every 10 seconds (about
-  60 ms for 200,000 entries on PGlite); whether a write succeeded never
-  depends on it.
+  the background after it writes, once every 10 seconds, or at once when
+  it has written a quarter of the bound since its last tidy (about 60 ms
+  for 200,000 entries on PGlite); whether a write succeeded never depends
+  on it. The bound is what tidying brings the entries back to: between
+  tidies they may hold more, about a quarter of the bound for each server
+  writing.
 - The key is a keyed digest of the cache key: nothing stored tells a
   statement or its values. Each entry is serialized with V8's serializer
   on the main thread (about 5 to 20 ms for a result of 64 MB), compressed
@@ -1535,7 +1556,7 @@ server; it is authorized as any run.
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
-| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
@@ -1634,18 +1655,44 @@ the rows of servers that died) runs on the pool, on its own.
   holds nothing at any source (its rows went with the old one) before it
   counts as current; the rebalance after the heartbeat writes what it
   holds.
+- **A server whose pool cannot serve gives up what it holds.** Its
+  heartbeat goes on while every connection of its pool is held, so the
+  heartbeat alone does not show the server can keep what it holds. When
+  the database has answered none of the statements that follow its
+  heartbeats for a lease (10 seconds), the heartbeat deletes the server's
+  own row instead of renewing it: its places and claims go to the others,
+  as a dead server's would, and it is not current. Once its pool is
+  answered again it rejoins. A server that did not run for a lease (its
+  process or machine paused, asleep, or starved of the processor) gives
+  up the same way when it runs again; its log says which of the two
+  happened, and what to look for. Meanwhile readiness answers not ready (it
+  waits 2 seconds for the database), and a request that cannot have a
+  connection is answered `unavailable`, "try again", not as a failure of
+  the server.
 
 **Stopping.** On `SIGTERM` or `SIGINT` a server, in this order:
 
-1. Cancels every run and download, so their streams end (`query-cancelled`);
-   runs that arrive later are refused (`unavailable`).
+0. Answers not ready at once, and serves as before for
+   `NOVI_STOP_NOT_READY_SECONDS` (2 in PostgreSQL mode, 0 in embedded
+   mode), so a load balancer sends people to the other servers first.
+1. Cancels every run and download, so their streams end: a run with
+   `query-cancelled` and a message saying the server is restarting and to
+   run it again (an agent's tool says the same words); a download's
+   connection closes before its file's end, so
+   the file never looks complete. Runs that arrive later are refused
+   (`unavailable`).
 2. Closes its listener: each connection closes as its stream ends, and any
    still open after 2 seconds is closed.
 3. Gives up its claims (a waiter on another server claims the statement and
    runs it), gives back its places once its statements have ended (at most
-   3 seconds), and deletes its row.
+   3 seconds), and deletes its row. A statement whose stop is not settled
+   by then (one the engine cannot confirm stopped, on an engine with no
+   time limit of its own) keeps no place once its server is gone: the
+   server says so in its log, and the engine may run it beside the
+   statements of others until it notices its request closed, as with a
+   server that dies.
 
-It ends within 8 seconds of the signal. When a statement it stopped has not
+It ends within 8 seconds of step 1. When a statement it stopped has not
 ended in its engine (SQLite cannot be stopped mid-step from outside its
 thread), it ends by the signal itself rather than wait for that thread.
 
@@ -1660,15 +1707,23 @@ that waits longer is given up and tried again a poll interval later.
   places, the same way by each: one place at a time to the server holding
   fewest, and among equals to the one whose run has waited longest (as
   whole milliseconds, the same number in every server's division), within
-  the class caps. A server takes room only where the others neither hold
-  it nor are owed it by that division, so a place a server lets go goes to
-  the server owed it.
+  the class caps. A server takes only places no other server holds, and of
+  those only what a hand-out in the division's order gives it among the
+  servers holding fewer than their part, so a place a server lets go goes
+  to the server first owed it, and two servers owed more never both leave
+  it idle for the other.
 - **Giving back.** A server holds what its statements use and up to its
   part. One holding more than its part gives the rest back at once, and
   the rest of what it runs as each statement ends; one whose place falls
   idle gives it back after 100 ms. While another server wants more than it
   holds, each statement that ends here starts the division again before
   anything starts on the place it left.
+- **A row says what its server's runs want.** A server divides one source
+  one round at a time. A run that arrives or leaves while a round is under
+  way starts another as soon as that one commits, and a server stops
+  dividing a source only once a round has removed its rows there. So no
+  row is left wanting places its server will not take, which would keep
+  them from every other server.
 - **The snapshot.** A rebalance takes what its server runs, once it holds
   the lock, as the least its row may say; from then until the commit is
   known, its server starts nothing beyond what ran then. So what a
@@ -1677,7 +1732,8 @@ that waits longer is given up and tried again a poll interval later.
 - **The gate** is told whenever what any class may use changes.
 - **The guarantee:** the statements Novi runs on a source at once never
   exceed its limit, except (a) statements of a server whose row lapsed
-  (it died, was suspended, or lost the database for 10 seconds), which are
+  (it died, was suspended, lost the database, or could not use its pool,
+  for 10 seconds), which are
   no longer counted and may run on in the engine until it notices; and
   (b) after an administrator lowers the limit, statements already running.
   A server starts nothing once its last good heartbeat was sent 6 seconds
@@ -1686,11 +1742,24 @@ that waits longer is given up and tried again a poll interval later.
   [With PostgreSQL](running.md#with-postgresql)); meanwhile the other
   servers keep what they hold, their heartbeats go on, and a run that needs
   a new place at that source waits.
-- **How fast places move.** With three servers asking one 20 ms question
+- **How fast places move.** The division serves the longest-waiting
+  server first, and a server that wants more than it holds tells the
+  others at once, so a server holding a place divides again as each of
+  its statements ends. With three servers each asking one 20 ms question
   after another on a source limited to one or two statements, at the
-  timings Novi ships with, no run is refused and none waits more than
-  2 seconds (one heartbeat); in the tests the longest wait was under half
-  a second, and the source ran 40 to 85% of what it could.
+  timings Novi ships with, no run is refused, and while a run waits for a
+  place the other servers start at most a few statements (two or three
+  with one person asking on each server, six to nine with three, in the
+  tests on PGlite and on PostgreSQL) and its server's heartbeat comes at
+  most once or twice. A signal that is lost (`NOTIFY` reaches only a server
+  listening when it is sent) delays a place by at most a heartbeat, when
+  the server holding it divides again.
+- **The price of strict order.** At a limit of one, every statement moves
+  the place to another server: a round and a signal of the giver's, and a
+  round of the taker's, each a few round trips to the application
+  database. Against statements of a few tens of milliseconds that is much
+  of what the source could run; it is not a fault. The tests print it
+  beside the same people on one server, which needs no division.
 - Places follow demand: a server holds none at a source it does not use,
   so one busy server may use the whole limit, and a limit smaller than
   the number of servers is shared by the servers that want it.
@@ -3288,7 +3357,8 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
-| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed). |
+| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
+| `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
@@ -3367,8 +3437,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL), on a ClickHouse server the
-  tests start from its single-file binary, and for Redshift on PGlite with
+  (SQLite, DuckDB, PGlite for PostgreSQL), on a PostgreSQL server and a
+  ClickHouse server the tests start from their own programs, and for
+  Redshift on PGlite with
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
   (`NOVI_TEST_REDSHIFT_URL`). Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
@@ -3376,8 +3447,8 @@ packages named in configuration is on the [roadmap](roadmap.md).
   `time.ts`, against the same values. The limits of R7 are tested to refuse
   in milliseconds.
 - `connectors`: a conformance suite every driver runs (types, nulls, time
-  zones, limits, cancellation, introspection, refusing writes), ClickHouse's
-  against the same server.
+  zones, limits, cancellation, introspection, refusing writes), PostgreSQL's
+  and ClickHouse's against the same servers.
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
@@ -3386,6 +3457,10 @@ packages named in configuration is on the [roadmap](roadmap.md).
   real one and able to misbehave in each way Novi must refuse; the
   sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
   browser.
+  Several servers on one database are tested on PGlite, with statements
+  held between a server's steps, and on a PostgreSQL server, each with
+  pools of their own; `pnpm several-servers` runs real server processes on
+  one PostgreSQL, stopped, killed, and suspended.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test
@@ -3395,10 +3470,12 @@ packages named in configuration is on the [roadmap](roadmap.md).
   without console errors; two visualizations defined in a test file and
   registered, listed, configured, drawn, and clicked; browser tests of the
   main flows.
-- Engines without an embedded form (MySQL, and PostgreSQL's own driver
-  behaviour: TLS, pooling, cancellation) need a database server, which
-  continuous integration provides; MySQL's suites run against one named
-  by `NOVI_TEST_MYSQL_URL`. ClickHouse needs only its binary
+- Engines without an embedded form (MySQL) need a database server;
+  MySQL's suites run against one named by `NOVI_TEST_MYSQL_URL`.
+  PostgreSQL needs its programs (`NOVI_TEST_POSTGRES`, or Homebrew's or
+  the system's), or a server named by `NOVI_TEST_POSTGRES_URL`
+  ([Running Novi's tests against a server](running.md#postgresql)).
+  ClickHouse needs only its binary
   (`NOVI_TEST_CLICKHOUSE`), and MariaDB an unpacked installation
   (`NOVI_TEST_MARIADB`), which the tests start on a port of their own
   ([Adding a data source engine](extending.md#the-suites-and-how-to-run-them));

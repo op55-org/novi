@@ -379,7 +379,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       type: "string",
     }),
     upper: (context) => ({
-      // ß has no simple uppercase in Unicode's tables; ẞ, as PostgreSQL and DuckDB make it.
+      // ß has no simple uppercase in Unicode's tables; ẞ, as the shared tables make it.
       sql: sql`(REPLACE(UPPER(${forCase((context.args[0] as Compiled).sql)}), 'ß', 'ẞ') COLLATE ${binary})`,
       type: "string",
     }),

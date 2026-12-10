@@ -25,11 +25,12 @@ import type { Logger } from "../platform/logger.ts";
  * and among equals to the one whose run has waited longest; a server
  * wanting fewer than its equal part leaves the rest to others. Each server
  * computes the division from what all of them want, as written in the
- * database, and takes its own part only where the others neither hold the
- * room nor are owed it by the division (`settle`): a server never lets go
- * of a place a statement is using, so a server whose part shrinks gives
- * places back as its statements end, and the server owed them takes them
- * then, before a server over its part can take them again.
+ * database, and takes only places no other server holds, handed out in the
+ * division's order to the servers holding fewer than their part
+ * (`settle`): a server never lets go of a place a statement is using, so a
+ * server whose part shrinks gives places back as its statements end, and
+ * the server first owed them takes them then, before a server over its part
+ * can take them again.
  *
  * In embedded mode there is one server, and the same division is made in
  * memory (`LocalPlaces`). In PostgreSQL mode each server keeps its part in
@@ -99,10 +100,39 @@ const RANK: Record<WorkClass, number> = { question: 0, download: 1, maintenance:
  */
 export function allocate(limit: number, caps: ClassCaps, demands: readonly Demand[]): number[] {
   const given = demands.map(() => 0);
+  handOut(
+    limit,
+    caps,
+    demands,
+    given,
+    (index) => (given[index] as number) < (demands[index] as Demand).wanted,
+  );
+  return given;
+}
+
+/**
+ * Hands out up to `places` places, one at a time, to the demands `wants`
+ * accepts whose class has room, adding to `counts` (what each holds so far,
+ * in `demands`' order): to the server holding fewest so far, then the
+ * longest-waiting, then by class (questions first) and server id. Class
+ * room counts what `counts` holds already.
+ */
+function handOut(
+  places: number,
+  caps: ClassCaps,
+  demands: readonly Demand[],
+  counts: number[],
+  wants: (index: number) => boolean,
+): void {
   const byServer = new Map<string, number>();
-  let used = 0;
   let others = 0;
   let maintenance = 0;
+  for (const [index, demand] of demands.entries()) {
+    const count = counts[index] as number;
+    byServer.set(demand.server, (byServer.get(demand.server) ?? 0) + count);
+    if (demand.workClass !== "question") others += count;
+    if (demand.workClass === "maintenance") maintenance += count;
+  }
   const comesBefore = (a: number, b: number): boolean => {
     const x = demands[a] as Demand;
     const y = demands[b] as Demand;
@@ -115,53 +145,56 @@ export function allocate(limit: number, caps: ClassCaps, demands: readonly Deman
     if (x.workClass !== y.workClass) return RANK[x.workClass] < RANK[y.workClass];
     return x.server < y.server;
   };
-  while (used < limit) {
+  for (let left = places; left > 0; left--) {
     let best = -1;
     for (const [index, demand] of demands.entries()) {
-      if ((given[index] as number) >= demand.wanted) continue;
+      if (!wants(index)) continue;
       if (demand.workClass !== "question" && others >= caps.others) continue;
       if (demand.workClass === "maintenance" && maintenance >= caps.maintenance) continue;
       if (best < 0 || comesBefore(index, best)) best = index;
     }
-    if (best < 0) break;
+    if (best < 0) return;
     const chosen = demands[best] as Demand;
-    given[best] = (given[best] as number) + 1;
+    counts[best] = (counts[best] as number) + 1;
     byServer.set(chosen.server, (byServer.get(chosen.server) ?? 0) + 1);
-    used++;
     if (chosen.workClass !== "question") others++;
     if (chosen.workClass === "maintenance") maintenance++;
   }
-  return given;
 }
 
 /**
- * The places a server holds: what its statements use, and up to its part
- * (`target`) where the others leave room under the limit and the class
- * caps. `others` is, for each class, what the other servers hold or are
- * owed by the division, the larger of the two for each server. Never less
- * than what it runs.
+ * The places server `me` holds after a round: what its statements use, and
+ * of the places no server holds, those handed to it. `demands` are every
+ * server's, `given` the division of them (`allocate`), and `holding` what
+ * each holds now: the others as their rows say, `me` what it runs. The
+ * places no server holds go one at a time, in the division's order
+ * (`handOut`), to demands holding fewer than the division gives them, so
+ * that two servers owed more never both leave one for the other while a
+ * third holds more than its part. Every server computes the same hand-out
+ * from the same rows; a server takes only places nobody holds, so the
+ * servers together never hold more than the limit. Never less than what it
+ * runs.
  */
 export function settle(
   limit: number,
   caps: ClassCaps,
-  running: ByClass,
-  target: ByClass,
-  others: ByClass,
+  demands: readonly Demand[],
+  given: readonly number[],
+  holding: readonly number[],
+  me: string,
 ): ByClass {
-  const held = { ...running };
-  let room = limit - total(others) - total(held);
-  let roomOthers =
-    caps.others - others.download - others.maintenance - held.download - held.maintenance;
-  let roomMaintenance = caps.maintenance - others.maintenance - held.maintenance;
-  for (const workClass of WORK_CLASSES) {
-    let extra = Math.max(0, target[workClass] - held[workClass]);
-    extra = Math.min(extra, Math.max(0, room));
-    if (workClass !== "question") extra = Math.min(extra, Math.max(0, roomOthers));
-    if (workClass === "maintenance") extra = Math.min(extra, Math.max(0, roomMaintenance));
-    held[workClass] += extra;
-    room -= extra;
-    if (workClass !== "question") roomOthers -= extra;
-    if (workClass === "maintenance") roomMaintenance -= extra;
+  const counts = [...holding];
+  const free = limit - counts.reduce((sum, count) => sum + count, 0);
+  handOut(
+    Math.max(0, free),
+    caps,
+    demands,
+    counts,
+    (index) => (counts[index] as number) < (given[index] as number),
+  );
+  const held = noneByClass();
+  for (const [index, demand] of demands.entries()) {
+    if (demand.server === me) held[demand.workClass] += counts[index] as number;
   }
   return held;
 }
@@ -232,10 +265,8 @@ export class LocalPlaces implements Places {
     const caps = classCaps(demand.limit, this.#maintenancePerSource);
     const demands = demandsOf("local", demand, Date.now());
     const given = allocate(demand.limit, caps, demands);
-    const target = noneByClass();
-    for (const [index, entry] of demands.entries())
-      target[entry.workClass] = given[index] as number;
-    return settle(demand.limit, caps, demand.running, target, noneByClass());
+    const holding = demands.map((entry) => demand.running[entry.workClass]);
+    return settle(demand.limit, caps, demands, given, holding, "local");
   }
 
   onChange(): void {}
@@ -263,6 +294,13 @@ interface SharedSource {
   /** The rebalance under way, if any, and whether another must follow it. */
   balancing: Promise<void> | null;
   again: boolean;
+  /**
+   * Whether the rebalance under way has begun reading the other servers'
+   * rows. One asked for before then needs no round of its own: those rows
+   * (committed before another server signalled) and the snapshot of what
+   * runs, taken after them, include whatever asked for it.
+   */
+  snapshotted: boolean;
   /** A rebalance due soon, to give back places no statement is using. */
   idle: NodeJS.Timeout | null;
   /** A rebalance due again after one that failed (its lock not had in time, the database lost). */
@@ -306,21 +344,27 @@ class Lapsed extends Error {}
  * at most the limit, so what the servers hold together does too.
  *
  * - **Dividing.** Every rebalance computes the whole division from the rows
- *   (`allocate`), and takes room only where the other servers neither hold
- *   it nor are owed it by that division, so a server owed a place gets it
- *   once the server over its part lets go.
+ *   (`allocate`), and takes only room no other server holds, where the
+ *   hand-out of that room in the division's order gives it to this server,
+ *   so a server owed a place gets it once the server over its part lets go,
+ *   and two owed more never both leave it for the other.
  * - **The snapshot.** A rebalance takes what this server runs, once it holds
  *   the lock, as the least its row may say; from then until the commit the
  *   gate starts nothing beyond what ran then (`capped`), so a run admitted
  *   meanwhile is never missing from the row others read.
  * - **When.** A server rebalances a source when its runs want more than it
  *   holds (and what they want changed); at once when it holds more than its
- *   part or its row says it wants more than it does; shortly after a place
- *   falls idle; when another server signals a change while it holds or
- *   wants places there; on each heartbeat while it holds or wants anything;
- *   and, while it wants more than it holds, every `pollMs` (`fastPollMs`
- *   while signals do not reach it). One that fails is tried again after a
- *   poll interval: waiting for the lock is limited (`SHARES_LOCK_TIMEOUT_MS`).
+ *   part or its row says it wants more than it does, judged again as each
+ *   round commits; shortly after a place falls idle; when another server
+ *   signals a change while it holds or wants places there; on each heartbeat
+ *   while it keeps the source; and, while it wants more than it holds, every
+ *   `pollMs` (`fastPollMs` while signals do not reach it). One that fails is
+ *   tried again after a poll interval: waiting for the lock is limited
+ *   (`SHARES_LOCK_TIMEOUT_MS`).
+ * - **One source, one round at a time.** Its rounds for a source run one
+ *   after another, on the one record it keeps of the source, and it forgets
+ *   the source only after a round removed its rows and none is due
+ *   (`#forget`). Every row it has is thus rewritten by its next round.
  * - **Told.** The gate is told whenever what any class may use changes.
  * - A server that is not `current` (its heartbeat may have lapsed) starts
  *   nothing beyond what it runs, and a rebalance that finds its row lapsed
@@ -375,6 +419,8 @@ export class SharedPlaces implements Places {
   held(demand: SourceDemand): ByClass {
     let source = this.#sources.get(demand.id);
     if (!source) {
+      // A source it does not keep has no rows (`#forget`): nothing to hold, ask, or give back.
+      if (total(demand.running) === 0 && total(demand.waiting) === 0) return noneByClass();
       source = {
         demand,
         held: noneByClass(),
@@ -383,6 +429,7 @@ export class SharedPlaces implements Places {
         capOwner: null,
         balancing: null,
         again: false,
+        snapshotted: false,
         idle: null,
         retry: null,
         published: null,
@@ -504,13 +551,14 @@ export class SharedPlaces implements Places {
       source.retry = null;
     }
     if (source.balancing) {
-      source.again = true;
+      if (source.snapshotted) source.again = true;
       return;
     }
     source.balancing = (async () => {
       let failed = false;
       do {
         source.again = false;
+        source.snapshotted = false;
         try {
           await this.#balance(id, source);
         } catch (error) {
@@ -540,7 +588,26 @@ export class SharedPlaces implements Places {
       }
       this.#schedulePoll();
       this.#tell(id, source);
+      this.#forget(id, source);
     })();
+  }
+
+  /**
+   * Forgets a source this server no longer uses, once nothing of it is left: no round under
+   * way or due, no runs, nothing held, and no row saying it wants places. A row left behind
+   * would keep those places from every other server, since only the rounds of a source this
+   * server keeps rewrite it; and a round still to come must find the source it divides here,
+   * or a later run's want is written by one round and overwritten by another.
+   */
+  #forget(id: string, source: SharedSource): void {
+    if (this.#sources.get(id) !== source || source.balancing !== null || source.retry !== null) {
+      return;
+    }
+    const { running, waiting } = source.demand;
+    if (total(running) > 0 || total(waiting) > 0 || total(source.held) > 0) return;
+    if (source.published !== null && total(source.published) > 0) return;
+    if (source.idle) clearTimeout(source.idle);
+    this.#sources.delete(id);
   }
 
   async #balance(id: string, source: SharedSource): Promise<void> {
@@ -580,6 +647,9 @@ export class SharedPlaces implements Places {
           if (!row.current) throw new Lapsed();
           const limit = this.#limitOf(row.engine, row.statementLimit);
           const caps = classCaps(limit, this.#maintenancePerSource);
+          // From here a round asked for needs a round of its own: what asked for it may come
+          // after the rows read next, or after the snapshot of what runs.
+          source.snapshotted = true;
           const others = await tx
             .select({
               server: sourceShares.serverId,
@@ -629,13 +699,13 @@ export class SharedPlaces implements Places {
           for (const [index, entry] of mine.entries()) {
             target[entry.workClass] = given[index] as number;
           }
-          // Room another server holds, or that the division owes it, is not this server's to take.
-          const othersOwed = noneByClass();
-          for (const [index, other] of others.entries()) {
-            const owed = given[mine.length + index] as number;
-            othersOwed[other.workClass] += Math.max(other.held, owed);
-          }
-          const held = settle(limit, caps, running, target, othersOwed);
+          // Room another server holds is not this server's to take; of the room nobody holds,
+          // it takes what the division hands it first.
+          const holding = [
+            ...mine.map((entry) => running[entry.workClass]),
+            ...others.map((other) => other.held),
+          ];
+          const held = settle(limit, caps, demands, given, holding, me);
           source.contended = others.some((other) => other.wanted > other.held);
           written = held;
           for (const entry of mine) {
@@ -685,29 +755,33 @@ export class SharedPlaces implements Places {
     }
     lift();
     if (outcome === null) {
-      // The source is gone: nothing is held there any more.
-      this.#sources.delete(id);
+      // The source is gone, and its rows with it: nothing is held or wanted there.
+      source.held = noneByClass();
+      source.target = noneByClass();
+      source.published = noneByClass();
       return;
     }
     source.held = outcome.held;
     source.target = outcome.target;
     source.published = outcome.wanted;
     const gaveBack = WORK_CLASSES.some((c) => outcome.held[c] < before[c]);
-    const short = WORK_CLASSES.some((c) => outcome.held[c] < outcome.target[c]);
+    const unmet = WORK_CLASSES.some((c) => outcome.held[c] < outcome.wanted[c]);
     const wantsChanged =
       publishedBefore === null ||
       WORK_CLASSES.some((c) => outcome.wanted[c] !== publishedBefore[c]);
     const wantsLess =
       publishedBefore !== null && WORK_CLASSES.some((c) => outcome.wanted[c] < publishedBefore[c]);
     this.#tell(id, source);
-    // Others act on what changed: places given back, a want they must make room for, or a
-    // want that no longer keeps them from room.
-    if (gaveBack || (wantsChanged && (short || wantsLess))) {
+    // Others act on what changed: places given back; a want this server holds too little for,
+    // which a server holding places must know of even when the division owes this one
+    // nothing yet (it then divides again as each of its statements ends); or a want that no
+    // longer keeps them from room.
+    if (gaveBack || (wantsChanged && (unmet || wantsLess))) {
       await this.#signals.publish("novi_shares", id);
     }
-    if (total(source.demand.running) === 0 && total(source.demand.waiting) === 0) {
-      if (total(source.held) === 0) this.#sources.delete(id);
-    }
+    // What its runs did meanwhile, judged against what was committed: a want the row lacks or
+    // overstates, or a place it holds beyond its part, makes another round follow this one.
+    this.#consider(id, source);
   }
 
   /** On each heartbeat: publishes what it wants and takes or gives back its part of every source it uses. */

@@ -218,7 +218,11 @@ describe("numbers across engines, over generated values at each type's limits", 
                 },
               ];
         });
-        expect({ engine: engine.id, name, wrong }).toEqual({ engine: engine.id, name, wrong: [] });
+        expect({ engine: engine.name, name, wrong }).toEqual({
+          engine: engine.name,
+          name,
+          wrong: [],
+        });
       }
     }
   }, 120_000);

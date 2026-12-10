@@ -7,6 +7,7 @@ import type {
   RunHandle,
   RunOptions,
   RunRequest,
+  StopOutcome,
 } from "@novi/connectors";
 import { stoppedError } from "@novi/connectors";
 
@@ -38,11 +39,37 @@ export interface CountingState {
    * before taking `delayMs` (or until it is cancelled); null for no wait.
    */
   hold?: ((text: string) => Promise<void> | null) | undefined;
+  /**
+   * How a stop ends. `confirmed` (the default): at once. `waited out`: as on
+   * an engine with no time limit of its own, not confirmed, the statement
+   * going on at the source (counted in `running`) until the run's own time
+   * limit and its margin have passed (as `RunControl.engineLimit` reckons
+   * them); the run holds its place until then.
+   */
+  stops?: "confirmed" | "waited out" | undefined;
+  /** Stops not yet settled: statements stopped that may still run at the source. */
+  lingering: number;
+  /**
+   * An error a statement throws once its columns are known, as a driver
+   * whose connection fails while rows arrive; null or absent for none.
+   */
+  fails?: ((text: string) => unknown) | undefined;
 }
 
 export function countingState(delayMs = 200): CountingState {
-  return { received: [], running: 0, peak: 0, completed: 0, cancelled: 0, delayMs };
+  return {
+    received: [],
+    running: 0,
+    peak: 0,
+    completed: 0,
+    cancelled: 0,
+    delayMs,
+    lingering: 0,
+  };
 }
+
+/** The margin an engine's own limit has past the run's, as `RunControl.engineLimit` adds it. */
+const engineMargin = (timeoutMs: number) => Math.max(2_000, Math.ceil(timeoutMs * 0.05));
 
 /** How many distinct texts each statement was among, for its answer. */
 function numberOf(state: CountingState, text: string): number {
@@ -127,6 +154,9 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
           state.received.push({ text, params, runId: options.runId });
           state.running++;
           state.peak = Math.max(state.peak, state.running);
+          const limitEnds = Date.now() + options.timeoutMs + engineMargin(options.timeoutMs);
+          // A stop waited out: the statement ends at the source only when its limit has passed.
+          let runsOn = false;
           let ended = false;
           const end = () => {
             if (ended) return;
@@ -139,7 +169,26 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
               const stop = () => {
                 clearTimeout(timer);
                 state.cancelled++;
-                options.lingering?.(Promise.resolve({ confirmed: true }));
+                if (state.stops === "waited out") {
+                  runsOn = true;
+                  state.lingering++;
+                  const settled = new Promise<StopOutcome>((resolve) => {
+                    setTimeout(
+                      () => {
+                        state.lingering--;
+                        end();
+                        resolve({
+                          confirmed: false,
+                          reason: "The counting engine cannot say whether a statement stopped.",
+                        });
+                      },
+                      Math.max(0, limitEnds - Date.now()),
+                    ).unref();
+                  });
+                  options.lingering?.(settled);
+                } else {
+                  options.lingering?.(Promise.resolve({ confirmed: true }));
+                }
                 reject(stoppedError("cancelled"));
               };
               const proceed = () => {
@@ -159,7 +208,7 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
               else void held.then(proceed);
             });
           } catch (error) {
-            end();
+            if (!runsOn) end();
             throw error;
           }
           const columns = columnsOf(text);
@@ -167,8 +216,10 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             `${numberOf(state, text)}:${JSON.stringify(params)}`,
             ...columns.slice(1).map(() => 1),
           ];
+          const failure = state.fails?.(text) ?? null;
           async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
             try {
+              if (failure !== null) throw failure;
               yield [row];
               state.completed++;
               return { complete: true };

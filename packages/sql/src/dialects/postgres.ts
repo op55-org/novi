@@ -83,6 +83,13 @@ const functions: Record<string, FunctionWriter> = {
     sql: sql`CHAR_LENGTH(${(context.args[0] as Compiled).sql})`,
     type: "integer",
   }),
+  // ß has no simple uppercase in Unicode's tables, and databases differ on it (PGlite makes
+  // ẞ; PostgreSQL 17's built-in C.UTF-8 and macOS's libc locales keep ß): ẞ, as the shared
+  // tables and every other engine make it.
+  upper: (context) => ({
+    sql: sql`REPLACE(UPPER(${(context.args[0] as Compiled).sql}), 'ß', 'ẞ')`,
+    type: "string",
+  }),
   round: (context) => {
     // Through numeric, which rounds halves away from zero (double precision
     // rounds them to even). A double is first written as the shortest

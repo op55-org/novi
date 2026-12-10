@@ -249,8 +249,8 @@ describe("saved questions as sources", () => {
           sourceTimeZone: "UTC",
         }),
       );
-      expect({ engine: engine.id, rows }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows }).toEqual({
+        engine: engine.name,
         rows: [[135.75, "Gadgets"]],
       });
     }
@@ -303,7 +303,10 @@ describe("saved questions as sources", () => {
         reportTimeZone: "UTC",
         sourceTimeZone: "UTC",
       });
-      expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [["Bo"], ["Ana"]] });
+      expect({ engine: engine.name, rows }).toEqual({
+        engine: engine.name,
+        rows: [["Bo"], ["Ana"]],
+      });
     }
   });
 });
@@ -417,8 +420,8 @@ describe("native questions built on", () => {
         const compiled = onNative(engine, nativeQuery(text), [{ name: "n", baseType: "integer" }], {
           fields: [col("n")],
         });
-        expect({ engine: engine.id, text, rows: await rowsOf(engine, compiled) }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, text, rows: await rowsOf(engine, compiled) }).toEqual({
+          engine: engine.name,
           text,
           rows: [[1]],
         });
@@ -460,8 +463,8 @@ describe("native questions built on", () => {
           filters: [call("=", [col("id"), lit("9007199254740993", "number")])],
         },
       );
-      expect({ engine: engine.id, rows: await rowsOf(engine, compiled) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows: await rowsOf(engine, compiled) }).toEqual({
+        engine: engine.name,
         rows: [["a"]],
       });
     }
@@ -501,8 +504,8 @@ describe("native questions built on", () => {
           () => info,
         ),
       );
-      expect({ engine: engine.id, direct, nested }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, direct, nested }).toEqual({
+        engine: engine.name,
         direct: [1, 2],
         nested: [[1], [2]],
       });
@@ -565,7 +568,7 @@ describe("row policies", () => {
         reportTimeZone: "UTC",
         sourceTimeZone: "UTC",
       });
-      expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[4]] });
+      expect({ engine: engine.name, rows }).toEqual({ engine: engine.name, rows: [[4]] });
     }
   });
 });

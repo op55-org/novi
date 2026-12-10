@@ -1144,7 +1144,11 @@ engine can show goes in the dialect's list of assumptions.
 ### The suites and how to run them
 
 Every suite runs on every engine it can start. Embedded engines (SQLite,
-DuckDB, PGlite for PostgreSQL) start in the test process; ClickHouse
+DuckDB, PGlite for PostgreSQL) start in the test process; a PostgreSQL
+server starts from its programs (`scripts/postgres-test-server.mjs`, the
+global setup of the `server`, `sql`, and `connectors` packages), found at
+`NOVI_TEST_POSTGRES` or where Homebrew or the system put them, and the
+PostgreSQL cases run on it as well as on PGlite; ClickHouse
 starts from its single-file binary (`scripts/clickhouse-test-server.mjs`,
 the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
 `tmp/engines/clickhouse`. MariaDB starts from an unpacked installation

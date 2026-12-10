@@ -103,7 +103,7 @@ it, and through it they act as one installation:
 | A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
 | Each data source's statement limit | The servers together never run more statements on a source at once than its limit, however many there are. |
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
-| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
+| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database: tidied back to it every 10 seconds, or sooner when a server wrote a quarter of it, so between tidies it may hold about a quarter more per server. |
 
 Servers share results and statements only with servers whose first
 `NOVI_SECRET_KEY` is the same: the stored keys of both are digests made
@@ -130,6 +130,7 @@ still works):
 | --- | --- | --- |
 | A statement (`statement_timeout`) | 60 seconds; 5 for a heartbeat, which the server also gives up itself | No statement holds a connection or a lock indefinitely |
 | A transaction left idle (`idle_in_transaction_session_timeout`) | 5 seconds | A server frozen inside a transaction (a paused virtual machine, a stopped process) loses its session, and the locks it held |
+| Isolation (`default_transaction_isolation`) | `read committed`, whatever the database's default | What a server reads after taking a lock or a row is what is committed then |
 | Waiting for a data source's lock while dividing places | 2 seconds, then tried again | A stuck rebalance holds up no other |
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
@@ -216,6 +217,13 @@ with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
 limit has passed, which Novi sets a little above the question's.
 
+When a Novi server dies with statements running, nothing cancels them.
+PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
+them within a second or two: each run asks its statement to check every
+second that its client is still connected (`client_connection_check_interval`).
+On other engines, and older PostgreSQL, a dead server's statements run to
+their own time limit.
+
 ### SQLite
 
 | Setting | Default | Means |
@@ -265,6 +273,35 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO novi_reader;
 -- Tables the role running this creates later:
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
 ```
+
+**Running Novi's tests against a server.** The `server`, `sql`, and
+`connectors` suites start a PostgreSQL 16 or 17 server of their own
+(`scripts/postgres-test-server.mjs`, their global setup): a scratch
+cluster made with `initdb` in a new folder under the checkout's `tmp/`,
+listening on a free port of the loopback address, stopped by its process
+id and deleted when the suite ends, also when the suite is killed. Each
+run has its own folder and port, so suites and checkouts running at once
+never share one. The programs are looked for at `NOVI_TEST_POSTGRES` (an
+installation or its `bin` folder), then in Homebrew's `postgresql@17` and
+`postgresql@16`, Debian's and Ubuntu's `/usr/lib/postgresql/<version>/bin`,
+and the path:
+
+```sh
+brew install postgresql@17      # macOS; nothing needs to run as a service
+apt install postgresql          # Debian, Ubuntu
+```
+
+`NOVI_TEST_POSTGRES_URL` (an administrator's `postgres://` address) makes
+the suites use that server instead, creating and dropping databases of
+their own on it. Without either, the PostgreSQL server cases are skipped
+and say so. `node scripts/postgres-test-server.mjs` starts one by hand and
+prints its address, until Ctrl-C.
+
+| Suite | Runs on the server | Time it adds here |
+| --- | --- | --- |
+| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
+| `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
+| `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
 
 ### MySQL and MariaDB
 
@@ -1020,7 +1057,16 @@ terminates TLS in front of it.
 | Path | Answers |
 | --- | --- |
 | `/api/v1/health/live` | The process is up. |
-| `/api/v1/health/ready` | Novi can serve: its database is reachable and its schema is current. Use this one for load balancers. |
+| `/api/v1/health/ready` | Novi can serve: its database answers within 2 seconds (not while every connection of its pool is held), its schema is current, and it is not stopping. Use this one for load balancers. |
+
+**Stopping behind a load balancer.** On `SIGTERM` a server answers not
+ready at once and goes on serving for `NOVI_STOP_NOT_READY_SECONDS` (2 in
+PostgreSQL mode, 0 in embedded mode, where there is no other server to
+send people to); then it cuts what still runs, telling people to run it
+again, and stops within 8 seconds. Set it to the time your load balancer
+takes to stop sending a server people (its health check interval times
+the failures it waits for), and the container's stop timeout to at least
+that plus 10 seconds (30 in the compose file and the AWS template).
 
 ## New versions
 

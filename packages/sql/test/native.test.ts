@@ -297,8 +297,8 @@ describe("tag values on the engines", () => {
         emptyList: await ids(engine, query, { status: null, qty: [] }),
         given: await ids(engine, query, { status: "paid" }),
       };
-      expect({ engine: engine.id, found }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, found }).toEqual({
+        engine: engine.name,
         found: {
           absent: [3],
           cleared: [1, 3, 5],
@@ -324,8 +324,8 @@ describe("tag values on the engines", () => {
         exact: (await ids(engine, query, { n: "9007199254740993" })).length,
         neighbour: (await ids(engine, query, { n: "9007199254740992" })).length,
       };
-      expect({ engine: engine.id, found }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, found }).toEqual({
+        engine: engine.name,
         found: { exact: 1, neighbour: 0 },
       });
       const decimal = native("select 1 from (select 1 as one) t where {{a}} > {{b}}", [
@@ -338,8 +338,8 @@ describe("tag values on the engines", () => {
         await expect(ids(engine, decimal, values)).rejects.toThrow(/cannot hold the number/);
         continue;
       }
-      expect({ engine: engine.id, rows: await ids(engine, decimal, values) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows: await ids(engine, decimal, values) }).toEqual({
+        engine: engine.name,
         rows: [1],
       });
     }

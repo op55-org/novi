@@ -502,8 +502,8 @@ describe("doubles at the edges of their range", () => {
           // IEEE 754's answer, with a result past the range missing.
           const rows = await rowsOf(engine, "pairs", perRow(expr));
           const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
-          expect({ engine: engine.id, name, differ }).toEqual({
-            engine: engine.id,
+          expect({ engine: engine.name, name, differ }).toEqual({
+            engine: engine.name,
             name,
             differ: [],
           });
@@ -518,8 +518,8 @@ describe("doubles at the edges of their range", () => {
           filters: [call("in", [col("id"), ...[...inRange].map((id) => lit(id))])],
         });
         const differ = differing(rows, ([a, b]) => ieee(operation(a, b)), inRange);
-        expect({ engine: engine.id, name, differ }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, name, differ }).toEqual({
+          engine: engine.name,
           name,
           differ: [],
         });
@@ -537,8 +537,8 @@ describe("doubles at the edges of their range", () => {
             : outcome === NUMBER_OVERFLOW;
           if (!fine) failing.push({ a, b, outcome });
         }
-        expect({ engine: engine.id, name, failing }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, name, failing }).toEqual({
+          engine: engine.name,
           name,
           failing: [],
         });
@@ -551,8 +551,8 @@ describe("doubles at the edges of their range", () => {
       for (const [name, operation] of OPERATIONS) {
         const rows = await rowsOf(engine, "pairs", perGroup(call(name, [col("a"), col("b")])));
         const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
-        expect({ engine: engine.id, name, differ }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, name, differ }).toEqual({
+          engine: engine.name,
           name,
           differ: [],
         });
@@ -575,8 +575,8 @@ describe("doubles at the edges of their range", () => {
         }
         const grouped = await rowsOf(engine, "pairs", perGroup(chain(steps)));
         const differ = differing(grouped, ([a, b]) => chained(steps, a, b));
-        expect({ engine: engine.id, steps, differ }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, steps, differ }).toEqual({
+          engine: engine.name,
           steps,
           differ: [],
         });
@@ -584,7 +584,11 @@ describe("doubles at the edges of their range", () => {
         if (engine.dialect.overflow !== "infinity") continue;
         const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
         const each = differing(rows, ([a, b]) => chained(steps, a, b));
-        expect({ engine: engine.id, steps, each }).toEqual({ engine: engine.id, steps, each: [] });
+        expect({ engine: engine.name, steps, each }).toEqual({
+          engine: engine.name,
+          steps,
+          each: [],
+        });
       }
     }
   }, 300_000);
@@ -608,7 +612,7 @@ describe("doubles at the edges of their range", () => {
           if (!allowed(want, got)) differ.push({ group, name, want, got });
         });
       }
-      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
     }
   }, 300_000);
 
@@ -634,7 +638,7 @@ describe("doubles at the edges of their range", () => {
             : [{ argument, want: Math.exp(argument), got: exponential }]),
         ];
       });
-      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
     }
   }, 300_000);
 });
