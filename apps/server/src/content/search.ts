@@ -55,10 +55,13 @@ export async function search(
     type?: ItemType | undefined;
     cursor?: string | undefined;
     limit?: number | undefined;
+    /** Whether words are looked for in descriptions as well as names; true when absent. */
+    inDescriptions?: boolean | undefined;
   },
 ): Promise<Part<Item>> {
   const q = input.q;
   const pattern = q === undefined ? undefined : `%${literal(q)}%`;
+  const inDescriptions = input.inDescriptions ?? true;
   const wants = (type: ItemType) => input.type === undefined || input.type === type;
   const where = (type: ItemType, table: Table): SQL | undefined =>
     and(
@@ -66,7 +69,9 @@ export async function search(
       inReadersTrees(type, checker.subject),
       pattern === undefined
         ? undefined
-        : or(ilike(table.name, pattern), ilike(table.description, pattern)),
+        : inDescriptions
+          ? or(ilike(table.name, pattern), ilike(table.description, pattern))
+          : ilike(table.name, pattern),
     );
   const sources = [
     ...(wants("collection")
@@ -101,6 +106,10 @@ export async function search(
     // What is in a trashed collection, or belongs to a trashed dashboard, is not found.
     judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
     // The ranking reads the words, so a cursor goes on only under the words that gave it.
-    seal: cursorSeal(services.secrets, checker.subject, `search:${q ?? ""}`),
+    seal: cursorSeal(
+      services.secrets,
+      checker.subject,
+      `search${inDescriptions ? "" : "-names"}:${q ?? ""}`,
+    ),
   });
 }

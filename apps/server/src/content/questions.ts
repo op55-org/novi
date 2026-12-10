@@ -273,6 +273,7 @@ export async function createQuestion(
     visualization?: Visualization;
     resultColumns?: QueryColumn[];
   },
+  options: { within?: WithinChange } = {},
 ): Promise<Question> {
   if (input.dashboardId !== undefined) {
     throw new NoviError(
@@ -319,16 +320,30 @@ export async function createQuestion(
       entityId: id,
       details: { queryType: input.query.type },
     });
+    await options.within?.(tx, { id, revision: 1 });
     return inserted!;
   });
   return describeQuestion(services, accessFor(services, actor.subject), row);
 }
+
+/**
+ * Work a caller does inside a change's own transaction, after the change is
+ * written and its revision recorded: it sees the change, and failing undoes
+ * it. Publishing an agent's draft marks the draft published here, so a
+ * draft is saved once.
+ */
+export type WithinChange = (
+  tx: Executor,
+  changed: { id: string; revision: number },
+) => Promise<void>;
 
 export async function getQuestion(
   services: Services,
   checker: AccessChecker,
   subject: UserSubject,
   id: string,
+  /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
+  options: { remember?: boolean } = {},
 ): Promise<Question> {
   const row = await loadQuestion(services.db, checker, id);
   const level = await checker.questionContentLevel(row);
@@ -340,7 +355,7 @@ export async function getQuestion(
     );
   }
   // A dashboard's own question is opened from its dashboard, and listed with it alone.
-  if (row.dashboardId === null) {
+  if (row.dashboardId === null && options.remember !== false) {
     await recordView(services, services.db, subject.userId, "question", id);
   }
   return describeQuestion(services, checker, row);
@@ -371,6 +386,7 @@ async function changeQuestion(
     decide: AccessChecker,
     current: PlacedQuestion,
   ) => Promise<Partial<typeof questions.$inferInsert>>,
+  within?: WithinChange,
 ): Promise<ChangedQuestion> {
   const placed = await transaction(services.db, async (tx) => {
     await lockCollectionTree(tx, "shared");
@@ -415,6 +431,7 @@ async function changeQuestion(
       const [whole] = await tx.select().from(questions).where(eq(questions.id, id));
       await writeQuestionRevision(services, tx, whole!, userId);
     }
+    await within?.(tx, { id, revision: updated!.revision });
     return updated!;
   });
   const checkerAfter = accessFor(services, actor.subject);
@@ -440,6 +457,7 @@ export async function updateQuestion(
     visualization?: Visualization;
     resultColumns?: QueryColumn[];
   },
+  options: { within?: WithinChange } = {},
 ): Promise<ChangedQuestion> {
   const { revision, resultColumns: _ignored, ...fields } = changes;
   const action =
@@ -514,6 +532,7 @@ export async function updateQuestion(
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
       };
     },
+    options.within,
   );
 }
 
