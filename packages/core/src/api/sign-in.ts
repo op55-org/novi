@@ -9,6 +9,7 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  normalizeEmail,
   okSchema,
   userAttributesSchema,
 } from "./common.ts";
@@ -129,21 +130,50 @@ export const MAX_RETURN_PATH = 2048;
  */
 export function safeReturnPath(next: unknown): string | undefined {
   if (typeof next !== "string" || next.length === 0 || next.length > MAX_RETURN_PATH) {
+/** The stand-in origin a return path is resolved against, as a browser on this site would. */
+const HERE = "https://novi.invalid";
+
+/**
+ * In a path, what a browser, a router, or a proxy may read as a slash, or
+ * drop on decoding: a backslash, an encoded slash or backslash, an encoded
+ * control character.
+ */
+const LEAVING = /\\|%(?:2f|5c|[01][0-9a-f]|7f)/i;
+
+/** The path of a path with a query or fragment. */
+const pathOf = (text: string) => text.split(/[?#]/, 1)[0] ?? "";
+
+/** `%XX` of a character that needs no encoding (RFC 3986's unreserved), decoded as URL normalization does. */
+const decodeUnreserved = (text: string) =>
+  text.replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16));
+    return /[A-Za-z0-9._~-]/.test(char) ? char : encoded;
+  });
+
     return undefined;
   }
-  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return undefined;
+  // Blanks and control characters are dropped by the URL parser: `/\t/host` is `//host`.
   if (hasControlCharacters(next) || /\s/.test(next)) return undefined;
-  // Read as a browser reads it, against a stand-in origin: it must stay there.
+  const text = decodeUnreserved(next);
+  if (!text.startsWith("/") || text.startsWith("//") || text.includes("\\")) return undefined;
+  if (LEAVING.test(pathOf(text))) return undefined;
   let url: URL;
   try {
-    url = new URL(next, "https://novi.invalid");
+    url = new URL(text, HERE);
   } catch {
     return undefined;
   }
-  if (url.origin !== "https://novi.invalid") return undefined;
+  if (url.origin !== HERE || url.username !== "" || url.password !== "") return undefined;
+  // `/.//host` resolves to the path `//host`, which as a location is another host.
+  if (url.pathname.startsWith("//") || LEAVING.test(url.pathname)) return undefined;
   if (url.pathname.startsWith("/auth/") || url.pathname === "/auth") return undefined;
   if (url.pathname === "/setup" || url.pathname.startsWith("/setup/")) return undefined;
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  // Read again as a location, it must be exactly itself on this site.
+  if (new URL(path, `${HERE}/a/b`).href !== url.href || path.length > MAX_RETURN_PATH) {
+    return undefined;
+  }
+  return path;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,15 +188,19 @@ export const claimNameSchema = z
   .max(256)
   .refine((name) => !hasControlCharacters(name), "A claim's name holds no control characters.");
 
-/** A domain of email addresses, compared without regard to case: `example.com`. */
+/** A domain of email addresses, compared without regard to ASCII case: `example.com`. */
 export const emailDomainSchema = z
   .string()
   .trim()
-  .toLowerCase()
-  .max(253)
-  .regex(
-    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/,
-    "Enter a domain such as example.com.",
+  .transform(normalizeEmail)
+  .pipe(
+    z
+      .string()
+      .max(253)
+      .regex(
+        /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/,
+        "Enter a domain such as example.com.",
+      ),
   );
 
 /**
