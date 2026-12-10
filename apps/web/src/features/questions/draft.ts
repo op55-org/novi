@@ -1,5 +1,6 @@
 import {
   AUTO_VISUALIZATION,
+  idSchema,
   type Question,
   type Source,
   type StructuredQuery,
@@ -37,6 +38,12 @@ export interface QuestionDraft {
    * server's conflict. Absent for a question not saved yet.
    */
   revision?: number | undefined;
+  /**
+   * What someone proposed it be saved as, where it went: an agent's draft
+   * names it, and saving suggests the name and the place. Not part of
+   * what it asks.
+   */
+  proposed?: { name: string; collectionId: string | null } | undefined;
 }
 
 /** The version of the kept draft documents this release writes. */
@@ -71,6 +78,7 @@ function documentOf(draft: QuestionDraft): Record<string, unknown> {
     query: draft.query,
     visualization: draft.visualization,
     ...(draft.revision === undefined ? {} : { revision: draft.revision }),
+    ...(draft.proposed === undefined ? {} : { proposed: draft.proposed }),
   };
 }
 
@@ -97,11 +105,23 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
   if (revision !== undefined && !(Number.isInteger(revision) && Number(revision) >= 1)) {
     return broken;
   }
+  const proposed = record.proposed === undefined ? undefined : readProposed(record.proposed);
+  if (proposed === null) return broken;
   return {
     query: query.data,
     visualization: visualization.data,
     ...(typeof revision === "number" ? { revision } : {}),
+    ...(proposed === undefined ? {} : { proposed }),
   };
+}
+
+/** A kept draft's proposed name and place; null when it does not read as one. */
+function readProposed(value: unknown): QuestionDraft["proposed"] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { name, collectionId } = value as Record<string, unknown>;
+  if (typeof name !== "string" || name.trim() === "" || name.length > 255) return null;
+  if (collectionId !== null && !idSchema.safeParse(collectionId).success) return null;
+  return { name, collectionId: collectionId as string | null };
 }
 
 /**

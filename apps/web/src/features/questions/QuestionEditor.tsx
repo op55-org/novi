@@ -416,7 +416,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     () => (metadata ? sentence(query, metadata.provider, { supports: metadata.supports }) : []),
     [query, metadata],
   );
-  const suggestedName = sentenceText(parts);
+  const suggestedName = present.proposed?.name ?? sentenceText(parts);
   const name = question?.name ?? (suggestedName || t("New question"));
   // Every row of what the page runs: the saved question by its route, a draft as a query.
   const onDownload = useCallback(
@@ -1020,7 +1020,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               ? t("{name} (copy)", { name: question.name })
               : suggestedName
           }
-          collectionId={question?.collectionId ?? null}
+          collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });

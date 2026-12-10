@@ -649,6 +649,65 @@ who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
 
+## Agents
+
+Agents (a chat app, an editor, a script) can use Novi through the Model
+Context Protocol at `<NOVI_SITE_URL>/mcp`, acting for one person with what
+that person may see and do, narrowed to what they allowed the token.
+[Architecture: Agents](architecture.md#agents) says what they can do and
+how it is decided.
+
+### Turning them on
+
+**Admin → Agents**. Off by default.
+
+| Setting | Means |
+| --- | --- |
+| Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
+| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
+| Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
+| Each token, per day; each person, per day | Tool calls, queries, rows, and data returned. A person's budget counts all their tokens together, on every server. |
+| Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
+
+The same page lists everyone's tokens, with whose each is and when it was
+last used, and revokes any of them.
+
+### Making a token
+
+**Account → New token**: a name, and what it may do beyond reading:
+
+| Choice | Scope |
+| --- | --- |
+| Run queries and see rows | `data:read` (offered where agents may read rows) |
+| Write SQL | `data:sql`, with the one before; only where the person may write SQL |
+| Save drafts for me to open | `drafts:write` |
+| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
+
+Under **Advanced options**: one data source, one collection (and what it
+holds), and how long it lasts. The token is shown once, with the server's
+address; copy it then. **Revoke** ends it at the agent's next request.
+
+### Connecting a client
+
+Any client that speaks the protocol over Streamable HTTP and can send a
+header works: the address, and the token as a bearer token.
+
+```sh
+# Claude Code
+claude mcp add --transport http novi https://novi.example.com/mcp \
+  --header "Authorization: Bearer novi_pat_..."
+```
+
+| Need | Detail |
+| --- | --- |
+| Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
+| Sessions | None: every request stands alone, so no proxy stickiness is needed. |
+| Origin | A request from a web page must come from the site's own origin; other clients send none. |
+| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A draft expires after a week. |
+
+Clients that only sign in with OAuth, and cannot send a header, cannot
+connect yet.
+
 ## Behind a proxy
 
 Novi serves plain HTTP on one port. Put a proxy or load balancer that

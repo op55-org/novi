@@ -1,0 +1,321 @@
+import { randomBytes } from "node:crypto";
+import { crc32 } from "node:zlib";
+import {
+  AGENT_SCOPES,
+  type AgentScope,
+  completeScopes,
+  MAX_TOKENS_PER_PERSON,
+  NoviError,
+  newId,
+  PERSONAL_TOKEN_LENGTH,
+  PERSONAL_TOKEN_PREFIX,
+  personalTokenPattern,
+} from "@novi/core";
+import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
+import { accessTokens, users } from "../db/schema.ts";
+import { hashToken } from "../platform/tokens.ts";
+import { audit } from "../services/audit.ts";
+import type { Actor, Services } from "../services.ts";
+import type { Invocation } from "./invocation.ts";
+import { loadUserSubject, type UserSubject } from "./subject.ts";
+
+/**
+ * Personal access tokens: what an agent comes with. A person makes one for
+ * themselves, with the scopes they allow and, if they choose, the data
+ * sources and collections it is limited to; it is shown once and only its
+ * hash is kept. Every token belongs to a client: personal tokens to the one
+ * built-in `personal` client, so tokens issued to registered clients by an
+ * authorization flow fit the same rows.
+ *
+ * Tokens are verified apart from sessions: the app's routes read only the
+ * session cookie, and the agents' endpoint only a bearer token.
+ */
+
+/** The client every personal access token belongs to (made by migration `0018`). */
+export const PERSONAL_CLIENT_ID = "00000000-0000-7000-8000-000000000020";
+
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** `value` in base62, left-padded with zeros to `width` characters. */
+function base62(value: bigint, width: number): string {
+  let text = "";
+  let rest = value;
+  while (rest > 0n) {
+    text = BASE62[Number(rest % 62n)] + text;
+    rest /= 62n;
+  }
+  return text.padStart(width, "0");
+}
+
+/** The checksum a token's text ends with: the CRC-32 of its random part, in six base62 characters. */
+function checksum(body: string): string {
+  return base62(BigInt(crc32(body)), 6);
+}
+
+/** A new token's text: the prefix, 256 random bits in base62, and its checksum. */
+export function newPersonalToken(): string {
+  const body = base62(BigInt(`0x${randomBytes(32).toString("hex")}`), 43);
+  return `${PERSONAL_TOKEN_PREFIX}${body}${checksum(body)}`;
+}
+
+/** Whether text has a personal token's form, its checksum included. Says nothing of whether it is one. */
+export function looksLikePersonalToken(text: string): boolean {
+  if (text.length !== PERSONAL_TOKEN_LENGTH || !personalTokenPattern.test(text)) return false;
+  const body = text.slice(PERSONAL_TOKEN_PREFIX.length, -6);
+  return checksum(body) === text.slice(-6);
+}
+
+type TokenRow = typeof accessTokens.$inferSelect;
+
+/** The scopes a stored token holds, in their order; unknown ones are dropped, never guessed at. */
+export function storedScopes(row: Pick<TokenRow, "scopes">): AgentScope[] {
+  return AGENT_SCOPES.filter((scope) => row.scopes.includes(scope));
+}
+
+/** What a person may choose for a token, from the administrator's settings. */
+export interface TokenPolicy {
+  enabled: boolean;
+  tokenDefaultDays: number;
+  tokenMaxDays: number;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * Makes a personal access token for the acting person and returns its text,
+ * which is not kept. Refused while agents are off, past the longest
+ * lifetime, for scopes whose needs are not chosen, and past the most tokens
+ * one person may hold. Whether the person may use what it is limited to is
+ * not decided here: a limit only ever narrows, and each call is decided as
+ * the person is then.
+ */
+export async function createAccessToken(
+  services: Pick<Services, "db" | "clock">,
+  actor: Actor & { subject: UserSubject },
+  policy: TokenPolicy,
+  input: {
+    name: string;
+    scopes: readonly AgentScope[];
+    dataSourceIds?: readonly string[] | null | undefined;
+    collectionIds?: readonly string[] | null | undefined;
+    expiresInDays?: number | undefined;
+  },
+): Promise<{ row: TokenRow; secret: string }> {
+  if (actor.subject.invocation !== null) {
+    throw new NoviError("forbidden", "An agent cannot make tokens.");
+  }
+  if (!policy.enabled) {
+    throw new NoviError(
+      "forbidden",
+      "Agents are turned off on this installation. Ask an administrator to turn them on.",
+    );
+  }
+  const days = input.expiresInDays ?? policy.tokenDefaultDays;
+  if (days > policy.tokenMaxDays) {
+    throw new NoviError(
+      "invalid-request",
+      `A token can live at most ${policy.tokenMaxDays} days here. Choose a shorter time.`,
+      { details: { issues: [{ path: "body.expiresInDays", message: "Too long." }] } },
+    );
+  }
+  const scopes = completeScopes(input.scopes);
+  if (!scopes.ok) {
+    throw new NoviError(
+      "invalid-request",
+      `The scope “${scopes.scope}” needs “${scopes.needs}” too.`,
+      { details: { issues: [{ path: "body.scopes", message: "A scope needs another." }] } },
+    );
+  }
+  const now = services.clock.now();
+  const secret = newPersonalToken();
+  const row = await services.db.transaction(async (tx) => {
+    // One person's tokens are counted under a lock on their row, so tokens made at once cannot pass the limit.
+    await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, actor.subject.userId))
+      .for("update");
+    const [held] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(accessTokens)
+      .where(
+        and(
+          eq(accessTokens.userId, actor.subject.userId),
+          isNull(accessTokens.revokedAt),
+          gt(accessTokens.expiresAt, now),
+        ),
+      );
+    if ((held?.count ?? 0) >= MAX_TOKENS_PER_PERSON) {
+      throw new NoviError(
+        "conflict",
+        `You have ${MAX_TOKENS_PER_PERSON} tokens already. Revoke one you no longer use first.`,
+      );
+    }
+    const [inserted] = await tx
+      .insert(accessTokens)
+      .values({
+        id: newId(now.getTime()),
+        clientId: PERSONAL_CLIENT_ID,
+        userId: actor.subject.userId,
+        name: input.name,
+        tokenHash: hashToken(secret),
+        scopes: scopes.scopes,
+        datasourceIds: input.dataSourceIds ? [...new Set(input.dataSourceIds)] : null,
+        collectionIds: input.collectionIds ? [...new Set(input.collectionIds)] : null,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + days * DAY_MS),
+      })
+      .returning();
+    if (!inserted) throw new Error("Making a token returned nothing.");
+    await audit(services, tx, actor, {
+      action: "token.create",
+      entityType: "access-token",
+      entityId: inserted.id,
+      details: {
+        scopes: scopes.scopes,
+        limitedToDataSources: inserted.datasourceIds !== null,
+        limitedToCollections: inserted.collectionIds !== null,
+        days,
+      },
+    });
+    return inserted;
+  });
+  return { row, secret };
+}
+
+/** A person's tokens, newest first. */
+export function tokensOf(executor: Executor, userId: string): Promise<TokenRow[]> {
+  return executor
+    .select()
+    .from(accessTokens)
+    .where(eq(accessTokens.userId, userId))
+    .orderBy(sql`${accessTokens.createdAt} desc`, sql`${accessTokens.id} desc`);
+}
+
+/**
+ * Revokes a token: its next request is refused. `ownerId` limits it to that
+ * person's tokens (the account page); an administrator passes null. A token
+ * that is not there, or is someone else's, answers as one that does not
+ * exist. Revoking one already revoked changes nothing.
+ */
+export async function revokeAccessToken(
+  services: Pick<Services, "db" | "clock">,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  ownerId: string | null,
+): Promise<TokenRow> {
+  const now = services.clock.now();
+  return services.db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(accessTokens)
+      .where(
+        ownerId === null
+          ? eq(accessTokens.id, id)
+          : and(eq(accessTokens.id, id), eq(accessTokens.userId, ownerId)),
+      )
+      .for("update");
+    if (!row) throw new NoviError("not-found", "There is no such token.");
+    if (row.revokedAt !== null) return row;
+    const [revoked] = await tx
+      .update(accessTokens)
+      .set({ revokedAt: now, revokedBy: actor.subject.userId })
+      .where(eq(accessTokens.id, id))
+      .returning();
+    await audit(services, tx, actor, {
+      action: "token.revoke",
+      entityType: "access-token",
+      entityId: id,
+      details: { owner: row.userId },
+    });
+    return revoked ?? row;
+  });
+}
+
+/** A token found by its text: its row, and the person it acts for as they are now. */
+export interface VerifiedToken {
+  row: TokenRow;
+  subject: UserSubject;
+}
+
+/**
+ * The live token a bearer token's text is, with its person, or null: text
+ * that is not a token's form, a token that does not exist, was revoked, or
+ * has expired, and a person who is deactivated all answer null alike.
+ */
+export async function verifyAccessToken(
+  services: Pick<Services, "db" | "clock">,
+  text: string,
+): Promise<VerifiedToken | null> {
+  if (!looksLikePersonalToken(text)) return null;
+  const now = services.clock.now();
+  const [row] = await services.db
+    .select()
+    .from(accessTokens)
+    .where(eq(accessTokens.tokenHash, hashToken(text)));
+  if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) return null;
+  const person = await loadUserSubject(services.db, row.userId, null);
+  if (!person) return null;
+  return { row, subject: { ...person, invocation: invocationOf(row) } };
+}
+
+/** The invocation a token gives, between calls. */
+export function invocationOf(row: TokenRow): Invocation {
+  return {
+    tokenId: row.id,
+    client: { id: row.clientId, kind: "personal", name: row.lastClient },
+    scopes: new Set(storedScopes(row)),
+    dataSourceIds: row.datasourceIds === null ? null : new Set(row.datasourceIds),
+    collectionIds: row.collectionIds === null ? null : new Set(row.collectionIds),
+    tool: null,
+  };
+}
+
+/** How often a token's last use is written; a client that names itself anew is written at once. */
+const TOUCH_INTERVAL_MS = 60_000;
+
+/**
+ * Notes that a token was used, and by which client as it names itself (a
+ * printable name of at most 120 characters, or nothing). Written at most
+ * once a minute unless the client changed; a failure is not the request's.
+ */
+export async function touchAccessToken(
+  services: Pick<Services, "db" | "clock">,
+  row: TokenRow,
+  client: string | null,
+): Promise<void> {
+  const now = services.clock.now();
+  const named = client ?? row.lastClient;
+  const due =
+    row.lastUsedAt === null ||
+    now.getTime() - row.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS ||
+    named !== row.lastClient;
+  if (!due) return;
+  await services.db
+    .update(accessTokens)
+    .set({ lastUsedAt: now, lastClient: named })
+    .where(eq(accessTokens.id, row.id));
+}
+
+/** A client's name as it gave it, made fit to keep and show: printable, trimmed, bounded. */
+export function clientName(name: unknown, version: unknown): string | null {
+  if (typeof name !== "string") return null;
+  const clean = (text: string) =>
+    text
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+      .trim()
+      .slice(0, 80);
+  const base = clean(name);
+  if (base === "") return null;
+  const suffix = typeof version === "string" ? clean(version).slice(0, 30) : "";
+  return suffix === "" ? base : `${base} ${suffix}`;
+}
+
+/** Deletes tokens that expired or were revoked more than 30 days ago. Run by the pruning job. */
+export async function pruneAccessTokens(services: Pick<Services, "db" | "clock">): Promise<void> {
+  const cutoff = new Date(services.clock.now().getTime() - 30 * DAY_MS);
+  await services.db
+    .delete(accessTokens)
+    .where(or(lt(accessTokens.expiresAt, cutoff), lt(accessTokens.revokedAt, cutoff)));
+}
