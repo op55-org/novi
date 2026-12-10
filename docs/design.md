@@ -345,6 +345,7 @@ alone, and its one action.
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
+| Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
 Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not

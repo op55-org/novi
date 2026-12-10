@@ -22,22 +22,26 @@ import { t } from "../../../i18n/index.ts";
 import {
   Button,
   EmptyState,
+  errorMessage,
   IconButton,
   LinkButton,
   Menu,
   NoAccess,
   SegmentedControl,
+  useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
 import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
+  pictureEntries,
   storedVisualization,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
   VisualizationPickerButton,
+  type VisualizationPicture,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -101,6 +105,9 @@ export function ResultArea({
   const [view, setView] = useState<"chart" | "table">("chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // The drawing on screen as a picture, while it can be one.
+  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
+  const toast = useToast();
   const result = snapshot.result;
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
@@ -235,6 +242,7 @@ export function ResultArea({
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
+        onPicture={setPicture}
       />
     );
   }
@@ -294,6 +302,14 @@ export function ResultArea({
                 icon: <Download aria-hidden />,
                 onSelect: () => onDownload("jsonl"),
               },
+              // A picture of what is drawn, while it answers the question as it stands.
+              ...pictureEntries(current && !notice ? picture : null, (error) =>
+                toast({
+                  title: t("Novi could not make the picture"),
+                  description: errorMessage(error),
+                  tone: "error",
+                }),
+              ),
             ]}
           />
         ) : null}
