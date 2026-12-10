@@ -411,19 +411,21 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
     });
   }
   if (kind === "line" || kind === "combo") {
-    display.push(
-      {
-        kind: "choice",
-        key: "curve",
-        label: "Line shape",
-        options: [
-          { value: "linear", label: "Straight" },
-          { value: "monotone", label: "Smooth" },
-          { value: "step", label: "Steps" },
-        ],
-      },
-      { kind: "toggle", key: "markers", label: "Dots at each value" },
-    );
+    display.push({
+      kind: "choice",
+      key: "curve",
+      label: "Line shape",
+      options: [
+        { value: "linear", label: "Straight" },
+        { value: "monotone", label: "Smooth" },
+        { value: "step", label: "Steps" },
+      ],
+    });
+  }
+  // A dot at each value of a line or an area's edge: a period alone between
+  // gaps, which no line or area joins, is a dot like the others.
+  if (kind === "line" || kind === "area" || kind === "combo") {
+    display.push({ kind: "toggle", key: "markers", label: "Dots at each value" });
   }
   if (kind === "row" || kind === "bar") {
     display.push({
@@ -968,6 +970,7 @@ export function buildCartesian(
         ...seriesOption,
         ...singleColor,
         curve,
+        markers: settings.markers,
         ...(stack !== undefined ? { stack } : {}),
         ...(continuity ? { continuity } : {}),
       }),
@@ -1344,7 +1347,7 @@ function drawCombo(
     };
     drawn.marks.push(
       display === "area"
-        ? area(data, { ...common, curve })
+        ? area(data, { ...common, curve, markers: settings.markers })
         : line(data, { ...common, curve, markers: settings.markers }),
     );
     drawn.info[id] = { table: data, dimensions, measures: [column.name] };
