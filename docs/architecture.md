@@ -3372,10 +3372,17 @@ server's.
 
 - A call is counted before it runs, in the statement that reads the
   counters, and refused (`rate-limited`, with when to try again) when
-  either budget is spent; what it used is added when it ends. Calls
-  running at once when a budget runs out finish, so a budget can be passed
-  by what they return. The count is one statement on the counter's row,
-  so servers asking at once for a budget's last call pass it once.
+  either budget is spent. The count is one statement on the counter's
+  row, so servers asking at once for a budget's last call pass it once.
+- A statement at a data source is taken from the budgets before it runs,
+  the same way: one conditional statement on the token's counter, then
+  one on the person's, each taking it only while the day's statements are
+  fewer than the budget. Calls at once, on any servers, run no more
+  statements than either budget holds; one the person's budget refuses
+  stays taken from the token's.
+- What a call returned and read (rows, bytes returned, bytes read) is
+  added when it ends. Calls running at once when one of those budgets
+  runs out finish, so those budgets can be passed by what they return.
 - A spent budget of statements or rows leaves an agent its metadata.
 - Once a budget is spent, a call is refused on a read of the counters and
   writes nothing; its refusals are recorded (`agent.call`) once in the

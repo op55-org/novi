@@ -56,7 +56,13 @@ export interface ToolContext {
   site: string;
   /** One "now" for the call, in epoch milliseconds. */
   now: number;
-  /** Tells the registry what the call used beyond itself: statements run, rows and bytes read. */
+  /**
+   * Takes one statement of the day's budgets, before a statement runs at a
+   * data source; refuses the call when the token's or the person's has none
+   * left.
+   */
+  takeStatement(): Promise<void>;
+  /** Tells the registry what the call returned and read: rows and bytes. */
   used(usage: Partial<Usage>): void;
 }
 
@@ -334,8 +340,17 @@ export async function callTool(
           rowsPerCall: settings.rowsPerCall,
           site: services.config.site.origin,
           now: services.clock.now().getTime(),
+          async takeStatement() {
+            try {
+              await counted.takeStatement();
+            } catch (error) {
+              // As a spent budget at the call's start: in Novi's words, recorded once in its day.
+              if (!(error instanceof BudgetSpent)) throw error;
+              spentBudget = error;
+              throw refuse(error.code, error.message, error.details);
+            }
+          },
           used(more) {
-            usage.statements += more.statements ?? 0;
             usage.rows += more.rows ?? 0;
             usage.bytes += more.bytes ?? 0;
             usage.bytesRead += more.bytesRead ?? 0;
