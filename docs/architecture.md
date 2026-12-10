@@ -1567,7 +1567,8 @@ the rows of servers that died) runs on the pool, on its own.
    mode), so a load balancer sends people to the other servers first.
 1. Cancels every run and download, so their streams end: a run with
    `query-cancelled` and a message saying the server is restarting and to
-   run it again; a download's connection closes before its file's end, so
+   run it again (an agent's tool says the same words); a download's
+   connection closes before its file's end, so
    the file never looks complete. Runs that arrive later are refused
    (`unavailable`).
 2. Closes its listener: each connection closes as its stream ends, and any
