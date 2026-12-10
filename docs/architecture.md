@@ -228,6 +228,7 @@ The application database holds:
   | gave a transaction up for another (`40P01`, `40001`, after the tries above), ended a lock wait at `lock_timeout` (`55P03`), or cancelled a statement (`57014`) | Someone else was changing the same things at the same moment. Try again. |
   | lost the connection the request ran on (ended by an administrator, a restart, a failover, a proxy, or the idle-in-transaction limit; class `08`; a reset socket) | The server lost its connection to its database for a moment, and nothing was changed. Try again. |
   | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
+  | gave the request no connection in time (every one of the pool's held for longer than it waits, or a new one not opened) | The server could not reach its database in time: its connections were all busy, or the database did not answer. Nothing was changed. Try again in a moment. |
 
   Every connection a pool opens listens for its own loss for its whole
   life, idle or held, so a lost connection fails the work that held it
