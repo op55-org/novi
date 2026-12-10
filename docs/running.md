@@ -208,6 +208,13 @@ with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
 limit has passed, which Novi sets a little above the question's.
 
+When a Novi server dies with statements running, nothing cancels them.
+PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
+them within a second or two: each run asks its statement to check every
+second that its client is still connected (`client_connection_check_interval`).
+On other engines, and older PostgreSQL, a dead server's statements run to
+their own time limit.
+
 ### SQLite
 
 | Setting | Default | Means |

@@ -1,0 +1,19 @@
+import { createConnectContext, postgresDriver } from "../../src/index.ts";
+import { TEST_RUN } from "./run-id.ts";
+
+/**
+ * A client that dies with a statement running, for the PostgreSQL server
+ * tests: `node dead-client.ts`, with the connection's settings as JSON on
+ * standard input, opens the driver, starts a statement of a minute, prints
+ * `RUNNING`, and waits to be killed.
+ */
+
+let input = "";
+for await (const chunk of process.stdin) input += String(chunk);
+const connection = await postgresDriver().connect(JSON.parse(input), createConnectContext());
+const running = connection.run(
+  { kind: "sql", text: "SELECT pg_sleep(60) AS novi_dead_client", params: [] },
+  { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 120_000 },
+);
+process.stdout.write("RUNNING\n");
+await running;

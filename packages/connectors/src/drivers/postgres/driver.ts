@@ -58,10 +58,20 @@ export function postgresDriver(): Driver {
   };
 }
 
+/** How often a running statement checks that its client is still there, in milliseconds. */
+const CLIENT_CHECK_MS = 1000;
+
 /**
  * What every run sets first, inside its transaction, so `ROLLBACK` undoes
  * it. `label` names the run in `pg_stat_activity` and the server's log
  * (`application_name`); `runLabel` makes it safe to write.
+ *
+ * Where the server has it (PostgreSQL 14 and later, on Linux, macOS, the
+ * BSDs, and illumos), a running statement checks every second that its
+ * client is still connected (`client_connection_check_interval`, which any
+ * session may set), so a statement of a Novi server that died ends within
+ * a second or two instead of running on to its own end. Set through
+ * `pg_settings`, so a server without the setting sets nothing.
  */
 function preamble(timeoutMs: number, label: string): string {
   const limit = Math.max(1, Math.min(2_147_483_647, Math.floor(timeoutMs)));
@@ -74,6 +84,7 @@ function preamble(timeoutMs: number, label: string): string {
     "SET LOCAL extra_float_digits = 3",
     "SET LOCAL bytea_output = 'hex'",
     `SET LOCAL statement_timeout = ${limit}`,
+    `SELECT set_config(name, '${CLIENT_CHECK_MS}', true) FROM pg_settings WHERE name = 'client_connection_check_interval'`,
   ].join("; ");
 }
 

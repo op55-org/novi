@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -273,6 +275,15 @@ if (provided.url === null) {
   );
 }
 
+/** Waits until `check` holds, looking every 50 ms, for at most `ms`. */
+async function until(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
+  const ends = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > ends) throw new Error("Timed out waiting.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 /** What the driver does on PostgreSQL that the conformance suite does not ask of every engine. */
 function describeSpecifics(name: string, open: () => Promise<Fixture>, server: boolean): void {
   describe(`${name} specifics`, { timeout: 30_000 }, () => {
@@ -387,6 +398,41 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       expect(Date.now() - started).toBeLessThan(3000);
       expect(await value("SELECT 1")).toBe(1);
     });
+
+    it.runIf(server)(
+      "ends a statement whose client died within seconds, not at its own end",
+      async () => {
+        // How many statements of the dead client are running, as the server lists them.
+        const running = async () =>
+          Number(
+            await value(
+              "SELECT count(*)::int FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(60) AS novi_dead%'",
+            ),
+          );
+        const child = spawn(
+          process.execPath,
+          [fileURLToPath(new URL("./support/dead-client.ts", import.meta.url))],
+          { stdio: ["pipe", "pipe", "inherit"] },
+        );
+        try {
+          child.stdin.end(JSON.stringify(fixture.settings()));
+          await new Promise<void>((resolve, reject) => {
+            child.stdout.on("data", (chunk: Buffer) => {
+              if (chunk.toString().includes("RUNNING")) resolve();
+            });
+            child.on("exit", () => reject(new Error("The client ended before its statement ran.")));
+          });
+          await until(async () => (await running()) === 1);
+          child.kill("SIGKILL");
+          const died = Date.now();
+          // A minute's statement, ended once the server sees its client is gone.
+          await until(async () => (await running()) === 0);
+          expect(Date.now() - died).toBeLessThan(10_000);
+        } finally {
+          child.kill("SIGKILL");
+        }
+      },
+    );
 
     it.runIf(server && provided.ca !== null)(
       "encrypts, and verifies the server against an authority",
