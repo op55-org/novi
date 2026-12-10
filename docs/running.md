@@ -158,8 +158,10 @@ in the app cannot widen it.
 | `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. |
 | `NOVI_ALLOWED_HOSTS` | When set, data sources may connect only to these: host names, `.example.com` for a domain and its subdomains, addresses, and blocks such as `10.0.0.0/8`. When empty, any host. |
 
-Cloud metadata addresses and link-local ranges are never connected to,
-whatever is allowed.
+Cloud metadata addresses (Azure's platform address 168.63.129.16 among
+them) and link-local ranges are never connected to, whatever is allowed;
+nor is an IPv6 address reached through one of them (6to4 and Teredo
+addresses carry the IPv4 address they are delivered to).
 
 ### Who may reach what
 
@@ -173,6 +175,10 @@ that address only:
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
 
+A public address is one IANA's special-purpose registries do not mark
+"not globally reachable": private networks, this machine, documentation,
+benchmarking and reserved blocks, and IPv6 outside `2000::/3` (unique
+local `fc00::/7`, the old site-local `fec0::/10`) are not.
 `NOVI_ALLOWED_HOSTS`, when set, narrows every row to its list. A
 service or a provider reaches this machine only by `localhost` or a
 loopback address written as such: a name that resolves to a loopback
@@ -181,7 +187,7 @@ as it was given, never the address a name resolved to.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. A place is read as a URL reads its address, and opens that address however a request writes it (`[0:0:0:0:0:0:0:1]` is `[::1]`, `[::ffff:127.0.0.1]` is `127.0.0.1`); an entry that is not a loopback address or `localhost` with a port stops the server at start, naming it. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. Only the SDK's credential chain reaches the metadata service for it; nothing a form holds does. Unset, a form that chooses it is refused. |
 
 - Give each data source a database user that can only read.
