@@ -301,6 +301,27 @@ export class FakeQuestionApi {
         tables: this.tables.filter((table) => table.access.level !== "none"),
       });
     }
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
+      // As the server: the questions the person may build on, by name, those whose names hold
+      // the words; a part at a time, and a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const listed = [...this.questions.values()]
+        .filter((question) => !question.archived && question.dashboardId === null)
+        .filter((question) => question.name.toLowerCase().includes(words))
+        .filter((question) => this.mayBuildOn(question))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((question) => ({
+          id: question.id,
+          name: question.name,
+          description: question.description,
+          native: question.query.type === "native",
+          columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
+        }));
+      const part = partOf(listed, call.query);
+      return part
+        ? ok({ questions: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
@@ -452,6 +473,25 @@ export class FakeQuestionApi {
       });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  /**
+   * Whether the person may build a question on a saved one, as the server
+   * decides it: `query` on every table it reads, and SQL on the source for
+   * one in SQL.
+   */
+  private mayBuildOn(question: Question): boolean {
+    if (question.query.type === "native") {
+      return this.datasource.access.canQuery && this.datasource.access.canWriteNative;
+    }
+    const known = questionMetadata(
+      this.datasource,
+      this.tables.filter((table) => table.access.level !== "none"),
+      {},
+    );
+    return requiredMetadata(question.query, known.provider).tables.every(
+      (ref) => known.table(ref)?.access.level === "query",
+    );
   }
 
   /**
