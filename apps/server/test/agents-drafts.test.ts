@@ -1,0 +1,295 @@
+import type { Client } from "@modelcontextprotocol/client";
+import {
+  AUTO_VISUALIZATION,
+  call,
+  col,
+  dashboardRoutes,
+  draftRoutes,
+  newId,
+  questionRoutes,
+} from "@novi/core";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readDraft } from "../src/agents/drafts.ts";
+import { revisions } from "../src/db/schema.ts";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
+import { ORIGIN } from "./support/server.ts";
+
+/**
+ * Drafts: saved for their person alone, opened by their link as unsaved
+ * changes, published only by the token that made them, once, at the
+ * revision they were made from, with the change's description recorded.
+ */
+
+let world: SampleWorld;
+let analyst: Client;
+let analystToken: { secret: string; id: string };
+let analystUserId: string;
+
+beforeAll(async () => {
+  world = await buildSampleWorld();
+  await turnOnAgents(world.clients.admin);
+  analystToken = await makeToken(world.clients.analyst, ["drafts:write", "content:publish"]);
+  analyst = await connect(world.server, analystToken.secret);
+  analystUserId = (await world.clients.analyst.me()).user.id;
+});
+
+afterAll(async () => {
+  await analyst?.close();
+  await world?.stop();
+});
+
+const byCountry = () => ({
+  ...world.table("orders"),
+  stages: [
+    {
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    },
+  ],
+});
+
+async function callOk(client: Client, name: string, args: Record<string, unknown>) {
+  const result = await client.callTool({ name, arguments: args });
+  if (result.isError) throw new Error(`${name} refused: ${JSON.stringify(result.content)}`);
+  return structured(result);
+}
+
+async function callRefused(client: Client, name: string, args: Record<string, unknown>) {
+  const result = await client.callTool({ name, arguments: args });
+  expect(result.isError, `${name} should be refused`).toBe(true);
+  return structured(result) as { error: { code: string; message: string } };
+}
+
+type DraftAnswer = { draft: { id: string; link: string } };
+
+describe("a question drafted and published", () => {
+  it("is saved for its person alone and opens by its link", async () => {
+    const answer = (await callOk(analyst, "draft_question", {
+      name: "Orders by status",
+      query: byCountry(),
+    })) as DraftAnswer & { data: { columns: { name: string }[] } };
+    expect(answer.draft.link).toBe(`${ORIGIN}/drafts/${answer.draft.id}`);
+    expect(answer.data.columns.map((column) => column.name)).toEqual(["status", "count"]);
+
+    const draft = await world.clients.analyst.ok(draftRoutes.get, {
+      params: { id: answer.draft.id },
+    });
+    expect(draft).toMatchObject({ kind: "question", name: "Orders by status", replaces: null });
+
+    // Nobody else's, not even an administrator's.
+    await world.clients.admin.fails(
+      draftRoutes.get,
+      { params: { id: answer.draft.id } },
+      "not-found",
+    );
+  });
+
+  it("publishes once, however often it is called, and records the change", async () => {
+    const drafted = (await callOk(analyst, "draft_question", {
+      name: "Status counts",
+      query: byCountry(),
+    })) as DraftAnswer;
+    const args = { draftId: drafted.draft.id, change: "Adds status counts." };
+    const [first, second] = await Promise.all([
+      callOk(analyst, "publish_draft", args),
+      callOk(analyst, "publish_draft", args),
+    ]);
+    expect(first.published).toEqual(second.published);
+    const published = first.published as { id: string; revision: number };
+    const again = await callOk(analyst, "publish_draft", args);
+    expect(again.published).toEqual(first.published);
+    expect(again.note).toMatch(/already/);
+
+    const question = await world.clients.analyst.ok(questionRoutes.get, {
+      params: { id: published.id },
+    });
+    expect(question).toMatchObject({ name: "Status counts", revision: 1 });
+    const [row] = await world.server.services.db
+      .select()
+      .from(revisions)
+      .where(and(eq(revisions.entityType, "question"), eq(revisions.entityId, published.id)));
+    expect(row).toMatchObject({ note: "Adds status counts.", agentTokenId: analystToken.id });
+
+    // Published, it no longer opens as a draft.
+    await world.clients.analyst.fails(
+      draftRoutes.get,
+      { params: { id: drafted.draft.id } },
+      "not-found",
+    );
+  });
+
+  it("replaces a question only at the revision it was drafted from", async () => {
+    const id = world.ids.questions.byStatus;
+    const read = (await callOk(analyst, "read_question", { questionId: id })) as {
+      data: { question: { revision: number } };
+    };
+    const revision = read.data.question.revision;
+    const drafted = (await callOk(analyst, "draft_question", {
+      name: "Orders by status, drafted",
+      query: byCountry(),
+      replaces: { questionId: id, revision },
+    })) as DraftAnswer;
+
+    // Someone changes it meanwhile.
+    await world.clients.analyst.ok(questionRoutes.update, {
+      params: { id },
+      body: { revision, name: "Orders by status, renamed" },
+    });
+    const missing = await callRefused(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "Renames it.",
+    });
+    expect(missing.error.code).toBe("invalid-request");
+    const stale = await callRefused(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      revision,
+      change: "Renames it.",
+    });
+    expect(stale.error.code).toBe("conflict");
+    const now = await world.clients.analyst.ok(questionRoutes.get, { params: { id } });
+    expect(now.name).toBe("Orders by status, renamed");
+
+    // Drafted again from what is there now, it publishes.
+    const fresh = (await callOk(analyst, "draft_question", {
+      name: "Orders by status, drafted",
+      query: byCountry(),
+      replaces: { questionId: id, revision: now.revision },
+    })) as DraftAnswer;
+    const done = await callOk(analyst, "publish_draft", {
+      draftId: fresh.draft.id,
+      revision: now.revision,
+      change: "Counts by status.",
+    });
+    expect(done.published).toMatchObject({ id, revision: now.revision + 1 });
+  });
+
+  it("is published only by the token that made it", async () => {
+    const drafted = (await callOk(analyst, "draft_question", {
+      name: "Another",
+      query: byCountry(),
+    })) as DraftAnswer;
+    const other = await makeToken(world.clients.analyst, ["drafts:write", "content:publish"]);
+    const client = await connect(world.server, other.secret);
+    const refused = await callRefused(client, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "Tries.",
+    });
+    expect(refused.error.code).toBe("not-found");
+    await client.close();
+  });
+
+  it("expires after a week", async () => {
+    const drafted = (await callOk(analyst, "draft_question", {
+      name: "Short-lived",
+      query: byCountry(),
+    })) as DraftAnswer;
+    // Past a week. Read without the route: the person's session would have ended too.
+    world.server.clock.advance(7 * 24 * 60 * 60_000 + 1);
+    try {
+      await expect(
+        readDraft(world.server.services, analystUserId, drafted.draft.id),
+      ).rejects.toMatchObject({ code: "not-found" });
+      const refused = await callRefused(analyst, "publish_draft", {
+        draftId: drafted.draft.id,
+        change: "Late.",
+      });
+      expect(refused.error.code).toBe("not-found");
+    } finally {
+      world.server.clock.advance(-(7 * 24 * 60 * 60_000 + 1));
+    }
+  });
+});
+
+describe("what a draft may propose", () => {
+  it("refuses to replace a question the person may not change", async () => {
+    const token = await makeToken(world.clients.viewer, ["drafts:write"]);
+    const client = await connect(world.server, token.secret);
+    const id = world.ids.questions.plainOrders;
+    const refused = await callRefused(client, "draft_question", {
+      name: "Changed",
+      query: byCountry(),
+      replaces: { questionId: id, revision: 1 },
+    });
+    // The viewer may not query the source, so the query is refused before the question is read.
+    expect(["forbidden", "not-found"]).toContain(refused.error.code);
+    await client.close();
+  });
+
+  it("refuses a place the token may not write, though its person may", async () => {
+    const token = await makeToken(world.clients.analyst, ["drafts:write"], {
+      collectionIds: [world.ids.finance],
+    });
+    const client = await connect(world.server, token.secret);
+    const refused = await callRefused(client, "draft_question", {
+      name: "In Shared",
+      query: byCountry(),
+      collectionId: world.ids.shared,
+    });
+    expect(refused.error.code).toBe("not-found");
+    await client.close();
+  });
+
+  it("is not offered to publish without content:publish", async () => {
+    const token = await makeToken(world.clients.analyst, ["drafts:write"]);
+    const client = await connect(world.server, token.secret);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("draft_question");
+    expect(names).not.toContain("publish_draft");
+    await client.close();
+  });
+});
+
+describe("a dashboard drafted and published", () => {
+  it("is made with its cards and its own questions", async () => {
+    const questionId = newId();
+    const drafted = (await callOk(analyst, "draft_dashboard", {
+      name: "Drafted overview",
+      cards: [
+        { id: newId(), tabId: null, kind: "heading", text: "Orders", x: 0, y: 0, w: 12, h: 1 },
+        { id: newId(), tabId: null, kind: "question", questionId, x: 0, y: 1, w: 6, h: 4 },
+        {
+          id: newId(),
+          tabId: null,
+          kind: "question",
+          questionId: world.ids.questions.plainOrders,
+          x: 6,
+          y: 1,
+          w: 6,
+          h: 4,
+        },
+      ],
+      questions: [
+        {
+          id: questionId,
+          name: "By status",
+          description: null,
+          query: byCountry(),
+          visualization: AUTO_VISUALIZATION,
+        },
+      ],
+    })) as DraftAnswer;
+    const draft = await world.clients.analyst.ok(draftRoutes.get, {
+      params: { id: drafted.draft.id },
+    });
+    expect(draft).toMatchObject({ kind: "dashboard", name: "Drafted overview" });
+
+    const done = (await callOk(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "An overview of orders.",
+    })) as { published: { id: string; kind: string } };
+    expect(done.published.kind).toBe("dashboard");
+    const dashboard = await world.clients.analyst.ok(dashboardRoutes.get, {
+      params: { id: done.published.id },
+    });
+    expect(dashboard.name).toBe("Drafted overview");
+    expect(dashboard.cards).toHaveLength(3);
+    expect(dashboard.questions.map((question) => question.name)).toEqual(["By status"]);
+    const again = await callOk(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "An overview of orders.",
+    });
+    expect(again.published).toEqual(done.published);
+  });
+});

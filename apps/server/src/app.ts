@@ -4,6 +4,9 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { builtinTools } from "./agents/builtin.ts";
+import { mountMcp } from "./agents/mcp.ts";
+import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
@@ -53,6 +56,8 @@ export interface AppDependencies {
   clock?: Clock;
   passwords?: PasswordHasher;
   signIn?: SignInRegistry;
+  /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
+  tools?: ToolRegistry;
   /** The built web app to serve; nothing is served when null or missing. */
   webDist?: string | null;
   /** Check each response against its contract (tests). */
@@ -164,6 +169,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
+    tools: deps.tools ?? createToolRegistry(builtinTools()),
     membership,
     ready: deps.ready,
     validateResponses: deps.validateResponses ?? false,
@@ -214,6 +220,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     throw new NoviError("not-found", "There is no such API route.");
   });
   // Before the web app, whose pages answer every other path.
+  const mcp = mountMcp(app, services);
   mountSignInCallback(app, services);
   mountWebApp(app, deps.webDist ?? null);
 
@@ -250,6 +257,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       await services.pipeline.stop();
       await membership?.stop();
       await services.connections.closeAll();
+      await mcp.close();
     },
   };
 }

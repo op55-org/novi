@@ -1,0 +1,352 @@
+import {
+  type AgentResultKind,
+  type AgentScope,
+  type AgentSettings,
+  type ErrorCode,
+  isNoviError,
+  type Json,
+  NoviError,
+  type ToolRefusal,
+} from "@novi/core";
+import { z } from "zod";
+import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { callingTool, type Invocation } from "../identity/invocation.ts";
+import type { UserSubject } from "../identity/subject.ts";
+import { audit } from "../services/audit.ts";
+import type { Actor, RequestInfo, Services } from "../services.ts";
+import { NO_USAGE, takeCall, type Usage } from "./budgets.ts";
+
+/**
+ * The tools agents call, as a registry: an instance passed in `Services`,
+ * which the MCP endpoint serves and the assistant inside the app will call
+ * in a loop the server runs. A tool is its own file and one registration
+ * (`builtinTools()`); it declares its name, its words for a model, its
+ * input and output schemas, the scope it needs, and whether its results
+ * hold rows. Shared code reads those, never a tool's name.
+ *
+ * A handler is called with the acting agent and its parsed input, never
+ * with an HTTP request. Everything a handler does goes through the
+ * server's services and the access checker it is given, which decides for
+ * the agent as for its person and then narrows by what the person allowed:
+ * no handler tests a scope, a role, or a limit.
+ */
+
+/** A part of a tool's name: lower-case words joined by underscores. */
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** What a tool's handler is given for one call. */
+export interface ToolContext {
+  services: Services;
+  /** The person, with the agent's invocation for this call. */
+  subject: UserSubject & { invocation: Invocation };
+  /** Who acts, for audit events: the subject, and the request it came with. */
+  actor: Actor & { subject: UserSubject };
+  /** Decides everything for this call: the person's access narrowed by the invocation. */
+  checker: AccessChecker;
+  /** Aborted when the client cancels or goes away, or the server stops. */
+  signal: AbortSignal;
+  /** What results may hold for this caller. */
+  results: AgentResultKind;
+  /** The most rows one result holds. */
+  rowsPerCall: number;
+  /** The site's origin, for links. */
+  site: string;
+  /** One "now" for the call, in epoch milliseconds. */
+  now: number;
+  /** Tells the registry what the call used beyond itself: statements run, rows and bytes read. */
+  used(usage: Partial<Usage>): void;
+}
+
+/** A tool, as registered. */
+export interface ToolDefinition<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
+  /** Stable: clients and people's settings name it. Lower-case words joined by underscores. */
+  name: string;
+  /** A short title for people. */
+  title: string;
+  /** What it does and how to use it, written for a model. */
+  description: string;
+  /** The scope a token needs for it. */
+  scope: AgentScope;
+  /** `rows` when its results hold rows: it is offered only where results may hold them. */
+  discloses: AgentResultKind;
+  /** Whether it changes nothing (`readOnly`), and whether calling it twice does what once does. */
+  effects: { readOnly: boolean; idempotent: boolean };
+  input: I;
+  output: O;
+  handler(context: ToolContext, input: z.output<I>): Promise<z.output<O>>;
+}
+
+/** Any tool, whatever its schemas. */
+// biome-ignore lint/suspicious/noExplicitAny: a list of tools holds each with its own schemas.
+export type AnyTool = ToolDefinition<any, any>;
+
+/** Declares a tool; returns its argument, typed. */
+export function defineTool<I extends z.ZodType, O extends z.ZodType>(
+  tool: ToolDefinition<I, O>,
+): ToolDefinition<I, O> {
+  return tool;
+}
+
+/** What one call answered: the output, or a refusal; either way, the same as text. */
+export type ToolOutcome =
+  | { ok: true; output: Json; text: string }
+  | { ok: false; refusal: ToolRefusal; text: string };
+
+export interface ToolRegistry {
+  /** Adds a tool; a second tool of the same name is refused. */
+  register(tool: AnyTool): void;
+  get(name: string): AnyTool | undefined;
+  /** Every tool, in the order registered. */
+  list(): readonly AnyTool[];
+  /** The tools an agent may call, where results may hold `results`, in the order registered. */
+  available(invocation: Invocation, results: AgentResultKind): AnyTool[];
+  /** The JSON Schemas of a tool's input and output, derived from its zod schemas. */
+  jsonSchemas(tool: AnyTool): { input: Record<string, unknown>; output: Record<string, unknown> };
+}
+
+/** A registry of these tools; `builtinTools()` holds Novi's. */
+export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry {
+  const byName = new Map<string, AnyTool>();
+  const registry: ToolRegistry = {
+    register(tool) {
+      if (!TOOL_NAME.test(tool.name)) {
+        throw new Error(`A tool's name is lower-case words joined by underscores: "${tool.name}".`);
+      }
+      if (byName.has(tool.name)) throw new Error(`There is a tool named "${tool.name}" already.`);
+      byName.set(tool.name, tool);
+    },
+    get: (name) => byName.get(name),
+    list: () => [...byName.values()],
+    available(invocation, results) {
+      return [...byName.values()].filter(
+        (tool) =>
+          invocation.scopes.has(tool.scope) &&
+          (tool.discloses === "metadata" || results === "rows"),
+      );
+    },
+    jsonSchemas(tool) {
+      return {
+        input: z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }),
+        output: z.toJSONSchema(tool.output, { io: "output", unrepresentable: "any" }),
+      };
+    },
+  };
+  for (const tool of tools) registry.register(tool);
+  return registry;
+}
+
+// ---------------------------------------------------------------------------
+// Calling a tool
+// ---------------------------------------------------------------------------
+
+/**
+ * Errors whose message is Novi's own words with nothing anyone else wrote
+ * in it (the registry's and the tools' own refusals): sent as they are.
+ * Any other error's message may name things people or databases named, so
+ * it goes in `data.reason` and the refusal says it in Novi's words.
+ */
+const ownWords = new WeakSet<NoviError>();
+
+/** A refusal in Novi's own words alone: nothing in `message` was written by anyone else. */
+export function refuse(
+  code: ErrorCode,
+  message: string,
+  details?: Record<string, Json>,
+): NoviError {
+  const error = new NoviError(code, message, details ? { details } : undefined);
+  ownWords.add(error);
+  return error;
+}
+
+/** Novi's words for each code, when a refusal's own message may hold what others wrote. */
+const SAID: Record<ErrorCode, string> = {
+  unauthenticated: "The token is not valid any more. Its owner can make another.",
+  forbidden:
+    "This is not allowed for the person this token acts for, or for the token. The reason is in data.reason.",
+  "not-found":
+    "There is no such thing, or the person this token acts for may not see it. Check the id; find_content and list_tables list what may be read.",
+  "invalid-request": "The input is not valid. data.reason and data.problems say what to correct.",
+  conflict:
+    "It changed since it was read, or something with the same name exists. Read it again, then try once more.",
+  "rate-limited": "Too much at once. Wait, then try again.",
+  "invalid-query":
+    "The query is not valid. data.problems says where and what; correct the query and check it again with check_query.",
+  "query-failed": "The data source could not run the query. Check the query, then try again.",
+  "query-timeout":
+    "The query took longer than this installation allows. Ask for less, or narrow it.",
+  "query-cancelled": "The call was cancelled.",
+  "datasource-unavailable":
+    "Novi could not reach the data source. Try again later, or ask an administrator to check it.",
+  unsupported: "The data source or this installation does not support this. data.reason says what.",
+  unavailable: "Novi is busy, starting, or stopping. Try again in a moment.",
+  internal: "Something went wrong in Novi. Try again; if it happens again, tell an administrator.",
+};
+
+/** A diagnostic as the query library and the pipeline describe one. */
+const diagnosticSchema = z.object({
+  path: z.string(),
+  message: z.string(),
+  severity: z.enum(["error", "warning"]).optional(),
+});
+
+/**
+ * An error as a tool's answer: Novi's code and words, with what others may
+ * have written (the original message, a query's problems, and, where
+ * results may hold rows, the database's own text that the pipeline left
+ * for people who may write SQL) under `data`.
+ */
+export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefusal {
+  const retry = error.details?.retryAfterSeconds;
+  const own = ownWords.has(error);
+  const problems = z.array(diagnosticSchema).safeParse(error.details?.diagnostics);
+  const issues = z.array(diagnosticSchema).safeParse(error.details?.issues);
+  const listed = [
+    ...(problems.success ? problems.data : []),
+    ...(issues.success ? issues.data : []),
+  ].map((problem) => ({
+    path: problem.path,
+    message: problem.message,
+    severity: problem.severity ?? ("error" as const),
+  }));
+  const database =
+    results === "rows" && typeof error.details?.databaseMessage === "string"
+      ? error.details.databaseMessage
+      : undefined;
+  const data = {
+    ...(own ? {} : { reason: error.message }),
+    ...(listed.length > 0 ? { problems: listed.slice(0, 50) } : {}),
+    ...(database !== undefined ? { reason: `${error.message} ${database}` } : {}),
+  };
+  return {
+    error: {
+      code: error.code,
+      message: own ? error.message : SAID[error.code],
+      ...(typeof retry === "number" ? { retryAfterSeconds: retry } : {}),
+    },
+    ...(Object.keys(data).length > 0 ? { data } : {}),
+  };
+}
+
+/** What a call needs besides the tool's name and input. */
+export interface CallOptions {
+  /** The settings read for this request. */
+  settings: AgentSettings;
+  signal: AbortSignal;
+  request: RequestInfo | null;
+}
+
+/**
+ * Calls one tool for an agent: it must be one the invocation may call where
+ * results may hold what the settings say; its input is parsed; the call is
+ * counted against the budgets; the handler runs with a checker for the
+ * call; its output is checked against its schema; what it used is charged;
+ * and one audit event records the call (the tool and how it ended, never
+ * its input or output). Refusals come back as outcomes, never as throws.
+ */
+export async function callTool(
+  services: Services,
+  subject: UserSubject & { invocation: Invocation },
+  name: string,
+  input: unknown,
+  options: CallOptions,
+): Promise<ToolOutcome> {
+  const { settings } = options;
+  const tool = services.tools.get(name);
+  const results = settings.results;
+  const available =
+    tool !== undefined &&
+    services.tools.available(subject.invocation, results).some((each) => each === tool);
+  const invocation = callingTool(subject.invocation, available ? name : "unknown");
+  const caller: UserSubject & { invocation: Invocation } = { ...subject, invocation };
+  const actor: Actor & { subject: UserSubject } = { subject: caller, request: options.request };
+  let code: ErrorCode | "ok" = "ok";
+  try {
+    if (!tool || !available) {
+      throw refuse(
+        "not-found",
+        `There is no tool named “${name.slice(0, 64)}” for this token. List the tools to see those it may call.`,
+      );
+    }
+    const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
+    if (!parsed.success) {
+      throw refuse("invalid-request", "The input is not valid. data.problems says where.", {
+        issues: parsed.error.issues.slice(0, 20).map((issue) => ({
+          path: issue.path.map(String).join(".") || "(input)",
+          message: issue.message,
+        })),
+      });
+    }
+    const counted = await takeCall(
+      services,
+      settings,
+      { tokenId: invocation.tokenId, userId: subject.userId },
+      tool.discloses === "rows",
+    ).catch((error: unknown) => {
+      // A spent budget is told in Novi's own words, with when to try again.
+      if (!isNoviError(error)) throw error;
+      throw refuse(error.code, error.message, error.details);
+    });
+    const usage: Usage = { ...NO_USAGE };
+    let answer: { output: Json; text: string };
+    try {
+      const output = await tool.handler(
+        {
+          services,
+          subject: caller,
+          actor,
+          checker: accessFor(services, caller),
+          signal: options.signal,
+          results,
+          rowsPerCall: settings.rowsPerCall,
+          site: services.config.site.origin,
+          now: services.clock.now().getTime(),
+          used(more) {
+            usage.statements += more.statements ?? 0;
+            usage.rows += more.rows ?? 0;
+            usage.bytes += more.bytes ?? 0;
+            usage.bytesRead += more.bytesRead ?? 0;
+          },
+        },
+        parsed.data,
+      );
+      const checked: z.ZodSafeParseResult<unknown> = tool.output.safeParse(output);
+      if (!checked.success) {
+        services.logger.error("A tool's answer does not match its contract.", {
+          tool: name,
+          issues: checked.error.issues.slice(0, 5).map((issue) => issue.path.join(".")),
+        });
+        throw refuse("internal", SAID.internal);
+      }
+      const text = JSON.stringify(checked.data);
+      usage.bytes += Buffer.byteLength(text, "utf8");
+      answer = { output: checked.data as Json, text };
+    } finally {
+      // What ran is charged whether or not the call ended well.
+      await counted.charge(usage);
+    }
+    return { ok: true, ...answer };
+  } catch (caught) {
+    const error = toNoviError(services, caught, name);
+    code = error.code;
+    const refusal = refusalOf(error, results);
+    return { ok: false, refusal, text: JSON.stringify(refusal) };
+  } finally {
+    try {
+      await audit(services, services.db, actor, {
+        action: "agent.call",
+        entityType: "tool",
+        entityId: null,
+        details: { outcome: code },
+      });
+    } catch (error) {
+      services.logger.warn("Recording an agent's call failed.", { tool: name, error });
+    }
+  }
+}
+
+/** Any error as a refusal; one that is not Novi's is logged (never its input) and is `internal`. */
+function toNoviError(services: Services, caught: unknown, tool: string): NoviError {
+  if (isNoviError(caught)) return caught;
+  services.logger.error("A tool failed.", { tool, error: caught });
+  return refuse("internal", SAID.internal);
+}

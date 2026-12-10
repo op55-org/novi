@@ -1,0 +1,207 @@
+import { datasourceRoutes, type StructuredQuery } from "@novi/core";
+import { postgres } from "@novi/sql";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { builtinTools } from "../src/agents/builtin.ts";
+import { createToolRegistry, defineTool } from "../src/agents/registry.ts";
+import { auditEvents } from "../src/db/schema.ts";
+import {
+  connect,
+  initializeMessage,
+  makeToken,
+  rawMcp,
+  structured,
+  turnOnAgents,
+} from "./support/agents.ts";
+import {
+  type CountingState,
+  countingState,
+  createCountingDriver,
+} from "./support/counting-driver.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+/**
+ * Adding a tool: its own definition and one registration, served at once
+ * with its schemas, its scope, and the registry's checks. And what the
+ * endpoint does with a call the client stops, a body too large, and a body
+ * that is not JSON.
+ */
+
+/** A tool of a build's own: who the token acts for, and what it may do. */
+const whoAmI = defineTool({
+  name: "who_am_i",
+  title: "Who am I",
+  description: "Says whom this token acts for, and what it may do.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({}),
+  output: z.strictObject({
+    data: z.strictObject({ name: z.string(), scopes: z.array(z.string()) }),
+  }),
+  async handler(context) {
+    return {
+      data: {
+        name: context.subject.name,
+        scopes: [...context.subject.invocation.scopes],
+      },
+    };
+  },
+});
+
+/** A tool that answers against its own contract. */
+const broken = defineTool({
+  name: "broken",
+  title: "Broken",
+  description: "Answers what its contract does not allow.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({}),
+  output: z.strictObject({ data: z.strictObject({ count: z.number() }) }),
+  async handler() {
+    return { data: { count: "many" } } as never;
+  },
+});
+
+let server: TestServer;
+let admin: TestClient;
+let source: CountingState;
+let datasourceId: string;
+
+beforeAll(async () => {
+  source = countingState(5);
+  const tools = createToolRegistry(builtinTools());
+  tools.register(whoAmI);
+  tools.register(broken);
+  server = await createTestServer({
+    engines: [{ driver: createCountingDriver(source), dialect: postgres }],
+    tools,
+  });
+  admin = await server.setupAdmin();
+  const created = await admin.ok(datasourceRoutes.create, {
+    body: {
+      name: "Warehouse",
+      engine: "counting",
+      settings: { host: "warehouse" },
+      access: "query",
+      profiling: false,
+    },
+  });
+  datasourceId = created.id;
+  await server.services.jobs.runDue();
+  await turnOnAgents(admin, { results: "rows" });
+});
+
+afterAll(async () => {
+  await server?.stop();
+});
+
+describe("a tool added by a build", () => {
+  it("is offered and answers, checked against its contract", async () => {
+    const token = await makeToken(admin, []);
+    const client = await connect(server, token.secret);
+    const listed = await client.listTools();
+    const tool = listed.tools.find((each) => each.name === "who_am_i");
+    expect(tool).toMatchObject({ title: "Who am I", annotations: { readOnlyHint: true } });
+    const result = await client.callTool({ name: "who_am_i", arguments: {} });
+    expect(structured(result)).toEqual({ data: { name: "Ada Admin", scopes: ["content:read"] } });
+
+    const refused = await client.callTool({ name: "broken", arguments: {} });
+    expect(refused.isError).toBe(true);
+    expect(structured(refused)).toMatchObject({ error: { code: "internal" } });
+    expect(
+      server.logs.lines.some((line) => String(line.msg).includes("does not match its contract")),
+    ).toBe(true);
+    await client.close();
+  });
+
+  it("is refused a name taken or not of the form", () => {
+    const tools = createToolRegistry(builtinTools());
+    expect(() => tools.register({ ...whoAmI, name: "find_content" })).toThrow(/already/);
+    expect(() => tools.register({ ...whoAmI, name: "Who Am I" })).toThrow(/lower-case/);
+  });
+});
+
+describe("a call the client stops", () => {
+  const query = (): StructuredQuery => ({
+    type: "structured",
+    version: 1,
+    datasourceId,
+    source: { type: "table", schema: "public", table: "orders" },
+    stages: [{}],
+  });
+
+  for (const mode of ["legacy", "auto"] as const) {
+    it(`stops its statement (${mode === "legacy" ? "2025" : "2026"} protocol)`, async () => {
+      const token = await makeToken(admin, ["data:read"]);
+      const client = await connect(server, token.secret, { mode });
+      const cancelledBefore = source.cancelled;
+      let started: () => void = () => undefined;
+      const running = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      // The statement waits until it is stopped.
+      source.hold = () => {
+        started();
+        return new Promise<void>(() => undefined);
+      };
+      try {
+        const controller = new AbortController();
+        const call = client
+          .callTool(
+            { name: "run_query", arguments: { query: query() } },
+            { signal: controller.signal },
+          )
+          .then(
+            () => "answered",
+            (error: unknown) => String(error),
+          );
+        await running;
+        controller.abort();
+        expect(await call).not.toBe("answered");
+        await until(() => source.cancelled > cancelledBefore);
+        await until(async () => {
+          const events = await server.services.db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.agentTokenId, token.id));
+          return events.some((event) => event.details?.outcome === "query-cancelled");
+        });
+      } finally {
+        source.hold = undefined;
+        await client.close().catch(() => undefined);
+      }
+    });
+  }
+});
+
+describe("what the endpoint refuses to read", () => {
+  it("a body past its limit", async () => {
+    const token = await makeToken(admin, []);
+    const response = await rawMcp(server, {
+      body: JSON.stringify({ ...initializeMessage(), padding: "x".repeat(1024 * 1024 + 1) }),
+      headers: { authorization: `Bearer ${token.secret}` },
+    });
+    expect(response.status).toBe(413);
+  });
+
+  it("a body that is not JSON", async () => {
+    const token = await makeToken(admin, []);
+    const response = await rawMcp(server, {
+      body: "{ not json",
+      headers: { authorization: `Bearer ${token.secret}` },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: -32700 } });
+  });
+});
+
+/** Resolves once `check` holds; it is asked again whenever the event loop turns. */
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (;;) {
+    if (await check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
