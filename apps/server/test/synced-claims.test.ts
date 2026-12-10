@@ -1,23 +1,19 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import {
-  type PullBatch,
-  type PullEnd,
-  type SyncedKind,
-  type SyncedRow,
-  type SyncedTable,
-  WorkingCopy,
-} from "@novi/connectors";
-import { datasourceRoutes, type Query, resultRows } from "@novi/core";
+import { WorkingCopy } from "@novi/connectors";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { dataSources, syncedCopies } from "../src/db/schema.ts";
-import { syncedEngine } from "../src/engines.ts";
-import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run } from "./support/cluster-runs.ts";
+import { CLUSTER_DATABASES } from "./support/cluster.ts";
+import {
+  gateLedger as gate,
+  holdAfterFinish,
+  type LedgerWorld,
+  ledgerService as service,
+  ledgerWorld as startLedgerWorld,
+} from "./support/ledger-cluster.ts";
 
 /**
  * A synced source's copy is owned by the sync that holds its claim, on
@@ -49,71 +45,22 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const ENTRIES: SyncedTable = {
-  name: "entries",
-  key: ["id"],
-  columns: [
-    { name: "id", type: "integer" },
-    { name: "amount", type: "integer" },
-  ],
-};
-
-/** What the test steers: the rows, and a gate the pull of `entries` waits at between its batches. */
-const service = {
-  rows: [] as SyncedRow[],
-  gate: null as Promise<void> | null,
-  atGate: null as (() => void) | null,
-};
-
-const ledger: SyncedKind = {
-  id: "ledger",
-  displayName: "Ledger",
-  form: {
-    sections: [{ controls: [{ key: "book", kind: "text", label: "Book", required: true }] }],
-  },
-  limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
-  scope: (config) => ({ book: String(config.book ?? "") }),
-  async connect() {
-    return {
-      test: async () => ({ version: "ledger 1" }),
-      tables: async () => [ENTRIES],
-      async pull(_table, request) {
-        const rows = [...service.rows];
-        const half = Math.ceil(rows.length / 2);
-        const from = request.resume === 1 ? 1 : 0;
-        async function* batches(): AsyncGenerator<PullBatch, PullEnd> {
-          if (from === 0) yield { rows: rows.slice(0, half), resume: 1 };
-          if (service.gate) {
-            service.atGate?.();
-            const gate = service.gate;
-            await new Promise<void>((resolve, reject) => {
-              gate.then(resolve);
-              request.signal.addEventListener("abort", () => reject(request.signal.reason), {
-                once: true,
-              });
-            });
-          }
-          yield { rows: rows.slice(half), resume: 2 };
-          return { mark: null };
-        }
-        return { replaces: { kind: "table" }, batches: batches() };
-      },
-      async close() {},
-    };
-  },
-};
-
 const JOB_A = "0193b000-0000-7000-8000-00000000000a";
 const JOB_B = "0193b000-0000-7000-8000-00000000000b";
-const TOTAL = "SELECT count(*) AS n, sum(amount) AS total FROM entries";
 
-interface World {
-  on: Cluster;
-  id: string;
-  syncDir: string;
-  ask(server: number): Promise<{ n: unknown; total: unknown }>;
-  row(): Promise<typeof syncedCopies.$inferSelect>;
+let world: LedgerWorld | null = null;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await world?.stop();
+  world = null;
+});
+
+async function ledgerWorld(database: "pglite" | "postgres"): Promise<LedgerWorld> {
+  world = await startLedgerWorld(database);
+  return world;
 }
+
+const services = (w: LedgerWorld, server: number) => w.services(server);
 
 /** Records every file a working copy's writer opens: the one way anything opens a copy to write. */
 function watchWriters(): void {
@@ -124,101 +71,10 @@ function watchWriters(): void {
   });
 }
 
-let world: World | null = null;
-afterEach(async () => {
-  vi.restoreAllMocks();
-  service.gate = null;
-  service.atGate = null;
-  if (world) {
-    await world.on.stop();
-    rmSync(world.syncDir, { recursive: true, force: true });
-  }
-  world = null;
-});
-
-/** Two servers sharing a folder of copies, a ledger source synced once by server 0. */
-async function ledgerWorld(database: "pglite" | "postgres"): Promise<World> {
-  service.rows = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, amount: (i + 1) * 10 }));
-  const syncDir = mkdtempSync(join(tmpdir(), "novi-synced-claims-"));
-  const on = await startCluster({
-    servers: 2,
-    database,
-    statementLimit: 4,
-    engines: [syncedEngine(ledger)],
-    env: { NOVI_SYNC_DIR: syncDir },
-  });
-  const created = await on.client(0, "admin").ok(datasourceRoutes.create, {
-    body: { name: "Ledger", engine: "ledger", settings: { book: "main" }, access: "query" },
-  });
-  const jobs = on.servers[0]?.novi.services.jobs;
-  while (await jobs?.runNext()) {
-    // The first sync, and what it queues.
-  }
-  const native = (text: string): Query => ({
-    type: "native",
-    version: 1,
-    language: "sql",
-    datasourceId: created.id,
-    text,
-    tags: [],
-  });
-  world = {
-    on,
-    id: created.id,
-    syncDir,
-    async ask(server) {
-      const answer = await run(on, server, "admin", native(TOTAL), true);
-      if (!answer.result) throw new Error(`The question failed: ${answer.error?.message}`);
-      const [row] = resultRows(answer.result) as { n: unknown; total: unknown }[];
-      return { n: Number(row?.n), total: Number(row?.total) };
-    },
-    async row() {
-      const [row] = await on.db
-        .select()
-        .from(syncedCopies)
-        .where(eq(syncedCopies.datasourceId, created.id));
-      if (!row) throw new Error("The source has no copy.");
-      return row;
-    },
-  };
-  return world;
-}
-
-const services = (w: World, server: number) => {
-  const found = w.on.servers[server]?.novi.services;
-  if (!found) throw new Error(`There is no server ${server}.`);
-  return found;
-};
-
-/** Holds every working copy's `finish` until `release` is called: a server stalled after it read everything. */
-function holdAfterFinish(): { reached: Promise<void>; release: () => void } {
-  const reached = opening();
-  const released = opening();
-  const finish = WorkingCopy.prototype.finish;
-  vi.spyOn(WorkingCopy.prototype, "finish").mockImplementationOnce(async function (
-    this: WorkingCopy,
-  ) {
-    const declaration = await finish.call(this);
-    reached.open();
-    await released.promise;
-    return declaration;
-  });
-  return { reached: reached.promise, release: released.open };
-}
-
-/** Holds the pull of `entries` between its two batches; says when it got there. */
-function gate(): { reached: Promise<void>; release: () => void } {
-  const reached = opening();
-  const released = opening();
-  service.atGate = reached.open;
-  service.gate = released.promise;
-  return { reached: reached.promise, release: released.open };
-}
-
 const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 /** Every path written that was a copy questions read (`copy-…`), as anything but its making. */
-async function writesToPublished(w: World): Promise<{ how: string; path: string }[]> {
+async function writesToPublished(w: LedgerWorld): Promise<{ how: string; path: string }[]> {
   // A copy's file is made once (its working copy renamed to it) and its declaration written once.
   const made = new Map<string, number>();
   const wrong: { how: string; path: string }[] = [];

@@ -2,7 +2,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createConnectContext, createServiceFetch, retryAfterSeconds } from "../src/index.ts";
+import {
+  createConnectContext,
+  createServiceFetch,
+  parseLoopbackPlaces,
+  prepareOutbound,
+  retryAfterSeconds,
+  SERVICE_CALLER,
+} from "../src/index.ts";
 
 /** A local service whose answer the test sets per path. */
 let server: Server;
@@ -38,6 +45,65 @@ function fakeTime() {
 
 const loopback = createConnectContext({ allowedHosts: ["127.0.0.1"] });
 const signal = () => new AbortController().signal;
+
+describe("the places NOVI_SYNC_LOOPBACK_HTTP opens", () => {
+  const { resolveHost } = createConnectContext();
+  /** Whether plain http to `url` is sent with `setting` as the operator's list; nothing is sent. */
+  const opens = (setting: string, url: string) =>
+    prepareOutbound(url, {
+      caller: SERVICE_CALLER,
+      resolveHost,
+      loopbackHttp: parseLoopbackPlaces(setting),
+    }).then(
+      () => true,
+      () => false,
+    );
+
+  it.each([
+    ["[::ffff:127.0.0.1]:3241", "http://[::ffff:127.0.0.1]:3241/", true],
+    ["[::ffff:127.0.0.1]:3241", "http://[::ffff:7f00:1]:3241/", true],
+    ["[::ffff:127.0.0.1]:3241", "http://127.0.0.1:3241/", true],
+    ["127.0.0.1:3241", "http://[::ffff:127.0.0.1]:3241/", true],
+    ["[::ffff:127.0.0.1]:3241", "http://127.0.0.1:3242/", false],
+    ["[::ffff:127.0.0.1]:3241", "http://localhost:3241/", false],
+    ["[0:0:0:0:0:0:0:1]:9000", "http://[::1]:9000/", true],
+    ["[0:0:0:0:0:0:0:1]:9000", "http://[0::1]:9000/", true],
+    ["[::1]:9000", "http://[0:0:0:0:0:0:0:1]:9000/", true],
+    ["[::1]:9000", "http://127.0.0.1:9000/", false],
+    ["127.1:3241", "http://127.0.0.1:3241/", true],
+    ["127.0.0.1:3241", "http://2130706433:3241/", true],
+    ["LOCALHOST:8080", "http://localhost:8080/", true],
+    ["localhost:8080", "http://127.0.0.1:8080/", false],
+  ])("read as %s, opens %s: %s", async (setting, url, expected) => {
+    expect(await opens(setting, url)).toBe(expected);
+  });
+
+  it.each([
+    "[::1]",
+    "::1:9000",
+    "127.0.0.1",
+    "127.0.0.1:0",
+    "127.0.0.1:65536",
+    "127.0.0.1: 3241",
+    "example.com:80",
+    "[::ffff:10.0.0.1]:80",
+    "user@127.0.0.1:80",
+    "127.0.0.1:80/path",
+    "[::1%25lo0]:9000",
+  ])("refuses %s at start, saying what it wants", (setting) => {
+    expect(() => parseLoopbackPlaces(setting)).toThrow(
+      `"${setting}" is not a loopback address or localhost with a port, such as 127.0.0.1:3241.`,
+    );
+  });
+
+  it("keeps each place as a URL writes it, to show the operator what it opens", () => {
+    expect(parseLoopbackPlaces("[0:0:0:0:0:0:0:1]:9000, 127.1:3241, LOCALHOST:80")).toEqual([
+      { host: "::1", port: 9000 },
+      { host: "127.0.0.1", port: 3241 },
+      { host: "localhost", port: 80 },
+    ]);
+  });
+});
 
 describe("requests to a service", () => {
   it("reach a private or loopback address only where the operator names it or opens a port on this machine, and http only there", async () => {

@@ -1,6 +1,6 @@
 {
-  "id": "762fb73a-d29e-4067-9078-76fac1babbcc",
-  "prevId": "5bc0b1fc-7170-44e0-b5dc-56963bbb0725",
+  "id": "eb50716e-9c0c-46ce-a609-0c2fe1ed2e90",
+  "prevId": "29d33f46-3ce4-4cc4-8fda-efdc56e1e8e4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2905,14 +2905,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "read_tables": {
-          "name": "read_tables",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reads_basis": {
-          "name": "reads_basis",
+        "named_tables": {
+          "name": "named_tables",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -3038,22 +3032,6 @@
           "isUnique": false,
           "concurrently": false,
           "method": "gin",
-          "with": {}
-        },
-        "questions_reads_basis_idx": {
-          "name": "questions_reads_basis_idx",
-          "columns": [
-            {
-              "expression": "datasource_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"questions\".\"reads_basis\" is not null",
-          "concurrently": false,
-          "method": "btree",
           "with": {}
         },
         "questions_items_name_idx": {
@@ -4460,6 +4438,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "folder": {
+          "name": "folder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "as_of": {
           "name": "as_of",
           "type": "timestamp with time zone",
@@ -4513,6 +4497,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "unended_passes": {
+          "name": "unended_passes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "wait_until": {
           "name": "wait_until",

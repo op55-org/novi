@@ -17,7 +17,7 @@
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
 // | suspension      | A server stopped (SIGSTOP) for 15 s with statements running survives, joins again, and answers; the limit is passed only by the stopped server's own statements, which the others no longer count (the stated exception). |
 // | lifetime        | Changing a source's cache lifetime again and again while two servers replace its cached results: every change and every run is answered. |
-// | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. About three minutes: a job's lease is two. |
+// | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. Then the server syncing it is suspended after publishing, before reading the copy's tables: resumed after the other took the sync over, it writes nothing of the source's state. About six minutes: a job's lease is two. |
 //
 // PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
 // who may create databases), else one started from the programs
@@ -512,7 +512,11 @@ async function until(ready, ms, said) {
  * there. Server 1 takes the sync over once server 0's job lease has run out
  * and reads the service slowly; server 0 is resumed meanwhile. It must
  * publish nothing and leave the published copy as it was; server 1 then
- * publishes, and both answer questions from its copy.
+ * publishes, and both answer questions from its copy. Then server 0
+ * publishes the next copy and is held and suspended before it reads the
+ * copy's tables; server 1 takes the sync over, and server 0, resumed while
+ * server 1 reads the service, must write nothing of the source's state
+ * (its status and its round stay server 1's).
  */
 async function synced(url, keep) {
   const { AnalyticsStandIn, Organization } = await import(
@@ -663,7 +667,79 @@ async function synced(url, keep) {
       `  server 1 published ${publishedBy(1)} copy, generation ${next.generation}; the copy questions read is generation ${last.generation}; work items counted on servers 0 and 1: ${counts.join(", ")} (the service has ${items})`,
     );
     lines.push(`  server 0 logged: ${JSON.stringify(on.warnings(0))}`);
-    return { ok, lines };
+
+    // The sync after: server 0 publishes, and is suspended before it reads the copy's tables.
+    await on.signal(1, "SIGTERM");
+    writeFileSync(join(hold, "hold-tables"), "");
+    await on.request(0, "POST", `/api/v1/datasources/${id}/sync`);
+    const heldTables = join(hold, `held-tables-${on.servers[0].pid}`);
+    await until(
+      () => existsSync(heldTables),
+      120_000,
+      "Server 0 never came to read the copy's tables.",
+    );
+    await on.signal(0, "SIGSTOP");
+    const published = await copyRow();
+    const suspendedAt = Date.now();
+    // Server 1 takes the sync over once server 0's lease has run out, and reads slowly.
+    standIn.options.delayMs = 500;
+    await on.start(1, { env: loopback });
+    await until(
+      async () =>
+        (
+          await on.db.query(
+            "select 1 from jobs where kind = 'sync' and status = 'running' and locked_by like $1",
+            [`%:${on.servers[1].pid}:%`],
+          )
+        ).rows.length > 0,
+      240_000,
+      "Server 1 never took the sync over after server 0 published.",
+    );
+    const tookTablesAfter = Math.round((Date.now() - suspendedAt) / 1000);
+    const sentAgain = standIn.requests.length;
+    await until(() => standIn.requests.length >= sentAgain + 3, 60_000, "Server 1 read nothing.");
+    const source = async () =>
+      (
+        await on.db.query(
+          "select sync_status as status, sync_round as round from data_sources where id = $1",
+          [id],
+        )
+      ).rows[0];
+    const whileOneReads = await source();
+    // Server 0 wakes and reads the copy's tables: under a claim it no longer holds, it writes nothing.
+    rmSync(join(hold, "hold-tables"));
+    await on.signal(0, "SIGCONT");
+    await sleep(8_000);
+    const afterZero = await source();
+    standIn.options.delayMs = 0;
+    const third = await until(
+      async () => {
+        const row = await copyRow();
+        return row && row.generation === published.generation + 1 ? row : null;
+      },
+      180_000,
+      "Server 1 did not publish after taking the sync over.",
+    );
+    await until(
+      async () => (await source()).status === "ok",
+      120_000,
+      "Server 1 did not read the copy's tables.",
+    );
+    const zeroWroteNothing =
+      whileOneReads.status === "running" &&
+      afterZero.status === "running" &&
+      afterZero.round === whileOneReads.round;
+    const zeroSaid = on.logOf(0).includes("another sync of it took over");
+    lines.push(
+      `server 0 published generation ${published.generation} and was suspended before reading its tables; server 1 took the sync over after ${tookTablesAfter} s (load ${load()})`,
+    );
+    lines.push(
+      `  server 0, resumed while server 1 read: the source's status ${afterZero.status} (was ${whileOneReads.status}), its round ${afterZero.round} (was ${whileOneReads.round}); server 0 ${zeroSaid ? "logged that another sync took over" : "DID NOT LOG that another sync took over"}`,
+    );
+    lines.push(
+      `  server 1 published generation ${third.generation} and read its tables; the source is ${(await source()).status}`,
+    );
+    return { ok: ok && zeroWroteNothing && zeroSaid, lines };
   } finally {
     await on.close(keep);
     await standIn.stop();

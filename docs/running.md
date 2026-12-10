@@ -158,8 +158,10 @@ in the app cannot widen it.
 | `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. |
 | `NOVI_ALLOWED_HOSTS` | When set, data sources may connect only to these: host names, `.example.com` for a domain and its subdomains, addresses, and blocks such as `10.0.0.0/8`. When empty, any host. |
 
-Cloud metadata addresses and link-local ranges are never connected to,
-whatever is allowed.
+Cloud metadata addresses (Azure's platform address 168.63.129.16 among
+them) and link-local ranges are never connected to, whatever is allowed;
+nor is an IPv6 address reached through one of them (6to4 and Teredo
+addresses carry the IPv4 address they are delivered to).
 
 ### Who may reach what
 
@@ -173,6 +175,10 @@ that address only:
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
 
+A public address is one IANA's special-purpose registries do not mark
+"not globally reachable": private networks, this machine, documentation,
+benchmarking and reserved blocks, and IPv6 outside `2000::/3` (unique
+local `fc00::/7`, the old site-local `fec0::/10`) are not.
 `NOVI_ALLOWED_HOSTS`, when set, narrows every row to its list. A
 service or a provider reaches this machine only by `localhost` or a
 loopback address written as such: a name that resolves to a loopback
@@ -181,7 +187,7 @@ as it was given, never the address a name resolved to.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. A place is read as a URL reads its address, and opens that address however a request writes it (`[0:0:0:0:0:0:0:1]` is `[::1]`, `[::ffff:127.0.0.1]` is `127.0.0.1`); an entry that is not a loopback address or `localhost` with a port stops the server at start, naming it. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. The AWS SDK finds those credentials its own way, outside the host rules above: it reaches the instance metadata service, the container credentials address, or STS for a web identity, as the server's environment says ([Amazon DynamoDB](#amazon-dynamodb)); nothing a form holds reaches them. Unset, a form that chooses it is refused. |
 
 - Give each data source a database user that can only read.
@@ -868,6 +874,19 @@ the copy over", in the data source's menu, makes the copy again from the
 service whatever became of it (missing, damaged, written by another
 release of Novi); its questions wait until the new copy is made.
 
+**Changing how it signs in.** A new token, or another way of signing in,
+ends the round of a sync under way: what it had read with the old one is
+dropped, questions read the copy before, and the next sync reads with the
+new one, so a copy never holds what two people's access read. It does not
+start the copy over; another organization or other projects do.
+
+**What Novi keeps of Azure DevOps' words.** An error kept on the source or
+in the log has the token, the client secret, and the token Microsoft Entra
+gives for them taken out, in each form Azure DevOps or a proxy might echo
+them. Should one of them be shorter than 8 characters, too short to find
+safely, Novi keeps none of the service's words: the error says what Novi
+asked and the status it got.
+
 **Reaching it.** Novi's server must reach `analytics.dev.azure.com`
 (and `login.microsoftonline.com` for a service principal) over HTTPS;
 add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
@@ -892,12 +911,20 @@ many custom fields) is refused, naming it; so is a page of more than
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder
 (a shared volume); a server that cannot find a copy refuses its
-questions and its syncs, saying so. The folder belongs to the
-installation that first used it (`.novi-installation.json` in it names
-it): a server of another installation, on another database, refuses to
-start on it. A sync stops, saying so, when the copy it makes would grow
-past the source's largest copy, or when the disk holding it is nearly
-full (less than 2 GB or 5% of the disk free, whichever is more).
+questions and its syncs, saying whether its folder is not the one the
+copy was made in (the servers do not share it) or the copy is gone from
+the folder they share ("Start the copy over" makes it again). The folder
+belongs to the installation that first used it (`.novi-installation.json`
+in it names it, and the folder): a server of another installation, on
+another database, refuses to start on it, and so does one that cannot
+read the marker, saying what is wrong with it. A sync stops, saying so,
+when the copy it makes would grow past the source's largest copy, or when
+the disk holding it is nearly full (less than 2 GB or 5% of the disk
+free, whichever is more); such a failure is not tried again until the
+source's next sync. A sync that stopped the server running it twice in a
+row (the server ran out of memory, or was killed) is not run again until
+an administrator chooses "Sync now" or starts the copy over: its last
+sync says so, and questions read the copy before.
 
 #### Trying it against an organization
 
@@ -1002,6 +1029,12 @@ the server's credentials.
   field, so the role's signed requests and session token go to AWS
   alone. In a partition whose endpoints Novi does not know, sign in with
   an access key.
+
+**What Novi keeps of AWS's words.** None: an error kept on the source,
+logged, or shown names what Novi asked and what to check, and the status
+AWS answered with. The credentials Novi holds that the form does not
+(the server's own, a role's session: its key ID, secret, and session
+token) are taken out of anything kept as the form's secrets are.
 
 **Who sees what.** Novi reads every item of every table read, and
 everyone Novi lets see this data source sees all of it. IAM's

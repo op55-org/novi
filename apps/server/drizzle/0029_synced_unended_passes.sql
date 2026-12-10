@@ -1,0 +1,1 @@
+ALTER TABLE "synced_copies" ADD COLUMN "unended_passes" integer DEFAULT 0 NOT NULL;

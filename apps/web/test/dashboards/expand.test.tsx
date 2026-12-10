@@ -229,10 +229,14 @@ describe("expanding a card on a phone", () => {
 describe("a card on a source Novi copies", () => {
   useBoxes(1200, 800);
 
-  it("says how old its data is in its menu and when expanded", async () => {
+  it("says how old its data is in its menu and when expanded, in the zone of the answer's times", async () => {
     const api = shop();
-    const asOf = "2026-03-02T09:05:00.000Z";
-    api.answer = () => ({ ...QUESTIONS.byStatus.answer(), asOf });
+    // The copy was taken at 23:30 UTC on 9 December: 13:30 on the 10th in Kiritimati.
+    api.answer = () => ({
+      ...QUESTIONS.byStatus.answer(),
+      timeZone: "Pacific/Kiritimati",
+      asOf: "2026-12-09T23:30:00.000Z",
+    });
     openDashboard(api, `/dashboard/${DASHBOARD_ID}`);
     const user = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Orders by status" });
@@ -240,6 +244,8 @@ describe("a card on a source Novi copies", () => {
     await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
     const menu = await screen.findByRole("menu");
     const said = within(menu).getByText(/^Data as of /).textContent;
+    // The date is said when it is not today there, and the year when it is not this year.
+    expect(said).toMatch(/^Data as of (Dec 10(, 2026)?, )?1:30\sPM$/);
     await user.keyboard("{Escape}");
     const dialog = await expand(user);
     expect(within(dialog).getByText(/^Data as of /).textContent).toBe(said);

@@ -1,5 +1,5 @@
 {
-  "id": "5bc0b1fc-7170-44e0-b5dc-56963bbb0725",
+  "id": "29d33f46-3ce4-4cc4-8fda-efdc56e1e8e4",
   "prevId": "5d3ccfa7-6794-4cce-8219-1ed81b0f8dcd",
   "version": "7",
   "dialect": "postgresql",
@@ -2911,18 +2911,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "read_tables": {
-          "name": "read_tables",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reads_basis": {
-          "name": "reads_basis",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "built_on": {
           "name": "built_on",
           "type": "uuid[]",
@@ -3044,22 +3032,6 @@
           "isUnique": false,
           "concurrently": false,
           "method": "gin",
-          "with": {}
-        },
-        "questions_reads_basis_idx": {
-          "name": "questions_reads_basis_idx",
-          "columns": [
-            {
-              "expression": "datasource_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"questions\".\"reads_basis\" is not null",
-          "concurrently": false,
-          "method": "btree",
           "with": {}
         },
         "questions_items_name_idx": {
@@ -4462,6 +4434,12 @@
         },
         "file": {
           "name": "file",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "folder": {
+          "name": "folder",
           "type": "text",
           "primaryKey": false,
           "notNull": false

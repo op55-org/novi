@@ -201,15 +201,29 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1796938643844,
-      "tag": "0028_read_tables",
+      "when": 1796933609410,
+      "tag": "0028_synced_copy_folder",
       "breakpoints": true
     },
     {
       "idx": 29,
       "version": "7",
-      "when": 1796938649857,
-      "tag": "0029_drop_named_tables",
+      "when": 1796938420906,
+      "tag": "0029_synced_unended_passes",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796941680658,
+      "tag": "0030_read_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796941681010,
+      "tag": "0031_drop_named_tables",
       "breakpoints": true
     }
   ]

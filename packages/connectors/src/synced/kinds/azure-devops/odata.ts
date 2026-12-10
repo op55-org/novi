@@ -204,6 +204,8 @@ export class ODataClient {
           : "Microsoft Entra did not give Novi a token. Try again later.",
       );
     }
+    // As secret as the client secret it was had for: taken out of every error and log.
+    this.#options.service.heldSecret?.(answer.access_token);
     const seconds = typeof answer.expires_in === "number" ? answer.expires_in : 3600;
     // Kept until five minutes before it expires, so no request is sent with one about to.
     this.#token = {

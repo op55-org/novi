@@ -747,7 +747,7 @@ describe("questions saved before lists read the tables a query reaches through k
   }
 
   it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0028_read_tables");
+    const { client } = await databaseBefore("0030_read_tables");
     const database = embeddedDatabase(client);
     await upgradesReads(
       (text, params) => client.query(text, params),
@@ -757,7 +757,7 @@ describe("questions saved before lists read the tables a query reaches through k
   });
 
   it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0028_read_tables");
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0030_read_tables");
     const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
     cleanup.unshift(() => database.close());
     await upgradesReads(

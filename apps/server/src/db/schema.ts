@@ -475,6 +475,15 @@ export const workingCopySchema = z.strictObject({
    * before it was kept; its age is then counted from the next pass.
    */
   roundStartedAt: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * What the round was begun with: a keyed digest (the server's secret key's,
+   * `SecretBox.digest`) of the source's settings and secrets, but those its
+   * kind declares as reading alike. A pass begun with other settings, or with
+   * a secret replaced, ends the round. Without the key it tells nothing of
+   * the secrets; absent for a working copy begun before it was kept, which
+   * ends its round too.
+   */
+  settings: z.string().max(128).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });
@@ -515,6 +524,13 @@ export const syncedCopies = pgTable("synced_copies", {
   generation: integer("generation").notNull().default(0),
   /** The published copy's file in the source's folder; null before the first. */
   file: text("file"),
+  /**
+   * The id of the folder of copies the published copy was made in (its
+   * marker's, `sync-folder.ts`): a server that cannot find the copy tells a
+   * folder it does not share from a copy gone from the one it does. Null
+   * before the first copy, and for one published before it was kept.
+   */
+  folder: text("folder"),
   /** When the published copy's data was taken from the service. */
   asOf: at("as_of"),
   /** The published copy's size, in bytes. */
@@ -530,11 +546,21 @@ export const syncedCopies = pgTable("synced_copies", {
   /**
    * The claim of the sync that holds the copy's state: made when a sync
    * takes its job, and the condition of every write a sync makes to this
-   * row and to the source's sync state, so one that lost its job writes
-   * nothing. Null once the sync that held it ended and let it go; its
-   * working copy may then be gone on with by the next.
+   * row and to the source's sync state, what follows a publish included
+   * (reading the copy's tables), so one that lost its job writes nothing.
+   * Null once the sync that held it ended and let it go; its working copy
+   * may then be gone on with by the next.
    */
   claim: text("claim"),
+  /**
+   * Passes in a row that took the claim and left no outcome: their server
+   * died or stalled before it recorded how the pass ended (a pass is ended
+   * by what it records, and by letting the claim go after what follows a
+   * publish). Taking the claim counts one; recording an outcome sets it to
+   * none. A pass that finds `MAX_UNENDED_PASSES` is not run: the round
+   * ends, and the source is not read again until an administrator asks.
+   */
+  unendedPasses: integer("unended_passes").notNull().default(0),
   /** While the service has asked Novi to wait: when its sync may go on. */
   waitUntil: at("wait_until"),
   updatedAt: updatedAt(),

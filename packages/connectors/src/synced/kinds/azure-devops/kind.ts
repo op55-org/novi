@@ -328,8 +328,9 @@ export function azureDevOpsBoards(options: AzureDevOpsOptions = {}): SyncedKind 
     form: FORM,
     // Analytics takes in changes within minutes, and a sync of changes costs a few requests a project.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },
-    // How one signs in reads the same organization; days of board history are kept in the board's mark.
-    unscoped: ["signIn", "tenantId", "clientId", "boardDays"],
+    // How one signs in, and whose access the copy is read with, ends a round (another person's token
+    // sees other projects); days of board history are kept in the board's mark, read again from it.
+    endsRound: ["signIn", "tenantId", "clientId", "boardDays"],
     scope(config) {
       const where = config.where === "server" ? "server" : "services";
       const place =

@@ -9,7 +9,7 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
-import { errorWithoutSecrets, secretsOf } from "./errors.ts";
+import { errorWithoutSecrets, secretsOf, watchService } from "./errors.ts";
 import { checkScope } from "./scope.ts";
 import type { CopyDeclaration } from "./store.ts";
 import type { SyncedContext, SyncedKind } from "./types.ts";
@@ -134,16 +134,21 @@ class SyncedSource implements Connection {
   /** Reaches the service, as the kind tests it. */
   async test(): Promise<{ version: string }> {
     const signal = AbortSignal.timeout(TEST_MS);
+    const watched = watchService(this.#synced.service);
     try {
-      const connection = await this.#kind.connect(this.#config, this.#synced.service);
+      const connection = await this.#kind.connect(this.#config, watched.context);
       try {
         return await connection.test(signal);
       } finally {
         await connection.close().catch(() => undefined);
       }
     } catch (error) {
-      // What the service said may echo a credential: none of the form's comes back.
-      throw errorWithoutSecrets(error, secretsOf(this.#kind.form, this.#config));
+      // What the service said may echo a credential: none of the form's, or the kind's, comes back.
+      throw errorWithoutSecrets(
+        error,
+        [...secretsOf(this.#kind.form, this.#config), ...watched.held],
+        { doing: "The connection test failed.", trace: watched.trace },
+      );
     }
   }
 
