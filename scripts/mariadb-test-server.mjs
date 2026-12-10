@@ -189,8 +189,18 @@ async function start(base, found) {
   const data = join(dir, "data");
   const port = await freePort();
   const tls = await certificates(dir);
+  // Temporary tables of its own: servers started at once by other suites
+  // would otherwise share the system's directory, and one removing its
+  // files fails the other.
+  const temporary = join(dir, "tmp");
+  await mkdir(temporary);
   // A small log file: the default is 96 MB, of a disk the tests share.
-  const common = ["--no-defaults", `--basedir=${base}`, `--datadir=${data}`];
+  const common = [
+    "--no-defaults",
+    `--basedir=${base}`,
+    `--datadir=${data}`,
+    `--tmpdir=${temporary}`,
+  ];
   await runProgram(found.install, [
     ...common,
     "--auth-root-authentication-method=normal",

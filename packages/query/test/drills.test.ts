@@ -178,6 +178,36 @@ describe("drills", () => {
     expect(readFilterExpr(bucket, "datetime")).toEqual({ kind: "custom", filter: bucket });
   });
 
+  it("filter a clicked bucket by itself where it reaches outside the instants every engine reads in a zone", () => {
+    const days = ordersQuery({
+      breakouts: [{ name: "day", expr: call("time-bucket", [col("created_at")], { unit: "day" }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: string, to: string, timeZone: string) =>
+      drills(days, [{ column: "day", from: Date.parse(from), to: Date.parse(to) }], metadata, {
+        timeZone,
+      }).find((drill) => drill.kind === "underlying")?.query?.stages[0]?.filters;
+    const day = call("time-bucket", [col("created_at")], { unit: "day" });
+    // Berlin's 1 January 1970 starts before MySQL and MariaDB read a time in a
+    // zone: the rows before 00:00:01 UTC have no day there, so not this one.
+    expect(behind("1969-12-31T23:00:00Z", "1970-01-01T23:00:00Z", "Europe/Berlin")).toEqual([
+      call("=", [day, lit("1969-12-31T23:00:00.000Z", "datetime")]),
+    ]);
+    // Inside that span, and in UTC, which no engine converts, the instants.
+    for (const [from, to, zone] of [
+      ["1970-01-01T23:00:00Z", "1970-01-02T23:00:00Z", "Europe/Berlin"],
+      ["1970-01-01T00:00:00Z", "1970-01-02T00:00:00Z", "UTC"],
+    ] as const) {
+      expect(behind(from, to, zone)).toEqual([
+        call("time-range", [
+          col("created_at"),
+          lit(new Date(from).toISOString(), "datetime"),
+          lit(new Date(to).toISOString(), "datetime"),
+        ]),
+      ]);
+    }
+  });
+
   it("filter a clicked bin by its range where that range is exactly its numbers, and by itself where not", () => {
     const behind = (query: StructuredQuery, from: number | string) =>
       drills(query, [{ column: "b", from, to: 0 }], metadata).find(

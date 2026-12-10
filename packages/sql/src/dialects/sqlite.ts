@@ -4,6 +4,7 @@ import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../comp
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  divisionOperands,
   doubleHolds,
   engineError,
   errorField,
@@ -14,6 +15,7 @@ import {
   numberOverflow,
   plainOutput,
   quoteWith,
+  quotientOf,
   scaleOf,
   spaced,
 } from "./common.ts";
@@ -254,19 +256,21 @@ export const sqlite: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
-  // 9e999 is infinity to SQLite; it holds no NaN, which it makes missing.
-  // SQLite stores not-a-number as missing; an infinity is 9e999.
+  // 9e999 is infinity to SQLite. It stores not a number as missing, and
+  // arithmetic that would make one gives missing.
   storedRead: (column, stored) =>
-    stored.baseType === "float"
-      ? finiteRead(
-          column,
-          sql`NULLIF(NULLIF(${column}, 9e999), -9e999)`,
-          raw("-9e999"),
-          raw("9e999"),
-        )
-      : undefined,
+    stored.baseType === "float" ? finiteRead(column, raw("-9e999"), raw("9e999")) : undefined,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
-  divide: (a, b) => sql`(CAST(${a} AS REAL) / NULLIF(${b}, 0))`,
+  overflow: "infinity",
+  divide: (a, b) => {
+    const [dividend, divisor] = divisionOperands(
+      sqlite,
+      (value) => sql`CAST(${value} AS REAL)`,
+      a,
+      b,
+    );
+    return quotientOf(dividend, divisor, b, (value) => sql`NULLIF(${value}, 0)`);
+  },
   intDivide: (a, b) => sql`(CAST(${a} AS INTEGER) / CAST(${b} AS INTEGER))`,
   truncate: (value) => sql`CAST(${value} AS INTEGER)`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,
