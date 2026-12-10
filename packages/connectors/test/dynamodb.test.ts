@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormValue } from "@novi/core";
@@ -11,6 +12,7 @@ import {
   type DynamoDbOptions,
   type SyncedContext,
 } from "../src/index.ts";
+import { awsError, isDynamoEndpoint } from "../src/synced/kinds/dynamodb/aws.ts";
 import { ItemColumns, jsonOf, plainNumber } from "../src/synced/kinds/dynamodb/items.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
 import { DynamoStandIn, item, STAND_IN_KEY, wire } from "./support/dynamodb-standin.ts";
@@ -53,6 +55,7 @@ function service(serverCredentials = false): SyncedContext {
 
 const options = (): DynamoDbOptions => ({
   stsEndpoint: standIn.origin,
+  dynamoEndpoint: standIn.origin,
   now: () => clock,
   sleep,
   onPage: (page) => pages.push(page),
@@ -207,6 +210,25 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
       ["ann", "3.000"],
       ["cy", "0.125"],
     ]);
+  });
+
+  it("leaves no byte of a deleted item in the next copy's file, which begins empty", async () => {
+    const marker = `DELETED-${randomBytes(24).toString("hex")}`;
+    const filler = Array.from({ length: 500 }, (_, index) =>
+      item({ customer: `p${index}`, order_no: index, note: randomBytes(12).toString("hex") }),
+    );
+    standIn.put("orders", ...filler, item({ customer: "erase", order_no: 0, note: marker }));
+    const harness = harnessFor();
+    await harness.pass();
+    const holds = () => readFileSync(harness.published?.file ?? "").includes(Buffer.from(marker));
+    expect(holds()).toBe(true);
+
+    standIn.remove("orders", wire("erase"), wire(0));
+    await harness.pass();
+    expect(await harness.query(`SELECT count(*) FROM orders WHERE customer = 'erase'`)).toEqual([
+      [0n],
+    ]);
+    expect(holds()).toBe(false);
   });
 
   it("splits a table into one for each kind of item, each with only its own columns", async () => {
@@ -394,12 +416,8 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
     process.env.AWS_SECRET_ACCESS_KEY = "the-server-s-own-secret";
     standIn.keys.set("AKIASERVERSOWN000001", "the-server-s-own-secret");
     try {
-      const server: FormValue = {
-        region: "eu-west-1",
-        signIn: "server",
-        tables: "all",
-        endpoint: standIn.origin,
-      };
+      // No endpoint: with the server's role, only DynamoDB's own (the stand-in, by the kind's option).
+      const server: FormValue = { region: "eu-west-1", signIn: "server", tables: "all" };
       expect(await testFails(server)).toMatchObject({
         code: "invalid-request",
         message: expect.stringContaining("NOVI_SYNC_SERVER_CREDENTIALS"),
@@ -469,6 +487,70 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
     }
     expect(standIn.requests.size).toBe(0);
     expect(refused).toEqual([]);
+  });
+
+  it("with the server's role, sends its requests only to DynamoDB's own endpoints in the region", async () => {
+    const server = (endpoint: string, region = "eu-west-1"): FormValue => ({
+      region,
+      signIn: "server",
+      tables: "all",
+      endpoint,
+    });
+    // Where the operator has not allowed the server's role, that is what the form is told first.
+    expect(await testFails(server(standIn.origin))).toMatchObject({
+      code: "invalid-request",
+      message: expect.stringContaining("NOVI_SYNC_SERVER_CREDENTIALS"),
+      details: { field: "signIn" },
+    });
+    for (const endpoint of [
+      "https://dynamodb.eu-west-1.amazonaws.com.evil.example",
+      "https://dynamodb.eu-west-1.amazonaws.com.",
+      "https://dynamodb.eu-west-1.amazonaws.com:8443",
+      "http://dynamodb.eu-west-1.amazonaws.com",
+      "https://3627733336",
+      "https://52.94.0.1",
+      "https://evildynamodb.eu-west-1.amazonaws.com",
+      "https://dynamodb.us-east-1.amazonaws.com",
+      "https://dynamodb.eu-west-1.amazonaws.com.cn",
+      "https://s3.eu-west-1.amazonaws.com",
+      "https://x.dynamodb.eu-west-1.amazonaws.com",
+      "https://vpce-1a2b.dynamodb.eu-west-1.vpce.amazonaws.com.evil.example",
+      "https://vpce_1a2b.dynamodb.eu-west-1.vpce.amazonaws.com",
+      standIn.origin,
+    ]) {
+      expect(await testFails(server(endpoint), true), endpoint).toMatchObject({
+        code: "invalid-request",
+        message: expect.stringContaining(
+          "the endpoint must be DynamoDB's own in eu-west-1: https://dynamodb.eu-west-1.amazonaws.com,",
+        ),
+        details: { field: "endpoint" },
+      });
+    }
+    // A region Novi knows no domain of has no endpoint the server's role may use.
+    expect(
+      await testFails(server("https://dynamodb.us-iso-east-1.c2s.ic.gov", "us-iso-east-1"), true),
+    ).toMatchObject({
+      message:
+        "With this server's AWS role, Novi sends requests only to DynamoDB's own endpoints, and knows none in us-iso-east-1. Sign in with an access key.",
+      details: { field: "endpoint" },
+    });
+    expect(standIn.requests.size).toBe(0);
+    expect(refused).toEqual([]);
+  });
+
+  it("refuses a region whose endpoints it does not know unless the endpoint is set", async () => {
+    for (const region of ["us-iso-east-1", "eusc-de-east-1", "us-isob-east-1"]) {
+      const form: FormValue = { ...KEYS(), region, endpoint: "" };
+      expect(
+        await amazonDynamoDb({ ...options(), dynamoEndpoint: undefined })
+          .connect(form, service())
+          .catch((error: unknown) => error),
+      ).toMatchObject({
+        code: "invalid-request",
+        message: `Novi knows DynamoDB's address in AWS's commercial, GovCloud, and China regions. For ${region}, set the endpoint, under Advanced options.`,
+        details: { field: "region" },
+      });
+    }
   });
 
   it("says plainly what is wrong with the key, the permissions, the tables, or the region", async () => {
@@ -596,5 +678,63 @@ describe("DynamoDB's numbers and values", () => {
     expect(jsonOf({ L: [{ NULL: true }, { B: new Uint8Array(4) }, { NS: ["1", "-2.5"] }] })).toBe(
       '[null,"<4 bytes>",[1,-2.5]]',
     );
+  });
+});
+
+describe("DynamoDB's own endpoints", () => {
+  it("are the forms AWS documents, in the region and its partition's domain", () => {
+    const own = (url: string, region = "eu-west-1") => isDynamoEndpoint(new URL(url), region);
+    // From the SDK's endpoint rules, and "AWS PrivateLink for Amazon DynamoDB".
+    expect(own("https://dynamodb.eu-west-1.amazonaws.com")).toBe(true);
+    expect(own("https://dynamodb.eu-west-1.amazonaws.com/")).toBe(true);
+    expect(own("https://dynamodb.eu-west-1.amazonaws.com:443")).toBe(true);
+    // The URL parser writes a host in lower case: the same host, not a look-alike.
+    expect(own("https://DynamoDB.EU-WEST-1.AmazonAWS.com")).toBe(true);
+    expect(own("https://dynamodb-fips.us-gov-west-1.amazonaws.com", "us-gov-west-1")).toBe(true);
+    expect(own("https://123456789012.ddb.eu-west-1.amazonaws.com")).toBe(true);
+    expect(own("https://vpce-0a1b2c3d4e5f-6g7h8i9j.dynamodb.eu-west-1.vpce.amazonaws.com")).toBe(
+      true,
+    );
+    expect(
+      own("https://vpce-0a1b2c3d4e5f-6g7h8i9j-eu-west-1a.dynamodb.eu-west-1.vpce.amazonaws.com"),
+    ).toBe(true);
+    expect(own("https://dynamodb.cn-north-1.amazonaws.com.cn", "cn-north-1")).toBe(true);
+
+    expect(own("https://dynamodb.cn-north-1.amazonaws.com", "cn-north-1")).toBe(false);
+    expect(own("https://1234567890123.ddb.eu-west-1.amazonaws.com")).toBe(false);
+    expect(own("https://123456789012.ddb.x.eu-west-1.amazonaws.com")).toBe(false);
+    expect(own("https://dynamodb.eu-west-1.amazonaws.com", "us-iso-east-1")).toBe(false);
+    expect(own("https://dynamodb.eu-west-1.amazonaws.com.", "eu-west-1")).toBe(false);
+    expect(own("https://[::1]")).toBe(false);
+  });
+});
+
+describe("AWS's errors", () => {
+  const refusal = (name: string) =>
+    awsError(
+      Object.assign(new Error("the service's words"), { name, $metadata: { httpStatusCode: 400 } }),
+      {
+        region: "eu-west-1",
+        action: "scan",
+        table: "orders",
+      },
+    ).message;
+
+  it("keep the service's error name only in the shape AWS writes one", () => {
+    expect(refusal("ValidationException")).toBe(
+      "DynamoDB refused Novi's request for orders (ValidationException, 400).",
+    );
+    expect(refusal(`A${"b".repeat(63)}`)).toContain(`A${"b".repeat(63)}, 400`);
+    for (const name of [
+      `A${"b".repeat(64)}`,
+      "x".repeat(1_000_000),
+      "<img src=x onerror=alert(1)>",
+      "Validation Exception",
+      "Exception\nAKIASECRET",
+      "1Exception",
+      "",
+    ]) {
+      expect(refusal(name)).toBe("DynamoDB refused Novi's request for orders (400).");
+    }
   });
 });

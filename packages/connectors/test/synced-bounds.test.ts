@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { type FormValue, type Json, nameCharacterProblem } from "@novi/core";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -84,6 +86,34 @@ const table = (name: string, columns: string[], key = [columns[0] ?? "id"]): Syn
 
 const wholeTable: Replaces = { kind: "table" };
 
+/** What `support/wide-batch.ts` prints: how a read of many new columns ended, and what it cost. */
+interface WideOutcome {
+  finished: boolean;
+  message?: string;
+  columnsHeld: number;
+  ms: number;
+  maxRssMb: number;
+}
+
+/**
+ * Writes an open table whose rows bring `columns` new columns, `perBatch` a
+ * batch, in a process of its own, so its memory is the store's alone.
+ */
+async function wideBatch(columns: number, perBatch: number, rowsFirst = 0): Promise<WideOutcome> {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [
+      join(import.meta.dirname, "support", "wide-batch.ts"),
+      String(columns),
+      String(perBatch),
+      "1",
+      String(rowsFirst),
+    ],
+    { cwd: join(import.meta.dirname, "..") },
+  );
+  return JSON.parse(stdout) as WideOutcome;
+}
+
 describe("the store's bounds", { timeout: 120_000 }, () => {
   it("refuses a batch of more values than it writes at once, naming the table", async () => {
     const columns = ["id", ...Array.from({ length: 999 }, (_, index) => `c${index}`)];
@@ -150,6 +180,43 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
     ).rejects.toThrow(
       /The table too_wide has 2,001 columns, more than Novi keeps in one table of a copy \(2,000\), so the sync stopped/,
     );
+  });
+
+  // A process of Node and DuckDB alone holds about 170 MB. Adding columns one transaction at a
+  // time for all of them held 1.35 GB for 1,998 and ran out of memory for more.
+  it("adds the most columns a table may have in a few hundred megabytes, at once, a hundred a batch, or onto rows", async () => {
+    const atOnce = await wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1);
+    expect(atOnce).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
+    expect(atOnce.maxRssMb).toBeLessThan(640);
+
+    const inBatches = await wideBatch(MAX_COLUMNS - 1, 100);
+    expect(inBatches).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
+    expect(inBatches.maxRssMb).toBeLessThan(800);
+
+    // Onto 50,000 rows read before them, whose empty values each column added holds.
+    const ontoRows = await wideBatch(MAX_COLUMNS - 1, MAX_COLUMNS - 1, 50_000);
+    expect(ontoRows).toMatchObject({ finished: true, columnsHeld: MAX_COLUMNS });
+    expect(ontoRows.maxRssMb).toBeLessThan(800);
+  });
+
+  it("refuses a batch that would take a table past its columns before adding any of them", async () => {
+    const tooMany = {
+      finished: false,
+      message:
+        "The table items has 5,001 columns, more than Novi keeps in one table of a copy (2,000), so the sync stopped. The copy before is kept.",
+    };
+    const atOnce = await wideBatch(5_000, 5_000);
+    // The key, and the stage's own order: nothing of the batch was added.
+    expect(atOnce).toMatchObject({ ...tooMany, columnsHeld: 2 });
+    expect(atOnce.maxRssMb).toBeLessThan(400);
+
+    const past = await wideBatch(MAX_COLUMNS + 100, 100);
+    expect(past).toMatchObject({
+      ...tooMany,
+      message: tooMany.message.replace("5,001", "2,001"),
+      // The key, the stage's order, and nineteen batches of a hundred: not the twentieth.
+      columnsHeld: 1_902,
+    });
   });
 
   it("writes a full read of many rows of a wide table in the memory it gives the writer", async () => {

@@ -12,12 +12,15 @@ import {
   type DriverValue,
   type IntrospectedTable,
   MAX_PARTS,
+  type PullBatch,
   parseDeclaration,
   runPass,
   type SyncedTable,
   syncedDriver,
   WorkingCopy,
+  widerType,
 } from "../src/index.ts";
+import { wholeDigitsOf } from "../src/synced/store.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
 import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
@@ -569,6 +572,78 @@ describe("a full read of items of several shapes", () => {
     expect(await query('SELECT count(*) FROM "things cat"')).toEqual([[2n]]);
   });
 
+  it("keeps every row in a part, by its value, whatever the value looks like", async () => {
+    feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+    feed.pageSize = 50;
+    const long = "z".repeat(10_000);
+    feed.put(
+      "things",
+      { pk: "a" },
+      { pk: "b", kind: "without kind" },
+      { pk: "c", kind: "" },
+      { pk: "d", kind: "   " },
+      { pk: "e", kind: "Orders" },
+      { pk: "f", kind: "orders" },
+      { pk: "g", kind: long },
+      { pk: "h", kind: `${long}y` },
+      { pk: "i", kind: "line\nbreak\ttab " },
+    );
+    await pass();
+    const parts = () =>
+      (published?.declaration.tables ?? []).map((table) => ({
+        name: table.name,
+        label: table.label ?? table.name,
+        value: table.partValue,
+      }));
+    const first = parts();
+    const shown = first.map((part) => part.label).sort();
+    expect(shown).toEqual(
+      [
+        "things (blank)",
+        "things (blank) (2)",
+        "things line break tab",
+        "things Orders",
+        "things orders (2)",
+        "things without kind",
+        "things without kind (2)",
+        `things ${"z".repeat(59)}…`,
+        `things ${"z".repeat(59)}… (2)`,
+      ].sort(),
+    );
+    // Names and labels are each told apart, bounded, and never end in a space.
+    const lower = (list: string[]) => new Set(list.map((each) => each.toLowerCase())).size;
+    expect(lower(first.map((part) => part.name))).toBe(9);
+    expect(lower(shown)).toBe(9);
+    for (const part of first) {
+      expect(part.name).toBe(part.name.trim());
+      expect(part.name.length).toBeLessThanOrEqual(80);
+      expect(part.label.length).toBeLessThanOrEqual(80);
+    }
+    // Every row is in its own part: the one without a value, and the one whose value reads alike.
+    const rowsOf = async (value: string | null) => {
+      const part = first.find((each) => each.value === value);
+      return part === undefined ? [] : await query(`SELECT pk FROM "${part.name}" ORDER BY pk`);
+    };
+    expect(await rowsOf(null)).toEqual([["a"]]);
+    expect(await rowsOf("without kind")).toEqual([["b"]]);
+    expect(await rowsOf("")).toEqual([["c"]]);
+    expect(await rowsOf("   ")).toEqual([["d"]]);
+    expect(first.find((part) => part.value?.startsWith("sha256:") === true)).toBeDefined();
+
+    // The next read keeps each part's name by its value, though the labels around it change.
+    for (const pk of ["a", "c", "e"]) feed.remove("things", { pk });
+    await pass();
+    const second = parts();
+    for (const part of second) {
+      expect(part.name).toBe(first.find((each) => each.value === part.value)?.name);
+    }
+    expect(second).toHaveLength(6);
+    expect(second.map((part) => part.value)).not.toContain(null);
+    expect(
+      await query(`SELECT pk FROM "${second.find((each) => each.value === "orders")?.name}"`),
+    ).toEqual([["f"]]);
+  });
+
   it("refuses to split a table into more parts than it keeps, naming the table and the column", async () => {
     feed.declare({ ...THINGS, splitBy: "serial" }, "full");
     feed.pageSize = 50;
@@ -638,6 +713,182 @@ describe("a full read of items of several shapes", () => {
       connection.closeSync();
       instance.closeSync();
     }
+  });
+});
+
+describe("a column's type as batches widen it", () => {
+  const THINGS: SyncedTable = {
+    name: "things",
+    key: ["pk"],
+    columns: [{ name: "pk", type: "text" }],
+    openColumns: true,
+  };
+
+  /** Writes `batches` into one open table read in full, and reads back its columns and rows. */
+  async function written(batches: Omit<PullBatch, "resume">[]) {
+    const own = mkdtempSync(join(root, "widened-"));
+    const file = join(own, "work-1.duckdb");
+    const copy = await WorkingCopy.open({ file, base: null, tempDirectory: own });
+    let declaration: CopyDeclaration;
+    try {
+      await copy.declare([THINGS]);
+      await copy.start(THINGS);
+      await copy.begin("things", { kind: "table" });
+      for (const [index, batch] of batches.entries()) {
+        await copy.write("things", { ...batch, resume: index });
+      }
+      await copy.end("things", { mark: null });
+      declaration = await copy.finish();
+    } finally {
+      copy.close();
+    }
+    const instance = await DuckDBInstance.create(file, { access_mode: "READ_ONLY" });
+    const connection = await instance.connect();
+    try {
+      const reader = await connection.runAndReadAll("SELECT * FROM things ORDER BY pk");
+      return { columns: declaration.tables[0]?.columns ?? [], rows: reader.getRowsJson() };
+    } finally {
+      connection.closeSync();
+      instance.closeSync();
+    }
+  }
+
+  it("is text, every value as written, where whole digits and scale together pass 38", async () => {
+    const { columns, rows } = await written([
+      {
+        rows: [{ pk: "a", amount: "123456789012345678901234567890.25", big: "123456789012345678" }],
+        columns: [
+          { name: "amount", type: "decimal", scale: 2 },
+          { name: "big", type: "integer" },
+        ],
+      },
+      // What a kind that starts its reckoning over from the key says of the next rows.
+      {
+        rows: [{ pk: "b", amount: "0.123456789012345678901234567890", big: "0.1" }],
+        columns: [
+          { name: "amount", type: "decimal", scale: 30 },
+          { name: "big", type: "decimal", scale: 25 },
+        ],
+      },
+    ]);
+    expect(columns).toEqual([
+      { name: "pk", type: "text" },
+      { name: "amount", type: "text" },
+      { name: "big", type: "text" },
+    ]);
+    expect(rows).toEqual([
+      ["a", "123456789012345678901234567890.25", "123456789012345678"],
+      ["b", "0.123456789012345678901234567890", "0.1"],
+    ]);
+  });
+
+  it("is a decimal of the larger scale where every value still fits", async () => {
+    const { columns, rows } = await written([
+      { rows: [{ pk: "a", v: "123456789012" }], columns: [{ name: "v", type: "integer" }] },
+      { rows: [{ pk: "b", v: "0.25" }], columns: [{ name: "v", type: "decimal", scale: 26 }] },
+    ]);
+    expect(columns[1]).toEqual({ name: "v", type: "decimal", scale: 26 });
+    expect(rows).toEqual([
+      ["a", "123456789012.00000000000000000000000000"],
+      ["b", "0.25000000000000000000000000"],
+    ]);
+  });
+
+  it("holds whole numbers and doubles together as a double only while every whole number is exact in one", async () => {
+    const { columns, rows } = await written([
+      {
+        rows: [{ pk: "a", exact: "999999999999999", past: "9007199254740993" }],
+        columns: [
+          { name: "exact", type: "integer" },
+          { name: "past", type: "integer" },
+        ],
+      },
+      {
+        rows: [{ pk: "b", exact: 1.5, past: 1.5 }],
+        columns: [
+          { name: "exact", type: "number" },
+          { name: "past", type: "number" },
+        ],
+      },
+      // A double column given a whole number past what a double holds exactly: text.
+      {
+        rows: [{ pk: "c", exact: "1000000000000001" }],
+        columns: [{ name: "exact", type: "integer" }],
+      },
+    ]);
+    expect(columns.slice(1)).toEqual([
+      { name: "exact", type: "text" },
+      { name: "past", type: "text" },
+    ]);
+    expect(rows).toEqual([
+      ["a", "999999999999999.0", "9007199254740993"],
+      ["b", "1.5", "1.5"],
+      ["c", "1000000000000001", null],
+    ]);
+  });
+
+  it("follows these rules for any two types", () => {
+    expect(widerType({ type: "integer" }, { type: "number" })).toEqual({ type: "text" });
+    expect(widerType({ type: "integer", whole: 15 }, { type: "number" })).toEqual({
+      type: "number",
+    });
+    expect(widerType({ type: "number" }, { type: "integer", whole: 16 })).toEqual({ type: "text" });
+    expect(
+      widerType({ type: "integer", whole: 18 }, { type: "decimal", scale: 20, whole: 0 }),
+    ).toEqual({
+      type: "decimal",
+      scale: 20,
+    });
+    expect(
+      widerType({ type: "integer", whole: 18 }, { type: "decimal", scale: 21, whole: 0 }),
+    ).toEqual({
+      type: "text",
+    });
+    expect(widerType({ type: "decimal", scale: 2 }, { type: "decimal", scale: 3 })).toEqual({
+      type: "text",
+    });
+    expect(
+      widerType({ type: "decimal", scale: 2, whole: 35 }, { type: "decimal", scale: 3, whole: 1 }),
+    ).toEqual({
+      type: "decimal",
+      scale: 3,
+    });
+    expect(widerType({ type: "integer" }, { type: "integer" })).toEqual({ type: "integer" });
+    expect(widerType({ type: "decimal", scale: 2 }, { type: "number" })).toEqual({ type: "text" });
+    expect(widerType({ type: "boolean" }, { type: "integer" })).toEqual({ type: "text" });
+
+    expect(wholeDigitsOf("-0012.50")).toBe(2);
+    expect(wholeDigitsOf("1.5E+3")).toBe(4);
+    expect(wholeDigitsOf("0.004")).toBe(0);
+    expect(wholeDigitsOf("4e-1")).toBe(0);
+    expect(wholeDigitsOf("1E+37")).toBe(38);
+    expect(wholeDigitsOf(9007199254740993n)).toBe(16);
+    expect(wholeDigitsOf(-120)).toBe(3);
+    expect(wholeDigitsOf("lots")).toBeNull();
+    expect(wholeDigitsOf(".")).toBeNull();
+    expect(wholeDigitsOf(true)).toBeNull();
+  });
+
+  it("stops with words naming the table and column when a value fits no column's type, and ends the round", async () => {
+    const fails = (value: string) =>
+      written([
+        { rows: [{ pk: "a", n: "7" }], columns: [{ name: "n", type: "integer" }] },
+        { rows: [{ pk: "b", n: value }], columns: [{ name: "n", type: "integer" }] },
+      ]).catch((thrown: unknown) => thrown);
+    // Checked before DuckDB is asked.
+    expect(await fails("seven")).toMatchObject({
+      code: "datasource-unavailable",
+      message:
+        "A value of n in things is not a whole number, so the sync stopped. The service sent something Novi did not expect. The copy before is kept.",
+      details: { discardWorking: true },
+    });
+    // Digits past what the column holds: DuckDB refuses, and the store says which value.
+    expect(await fails("99999999999999999999")).toMatchObject({
+      code: "datasource-unavailable",
+      message:
+        "A value of n in things does not fit the column, which holds whole numbers, so the sync stopped. The service sent something Novi did not expect. The copy before is kept.",
+      details: { discardWorking: true },
+    });
   });
 });
 
