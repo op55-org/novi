@@ -634,6 +634,14 @@ with a message saying so. A request is at most 10 MB
 (`--max-http-request-size`): a question whose filters hold more values
 than that is refused.
 
+**How far back a question reaches on Core.** InfluxDB 3 Core writes a
+table's data in files of ten minutes of its time each and reads at most
+432 files in one query (`--query-file-limit`): about three days of a
+table. A question over more of it (a count over all time, a chart by
+month) is refused with a message saying to filter it to a shorter time
+or raise the limit. Raising it makes such questions work, more slowly;
+InfluxDB 3 Enterprise compacts files and has no such limit.
+
 **InfluxQL.** A question written by hand may be in InfluxQL instead of
 SQL (its `language` is `influxql`). Novi runs `SELECT` and `SHOW`
 statements, one at a time. Variables are value tags (`{{host}}`), sent as

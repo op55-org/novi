@@ -1,3 +1,5 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { valueAt } from "@novi/core";
 import { describe, expect, inject, it } from "vitest";
 import {
@@ -283,6 +285,56 @@ describe("an InfluxQL plan's schema", () => {
     ]);
     expect(planSchema("ProjectionExec: expr=[a]")).toBeUndefined();
     expect(planSchema(plan("time:timestamp"))).toBeUndefined();
+  });
+});
+
+describe("InfluxDB's refusals", () => {
+  it("says what to do when a question reaches more files than InfluxDB 3 Core reads at once", async () => {
+    // A server that answers as Core does, and refuses every statement with Core's file limit.
+    const fake = http.createServer((request, response) => {
+      if (request.url === "/ping") {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ product_name: "InfluxDB 3 Core", version: "3.12.3" }));
+        return;
+      }
+      request.resume();
+      request.on("end", () => {
+        response.statusCode = 500;
+        response.end(
+          "External error: Query would scan 432 Parquet files, exceeding the file limit. InfluxDB 3 Core caps file access to prevent performance degradation and memory issues.",
+        );
+      });
+    });
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve));
+    const { port } = fake.address() as AddressInfo;
+    const connection = await influxdbDriver().connect(
+      { host: "127.0.0.1", port, database: "sensors", token: "apiv3_x", tls: "disable" },
+      createConnectContext(),
+    );
+    try {
+      const error = await connection
+        .run(
+          { kind: "sql", text: "SELECT count(*) FROM cpu", params: [], kinds: [] },
+          {
+            runId: "0193a000-0000-7000-8000-00000000f11e",
+            signal: new AbortController().signal,
+            timeoutMs: 10_000,
+          },
+        )
+        .then(
+          () => null,
+          (failure: unknown) => failure as { code?: string; message: string },
+        );
+      expect(error).toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(
+          /Filter it to a shorter time, or ask an administrator to raise InfluxDB's --query-file-limit/,
+        ),
+      });
+    } finally {
+      await connection.close();
+      await new Promise((resolve) => fake.close(resolve));
+    }
   });
 });
 

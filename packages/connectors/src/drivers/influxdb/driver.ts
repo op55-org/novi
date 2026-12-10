@@ -996,6 +996,16 @@ function serverFailure(
       return unavailable("InfluxDB is too busy to take this query. Try again in a moment.");
     default:
       if (/only one InfluxQl statement per query/i.test(message)) return multipleStatements();
+      // InfluxDB 3 Core reads at most so many files in one query (432 unless
+      // started with --query-file-limit): files of ten minutes of a table's
+      // data each, so about three days of it.
+      if (/exceeding the file limit/i.test(message)) {
+        return new NoviError(
+          "query-failed",
+          "This question reaches more of the table's files than InfluxDB reads in one query: InfluxDB 3 Core reads about three days of a table by default. Filter it to a shorter time, or ask an administrator to raise InfluxDB's --query-file-limit.",
+          { details: { databaseMessage: message, reason: "file-limit" } },
+        );
+      }
       if (/Resources exhausted/i.test(message)) {
         return new NoviError(
           "query-failed",
