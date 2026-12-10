@@ -1,9 +1,10 @@
 # Writing SQL on a new installation, as an administrator: a query with a
 # value tag in an optional clause and a field filter, written with
-# completion; left and entered by keyboard; run; a mistake in the
-# database's own words, and its fix; a chart; saved where everyone can
-# open it; put on a new dashboard, whose date filter wires itself to the
-# field filter and is set; and the data a new question starts from. Then
+# completion; left and entered by keyboard; run; a clause left open, which
+# Novi names; a mistake in the database's own words, and its fix; a chart;
+# saved where everyone can open it; put on a new dashboard, whose date
+# filter wires itself to the field filter and is set; and the data a new
+# question starts from. Then
 # Sam, who may not write SQL, opens the question: its answer and its
 # controls, and its SQL only to read.
 # Prepared by sql-prepare.mjs (Sam).
@@ -43,12 +44,21 @@
   click=role=button[name="Run" s]
   expect=role=grid
   expect=text=Ran now
+  scroll=role=grid
   wait=300
   shot=05-answer
+  # A clause left open: Novi says so under the editor before anything runs.
+  fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}} GROUP BY status ORDER BY orders DESC
+  expect=role=list[name="Problems"] >> text=Error:
+  scroll=css=.cm-content
+  wait=300
+  shot=05b-problem
   # A mistake: the database's own words, for someone who may write SQL.
   fill=css=.cm-content::SELECT status, cont(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
+  expect-none=role=list[name="Problems"]
   click=role=button[name="Run" s]
   expect=role=alert >> text=no such function: cont
+  scroll=role=alert
   wait=300
   shot=06-error
   fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC

@@ -543,8 +543,8 @@ export function SqlWorkspace({
         )}
       </p>
       <div className="sql-workspace__body" data-side={side ? "" : undefined}>
-        <div className="sql-workspace__editor">
-          {editorView}
+        <div className="sql-workspace__main">
+          <div className="sql-workspace__editor">{editorView}</div>
           {textProblems.length > 0 ? (
             <ul
               className="question-problems sql-workspace__problems"
