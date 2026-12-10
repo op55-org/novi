@@ -1,0 +1,521 @@
+import "./sql.css";
+import {
+  type DatasourceSummary,
+  type DownloadFormat,
+  isNoviError,
+  type NativeQuery,
+  type Parameter,
+  type ParameterValue,
+  type ParameterValues,
+  type Visualization as StoredVisualization,
+  type TemplateTag,
+} from "@novi/core";
+import { textPlace } from "@novi/query";
+import { Play, TableProperties, X } from "lucide-react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { PHONE, useMediaQuery } from "../../../app/media.ts";
+import { t } from "../../../i18n/index.ts";
+import {
+  Button,
+  Dialog,
+  IconButton,
+  isMac,
+  LinkButton,
+  Loading,
+  Select,
+  Skeleton,
+} from "../../../ui/index.ts";
+import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
+import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
+import { ResultArea } from "../result/ResultArea.tsx";
+import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
+import type { EditorHandle } from "./CodeEditor.tsx";
+import { TableList } from "./Reference.tsx";
+import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
+import { nameInSql, tableInSql, tagsInText } from "./syntax.ts";
+import { TagSettings } from "./TagSettings.tsx";
+import { followText, neededTags, tagParameter, valuesFor } from "./tags.ts";
+
+/** CodeMirror and what it needs load when a SQL query is first opened. */
+const CodeEditor = lazy(() => import("./CodeEditor.tsx"));
+
+/**
+ * Writing SQL: the data source, the editor, Run, the tags beside the
+ * editor, their controls above the answer, and the answer. Nothing runs
+ * until Run (or Ctrl or Cmd and Enter) asks, but a saved question opened
+ * as saved, which runs as it does for anyone. With text selected, the
+ * selection runs.
+ *
+ * The editor holds the text as it is typed, with the tags found in it; the
+ * draft takes the text when typing rests, when it runs, and when the
+ * editor is left, so a reload, Undo, and the address follow it.
+ */
+export interface SqlWorkspaceProps {
+  /** The draft's query. */
+  query: NativeQuery;
+  /** Changes the draft's query; `merge` joins it to the step before of the same kind. */
+  onQuery: (query: NativeQuery, merge?: string) => void;
+  /** Whether the person may change the SQL and its tags here. */
+  editable: boolean;
+  /** The query's data source, as the person sees it. */
+  source: DatasourceSummary;
+  /** The sources the person may write SQL on, for a query to move to. */
+  writable: readonly DatasourceSummary[];
+  runner: QuestionRunner;
+  snapshot: RunSnapshot;
+  /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
+  savedRequest: RunRequest | null;
+  values: ParameterValues;
+  onValues: (values: ParameterValues) => void;
+  visualization: StoredVisualization;
+  onVisualizationChange?:
+    | ((visualization: StoredVisualization, merge?: string) => void)
+    | undefined;
+  /** The question's name: the answer's accessible name. */
+  label: string;
+  onDownload: (request: RunRequest, format: DownloadFormat) => void;
+  /** The report's zone, the one answers are in. */
+  timeZone: string;
+}
+
+/** How long typing rests before the draft takes the text, in milliseconds. */
+const TEXT_REST_MS = 300;
+/** A pause in typing this long starts a new step of the page's Undo, in milliseconds. */
+const NEW_STEP_MS = 2000;
+
+/** What the page holds for a run, as one key: the text, its tags, and their values. */
+const pageKey = (text: string, tags: readonly TemplateTag[], values: ParameterValues) =>
+  JSON.stringify([text, tags, values]);
+
+/** A run the person asked for, and the page it was asked from. */
+interface Ran {
+  key: string;
+  request: RunRequest;
+  /** Where the text it ran starts in the editor: a selection's start, or 0. */
+  from: number;
+}
+
+export function SqlWorkspace({
+  query,
+  onQuery,
+  editable,
+  source,
+  writable,
+  runner,
+  snapshot,
+  savedRequest,
+  values,
+  onValues,
+  visualization,
+  onVisualizationChange,
+  label,
+  onDownload,
+  timeZone,
+}: SqlWorkspaceProps) {
+  const phone = useMediaQuery(PHONE);
+  const syntax = source.syntax;
+  const catalog = useSqlCatalog(source.id);
+  const editor = useRef<EditorHandle | null>(null);
+  const descriptionId = useId();
+  const [reference, setReference] = useState(false);
+  const [selected, setSelected] = useState(false);
+
+  // -- The text as typed, and the draft following it --
+  const [text, setText] = useState(query.text);
+  const held = useRef({ text: query.text, sent: query.text });
+  // The draft's text changed by the page (Undo, back, another source): the editor takes it.
+  if (query.text !== held.current.sent) {
+    held.current = { text: query.text, sent: query.text };
+    if (text !== query.text) setText(query.text);
+  }
+  const found = useMemo(() => (syntax ? tagsInText(text, syntax) : null), [text, syntax]);
+  const tags = useMemo(
+    () => (found ? followText(query.tags, found.names) : query.tags),
+    [found, query.tags],
+  );
+  const latest = useRef({ query, tags, onQuery });
+  latest.current = { query, tags, onQuery };
+  const step = useRef({ at: 0, count: 0 });
+  /** Gives the draft the text as typed, with the tags it holds. */
+  const flush = useCallback(() => {
+    const { query: drafted, tags: found, onQuery: change } = latest.current;
+    const now = held.current.text;
+    if (now === drafted.text && found === drafted.tags) return;
+    held.current.sent = now;
+    const at = Date.now();
+    if (at - step.current.at > NEW_STEP_MS) step.current.count += 1;
+    step.current.at = at;
+    change({ ...drafted, text: now, tags: found }, `text:${step.current.count}`);
+  }, []);
+  useEffect(() => {
+    if (text === query.text && tags === query.tags) return;
+    const timer = window.setTimeout(flush, TEXT_REST_MS);
+    return () => window.clearTimeout(timer);
+  }, [text, tags, query.text, query.tags, flush]);
+  // Leaving the page, or the tab, keeps what was typed.
+  useEffect(() => {
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [flush]);
+  const onText = useCallback((next: string) => {
+    held.current.text = next;
+    setText(next);
+  }, []);
+  const onTag = (tag: TemplateTag) => {
+    held.current.sent = held.current.text;
+    onQuery({
+      ...query,
+      text: held.current.text,
+      tags: tags.map((each) => (each.name === tag.name ? tag : each)),
+    });
+  };
+
+  // -- Running --
+  const live: NativeQuery = useMemo(() => ({ ...query, text, tags }), [query, text, tags]);
+  const key = pageKey(text, tags, values);
+  const [ran, setRan] = useState<Ran | null>(null);
+  // What the page asks now: the saved question as saved, the last run while nothing has
+  // changed since (a selection's included), or the text as it stands.
+  const request: RunRequest | null =
+    ran !== null && ran.key === key
+      ? ran.request
+      : (savedRequest ?? { kind: "query", query: live, parameters: valuesFor(live, values) });
+  const canRun = text.trim() !== "";
+  const run = (withValues: ParameterValues = values) => {
+    if (!editable) return;
+    const chosen = editor.current?.selection();
+    flush();
+    if (chosen === null || chosen === undefined) {
+      if (text.trim() === "") return;
+      const next: RunRequest =
+        savedRequest && withValues === values
+          ? savedRequest
+          : { kind: "query", query: live, parameters: valuesFor(live, withValues) };
+      setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
+      runner.run(next);
+      return;
+    }
+    if (!syntax) return;
+    const names = new Set(tagsInText(chosen.text, syntax).names);
+    const part: NativeQuery = {
+      ...live,
+      text: chosen.text,
+      tags: tags.filter((tag) => names.has(tag.name)),
+    };
+    const next: RunRequest = {
+      kind: "query",
+      query: part,
+      parameters: valuesFor(part, withValues),
+    };
+    setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen.from });
+    runner.run(next);
+  };
+  const runLatest = useRef(run);
+  runLatest.current = run;
+  const onRun = useCallback(() => runLatest.current(), []);
+
+  // A tag's value applied runs the query with it; the saved question as saved runs by itself.
+  const applyValue = (parameter: Parameter, value: ParameterValue | undefined) => {
+    const next: ParameterValues = { ...values };
+    if (value === undefined) delete next[parameter.id];
+    else next[parameter.id] = value;
+    onValues(next);
+    if (!savedRequest && ran !== null) run(next);
+  };
+
+  // -- An error, and the place it names --
+  const failure = snapshot.run?.status === "failed" ? snapshot.run.error : undefined;
+  const place = useMemo(() => {
+    if (!isNoviError(failure)) return null;
+    const details = failure.details ?? {};
+    const position = typeof details.position === "number" ? details.position : undefined;
+    const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
+    const path = diagnostics
+      .map((each) =>
+        typeof each === "object" && each !== null && "path" in each ? String(each.path) : "",
+      )
+      .map(textPlace)
+      .find((at) => at !== undefined);
+    const at = position ?? path;
+    if (at === undefined) return null;
+    // A place in what ran: in the editor, from where that text starts.
+    return { at: at + (ran?.from ?? 0) };
+  }, [failure, ran]);
+  const errorView =
+    failure !== undefined && editable ? (
+      <RunError
+        error={failure}
+        onGoTo={place && editable ? () => editor.current?.goTo(place.at) : undefined}
+      />
+    ) : undefined;
+
+  // -- The controls of the tags --
+  const parameters = useMemo(() => {
+    const needed = neededTags(tags, found?.uses ?? []);
+    return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
+  }, [tags, found]);
+  // A run refused for a tag's value opens that tag's control.
+  const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  useEffect(() => {
+    if (!isNoviError(failure)) return;
+    const diagnostics = Array.isArray(failure.details?.diagnostics)
+      ? failure.details.diagnostics
+      : [];
+    for (const each of diagnostics) {
+      const path =
+        typeof each === "object" && each !== null && "path" in each ? String(each.path) : "";
+      const tag = /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1];
+      if (tag && tags.some((candidate) => candidate.name === tag)) {
+        setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+        return;
+      }
+    }
+  }, [failure]);
+  const sourceFor = useValuesSources(source.id, tags);
+  const current = answersRequest(snapshot, request);
+
+  const describedBy = descriptionId;
+  const editorView = syntax ? (
+    <Suspense
+      fallback={
+        <Loading label={t("Loading the editor")}>
+          <Skeleton height={200} />
+        </Loading>
+      }
+    >
+      <CodeEditor
+        text={text}
+        onText={onText}
+        onSelected={setSelected}
+        onRun={onRun}
+        syntax={syntax}
+        catalog={catalog}
+        label={t("SQL")}
+        describedBy={describedBy}
+        placeholder={t("Write a query, then {keys} to run it", {
+          keys: isMac() ? "⌘ Enter" : "Ctrl Enter",
+        })}
+        readOnly={!editable}
+        problem={place}
+        handle={editor}
+      />
+    </Suspense>
+  ) : (
+    <pre className="sql-editor__text">{text}</pre>
+  );
+
+  const referenceList = (
+    <TableList
+      datasourceId={source.id}
+      label={t("Tables")}
+      onTable={(table) => {
+        if (syntax) editor.current?.insert(tableInSql(table, syntax));
+        if (phone) setReference(false);
+      }}
+      onField={(_table, field) => {
+        if (syntax) editor.current?.insert(nameInSql(field.name, syntax));
+        if (phone) setReference(false);
+      }}
+    />
+  );
+  let side: ReactNode = null;
+  if (reference && !phone) {
+    side = (
+      <aside className="sql-workspace__side" aria-label={t("Tables")}>
+        <div className="sql-workspace__side-header">
+          <h2>{t("Tables")}</h2>
+          <IconButton
+            size="compact"
+            variant="quiet"
+            label={t("Close {panel}", { panel: t("Tables") })}
+            icon={<X />}
+            onClick={() => setReference(false)}
+          />
+        </div>
+        {referenceList}
+      </aside>
+    );
+  } else if (tags.length > 0) {
+    side = (
+      <aside className="sql-workspace__side" aria-label={t("Variables")}>
+        <TagSettings
+          datasourceId={source.id}
+          tags={tags}
+          onChange={onTag}
+          timeZone={timeZone}
+          editable={editable}
+        />
+      </aside>
+    );
+  }
+
+  const filterBar = (
+    <FilterBar
+      parameters={parameters}
+      values={values}
+      onChange={applyValue}
+      onReset={() => {
+        onValues({});
+        if (!savedRequest && ran !== null) run({});
+      }}
+      sourceFor={sourceFor}
+      opened={opened}
+      editing={false}
+      timeZone={timeZone}
+    />
+  );
+  // Before anything has run, one line; afterwards, the question page's answer.
+  const answer =
+    snapshot.run === null && !snapshot.cancelled && !savedRequest ? (
+      <NotRun />
+    ) : (
+      <ResultArea
+        snapshot={snapshot}
+        runner={runner}
+        request={request}
+        query={live}
+        visualization={visualization}
+        onVisualizationChange={onVisualizationChange}
+        label={label}
+        tableFirst
+        onDownload={
+          current && snapshot.answers
+            ? (format) => {
+                if (snapshot.answers) onDownload(snapshot.answers, format);
+              }
+            : undefined
+        }
+        notice={errorView}
+      />
+    );
+  // Someone who may see the question and not write its SQL: its controls and its answer.
+  if (!editable) {
+    return (
+      <div className="sql-workspace">
+        {filterBar}
+        {answer}
+      </div>
+    );
+  }
+
+  return (
+    <div className="sql-workspace">
+      <div className="sql-workspace__bar">
+        {writable.length > 1 ? (
+          <Select
+            size="compact"
+            value={source.id}
+            aria-label={t("Data source")}
+            onValueChange={(id) => {
+              if (id !== source.id) {
+                held.current.sent = held.current.text;
+                onQuery({ ...query, datasourceId: id, text: held.current.text, tags });
+              }
+            }}
+            options={writable.map((each) => ({ value: each.id, label: each.name }))}
+          />
+        ) : (
+          <span className="sql-workspace__source">{source.name}</span>
+        )}
+        <span className="sql-workspace__grow" />
+        <Button
+          size="compact"
+          variant={reference ? "secondary" : "quiet"}
+          icon={<TableProperties aria-hidden />}
+          aria-pressed={phone ? undefined : reference}
+          aria-haspopup={phone ? "dialog" : undefined}
+          onClick={() => setReference(!reference)}
+        >
+          {t("Tables")}
+        </Button>
+        <Button
+          size="compact"
+          variant="primary"
+          icon={<Play aria-hidden />}
+          disabled={!canRun}
+          aria-keyshortcuts={isMac() ? "Meta+Enter" : "Control+Enter"}
+          onClick={() => run()}
+        >
+          {selected ? t("Run selection") : t("Run")}
+        </Button>
+      </div>
+      <p className="visually-hidden" id={descriptionId}>
+        {t(
+          "Tab indents. To leave the editor, press Escape and then Tab. {keys} runs the query, or the text selected.",
+          { keys: isMac() ? "Command Enter" : "Control Enter" },
+        )}
+      </p>
+      <div className="sql-workspace__body" data-side={side ? "" : undefined}>
+        <div className="sql-workspace__editor">{editorView}</div>
+        {side}
+      </div>
+      {phone ? (
+        <Dialog open={reference} onOpenChange={setReference} title={t("Tables")}>
+          {referenceList}
+        </Dialog>
+      ) : null}
+      {filterBar}
+      {answer}
+    </div>
+  );
+}
+
+/** Where the values of each field filter's control come from: its field's values. */
+function useValuesSources(
+  datasourceId: string,
+  tags: readonly TemplateTag[],
+): (parameter: Parameter) => ValuesSource | null {
+  const filters = tags.filter(
+    (tag): tag is TemplateTag & { field: NonNullable<TemplateTag["field"]> } =>
+      tag.kind === "field-filter" && tag.field !== undefined,
+  );
+  const named: NamedField[] = filters.map(({ field }) => ({
+    schema: field.schema,
+    table: field.table,
+    column: field.column,
+  }));
+  const found = useNamedFields(datasourceId, named);
+  const sources = new Map(
+    filters.map((tag, index) => [tag.name, fieldValuesSource(found[index]?.field)]),
+  );
+  const key = filters.map((tag, index) => `${tag.name}:${found[index]?.field?.id ?? ""}`).join(",");
+  return useCallback((parameter: Parameter) => sources.get(parameter.id) ?? null, [key]);
+}
+
+/** Before the first run: one line. */
+function NotRun() {
+  return <p className="sql-workspace__idle">{t("Run the query to see its answer.")}</p>;
+}
+
+/**
+ * A run that failed, in the server's words: Novi's message, and, for
+ * someone who may write SQL here, the database's own, as text. Where the
+ * error names a place, a link goes there.
+ */
+function RunError({ error, onGoTo }: { error: unknown; onGoTo: (() => void) | undefined }) {
+  const message = error instanceof Error ? error.message : String(error);
+  const database =
+    isNoviError(error) && typeof error.details?.databaseMessage === "string"
+      ? error.details.databaseMessage
+      : undefined;
+  return (
+    <div className="sql-error" role="alert">
+      <p className="sql-error__message">{message}</p>
+      {database ? <pre className="sql-error__database">{database}</pre> : null}
+      {onGoTo ? <LinkButton onClick={onGoTo}>{t("Go to the place in the SQL")}</LinkButton> : null}
+    </div>
+  );
+}

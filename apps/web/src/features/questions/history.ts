@@ -1,14 +1,15 @@
-import type { StructuredQuery, Visualization } from "@novi/core";
+import type { NativeQuery, StructuredQuery, Visualization } from "@novi/core";
 import type { DroppedPart, EditResult } from "@novi/query";
 import { keepFieldChangesSince } from "../../app/drafts.ts";
 import type { QuestionDraft } from "./draft.ts";
 
 /**
- * The question being edited, with undo and redo. Every change to what it
- * asks is one of `@novi/query`'s edits, applied here to the present draft;
- * the edit's result says what it dropped or why it was refused, which the
- * page shows. Changes of a visualization's settings made one after another
- * (typing a title, dragging a number) are one step.
+ * The question being edited, with undo and redo. Every change to what a
+ * built question asks is one of `@novi/query`'s edits, applied here to the
+ * present draft; the edit's result says what it dropped or why it was
+ * refused, which the page shows. A question written in SQL changes by its
+ * text and its tags' settings. Changes made one after another of one kind
+ * (typing a title, dragging a number, writing SQL) are one step.
  *
  * Each step is a whole draft, with the revision it was started from: an
  * edit keeps the present's revision, and undo, redo, back, and forward
@@ -33,8 +34,10 @@ export type EditNotice =
   | { kind: "refused"; reason: string };
 
 export type EditorAction =
-  /** One of the query library's edits, applied to the present query. */
+  /** One of the query library's edits, applied to the present query when it is built. */
   | { type: "edit"; edit: (query: StructuredQuery) => EditResult }
+  /** SQL written or its tags set; `merge` joins it to the step before of the same kind. */
+  | { type: "sql"; query: NativeQuery; merge?: string | undefined }
   /** The visualization chosen or its settings; `merge` joins it to the step before of the same kind. */
   | { type: "visualization"; visualization: Visualization; merge?: string }
   | { type: "undo" }
@@ -73,6 +76,7 @@ function step(state: EditorState, present: QuestionDraft, notice: EditNotice | n
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
     case "edit": {
+      if (state.present.query.type !== "structured") return state;
       const result = action.edit(state.present.query);
       if (result.refused !== undefined) {
         return { ...state, notice: { kind: "refused", reason: result.refused }, merging: null };
@@ -81,6 +85,14 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       const notice: EditNotice | null =
         result.dropped.length > 0 ? { kind: "dropped", parts: result.dropped } : null;
       return step(state, { ...state.present, query: result.query }, notice);
+    }
+    case "sql": {
+      if (state.present.query.type !== "native") return state;
+      const present = { ...state.present, query: action.query };
+      if (action.merge !== undefined && state.merging === action.merge) {
+        return { ...state, present, notice: null };
+      }
+      return { ...step(state, present, null), merging: action.merge ?? null };
     }
     case "visualization": {
       const present = { ...state.present, visualization: action.visualization };

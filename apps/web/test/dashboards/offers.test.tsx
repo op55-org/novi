@@ -124,7 +124,9 @@ describe("what a card's answer offers", () => {
     const q = (tab.router.state.location.search as { q?: string }).q ?? "";
     const opened = readDraftAddress(tab.keep, q);
     if (opened.kind !== "draft") throw new Error(`The drill opened ${opened.kind}.`);
-    const filters = JSON.stringify(opened.draft.query.stages.flatMap((stage) => stage.filters));
+    const drilled = opened.draft.query;
+    if (drilled.type !== "structured") throw new Error("The drill opened SQL.");
+    const filters = JSON.stringify(drilled.stages.flatMap((stage) => stage.filters));
     expect(filters).toContain(JSON.stringify(bigOnly));
     expect(filters).toContain('"Paid"');
   });

@@ -1,0 +1,518 @@
+/*
+ * Writing SQL (docs/design.md): the data source and Run over the editor,
+ * the tags' settings or the reference of tables beside it when there are
+ * any or it is asked for, then the tags' controls and the answer. The
+ * editor is CodeMirror's: its own base theme comes with the page's nonce,
+ * and everything it looks like here is this stylesheet, by the classes
+ * CodeMirror gives its parts and `classHighlighter` gives the SQL's words.
+ */
+
+.sql-workspace {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.sql-workspace__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sql-workspace__source {
+  color: var(--ink-2);
+}
+
+.sql-workspace__grow {
+  flex: 1 1 0;
+}
+
+.sql-workspace__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.sql-workspace__body[data-side] {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+}
+
+@media (max-width: 1023px) {
+  .sql-workspace__body[data-side] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * The editor: a frame around the text, which the person may make taller.
+ * Its height is the browser's own resizing, not a style the app writes.
+ */
+.sql-workspace__editor {
+  display: flex;
+  min-width: 0;
+  height: 240px;
+  min-height: 120px;
+  max-height: 80vh;
+  overflow: hidden;
+  resize: vertical;
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.sql-workspace__editor:focus-within {
+  border-color: var(--line);
+  box-shadow: var(--focus-ring);
+}
+
+.sql-editor__code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sql-editor__code .cm-editor {
+  height: 100%;
+  background: var(--stone-1);
+  color: var(--ink);
+  font: var(--text-code);
+}
+
+.sql-editor__code .cm-editor.cm-focused {
+  outline: none;
+}
+
+.sql-editor__code .cm-scroller {
+  font: var(--text-code);
+  line-height: 20px;
+}
+
+.sql-editor__code .cm-content {
+  padding: var(--space-2) 0;
+  caret-color: var(--ink);
+}
+
+.sql-editor__code .cm-editor .cm-cursor,
+.sql-editor__code .cm-editor .cm-dropCursor {
+  border-left-color: var(--ink);
+}
+
+.sql-editor__code .cm-gutters {
+  background: var(--stone-1);
+  border-right: 0;
+  color: var(--ink-3);
+}
+
+.sql-editor__code .cm-editor .cm-placeholder {
+  color: var(--ink-3);
+}
+
+.sql-editor__code .cm-editor .cm-selectionBackground,
+.sql-editor__code .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground,
+.sql-editor__code .cm-editor .cm-content ::selection {
+  background: var(--bay-wash);
+}
+
+.sql-editor__code .cm-editor .cm-matchingBracket {
+  background: var(--stone-2);
+  color: inherit;
+  outline: 1px solid var(--line);
+}
+
+/* The words of SQL: keywords in bay, the rest quiet. The data is the color, not the code. */
+.sql-editor__code .tok-keyword {
+  color: var(--bay);
+  font-weight: 650;
+}
+
+.sql-editor__code .tok-string,
+.sql-editor__code .tok-string2 {
+  color: var(--success);
+}
+
+.sql-editor__code .tok-number,
+.sql-editor__code .tok-bool,
+.sql-editor__code .tok-null {
+  color: var(--bay-strong);
+}
+
+.sql-editor__code .tok-comment {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.sql-editor__code .tok-typeName,
+.sql-editor__code .tok-operator,
+.sql-editor__code .tok-punctuation {
+  color: var(--ink-2);
+}
+
+/* A tag, read as the server reads it: marked as the sentence marks a part. */
+.sql-editor__code .sql-editor__tag {
+  background: var(--mimosa-wash);
+  border-bottom: 2px solid var(--mimosa);
+  color: var(--ink);
+}
+
+.sql-editor__code .sql-editor__tag .tok-keyword,
+.sql-editor__code .sql-editor__tag span {
+  color: var(--ink);
+  font-weight: 400;
+}
+
+/* The place an error names. Color is not the only sign: the error says it, with a link here. */
+.sql-editor__code .sql-editor__problem {
+  text-decoration: underline wavy var(--danger);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+.sql-editor__text {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  font: var(--text-code);
+  white-space: pre-wrap;
+}
+
+/* What CodeMirror floats: completions, and the search panel at the top. */
+.sql-editor__code .cm-tooltip {
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink);
+}
+
+.sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 16em;
+  font: var(--text-code);
+}
+
+.sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 2px var(--space-2);
+}
+
+.sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--bay-wash);
+  color: var(--ink);
+}
+
+.sql-editor__code .cm-completionDetail {
+  margin-left: var(--space-2);
+  color: var(--ink-2);
+  font-style: normal;
+}
+
+.sql-editor__code .cm-completionMatchedText {
+  text-decoration: none;
+  font-weight: 650;
+}
+
+.sql-editor__code .cm-completionInfo {
+  padding: var(--space-1) var(--space-2);
+  font: var(--text-small);
+}
+
+.sql-editor__code .cm-panels {
+  background: var(--stone-0);
+  color: var(--ink);
+}
+
+.sql-editor__code .cm-panels-top {
+  border-bottom: 1px solid var(--line);
+}
+
+.sql-editor__code .cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
+  font: var(--text-small);
+}
+
+.sql-editor__code .cm-panel.cm-search br {
+  display: none;
+}
+
+.sql-editor__code .cm-textfield {
+  height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.sql-editor__code .cm-button {
+  height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  background: transparent;
+  background-image: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.sql-editor__code .cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-2);
+}
+
+.sql-editor__code .cm-panel.cm-search [name="close"] {
+  color: var(--ink-2);
+}
+
+.sql-editor__code .cm-searchMatch {
+  background: var(--mimosa-wash);
+  outline: 1px solid var(--mimosa);
+}
+
+.sql-editor__code .cm-searchMatch-selected {
+  background: var(--mimosa);
+  color: var(--ink);
+}
+
+/* Beside the editor: the tags' settings, or the reference of tables. */
+.sql-workspace__side {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  max-height: 80vh;
+  overflow: auto;
+}
+
+.sql-workspace__side-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sql-workspace__side-header h2 {
+  margin: 0;
+  font: var(--text-heading);
+}
+
+.sql-tags {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sql-tags__tag + .sql-tags__tag {
+  border-top: 1px solid var(--line);
+}
+
+.sql-tags__head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-1);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sql-tags__head:hover {
+  background: var(--stone-2);
+}
+
+.sql-tags__head:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.sql-tags__head > svg {
+  width: 16px;
+  height: 16px;
+  align-self: center;
+  color: var(--ink-2);
+}
+
+.sql-tags__label {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-tags__name {
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--text-small);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-tags__summary {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.sql-tags__panel {
+  padding: 0 var(--space-1) var(--space-3) calc(16px + var(--space-2) + var(--space-1));
+}
+
+.sql-tags__form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.sql-tags__fields {
+  width: min(360px, calc(100vw - var(--space-4)));
+  max-height: min(420px, 70vh);
+  overflow: auto;
+}
+
+/* The tables of a source, each opening to its fields. */
+.sql-tables {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sql-tables__list,
+.sql-tables__fields {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sql-tables__fields {
+  padding-left: var(--space-5);
+}
+
+.sql-tables__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sql-tables__toggle,
+.sql-tables__name,
+.sql-tables__field {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sql-tables__toggle {
+  justify-content: center;
+  width: 28px;
+  color: var(--ink-2);
+}
+
+.sql-tables__toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sql-tables__name,
+.sql-tables__field {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-tables__field {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.sql-tables__type {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--text-small);
+}
+
+.sql-tables__toggle:hover,
+.sql-tables__name:hover,
+.sql-tables__field:hover {
+  background: var(--stone-2);
+}
+
+.sql-tables__toggle:focus-visible,
+.sql-tables__name:focus-visible,
+.sql-tables__field:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.sql-tables__none {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* Before the first run. */
+.sql-workspace__idle {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* A run that failed: Novi's words, then the database's own, as text, at the top of the answer. */
+.sql-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--danger-wash);
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+
+.sql-error__message {
+  margin: 0;
+  color: var(--ink);
+}
+
+.sql-error__database {
+  max-width: 100%;
+  max-height: 30vh;
+  margin: 0;
+  overflow: auto;
+  color: var(--ink);
+  font: var(--text-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viz-state > .sql-error {
+  align-self: start;
+  justify-self: stretch;
+}

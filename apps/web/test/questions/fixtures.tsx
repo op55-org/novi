@@ -174,10 +174,12 @@ export function renderSentence(start: StructuredQuery = ordersQuery(), timeZone 
   let current = start;
   function Harness() {
     const [state, dispatch] = useReducer(editorReducer, draftOf(start), initialEditor);
-    current = state.present.query;
+    const query = state.present.query;
+    if (query.type !== "structured") throw new Error("The sentence edits built questions.");
+    current = query;
     return (
       <QuestionSentence
-        query={state.present.query}
+        query={query}
         metadata={metadata}
         timeZone={timeZone}
         onEdit={(edit: (query: StructuredQuery) => EditResult) => dispatch({ type: "edit", edit })}

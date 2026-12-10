@@ -487,6 +487,13 @@
   font: var(--text-small);
 }
 
+/* Beside "Edit as SQL": what the copy is. */
+.question-sql__copy {
+  margin: 0 auto 0 0;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 .question-sql__params {
   display: flex;
   flex-wrap: wrap;
