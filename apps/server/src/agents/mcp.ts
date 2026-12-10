@@ -5,6 +5,7 @@ import {
   McpServer,
   OAuthError,
   OAuthErrorCode,
+  type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 import {
   AGENT_SCOPES,
@@ -17,19 +18,22 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { RELEASE } from "../db/database.ts";
+import { BODY_CUT_SHORT, bodyText } from "../http/body.ts";
 import type { AppEnv } from "../http/router.ts";
 import {
+  actingThrough,
   clientName,
+  findLiveToken,
   invocationOf,
   PERSONAL_CLIENT_ID,
   touchAccessToken,
-  verifyAccessToken,
 } from "../identity/access-tokens.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { addressKey, type RateLimit, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { RequestInfo, Services } from "../services.ts";
-import { callTool } from "./registry.ts";
+import { type AnyTool, callTool, type ToolRegistry } from "./registry.ts";
+import { takeRequest } from "./requests.ts";
 import { readAgentSettings } from "./settings.ts";
 
 /**
@@ -45,19 +49,25 @@ import { readAgentSettings } from "./settings.ts";
  * 2. An `Origin` that is not the site's own: `403`, as the specification's
  *    guard against DNS rebinding asks.
  * 3. A bearer token, checked apart from sessions (no cookie is read): none,
- *    or one that is not a live token of an active person, gets `401` with
- *    the `WWW-Authenticate` challenge and nothing else.
- * 4. The SDK answers the protocol, offering the tools the token's scopes
+ *    or one that is not a live token, gets `401` with the
+ *    `WWW-Authenticate` challenge and nothing else.
+ * 4. The request counts against its token's and its person's requests a
+ *    minute (`takeRequest`), before its body is read: past either, `429`.
+ * 5. A token whose person may not act through it now: `401`, as in 3.
+ * 6. One JSON-RPC message, no batch, naming its revision (see below).
+ * 7. The SDK answers the protocol, offering the tools the token's scopes
  *    and the administrator's choice of what results may hold allow, and no
  *    others. Each call goes through `callTool`.
  *
  * Protocol revisions: 2026-07-28, and 2025-11-25 and 2025-06-18 served
  * statelessly; an older client is offered 2025-11-25 at `initialize`, and a
- * request naming a revision not spoken is refused with `400`.
+ * request naming a revision not spoken is refused with `400`, as is one
+ * that names none but `initialize`.
  *
  * Cancellation: a 2026 client ends the request, which aborts the call; a
  * 2025 client sends `notifications/cancelled`, which aborts the call of
- * that token and request id when it is running on the same server.
+ * that token and request id when it is running on the same server, and
+ * its going away does not.
  */
 
 /** The largest request body the endpoint reads. */
@@ -74,13 +84,70 @@ export const AGENT_TOKEN_PER_ADDRESS: RateLimit = {
   windowMs: 15 * 60_000,
 };
 
+/**
+ * Bodies of one token's requests read at once on one server. A body is
+ * read once the request has counted against the requests a minute; one
+ * that never finishes holds its connection until Node's bound on a
+ * request's arrival (`HTTP_TIMING` in `start.ts`), so a token holds at most
+ * these meanwhile.
+ */
+export const MCP_BODIES_AT_ONCE = 8;
+
 /** What a server built for one request knows of its caller. */
 interface Caller {
   subject: UserSubject & { invocation: Invocation };
   settings: AgentSettings;
   request: RequestInfo;
+  /** Whether the client's revision cancels a call by ending its request (`CANCELLED_BY_CLOSING`). */
+  closingCancels: boolean;
   /** Aborted when the client goes away. */
   signal: AbortSignal;
+}
+
+/**
+ * The revisions whose clients cancel a call by ending its request. The
+ * 2025 revisions say otherwise (2025-11-25 and 2025-06-18, Transports,
+ * "Sending Messages to the Server": "Disconnection SHOULD NOT be
+ * interpreted as the client cancelling its request. To cancel, the client
+ * SHOULD explicitly send an MCP `CancelledNotification`."); 2026-07-28
+ * ("Sending Messages"): "on Streamable HTTP, closing the SSE response
+ * stream is itself the cancellation signal".
+ */
+const CANCELLED_BY_CLOSING = new Set<string>(["2026-07-28"]);
+
+/** A tool's schemas as the SDK takes them: JSON Schemas made once, the input judged by `callTool`. */
+interface SdkSchemas {
+  input: StandardSchemaWithJSON;
+  output: StandardSchemaWithJSON;
+}
+
+/**
+ * A tool's schemas for the SDK: its JSON Schemas as the registry keeps them
+ * (so a list of tools converts nothing), and its input passed to
+ * `callTool` as it came, which parses it and counts a call refused for its
+ * input against the budgets as every other.
+ */
+function sdkSchemas(tools: ToolRegistry, tool: AnyTool): SdkSchemas {
+  const json = tools.jsonSchemas(tool);
+  const output: StandardSchemaWithJSON = tool.output;
+  return {
+    input: {
+      "~standard": {
+        version: 1,
+        vendor: "novi",
+        validate: (value: unknown) => ({ value }),
+        jsonSchema: { input: () => json.input, output: () => json.input },
+      },
+    },
+    output: {
+      "~standard": {
+        version: 1,
+        vendor: "novi",
+        validate: (value: unknown, options) => output["~standard"].validate(value, options),
+        jsonSchema: { input: () => json.output, output: () => json.output },
+      },
+    },
+  };
 }
 
 /** What the model is told about the server, once, as the protocol's instructions. */
@@ -156,6 +223,15 @@ const parseError = () =>
     { status: 400 },
   );
 
+/** A JSON-RPC invalid request, with no `id`, as the transports answer a body they cannot take. */
+const invalidRequest = (message: string) =>
+  Response.json({ jsonrpc: "2.0", error: { code: -32600, message }, id: null }, { status: 400 });
+
+/** Whether a body is an `initialize` request, the one a 2025 client sends before it has a revision. */
+function isInitialize(body: unknown): boolean {
+  return z.object({ method: z.literal("initialize") }).safeParse(body).success;
+}
+
 /** Mounts `/mcp` and its metadata on the app; returns what stops it. */
 export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Promise<void> } {
   const addresses = mcpAddresses(services.config.site.origin);
@@ -167,6 +243,18 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
    * server finds nothing, and the call runs to its end or its time limit.
    */
   const running = new Map<string, Set<AbortController>>();
+  /** Bodies being read on this server, by token (`MCP_BODIES_AT_ONCE`). */
+  const reading = new Map<string, number>();
+  /** Each tool's schemas for the SDK, made once. */
+  const schemas = new Map<AnyTool, SdkSchemas>();
+  const schemasOf = (tool: AnyTool) => {
+    let made = schemas.get(tool);
+    if (!made) {
+      made = sdkSchemas(services.tools, tool);
+      schemas.set(tool, made);
+    }
+    return made;
+  };
 
   const handler = createMcpHandler(
     ({ authInfo }) => {
@@ -184,13 +272,14 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       if (!caller) return server;
       const { subject, settings } = caller;
       for (const tool of services.tools.available(subject.invocation, settings.results)) {
+        const { input, output } = schemasOf(tool);
         server.registerTool(
           tool.name,
           {
             title: tool.title,
             description: tool.description,
-            inputSchema: tool.input,
-            outputSchema: tool.output,
+            inputSchema: input,
+            outputSchema: output,
             annotations: {
               title: tool.title,
               readOnlyHint: tool.effects.readOnly,
@@ -206,9 +295,10 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
             running.set(key, stops.add(stop));
             let outcome: Awaited<ReturnType<typeof callTool>>;
             try {
+              // The SDK closes the server built for a request, and with it the request's own
+              // signal, when the client goes away: for a 2025 client that is no cancellation.
               const signal = AbortSignal.any([
-                context.mcpReq.signal,
-                caller.signal,
+                ...(caller.closingCancels ? [context.mcpReq.signal, caller.signal] : []),
                 stop.signal,
                 services.pipeline.lifetime,
               ]);
@@ -241,6 +331,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
 
   /** Whether agents may connect now; read for every request, so turning them off is at once. */
   const settingsNow = () => readAgentSettings(services.db);
+  /** The settings read for a request by the first of its handlers, for the others. */
+  const settingsOf = new WeakMap<Request, AgentSettings>();
 
   /**
    * The challenge for a request without credentials (RFC 6750: no error
@@ -272,7 +364,9 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
   };
 
   app.use("/mcp", async (c, next) => {
-    if (!(await settingsNow()).enabled) return c.text("Not found", 404);
+    const settings = await settingsNow();
+    if (!settings.enabled) return c.text("Not found", 404);
+    settingsOf.set(c.req.raw, settings);
     return next();
   });
   app.use(
@@ -284,7 +378,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
   );
 
   app.all("/mcp", async (c) => {
-    const settings = await settingsNow();
+    const settings = settingsOf.get(c.req.raw) ?? (await settingsNow());
     const origin = c.req.header("origin");
     if (origin !== undefined && origin !== services.config.site.origin) {
       return c.text("Requests from other sites' pages are not accepted here.", 403);
@@ -292,18 +386,67 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer ([^\s]+)$/i.exec(header.trim());
     if (!match?.[1]) return challenge(c, null);
-    const verified = await verifyAccessToken(services, match[1]);
-    if (!verified)
-      return challenge(c, "The token is not valid: it may have expired or been revoked.");
+    const invalid = "The token is not valid: it may have expired or been revoked.";
+    const live = await findLiveToken(services, match[1]);
+    if (!live) return challenge(c, invalid);
+    // Counted before anything else is done for it, whatever it asks.
+    const refused = await takeRequest(services, settings, {
+      tokenId: live.id,
+      userId: live.userId,
+    });
+    if (refused) {
+      return c.text(
+        refused.whose === "token"
+          ? "Too many requests with this token in a minute. Wait, then try again."
+          : "Too many requests with this person's tokens in a minute. Wait, then try again.",
+        429,
+        { "Retry-After": String(refused.retryAfterSeconds) },
+      );
+    }
+    const verified = await actingThrough(services, live);
+    if (!verified) return challenge(c, invalid);
 
     let body: unknown;
     if (c.req.method === "POST") {
+      const held = reading.get(live.id) ?? 0;
+      if (held >= MCP_BODIES_AT_ONCE) {
+        return c.text("Too many requests with this token at once. Wait, then try again.", 429, {
+          "Retry-After": "1",
+        });
+      }
+      reading.set(live.id, held + 1);
+      let text: string | null;
       try {
-        body = JSON.parse(await c.req.text());
+        text = await bodyText(c);
+      } finally {
+        const left = (reading.get(live.id) ?? 1) - 1;
+        if (left > 0) reading.set(live.id, left);
+        else reading.delete(live.id);
+      }
+      if (text === null) return c.text(BODY_CUT_SHORT, 400);
+      try {
+        body = JSON.parse(text);
       } catch {
         return parseError();
       }
+      // 2025-06-18 and 2025-11-25 (Transports, "Sending Messages to the Server"): "The body of
+      // the POST request MUST be a single JSON-RPC request, notification, or response."
+      // 2026-07-28 ("Sending Messages"): "The body of the HTTP POST MUST be a single JSON-RPC
+      // request or notification."
+      if (Array.isArray(body)) {
+        return invalidRequest("Send one JSON-RPC message in each request: batches are not taken.");
+      }
+      // 2026-07-28 (Streamable HTTP, "Protocol Version Header"): "A server that does not support
+      // such clients [earlier than 2025-06-18] MUST reject a request without the header". A 2025
+      // client names its revision on every request after `initialize` (2025-11-25, Transports,
+      // "Protocol Version Header").
+      if (c.req.header("mcp-protocol-version") === undefined && !isInitialize(body)) {
+        return invalidRequest(
+          "Name the protocol revision in the MCP-Protocol-Version header: this server speaks 2025-06-18 and later.",
+        );
+      }
     }
+    const closingCancels = CANCELLED_BY_CLOSING.has(c.req.header("mcp-protocol-version") ?? "");
     const cancelled = cancelledRequest(body);
     if (cancelled !== null) {
       for (const stop of running.get(callKey(verified.row.id, cancelled)) ?? []) stop.abort();
@@ -323,7 +466,13 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     // The request log names the person, as it does for a session.
     c.set("auth", Promise.resolve({ subject, session: null }));
     const key = {};
-    callers.set(key, { subject, settings, request: c.get("request"), signal: c.req.raw.signal });
+    callers.set(key, {
+      subject,
+      settings,
+      request: c.get("request"),
+      closingCancels,
+      signal: c.req.raw.signal,
+    });
     const authInfo: AuthInfo = {
       // The token's id, never its text: nothing past this point needs the secret.
       token: verified.row.id,
@@ -338,6 +487,9 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       ...(body === undefined ? {} : { parsedBody: body }),
     });
   });
+
+  // Nothing is under the endpoint's path: never the app's page.
+  app.all("/mcp/*", (c) => c.text("Not found", 404));
 
   // RFC 9728: what this resource is and how tokens are sent. No authorization server is named yet:
   // tokens are personal, made in the app.

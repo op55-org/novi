@@ -49,7 +49,7 @@ import {
   templatePlace,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
-import { unseen } from "../access/checker.ts";
+import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
@@ -615,6 +615,17 @@ async function load(context: RunContext): Promise<void> {
     query = spec.source.query;
   }
 
+  // Whether the subject may use the source at all is decided before it is looked for: what is
+  // read of it (that it exists, its engine, what its engine takes) is told only to those who may.
+  // A saved question they may see names its source already, and is refused as before.
+  if (!(await scope.checker.hasAnyDataAccess(query.datasourceId))) {
+    throw spec.source.type === "question"
+      ? new NoviError(
+          "forbidden",
+          "You may see this question, but not the data it reads. Ask an administrator for access to the data.",
+        )
+      : unseenSource();
+  }
   const [source] = await services.db
     .select({
       id: dataSources.id,
@@ -627,7 +638,7 @@ async function load(context: RunContext): Promise<void> {
     })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
-  if (!source) throw new NoviError("not-found", "The data source this reads no longer exists.");
+  if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
   const driver = engine?.driver;
   context.datasource = {

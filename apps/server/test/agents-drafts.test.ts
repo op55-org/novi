@@ -9,10 +9,10 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readDraft } from "../src/agents/drafts.ts";
-import { revisions } from "../src/db/schema.ts";
+import { pruneDrafts, readDraft } from "../src/agents/drafts.ts";
+import { agentUsage, drafts, revisions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
@@ -227,25 +227,111 @@ describe("a question drafted and published", () => {
     await client.close();
   });
 
-  it("expires after a week", async () => {
+  it("is not published with a name the app does not save, kept from before the rule on names", async () => {
     const drafted = (await callOk(analyst, "draft_question", {
-      name: "Short-lived",
+      name: "Kept from before",
       query: byCountry(),
     })) as DraftAnswer;
-    // Past a week. Read without the route: the person's session would have ended too.
-    world.server.clock.advance(7 * 24 * 60 * 60_000 + 1);
+    const [row] = await world.server.services.db
+      .select()
+      .from(drafts)
+      .where(eq(drafts.id, drafted.draft.id));
+    // A name with a right-to-left override, as a draft saved before the rule could hold.
+    await world.server.services.db
+      .update(drafts)
+      .set({ document: { ...(row?.document as object), name: "Kept \u202Efrom before" } })
+      .where(eq(drafts.id, drafted.draft.id));
+    const refused = await callRefused(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "Publishes.",
+    });
+    expect(refused.error.code).toBe("invalid-request");
+    expect(JSON.stringify(refused)).toMatch(/right-to-left override/);
+  });
+
+  it("is removed when nobody opened it for 30 days, and kept 30 days from each opening", async () => {
+    const DAY = 24 * 60 * 60_000;
+    // A token that outlives the draft, to be told it is gone.
+    const lasting = await connect(
+      world.server,
+      (
+        await makeToken(world.clients.analyst, ["drafts:write", "content:publish"], {
+          expiresInDays: 90,
+        })
+      ).secret,
+    );
+    const drafted = (await callOk(lasting, "draft_question", {
+      name: "Short-lived",
+      query: byCountry(),
+    })) as DraftAnswer & { draft: { expiresAt: string } };
+    const opened = (await callOk(lasting, "draft_question", {
+      name: "Opened",
+      query: byCountry(),
+    })) as DraftAnswer & { draft: { expiresAt: string } };
+    const made = world.server.clock.now().getTime();
+    expect(Date.parse(drafted.draft.expiresAt)).toBe(made + 30 * DAY);
+    let moved = 0;
+    const advance = (ms: number) => {
+      world.server.clock.advance(ms);
+      moved += ms;
+    };
     try {
+      // Opened on its 29th day: kept 30 days from then. Read without the route, as the
+      // person's session would have ended in that time.
+      advance(29 * DAY);
+      const reopened = await readDraft(world.server.services, analystSubject, opened.draft.id);
+      expect(Date.parse(reopened.expiresAt)).toBe(made + 59 * DAY);
+      advance(DAY + 1);
       await expect(
         readDraft(world.server.services, analystSubject, drafted.draft.id),
       ).rejects.toMatchObject({ code: "not-found" });
-      const refused = await callRefused(analyst, "publish_draft", {
+      const refused = await callRefused(lasting, "publish_draft", {
         draftId: drafted.draft.id,
         change: "Late.",
       });
       expect(refused.error.code).toBe("not-found");
+      await pruneDrafts(world.server.services);
+      const kept = await world.server.services.db
+        .select({ id: drafts.id })
+        .from(drafts)
+        .where(inArray(drafts.id, [drafted.draft.id, opened.draft.id]));
+      expect(kept.map((row) => row.id)).toEqual([opened.draft.id]);
+      // 30 days after its opening, it goes too.
+      advance(29 * DAY);
+      await pruneDrafts(world.server.services);
+      const left = await world.server.services.db
+        .select({ id: drafts.id })
+        .from(drafts)
+        .where(eq(drafts.id, opened.draft.id));
+      expect(left).toEqual([]);
     } finally {
-      world.server.clock.advance(-(7 * 24 * 60 * 60_000 + 1));
+      world.server.clock.advance(-moved);
+      await lasting.close();
     }
+  });
+
+  it("counts what it keeps against the budgets of bytes, as an answer's bytes", async () => {
+    const usage = async () => {
+      const [row] = await world.server.services.db
+        .select({ bytes: agentUsage.bytes })
+        .from(agentUsage)
+        .where(eq(agentUsage.key, `token:${analystToken.id}`));
+      return row?.bytes ?? 0;
+    };
+    const before = await usage();
+    const cards = Array.from({ length: 10 }, (_, index) => ({
+      id: newId(),
+      tabId: null,
+      kind: "text",
+      text: "x".repeat(20_000),
+      x: 0,
+      y: index * 2,
+      w: 6,
+      h: 2,
+    }));
+    await callOk(analyst, "draft_dashboard", { name: "Heavy", cards });
+    // The answer is small; what is kept is the cards' text and the rest.
+    expect((await usage()) - before).toBeGreaterThan(200_000);
   });
 });
 

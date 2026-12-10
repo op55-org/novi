@@ -1331,11 +1331,15 @@ After a source is added, and on a schedule, Novi:
    - Each pass profiles at most 200 tables within 10 minutes, the least
      recently profiled first, so the next pass continues where one
      stopped. A table that fails or runs out of time is skipped.
-   - Someone whose rows of a table are limited by a row policy is given no
-     profile of its fields (the metadata API leaves them out, and
-     automatic bins for them are made without one: they give a bin
-     width). The metadata API also leaves out a foreign key to a table the
-     person may not see.
+   - Someone whose rows of a table are limited by a row policy is given
+     nothing learnt from all its rows: no row estimate of the table and no
+     profile of its fields (decided where a table's metadata is given out,
+     for the app's routes and the agents' tools alike; automatic bins for
+     them are made without a profile: they give a bin width). A foreign
+     key to a table the person may not see is left out, by the metadata
+     API and in what the query library resolves their queries against, so
+     no problem a query reports tells such a key from a column that is
+     none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
@@ -1442,7 +1446,12 @@ separate rules:
 Whatever the operation, the run goes through one pipeline of fixed phases:
 
 1. **Load** the query and bind parameter values, so a filter a parameter
-   adds is authorized with the rest of the query.
+   adds is authorized with the rest of the query. Whether the person may
+   use the data source at all is decided before the source is looked for:
+   a source they may not use answers as one that is not there (`not-found`,
+   one message), so its existence, its engine, and the languages it takes
+   are told to nobody else; a saved question they may see is refused with
+   `forbidden`, as it names its source already.
 2. **Resolve sources**: load and expand questions used as sources, each
    once per request, refusing cycles, other data sources, expansions
    deeper than 8, more than 32 distinct questions, and statements that
@@ -2905,7 +2914,7 @@ checker decides as for the person, then narrows:
 | `data:read` | Run queries and see rows. | No statement is prepared without it (`requireRows` in the pipeline's prepare phase). |
 | `data:sql` | Send SQL, where the person may write SQL. | `native` only with it. |
 | `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
-| `content:publish` | Publish its own drafts. | Content up to `edit`. |
+| `content:publish` | Publish its own drafts. | Content up to `edit`, and only inside the collections the token is limited to or, with no such limit, inside the person's own collection; `view` wherever else the person may edit. |
 
 - Who can open a collection, question, or dashboard (the groups' names,
   or everyone), which people see in the app, is told to no agent, whatever
@@ -2915,6 +2924,18 @@ checker decides as for the person, then narrows:
   collections hides every other collection and what it holds. The
   person's own collection is not implied: a token limited to Finance does
   not write to it.
+- Where an agent may write is part of the narrowing, so every change
+  decides it as it decides a person's level: inside the change's own
+  transaction, under the collection tree's lock. A folder of the person's
+  moved into a shared collection while a publish is under way is caught by
+  the publish's transaction, and a tool that writes cannot write where
+  another may not.
+- An agent changes nothing it may not see (`changesOnlyWhatItSees`, also
+  decided in the change's transaction): not a question whose data the
+  token may not read, nor a dashboard's card whose question it may not
+  read (a card it keeps may move; one it takes off would put the
+  dashboard's own question in the trash). A person may; an agent is told
+  to hand the person the draft's link.
 - A person who is an administrator keeps their access to content and
   data through an agent, but an agent is never an administrator for
   administration (`isAdministrator` is false), and no tool offers any.
@@ -2928,8 +2949,8 @@ checker decides as for the person, then narrows:
 | Tool | Scope | Results hold | Does |
 | --- | --- | --- | --- |
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
-| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
-| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
+| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL, the values a built query compares with, and the sentence only where results may hold rows. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text, and a link card's address and text, only where results may hold rows. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
@@ -2977,7 +2998,9 @@ may hold rows and the person may write SQL) under `data`.
   the collections its token is limited to, though the person may write
   more widely: a place everyone sees (the root collection of a new
   installation, where everyone may save) is chosen by the person, by
-  limiting a token to it or by saving the draft from its link.
+  limiting a token to it or by saving the draft from its link. The rule is
+  the checker's (above), not the tool's; a refusal says to hand over the
+  draft's link, with the save's own reason under `data.reason`.
 - Publishing is idempotent: the draft is marked published inside the
   transaction of the save it makes, so a publish called twice, or twice
   at once, saves once and answers the same. A new dashboard is made in two
@@ -2988,17 +3011,43 @@ may hold rows and the person may write SQL) under `data`.
 - Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
   own questions its draft no longer shows in the trash, as the editor's
   save does; they can be restored.
-- A draft expires a week after it is made; the pruning job deletes it.
+- What drafts may keep is bounded three ways. A person has at most 100
+  drafts they have not opened, across their tokens, counted under a lock
+  on their row so drafts saved at once cannot pass it; past it a draft is
+  refused (`conflict`) in words that ask the agent to have the person open
+  some. A draft expires 30 days after it was made or last opened, and the
+  pruning job deletes it, published or not. And what a draft keeps (its
+  document, as stored) counts against the bytes budgets, as an answer's
+  bytes do.
 
 ### What results hold
 
 An administrator chooses what tool results for outside clients may hold.
-Off by default; when turned on, metadata only.
+Off by default; when turned on, names and structure only.
 
 | Results may hold | Left out |
 | --- | --- |
-| Metadata only | Rows, `run_query`, profiles and value lists, stored SQL, descriptions (of sources, tables, fields, questions, dashboards, collections), text cards' text, database error text. Search reads names only. Filters' saved values are kept: they are part of a question's query. |
+| Names and structure | Rows, `run_query`, and what the rule below leaves out. Search reads names only. Database error text. |
 | Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+
+Every field of every tool's answer is marked, in its contract
+(`core/src/agent-tools.ts`), with what it holds, and one function
+(`agents/disclosure.ts`) applies the rule to every answer after its tool
+made it; a tool answers in full and never decides this itself. The
+registry refuses to register a tool whose output has a field that can hold
+text and is not marked, or content that cannot be left out (is not
+nullable).
+
+| Holds | Such as | Names and structure |
+| --- | --- | --- |
+| Name | A question's, dashboard's, collection's, table's, field's, tab's, filter's name; a card's title; a heading | Kept |
+| Structure | Ids, kinds, types, keys, positions, the engine and what it takes | Kept |
+| Query | A structured query document; what is said of a query the agent sent (its sentence, its problems) | Kept, with the value of every literal null (what its filters compare with, its constants); a query written by hand (SQL) is left out |
+| Content | Descriptions; a text card's text; a link card's address and text; a field's profile and values; a saved question's sentence, which says the values it compares with | Left out (null) |
+| Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
+| Novi's own | Notes, links into the app, cursors | Kept |
+
+What was left out is named in the result's note.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.
@@ -3006,7 +3055,7 @@ making a token says so.
 ### Budgets
 
 Each token and each person has a day's budget of tool calls, statements,
-rows returned, bytes returned, and bytes the data sources read (where they
+rows returned, bytes returned or kept in drafts, and bytes the data sources read (where they
 say). They are counted in the application database (`agent_usage`), so
 every server counts the same; a key's day begins at its first call, and
 begins, ends, and says when it renews on the database's clock, never a
@@ -3019,8 +3068,31 @@ server's.
   by what they return. The count is one statement on the counter's row,
   so servers asking at once for a budget's last call pass it once.
 - A spent budget of statements or rows leaves an agent its metadata.
+- Once a budget is spent, a call is refused on a read of the counters and
+  writes nothing; its refusals are recorded (`agent.call`) once in the
+  budget's window, not once each.
+- A call refused for its tool's name, or for its input, counts too: input
+  is passed to `callTool` as it came, which parses it, so only a name the
+  token has no tool by is refused before the budgets, and that request
+  counts against the requests a minute.
 - A server whose database a newer release has upgraded refuses `/mcp`
   as it refuses the API ([New versions](running.md#new-versions)).
+
+### Requests a minute
+
+In front of the protocol, every request that reaches `/mcp` with a live
+token counts against two limits a minute: its token's (300 by default)
+and its person's across their tokens (600), an administrator's setting
+beside the budgets. A request is counted before its body is read and
+before anything else is done for it, whatever it asks (a tool call, a
+list of tools, a notification, something the protocol library refuses),
+in `rate_limits` on the database's clock, so every server counts the
+same. Past either, `429` with `Retry-After`; a request refused so costs
+two reads (the token, the full window) and writes nothing.
+
+A list of tools is answered from what the token's scopes and the results'
+choice fix: each tool's JSON Schemas are made once, when first listed,
+and kept.
 
 ### The endpoint
 
@@ -3040,15 +3112,29 @@ answers any request. In order:
    expired, or its person may not act through one (see the token's
    **Ends** below); these are limited per address (an IPv6 address by its
    /64), and a live token is never refused by that limit.
-4. The SDK answers the protocol, offering only the tools the token's
+4. The request counts against the [requests a minute](#requests-a-minute):
+   past them, `429`, before the body is read. A token's bodies are read
+   at most 8 at once on a server (`429` past them), and a body must
+   arrive within the server's bound on a request (30 seconds, `408`).
+5. One JSON-RPC message: a batch (a JSON array) is refused whole with
+   `400`, as every revision served says a POST's body is a single
+   message. A request without `MCP-Protocol-Version` is refused with
+   `400` unless it is `initialize`: 2026-07-28 says a server that does
+   not serve clients older than 2025-06-18 must.
+6. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
    the same JSON in text.
 
+Anything under the path (`/mcp/…`), and anything under `/.well-known/`
+but the resource's metadata, answers `404`, never the app's page: a
+client following discovery (the root form of the protected resource's
+metadata, an authorization server's) reads that there is none.
+
 | Protocol revision | Served |
 | --- | --- |
 | 2026-07-28 | Statelessly, its own way. A client ending the request cancels the call. |
-| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
+| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. A client going away does not cancel its call, as these revisions say: it runs to its end or its time limit. |
 | Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
 
 Every answer, refusals included, carries the site's security headers
@@ -3073,7 +3159,7 @@ logged by its kind alone.
 | Kept | Its SHA-256 alone. Shown once, when made. |
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
-| At most | 50 live tokens per person, counted under a lock on the person. |
+| At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
@@ -3083,6 +3169,8 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
+| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and the app takes no larger uploads. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
+| Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |

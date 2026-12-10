@@ -14,7 +14,6 @@ export const listTables = defineTool({
   input: listTablesInput,
   output: listTablesOutput,
   async handler(context, input) {
-    const rows = context.results === "rows";
     // One the person may not use answers as one that does not exist.
     if (!(await context.checker.hasAnyDataAccess(input.dataSourceId))) {
       throw refuse(
@@ -32,7 +31,7 @@ export const listTables = defineTool({
       schema: table.schema,
       name: table.name,
       displayName: table.displayName,
-      description: rows ? table.description : null,
+      description: table.description,
       kind: table.kind,
       rowEstimate: table.rowEstimate,
       access: table.access.level === "query" ? ("query" as const) : ("view" as const),
@@ -41,10 +40,7 @@ export const listTables = defineTool({
     return {
       data: { tables },
       nextCursor: part.nextCursor,
-      note: [
-        `${tables.length} table${tables.length === 1 ? "" : "s"}${part.nextCursor ? "; more may follow: pass nextCursor." : "."}`,
-        ...(rows ? [] : ["Descriptions are left out: results here hold metadata only."]),
-      ].join(" "),
+      note: `${tables.length} table${tables.length === 1 ? "" : "s"}${part.nextCursor ? "; more may follow: pass nextCursor." : "."}`,
     };
   },
 });

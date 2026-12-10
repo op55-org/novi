@@ -538,9 +538,11 @@ describe("with the server's own limits", () => {
       const statement = await world.clients.analyst.ok(runRoutes.sql, { body: { query } });
       expect(statement.text).toMatch(/FROM "orders"/);
       expect(statement.params).toContain("Shipped");
-      for (const who of ["builder", "viewer", "nobody"] as const) {
+      for (const who of ["builder", "viewer"] as const) {
         await world.clients[who].fails(runRoutes.sql, { body: { query } }, "forbidden");
       }
+      // Someone who may not see the source is told nothing of it, as of one that does not exist.
+      await world.clients.nobody.fails(runRoutes.sql, { body: { query } }, "not-found");
     });
   });
 

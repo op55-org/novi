@@ -22,14 +22,31 @@ const KEY = "agents";
 /** Raised by every change, which names the revision it read. */
 const REVISION_KEY = "agents-settings-revision";
 
-const storedSchema = z.strictObject({ version: z.literal(1), settings: agentSettingsSchema });
+const storedSchema = z.strictObject({ version: z.literal(2), settings: agentSettingsSchema });
+
+/**
+ * The first version, before requests a minute were a setting: read with
+ * the default limit, which a real agent does not meet, and otherwise held
+ * to the settings' own rules.
+ */
+const firstSchema = z.strictObject({
+  version: z.literal(1),
+  settings: z.record(z.string(), z.unknown()),
+});
 
 /** The settings as stored, or the defaults. */
 export async function readAgentSettings(executor: Executor): Promise<AgentSettings> {
   const [row] = await executor.select().from(settings).where(eq(settings.key, KEY));
   if (!row) return DEFAULT_AGENT_SETTINGS;
   const parsed = storedSchema.safeParse(row.value);
-  return parsed.success ? parsed.data.settings : DEFAULT_AGENT_SETTINGS;
+  if (parsed.success) return parsed.data.settings;
+  const first = firstSchema.safeParse(row.value);
+  if (!first.success || "requestsPerMinute" in first.data.settings) return DEFAULT_AGENT_SETTINGS;
+  const upgraded = agentSettingsSchema.safeParse({
+    ...first.data.settings,
+    requestsPerMinute: DEFAULT_AGENT_SETTINGS.requestsPerMinute,
+  });
+  return upgraded.success ? upgraded.data : DEFAULT_AGENT_SETTINGS;
 }
 
 /** The settings with the revision they are at, read as of one moment. */
@@ -55,7 +72,7 @@ export async function writeAgentSettings(
       "Someone changed the settings for agents while you were editing. Reload them and make your changes again.",
     );
   }
-  const value = { version: 1 as const, settings: input.settings };
+  const value = { version: 2 as const, settings: input.settings };
   await executor
     .insert(settings)
     .values({ key: KEY, value, updatedAt: by.at, updatedBy: by.userId })
