@@ -2448,7 +2448,8 @@ packages named in configuration is on the [roadmap](roadmap.md).
   through the real pipeline for row policies, nested questions, and cache
   separation. Several servers on one database are tested on PGlite, with
   statements held between a server's steps, and on a PostgreSQL server,
-  each with pools of their own.
+  each with pools of their own; `pnpm several-servers` runs real server
+  processes on one PostgreSQL, stopped, killed, and suspended.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test

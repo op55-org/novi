@@ -59,6 +59,7 @@ pnpm boundaries          # check the import rules above
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
+pnpm several-servers     # real server processes on one PostgreSQL: the limit, takeovers, a suspension
 pnpm vendor:herceg       # rebuild vendor/ from a Herceg checkout
 pnpm --filter @novi/query test    # one package's tests
 ```
@@ -175,7 +176,12 @@ These hold on every screen; each was a real defect found in review.
   (`apps/server/test/support/stage.ts`), and on the PostgreSQL server,
   where connections really interleave. A test that waits on a clock holds
   what matters in counts (rounds, heartbeats), not in seconds, so a busy
-  machine slows it without failing it.
+  machine slows it without failing it. What only real processes show is
+  checked by `pnpm several-servers` (`scripts/several-servers.mjs`): the
+  limit across three processes, taking over a statement from a server
+  stopped and one killed, a server suspended for 15 seconds, and cache
+  lifetime changes against replaced results. Run it after a change to how
+  servers share a source's limit, statements, or results.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
   `pnpm walkthroughs` builds it, starts the server on an empty data

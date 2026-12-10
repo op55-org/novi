@@ -1,0 +1,571 @@
+#!/usr/bin/env node
+// Several Novi servers as real processes on one PostgreSQL database: what
+// the test suites cannot check in one process. Each check makes an
+// installation of its own (an application database, a data source database
+// on the same server, and server processes on free ports), and removes it
+// afterwards.
+//
+//   node scripts/several-servers.mjs [--only <list>] [--keep]
+//
+//   --only <list>   checks by name, comma-separated (default: all)
+//   --keep          leave each installation's logs in tmp/several-servers
+//
+// | Check           | Holds |
+// | --------------- | ----- |
+// | limit           | Three servers never run more statements on a source than its limit, counted by the source itself, at limits 1 and 2, and refuse none. |
+// | takeover-term   | A run that waited 20 s on another server's statement takes it over when that server stops (SIGTERM), and answers; never two at once. |
+// | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
+// | suspension      | A server stopped (SIGSTOP) for 15 s with statements running survives, joins again, and answers; the limit is passed only by the stopped server's own statements, which the others no longer count (the stated exception). |
+// | lifetime        | Changing a source's cache lifetime again and again while two servers replace its cached results: every change and every run is answered. |
+//
+// PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
+// who may create databases), else one started from the programs
+// scripts/postgres-test-server.mjs finds, stopped when this ends. Without
+// either, the checks are skipped and it says how to get one. It exits with
+// 1 when a check fails, after running the rest.
+
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { loadavg } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setup as startPostgres, teardown as stopPostgres } from "./postgres-test-server.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER = join(ROOT, "apps/server");
+const SCRATCH = join(ROOT, "tmp/several-servers");
+const pg = createRequire(join(SERVER, "package.json"))("pg");
+
+const ADMIN = { email: "ada@example.com", password: "several-servers-admin", name: "Ada Admin" };
+/** How long a server may take to say it is listening, in milliseconds. */
+const START_MS = 60_000;
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const load = () =>
+  loadavg()
+    .map((value) => value.toFixed(1))
+    .join(" ");
+
+/** A free TCP port on the loopback address. */
+function freePort() {
+  return new Promise((done, fail) => {
+    const probe = createServer();
+    probe.once("error", fail);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+}
+
+/** Every process this script started, so that however it ends, none is left. */
+const started = new Set();
+
+/**
+ * An installation on the PostgreSQL server at `url`: its databases, and
+ * servers started on it with `start`. Its data source is a PostgreSQL
+ * database whose `probe` statements say how many of their kind were running
+ * on it as each began, themselves included.
+ */
+async function installation(url, name) {
+  const id = `novi_ss_${randomBytes(4).toString("hex")}`;
+  const source = `${id}_src`;
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  // Names made here of letters, digits, and underscores; quoted all the same.
+  await admin.query(`create database "${id}"`);
+  await admin.query(`create database "${source}"`);
+  const appUrl = new URL(url);
+  appUrl.pathname = `/${id}`;
+  const sourceUrl = new URL(url);
+  sourceUrl.pathname = `/${source}`;
+  const db = new pg.Client({
+    connectionString: appUrl.toString(),
+    application_name: "several-servers",
+  });
+  await db.connect();
+  const dir = join(SCRATCH, `${name}-${id}`);
+  mkdirSync(dir, { recursive: true });
+  const key = randomBytes(32).toString("base64");
+  const ports = [];
+  const servers = [];
+  const state = { cookie: "", source: "", site: "" };
+
+  const self = {
+    servers,
+    sourceName: source,
+    async start(index) {
+      ports[index] ??= await freePort();
+      state.site ||= `http://127.0.0.1:${ports[0] ?? ports[index]}`;
+      const log = join(dir, `server-${index}-${Date.now()}.log`);
+      const out = openSync(log, "a");
+      const child = spawn(process.execPath, [join(SERVER, "src/main.ts")], {
+        cwd: SERVER,
+        env: {
+          ...process.env,
+          NOVI_PORT: String(ports[index]),
+          NOVI_HOST: "127.0.0.1",
+          NOVI_SITE_URL: state.site,
+          NOVI_DATA_DIR: join(dir, "data"),
+          NOVI_DATABASE_URL: appUrl.toString(),
+          NOVI_SECRET_KEY: key,
+          NOVI_LOG_LEVEL: "info",
+          NOVI_STOP_NOT_READY_SECONDS: "0",
+        },
+        stdio: ["ignore", out, out],
+      });
+      started.add(child);
+      const server = { index, pid: child.pid, child, log, exited: null };
+      child.on("exit", (code, signal) => {
+        server.exited = { code, signal, at: Date.now() };
+        started.delete(child);
+      });
+      servers[index] = server;
+      const until = Date.now() + START_MS;
+      while (!readFileSync(log, "utf8").includes("is listening")) {
+        if (server.exited) throw new Error(`Server ${index} ended as it started:\n${tail(log)}`);
+        if (Date.now() > until) throw new Error(`Server ${index} did not start:\n${tail(log)}`);
+        await sleep(100);
+      }
+      return server;
+    },
+    logOf: (index) => readFileSync(servers[index].log, "utf8"),
+    /** The warnings and errors server `index` logged, by message, once each. */
+    warnings(index) {
+      const said = new Set();
+      for (const line of self.logOf(index).split("\n")) {
+        if (!line.startsWith("{")) continue;
+        const entry = JSON.parse(line);
+        if ((entry.level === "warn" || entry.level === "error") && !entry.setupUrl) {
+          said.add(`${entry.level}: ${entry.msg}`);
+        }
+      }
+      return [...said];
+    },
+    request(index, method, path, body) {
+      return fetch(`http://127.0.0.1:${ports[index]}${path}`, {
+        method,
+        headers: {
+          origin: state.site,
+          "x-novi-request": "1",
+          "content-type": "application/json",
+          cookie: state.cookie,
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    },
+    /** Sets up the first administrator, and adds the data source with these settings. */
+    async setUp(settings) {
+      const token = /setup#token=([A-Za-z0-9_-]+)/.exec(self.logOf(0))?.[1];
+      if (!token) throw new Error("No setup link in the first server's log.");
+      const setUp = await self.request(0, "POST", "/api/v1/setup", { token, ...ADMIN });
+      if (setUp.status !== 200)
+        throw new Error(`Setting up answered ${setUp.status}: ${await setUp.text()}`);
+      state.cookie = setUp.headers
+        .getSetCookie()
+        .map((cookie) => cookie.split(";")[0])
+        .join("; ");
+      const created = await self.request(0, "POST", "/api/v1/datasources", {
+        name: "Counting source",
+        engine: "postgres",
+        settings: {
+          host: sourceUrl.hostname,
+          port: Number(sourceUrl.port),
+          database: source,
+          user: decodeURIComponent(sourceUrl.username),
+          password: decodeURIComponent(sourceUrl.password),
+          tls: "disable",
+          maxConnections: 10,
+        },
+        profiling: false,
+        access: "query",
+        ...settings,
+      });
+      const body = await created.json();
+      if (created.status !== 200) {
+        throw new Error(
+          `Adding the data source answered ${created.status}: ${JSON.stringify(body)}`,
+        );
+      }
+      state.source = body.id;
+    },
+    patchSource(index, changes) {
+      return self.request(index, "PATCH", `/api/v1/datasources/${state.source}`, changes);
+    },
+    /**
+     * A statement of `seconds` answering how many probe statements were
+     * running on the source as it began, itself included. `tag` is in its
+     * text: a different tag is a different statement.
+     */
+    probe: (seconds, tag) =>
+      `select (select count(*) from pg_stat_activity where datname = current_database() and state = 'active' and query like '%novi' || '-probe%')::int as running, pg_sleep(${seconds}) is null as slept, 'novi-probe ${tag}' as tag`,
+    /** Runs `text` on server `index`; resolves with the stream's error, or how many were running. */
+    async run(index, text, options = {}) {
+      const asked = Date.now();
+      let body = "";
+      try {
+        const response = await self.request(index, "POST", "/api/v1/queries/run", {
+          query: { type: "native", version: 1, datasourceId: state.source, text, tags: [] },
+          ...(options.fresh ? { fresh: true } : {}),
+        });
+        body = await response.text();
+      } catch (error) {
+        return {
+          ms: Date.now() - asked,
+          error: { code: "connection", message: String(error?.cause?.code ?? error) },
+        };
+      }
+      const events = body
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return { type: "unparsed" };
+          }
+        });
+      const failed = events.find((event) => event.type === "error");
+      const result = events.find((event) => event.type === "result");
+      return {
+        ms: Date.now() - asked,
+        error: failed
+          ? failed.error
+          : result
+            ? null
+            : { code: "no-result", message: body.slice(0, 200) },
+        running: result?.result?.data?.[0]?.[0] ?? null,
+      };
+    },
+    /** What runs on the source now: each probe statement's tag and when it began. */
+    async active() {
+      const { rows } = await admin.query(
+        `select substring(query from 'novi-probe ([^'']+)') as tag, query_start
+           from pg_stat_activity
+          where datname = $1 and state = 'active' and query like '%novi' || '-probe%'
+            and pid <> pg_backend_pid()`,
+        [source],
+      );
+      return rows;
+    },
+    async current() {
+      const { rows } = await db.query(
+        "select count(*)::int as n from servers where expires_at > now()",
+      );
+      return rows[0].n;
+    },
+    /** Sends `signal` to server `index`; for one that ends, resolves once it has. */
+    async signal(index, signal) {
+      const server = servers[index];
+      const sent = Date.now();
+      process.kill(server.pid, signal);
+      if (signal !== "SIGTERM" && signal !== "SIGKILL") return null;
+      while (!server.exited && Date.now() - sent < 30_000) await sleep(10);
+      return { ...server.exited, tookMs: server.exited ? server.exited.at - sent : null };
+    },
+    async close(keep) {
+      for (const server of servers) {
+        if (server && !server.exited) {
+          try {
+            process.kill(server.pid, "SIGCONT");
+            process.kill(server.pid, "SIGKILL");
+          } catch {
+            // Already ended.
+          }
+        }
+      }
+      await sleep(300);
+      await db.end().catch(() => undefined);
+      await admin.query(`drop database if exists "${id}" with (force)`);
+      await admin.query(`drop database if exists "${source}" with (force)`);
+      await admin.end();
+      if (!keep) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+  return self;
+}
+
+function tail(log) {
+  return readFileSync(log, "utf8").split("\n").slice(-15).join("\n");
+}
+
+/** Runs `people` askers on each of `servers` for `seconds`: what they were answered. */
+async function ask(on, { servers, people, seconds, statementSeconds, tagged = "" }) {
+  const until = Date.now() + seconds * 1000;
+  let next = 0;
+  const answers = [];
+  const asker = async (server) => {
+    while (Date.now() < until) {
+      const asked = Date.now();
+      const answer = await on.run(
+        server,
+        on.probe(statementSeconds, `${server}-${tagged}${next++}`),
+      );
+      answers.push({ server, asked, ...answer });
+    }
+  };
+  await Promise.all(Array.from({ length: servers * people }, (_, index) => asker(index % servers)));
+  return answers;
+}
+
+const describeError = (error) => `${error.code}: ${String(error.message).slice(0, 110)}`;
+
+const CHECKS = {
+  async limit(url, keep) {
+    const lines = [];
+    let ok = true;
+    for (const limit of [1, 2]) {
+      const on = await installation(url, `limit-${limit}`);
+      try {
+        for (const index of [0, 1, 2]) await on.start(index);
+        await on.setUp({ statementLimit: limit });
+        const answers = await ask(on, {
+          servers: 3,
+          people: 2,
+          seconds: 15,
+          statementSeconds: 0.02,
+        });
+        const answered = answers.filter((answer) => answer.error === null);
+        const refused = answers.filter((answer) => answer.error !== null);
+        const most = Math.max(0, ...answered.map((answer) => answer.running));
+        const passed = most <= limit && refused.length === 0 && answered.length > 0;
+        ok &&= passed;
+        lines.push(
+          `limit ${limit}, three servers, two asking on each for 15 s (load ${load()}): ${answered.length} answered, ${refused.length} refused; the most running at once, as the source counted: ${most}`,
+        );
+        for (const answer of refused.slice(0, 3))
+          lines.push(`  refused: ${describeError(answer.error)}`);
+      } finally {
+        await on.close(keep);
+      }
+    }
+    return { ok, lines };
+  },
+
+  async "takeover-term"(url, keep) {
+    return takeover(url, keep, "SIGTERM");
+  },
+
+  async "takeover-kill"(url, keep) {
+    return takeover(url, keep, "SIGKILL");
+  },
+
+  async suspension(url, keep) {
+    const on = await installation(url, "suspension");
+    const lines = [];
+    try {
+      for (const index of [0, 1, 2]) await on.start(index);
+      const LIMIT = 2;
+      await on.setUp({ statementLimit: LIMIT });
+      let stoppedAt = Number.POSITIVE_INFINITY;
+      let resumedAt = Number.POSITIVE_INFINITY;
+      const over = [];
+      let sampling = true;
+      const sampler = (async () => {
+        while (sampling) {
+          const active = await on.active();
+          if (active.length > LIMIT) over.push({ at: Date.now(), active });
+          await sleep(20);
+        }
+      })();
+      const asking = ask(on, { servers: 3, people: 2, seconds: 30, statementSeconds: 0.05 });
+      await sleep(5_000);
+      stoppedAt = Date.now();
+      await on.signal(0, "SIGSTOP");
+      await sleep(15_000);
+      resumedAt = Date.now();
+      await on.signal(0, "SIGCONT");
+      const answers = await asking;
+      sampling = false;
+      await sampler;
+      // Over the limit only with a statement the stopped server began before it stopped.
+      const unexplained = over.filter(
+        (sample) =>
+          !sample.active.some(
+            (row) => row.tag.startsWith("0-") && row.query_start.getTime() <= stoppedAt,
+          ),
+      );
+      const after = answers.filter((answer) => answer.asked >= resumedAt + 2_000);
+      const refusedAfter = after.filter((answer) => answer.error !== null);
+      const alive = on.servers[0].exited === null;
+      const current = await on.current();
+      const ok = alive && current === 3 && refusedAfter.length === 0 && unexplained.length === 0;
+      lines.push(
+        `server 0 of three stopped for 15 s, limit ${LIMIT} (load ${load()}): it ${alive ? "is running" : `ended ${JSON.stringify(on.servers[0].exited)}`}; ${current} servers current at the end`,
+      );
+      lines.push(
+        `  over the limit in ${over.length} samples, each with a statement server 0 began before it stopped: ${unexplained.length === 0 ? "yes" : `no, ${unexplained.length} without`}`,
+      );
+      lines.push(
+        `  asked from 2 s after it resumed: ${after.length - refusedAfter.length} answered, ${refusedAfter.length} refused`,
+      );
+      for (const answer of refusedAfter.slice(0, 3))
+        lines.push(`  refused: ${describeError(answer.error)}`);
+      lines.push(`  server 0 logged: ${JSON.stringify(on.warnings(0))}`);
+      return { ok, lines };
+    } finally {
+      await on.close(keep);
+    }
+  },
+
+  async lifetime(url, keep) {
+    const on = await installation(url, "lifetime");
+    try {
+      await on.start(0);
+      await on.start(1);
+      await on.setUp({ statementLimit: 4, cacheTtlSeconds: 600 });
+      const until = Date.now() + 12_000;
+      const changes = [];
+      const changer = (async () => {
+        for (let turn = 0; Date.now() < until; turn++) {
+          const response = await on.patchSource(turn % 2, {
+            cacheTtlSeconds: turn % 2 === 0 ? 300 : 600,
+          });
+          changes.push(response.status);
+          await response.text();
+          await sleep(50);
+        }
+      })();
+      const runs = [];
+      const replacer = async (server) => {
+        for (let turn = 0; Date.now() < until; turn++) {
+          // A few statements, each run fresh, so each answer replaces its cached result.
+          runs.push(await on.run(server, on.probe(0.01, `cached-${turn % 3}`), { fresh: true }));
+        }
+      };
+      await Promise.all([changer, replacer(0), replacer(1), replacer(0), replacer(1)]);
+      const failedChanges = changes.filter((status) => status !== 200);
+      const failedRuns = runs.filter((answer) => answer.error !== null);
+      const errors = [0, 1].flatMap((index) =>
+        on.warnings(index).filter((said) => said.startsWith("error")),
+      );
+      return {
+        ok: failedChanges.length === 0 && failedRuns.length === 0 && errors.length === 0,
+        lines: [
+          `a source's cache lifetime changed ${changes.length} times while two servers replaced its results ${runs.length} times (load ${load()}): changes answered ${failedChanges.length === 0 ? "200 each" : `otherwise ${failedChanges.length} times (${[...new Set(failedChanges)].join(", ")})`}; runs refused ${failedRuns.length}; errors logged ${errors.length}`,
+          ...failedRuns.slice(0, 3).map((answer) => `  refused: ${describeError(answer.error)}`),
+          ...errors.slice(0, 3).map((said) => `  ${said}`),
+        ],
+      };
+    } finally {
+      await on.close(keep);
+    }
+  },
+};
+
+/**
+ * Server 0 runs a statement of 30 s and server 1 waits on it; 20 s in,
+ * server 0 gets `signal`. The waiter takes the statement over and answers.
+ */
+async function takeover(url, keep, signal) {
+  const on = await installation(url, `takeover-${signal.toLowerCase()}`);
+  try {
+    await on.start(0);
+    await on.start(1);
+    await on.setUp({ statementLimit: 2 });
+    const checks = await new pg.Client({ connectionString: url });
+    await checks.connect();
+    const { rows } = await checks.query(
+      "select current_setting('server_version_num')::int >= 140000 as checks from pg_settings limit 1",
+    );
+    await checks.end();
+    const checksClients = rows[0]?.checks === true;
+    const text = on.probe(30, `takeover-${signal}`);
+    const began = Date.now();
+    const runner = on.run(0, text);
+    await sleep(1_000);
+    const waiter = on.run(1, text);
+    await sleep(19_000);
+    const exit = await on.signal(0, signal);
+    let most = 0;
+    let sampling = true;
+    const sampler = (async () => {
+      while (sampling) {
+        most = Math.max(most, (await on.active()).length);
+        await sleep(100);
+      }
+    })();
+    const answer = await waiter;
+    sampling = false;
+    await sampler;
+    const ran = await runner;
+    // Two at once only where a killed server's statement runs on in an engine that does not
+    // check for dead clients.
+    const allowed = signal === "SIGKILL" && !checksClients ? 2 : 1;
+    const ok = answer.error === null && most <= allowed;
+    return {
+      ok,
+      lines: [
+        `${signal} to a server 20 s into a statement of 30 s that another server waits on (load ${load()}): it ended ${JSON.stringify({ code: exit?.code, signal: exit?.signal })} in ${exit?.tookMs} ms; its client was told ${ran.error ? describeError(ran.error) : "the answer"}`,
+        `  the waiter, ${Math.round((Date.now() - began) / 1000)} s old, was ${answer.error ? `refused: ${describeError(answer.error)}` : `answered after ${answer.ms} ms`}; the most such statements running at once after the signal: ${most} (at most ${allowed}${checksClients ? "; PostgreSQL ends a dead client's statement" : ""})`,
+        `  the waiter's server logged: ${JSON.stringify(on.warnings(1))}`,
+      ],
+    };
+  } finally {
+    await on.close(keep);
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const keep = args.includes("--keep");
+  const onlyAt = args.indexOf("--only");
+  const names =
+    onlyAt >= 0 ? (args[onlyAt + 1] ?? "").split(",").filter(Boolean) : Object.keys(CHECKS);
+  const unknown = names.filter((name) => !(name in CHECKS));
+  if (unknown.length > 0) {
+    console.error(
+      `No such check: ${unknown.join(", ")}. Checks: ${Object.keys(CHECKS).join(", ")}.`,
+    );
+    process.exit(2);
+  }
+  const provided = {};
+  await startPostgres({ provide: (key, value) => Object.assign(provided, { [key]: value }) });
+  const { url, reason, version } = provided.postgres;
+  if (url === null) {
+    console.log(`Skipped: ${reason}`);
+    return 0;
+  }
+  console.log(`On ${version ?? "the PostgreSQL server NOVI_TEST_POSTGRES_URL names"}.`);
+  let failed = 0;
+  try {
+    for (const name of names) {
+      const began = Date.now();
+      let outcome;
+      try {
+        outcome = await CHECKS[name](url, keep);
+      } catch (error) {
+        outcome = { ok: false, lines: [String(error?.stack ?? error)] };
+      }
+      if (!outcome.ok) failed++;
+      console.log(
+        `${outcome.ok ? "ok  " : "FAIL"} ${name} (${Math.round((Date.now() - began) / 1000)} s)`,
+      );
+      for (const line of outcome.lines) console.log(`     ${line}`);
+    }
+  } finally {
+    await stopPostgres();
+  }
+  return failed === 0 ? 0 : 1;
+}
+
+const ending = () => {
+  for (const child of started) {
+    try {
+      process.kill(child.pid, "SIGCONT");
+      process.kill(child.pid, "SIGKILL");
+    } catch {
+      // Already ended.
+    }
+  }
+};
+process.on("exit", ending);
+process.on("SIGINT", () => {
+  ending();
+  stopPostgres().finally(() => process.exit(130));
+});
+
+process.exitCode = await main();
