@@ -4,6 +4,7 @@ import {
   AGENT_SCOPES,
   type AgentScope,
   completeScopes,
+  isNoviError,
   MAX_TOKENS_PER_PERSON,
   NoviError,
   newId,
@@ -16,6 +17,7 @@ import type { Executor } from "../db/database.ts";
 import { accessTokens, identities, signInProviders, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
+import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
@@ -128,6 +130,7 @@ export async function createAccessToken(
       { details: { issues: [{ path: "body.scopes", message: "A scope needs another." }] } },
     );
   }
+  const made = await takeTokenMade(services, actor.subject.userId);
   const now = services.clock.now();
   const secret = newPersonalToken();
   const row = await transaction(services.db, async (tx) => {
@@ -181,8 +184,40 @@ export async function createAccessToken(
       },
     });
     return inserted;
+  }).catch(async (error: unknown) => {
+    // Only a token made counts against the day's.
+    await made.giveBack();
+    throw error;
   });
   return { row, secret };
+}
+
+/**
+ * Tokens a person may make in a day. Revoking one makes room under
+ * `MAX_TOKENS_PER_PERSON`, and a revoked token is kept 30 days with its
+ * audit events for good, so this is what bounds the rows a person can make
+ * by making and revoking tokens in a loop.
+ */
+export const TOKENS_MADE_PER_PERSON: RateLimit = {
+  name: "agent-tokens-made",
+  max: 100,
+  windowMs: DAY_MS,
+};
+
+/** Counts a token about to be made against its person's day, or refuses it. */
+async function takeTokenMade(services: Pick<Services, "db">, userId: string): Promise<Attempt> {
+  try {
+    return await takeAttempt(services, TOKENS_MADE_PER_PERSON, userId);
+  } catch (error) {
+    if (!isNoviError(error) || error.code !== "rate-limited") throw error;
+    const retry = error.details?.retryAfterSeconds;
+    const hours = typeof retry === "number" ? Math.max(1, Math.ceil(retry / 3600)) : 24;
+    throw new NoviError(
+      "rate-limited",
+      `You have made ${TOKENS_MADE_PER_PERSON.max} tokens today, the most in a day. Try again in ${hours === 1 ? "an hour" : `${hours} hours`}.`,
+      { details: { retryAfterSeconds: typeof retry === "number" ? retry : DAY_MS / 1000 } },
+    );
+  }
 }
 
 /** A person's tokens, newest first. */

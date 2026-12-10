@@ -8,6 +8,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessTokens, auditEvents, settings } from "../src/db/schema.ts";
+import { TOKENS_MADE_PER_PERSON } from "../src/identity/access-tokens.ts";
 import { connect, makeToken, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -150,6 +151,27 @@ describe("a person's tokens", () => {
     );
     expect(made.filter((result) => result.status === 200)).toHaveLength(MAX_TOKENS_PER_PERSON);
     expect(made.filter((result) => result.status === 409)).toHaveLength(5);
+  });
+
+  it(`are made at most ${TOKENS_MADE_PER_PERSON.max} a day, however many are revoked`, async () => {
+    const dora = await server.addUser(admin, { email: "dora@example.com", name: "Dora" });
+    // Made and revoked in a loop: never more than one at once, so the limit at once never refuses.
+    for (let index = 0; index < TOKENS_MADE_PER_PERSON.max; index++) {
+      const made = await dora.ok(tokenRoutes.create, {
+        body: { name: `Loop ${index}`, scopes: [] },
+      });
+      await dora.ok(tokenRoutes.revoke, { params: { id: made.token.id } });
+    }
+    const rows = async () => ({
+      tokens: (await server.services.db.select().from(accessTokens)).length,
+      events: (await server.services.db.select().from(auditEvents)).length,
+    });
+    const before = await rows();
+    const refused = await dora.call(tokenRoutes.create, { body: { name: "One more", scopes: [] } });
+    expect(refused.status).toBe(429);
+    expect(JSON.stringify(refused.body)).toMatch(/made 100 tokens today/);
+    // Refused on a read: nothing is written for it.
+    expect(await rows()).toEqual(before);
   });
 
   it("are recorded when made and revoked, never with their text", async () => {
