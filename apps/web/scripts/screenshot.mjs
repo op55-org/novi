@@ -35,8 +35,8 @@
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          eval=<javascript> (runs in the page, awaited),
-//          drag-start=<selector> (presses the mouse in it, halfway across and
-//            near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
+//          drag-start=<selector> (scrolls it into view, presses the mouse in it,
+//            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
 //            pixels, in steps, so a shot can show a drag under way),
 //          drag-end (lets go),
 //          api-fail=<glob> (requests whose URL matches fail as if the server
@@ -78,6 +78,9 @@
 // shot; the link works once, so later runs leave it out.
 //
 // Console errors and page errors are printed, so a broken page is noticed.
+// A content security policy violation fails the run, with or without
+// --strict: each is printed with its directive and what the browser blocked,
+// recorded from before the page's own scripts run.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -333,11 +336,14 @@ async function runSteps(page, steps, { base, shoot, expected, out }) {
     else if (name === "expect")
       await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
     else if (name === "expect-none") await expectNone(page, value);
-    else if (name === "style") await page.addStyleTag({ content: value });
+    else if (name === "style") await addStyle(page, value);
     else if (name === "element") element = value;
     else if (name === "eval") await page.evaluate(value);
     else if (name === "drag-start") {
-      const box = await page.locator(value).first().boundingBox();
+      // In view first: a press outside the window reaches nothing, and nothing is dragged.
+      const target = page.locator(value).first();
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
       if (box === null) throw new Error(`${value} is not on the page.`);
       const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20) };
       await page.mouse.move(at.x, at.y);
@@ -377,6 +383,56 @@ async function runSteps(page, steps, { base, shoot, expected, out }) {
     else throw new Error(`Unknown step ${name}.`);
   }
   return element;
+}
+
+/**
+ * Adds a style sheet to the page, carrying the page's style nonce where it
+ * has one: the content security policy refuses a `<style>` element without it.
+ */
+async function addStyle(page, css) {
+  await page.evaluate((content) => {
+    const style = document.createElement("style");
+    const meta = document.querySelector('meta[name="novi-style-nonce"]');
+    const nonce = meta?.nonce || meta?.getAttribute("nonce");
+    if (nonce) style.nonce = nonce;
+    style.textContent = content;
+    document.head.append(style);
+  }, css);
+}
+
+/**
+ * Has every content security policy violation in a context's pages reported
+ * to `report`, from before the pages' own scripts run.
+ */
+async function watchPolicy(context, report) {
+  await context.exposeBinding("__noviPolicyViolation", (_source, violation) => report(violation));
+  await context.addInitScript(() => {
+    document.addEventListener(
+      "securitypolicyviolation",
+      (event) => {
+        window.__noviPolicyViolation({
+          directive: event.effectiveDirective,
+          blocked: event.blockedURI,
+          source: event.sourceFile,
+          line: event.lineNumber,
+          column: event.columnNumber,
+          sample: event.sample,
+          element: event.target instanceof Element ? event.target.outerHTML.slice(0, 200) : "",
+        });
+      },
+      true,
+    );
+  });
+}
+
+/** A policy violation as one line: what was refused, by which directive, and where. */
+function describeViolation(violation) {
+  const where = violation.source
+    ? ` at ${violation.source}:${violation.line}:${violation.column}`
+    : "";
+  const sample = violation.sample ? ` ("${violation.sample}")` : "";
+  const element = violation.element ? ` on ${violation.element}` : "";
+  return `${violation.directive} refused ${violation.blocked || "inline"}${sample}${where}${element}`;
 }
 
 /**
@@ -452,6 +508,10 @@ async function main() {
           ...SIZES[size],
           colorScheme: theme,
           reducedMotion: "reduce",
+        });
+        await watchPolicy(context, (violation) => {
+          failures++;
+          console.log(`  policy violation: ${describeViolation(violation)}`);
         });
         await signIn(context, base);
         const page = await context.newPage();

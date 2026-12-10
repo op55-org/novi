@@ -116,15 +116,6 @@
   display: none;
 }
 
-/*
- * A totals cell under a measure that does not add up shows nothing: not the
- * "Total" Herceg writes in the first column without a total. The text stays
- * Herceg's to write; it is only not shown.
- */
-.viz-grid [data-untotalled] {
-  font-size: 0;
-}
-
 .viz-grid [role="grid"]:focus-visible,
 .viz-grid [role="treegrid"]:focus-visible {
   box-shadow: var(--focus-ring);

@@ -1752,8 +1752,10 @@ says how.
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
   ("Needs a number that adds up"). Under such a measure a table's totals
-  cell is empty and says nothing on screen; its accessible name says the
-  measure is not totalled ("Average is not totalled").
+  cell is empty; its accessible name says the measure is not totalled
+  ("Average is not totalled"). "Total" stands under the first shown column
+  that is not a measure, wherever columns are moved or hidden, and under
+  no measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
   a time) that splits one number into series; otherwise it does not fit,
@@ -2330,28 +2332,39 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
-| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
-| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
-| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
-| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
+| `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
+| `font-src`, `img-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
-  the page and writes them where the build left a placeholder (Vite's
-  `html.cspNonce`, on the page's tags and in
-  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
-  no-store`. Other responses name no nonce; scripts never take one.
-- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
-  gives it to the scroll lock (`get-nonce`) and to each Radix part that
-  takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Styles a script makes.** Herceg's grid adds `<style>` elements and
-  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
-  a table is one column of values. So from the start of the app, every
-  `<style>` element made with the page's `createElement` carries the
-  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
-  only the site's scripts run; a `<style>` that arrives as markup, which
-  is what the policy guards against, is still refused. When Herceg takes
-  a nonce or adopts its stylesheets without `<style>` elements, this goes.
+  the page and writes them in `<meta name="novi-style-nonce">`, where the
+  page holds a placeholder (`apps/web/index.html`): the nonce's only place
+  in the page, on no script or link. The policy names it in `style-src`
+  alone. The page is sent `Cache-Control: no-store`, and is never served
+  as a file, under any spelling of `index.html`; the build's other files
+  are served by their exact names. Other responses name no nonce.
+- **Who takes it.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to each library that adds a `<style>` element as the app runs:
+
+  | Library | Its `<style>` | Given the nonce through |
+  | --- | --- | --- |
+  | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
+  | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
+  | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+
+  A `<style>` element that arrives as markup, or that a script makes
+  without the nonce, is refused. Herceg adds none: its shared rules are
+  constructed stylesheets.
+- **No `eval`.** Zod tries `new Function` once, as it builds its first
+  object schema, to learn whether it may compile parsers; the policy
+  forbids it, so the app tells zod not to try (`noEval.ts`, imported
+  before anything else) and zod parses without compiling, as it would
+  anyway.
+- **Checked as it is served.** `pnpm walkthroughs` fails on any violation
+  of the policy, reported from before the page's own scripts run, with the
+  directive and what was refused.
 
 ## Web app
 
@@ -2569,14 +2582,20 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
-  runs it again, since sorting the rows on screen would sort only some.
+  runs it again, since sorting the rows on screen would sort only some;
+  the arrows change when the answer, sorted, is shown, and while an answer
+  is out of date a header does nothing. A table's grid model sorts nothing
+  by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
+  page or the table answers, so one model serves both through a change of
+  who decides, keeping its scroll. A pivot's headers sort its rows.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
   light and dark, at desktop and phone widths and in a window zoomed to
-  200% (`--sizes zoomed`), and `--strict` fails on console errors and
-  warnings. With `--script` it
+  200% (`--sizes zoomed`). It fails on page errors and on any violation
+  of the content security policy, and with `--strict` on console errors and
+  warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, save and check a file the page downloads, and
   shoot each state on the way.
