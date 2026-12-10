@@ -7,6 +7,7 @@ import {
   MAX_SORT_KEY_BYTES,
   nameCharacterProblem,
   nameSortKey,
+  withHiddenCharactersAs,
   withoutHiddenCharacters,
 } from "../src/index.ts";
 
@@ -364,6 +365,14 @@ describe("a name", () => {
     );
     const flag = "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
     expect(withoutHiddenCharacters(`${flag}\u{E0041} a\u200Db`)).toBe(`${flag} a\u200Db`);
+  });
+
+  it("made by a machine, keeps each hidden character's place", () => {
+    expect(withHiddenCharactersAs("Mallory \u202Egnp.exe\u202C\u200B\u2028x\ty", "_")).toBe(
+      "Mallory _gnp.exe___x_y",
+    );
+    const flag = "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+    expect(withHiddenCharactersAs(`${flag}\u{E0041} a\u200Db\uD800`, "_")).toBe(`${flag}_ a\u200Db_`);
   });
 
   it("holds no control characters", () => {

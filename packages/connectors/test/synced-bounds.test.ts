@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
-import type { FormValue, Json } from "@novi/core";
+import { type FormValue, type Json, nameCharacterProblem } from "@novi/core";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
+  allowedName,
   azureDevOpsBoards,
+  copyNames,
   MAX_BATCH_BYTES,
   MAX_BATCH_CELLS,
   MAX_BATCH_VALUES,
@@ -216,6 +218,23 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
         await expect(refused).rejects.toThrow(why);
       }
     });
+  });
+
+  it("gives a service's names the rule names people type keep, one place for both", () => {
+    // Characters that reorder text or are not shown: each one `_`, as core's rule finds them.
+    expect(allowedName("\u202Etxt.exe")).toBe("_txt.exe");
+    expect(allowedName("total\u200Bdue")).toBe("total_due");
+    expect(allowedName("soft\u00ADhyphen")).toBe("soft_hyphen");
+    expect(allowedName("a\u2028b")).toBe("a_b");
+    expect(allowedName("c\uD800d")).toBe("c_d");
+    // The joiners scripts and emoji need stay, as in a name people type.
+    expect(allowedName("👩\u200D💻 hours")).toBe("👩\u200D💻 hours");
+    for (const name of ["\u202Etxt.exe", "total\u200Bdue", "c\uD800d"]) {
+      expect(nameCharacterProblem(allowedName(name))).toBeNull();
+    }
+    // Two names apart only by a hidden character stay apart.
+    const named = copyNames(["id", "i\u200Bd"]);
+    expect(new Set(named.values()).size).toBe(2);
   });
 
   it("gives every name the service uses a name SQL can use, keeping the service's as its label", async () => {

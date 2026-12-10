@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withHiddenCharactersAs } from "@novi/core";
 
 /**
  * Names in a copy. A service names its tables and columns as it likes (an
@@ -7,12 +8,15 @@ import { createHash } from "node:crypto";
  * and keeps the service's own as its label where the two differ.
  *
  * A name is kept as the service gave it when it can be: 1 to 63 characters,
- * no control characters, not starting with `__novi` (the store's own), and
- * not the same as another name of the table but for case. Otherwise:
+ * none of the characters a name people type cannot hold (control and
+ * format characters, the ones that change the direction text is shown in;
+ * one rule for every name, `withHiddenCharactersAs` in core), not starting
+ * with `__novi` (the store's own), and not the same as another name of the
+ * table but for case. Otherwise:
  *
  * | The service's name | In the copy |
  * | --- | --- |
- * | Control characters | each one `_` |
+ * | Characters a name cannot hold | each one `_` |
  * | Empty | `column` |
  * | Starting with `__novi`, in any case | `x` before it |
  * | Longer than 63 characters | its first 54, `_`, and 8 characters of its hash |
@@ -38,7 +42,7 @@ function cut(text: string, max: number): string {
 
 /** A name on its own made allowed: see the module comment. */
 export function allowedName(name: string): string {
-  let clean = name.replace(/\p{Cc}/gu, "_");
+  let clean = withHiddenCharactersAs(name, "_");
   if (clean === "") clean = "column";
   if (clean.toLowerCase().startsWith(RESERVED_PREFIX)) clean = `x${clean}`;
   if (Array.from(clean).length > NAME_MAX) {

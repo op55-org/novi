@@ -1551,7 +1551,7 @@ asks its questions there.
   | A split table | 100 parts |
   | A table | 2,000 columns |
   | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
-  | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
+  | Names | A name SQL can use, holding none of the characters a name people type cannot hold (the one rule in core: each such character becomes `_`), distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
   | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
   | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
