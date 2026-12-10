@@ -192,10 +192,10 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
   if (value === null) return [];
   const clicked = clickedValues({ kind: "tile" }, { result, drawing });
   if (clicked.length === 0) return ["a click on the tile stands for nothing"];
-  // A bucket's or a bin's start stands for its range.
+  // A bucket's or a bin's start stands for its range; an endless value is carried as none.
   const shows = (one: ClickedValue) =>
     "value" in one
-      ? one.value === value
+      ? one.value === value || (one.value === null && !Number.isFinite(value))
       : Number(one.from) <= value && (value < Number(one.to) || Number(one.from) === value);
   return clicked.some(shows)
     ? []
@@ -507,9 +507,14 @@ function clickFault(
   return undefined;
 }
 
-/** Whether a row holds what a clicked value names: the value, or a start within its range. */
+/**
+ * Whether a row holds what a clicked value names: the value, or a start
+ * within its range. A click carries an endless number as none, as JSON
+ * has no other way to.
+ */
 function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
-  const own = valueIn(result, value.column, row);
+  const held = valueIn(result, value.column, row);
+  const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
   if ("value" in value) return resultKey(own) === resultKey(value.value);
   if (typeof own !== "number") return false;
   return own >= Number(value.from) && (own < Number(value.to) || own === Number(value.from));
@@ -530,6 +535,10 @@ function valueFieldsOf(spec: Spec): string[] {
       return valueFields(spec);
     case "heatmap":
       return fieldsOf(spec, "color");
+    case "boxplot":
+    case "histogram":
+      // A box's statistics and a bin's count are no row's value.
+      return [];
     case "pie":
     case "funnel":
     case "treemap":

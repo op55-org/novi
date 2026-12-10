@@ -96,6 +96,7 @@ describe("charts made to be wrong", () => {
       "it writes 15 on its marks, which is no value of its rows",
       "it writes 9 on its marks, which is no value of its rows",
       "3 tooltips say what no row is (“A / Count: 4.5”)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 4.5: its rows are none of the result's)",
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -188,9 +189,10 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read both ways: by the line's order, and by what it hands Herceg.
+    // Read every way: by the line's order, by what it hands Herceg, and by its clicks.
     expect(faultsOf(mutant, "line", result, {})).toEqual([
       expect.stringContaining("line hands Herceg 3 rows the result does not hold"),
+      expect.stringContaining("3 clicks on line stand for other rows than they are drawn from"),
       "the line's values follow another order than the rows' along the axis",
     ]);
   });
@@ -327,6 +329,7 @@ describe("the reviewer's charts made to be wrong", () => {
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       "3 tooltips say what no row is (“A / Count: 100”)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
     ]);
   });
 
@@ -441,6 +444,7 @@ describe("the third re-check's charts made to be wrong", () => {
     expect(faultsOf(mutant, "bar", result, { x: "team", y: ["revenue"], labels: false })).toEqual([
       "bar reads “COST”, which no setting chose",
       "Y axis chose “REVENUE”, which nothing drawn reads",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, revenue 10: it does not name the cost it shows)",
     ]);
   });
 
@@ -755,5 +759,36 @@ describe("drawings the reader once misread", () => {
     const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
     const result = fixtures.ordersByWeekdayAndHour();
     expect(faultsOf(await registry.load("row"), "row", result, settings)).toEqual([]);
+  });
+});
+
+describe("clicks made to be wrong", () => {
+  it("bars whose clicks stand for nothing fail: a drawn mark's click must stand for its rows", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bar;
+      if (info === undefined) throw new Error("no bar mark");
+      return { ...drawing, marks: { ...drawing.marks, bar: { ...info, click: () => [] } } };
+    });
+    expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual(["3 clicks on bar stand for nothing"]);
+  });
+
+  it("bars whose clicks all name team A fail: a click stands for its own rows", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bar;
+      if (info === undefined) throw new Error("no bar mark");
+      return {
+        ...drawing,
+        marks: {
+          ...drawing.marks,
+          bar: { ...info, click: () => [{ column: "team", value: "A" }] },
+        },
+      };
+    });
+    // A's names no count; B's and C's name another team.
+    expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual([
+      expect.stringMatching(/^3 clicks on bar stand for other rows than they are drawn from/),
+    ]);
   });
 });
