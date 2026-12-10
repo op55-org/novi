@@ -133,14 +133,25 @@ export interface Attempt {
   giveBack(): Promise<void>;
 }
 
-/** The refusal of an attempt over `limit`, saying when to try again. */
-function limited(limit: RateLimit, windowStart: Date, now: Date): NoviError {
-  const ends = windowStart.getTime() + limit.windowMs;
-  const minutes = Math.max(1, Math.ceil((ends - now.getTime()) / 60_000));
+/**
+ * The database's clock, to the millisecond: every limit's window begins
+ * and ends on it, which every server shares, so a server whose own clock
+ * runs fast cannot end a window early (and with it the limit on guessing),
+ * nor one running slow hold a person back longer than the window. Kept to
+ * milliseconds so a window's start reads back as the same instant.
+ */
+const DB_NOW = sql`date_trunc('milliseconds', now())`;
+
+/** `ms` as an interval, for windows reckoned on the database's clock. */
+const interval = (ms: number) => sql`${`${ms} milliseconds`}::interval`;
+
+/** The refusal of an attempt over `limit`, saying when to try again: in `leftMs`. */
+function limited(leftMs: number): NoviError {
+  const minutes = Math.max(1, Math.ceil(leftMs / 60_000));
   return new NoviError(
     "rate-limited",
     `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
-    { details: { retryAfterSeconds: Math.max(1, Math.ceil((ends - now.getTime()) / 1000)) } },
+    { details: { retryAfterSeconds: Math.max(1, Math.ceil(leftMs / 1000)) } },
   );
 }
 
@@ -151,35 +162,37 @@ function limited(limit: RateLimit, windowStart: Date, now: Date): NoviError {
  * refusals do not keep a limit full. Counting and reading the count are
  * one statement, so attempts made at once cannot each see room for one
  * more. Attempts that fail stay counted; one that succeeds is given back,
- * so successes alone never lock anyone out.
+ * so successes alone never lock anyone out. Windows are reckoned on the
+ * database's clock (`DB_NOW`).
  */
 export async function takeAttempt(
-  services: Pick<Services, "clock" | "db">,
+  services: Pick<Services, "db">,
   limit: RateLimit,
   subject: string,
 ): Promise<Attempt> {
-  const now = services.clock.now();
-  const ended = new Date(now.getTime() - limit.windowMs);
+  const ended = sql`${rateLimits.windowStart} <= ${DB_NOW} - ${interval(limit.windowMs)}`;
   const key = keyOf(limit, subject);
   const [row] = await services.db
     .insert(rateLimits)
-    .values({ key, windowStart: now, count: 1 })
+    .values({ key, windowStart: DB_NOW, count: 1 })
     .onConflictDoUpdate({
       target: rateLimits.key,
       set: {
-        count: sql`case when ${rateLimits.windowStart} <= ${ended} then 1 else ${rateLimits.count} + 1 end`,
-        windowStart: sql`case when ${rateLimits.windowStart} <= ${ended} then ${now} else ${rateLimits.windowStart} end`,
+        count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
+        windowStart: sql`case when ${ended} then ${DB_NOW} else ${rateLimits.windowStart} end`,
       },
       // Read against the row as it is once locked, so attempts at once count one at a time.
-      setWhere: or(lt(rateLimits.count, limit.max), sql`${rateLimits.windowStart} <= ${ended}`),
+      setWhere: or(lt(rateLimits.count, limit.max), ended),
     })
     .returning({ count: rateLimits.count, windowStart: rateLimits.windowStart });
   if (!row) {
     const [full] = await services.db
-      .select({ windowStart: rateLimits.windowStart })
+      .select({
+        leftMs: sql<number>`(extract(epoch from (${rateLimits.windowStart} + ${interval(limit.windowMs)} - now())) * 1000)::float8`,
+      })
       .from(rateLimits)
       .where(eq(rateLimits.key, key));
-    throw limited(limit, full?.windowStart ?? now, now);
+    throw limited(full?.leftMs ?? limit.windowMs);
   }
   let given = false;
   return {
@@ -200,46 +213,48 @@ export async function takeAttempt(
  * back when its callback signs someone in).
  */
 export async function giveBackAttempt(
-  services: Pick<Services, "clock" | "db">,
+  services: Pick<Services, "db">,
   limit: RateLimit,
   subject: string,
 ): Promise<void> {
-  const ended = new Date(services.clock.now().getTime() - limit.windowMs);
   await services.db
     .update(rateLimits)
     .set({ count: sql`greatest(${rateLimits.count} - 1, 0)` })
     .where(
-      and(eq(rateLimits.key, keyOf(limit, subject)), sql`${rateLimits.windowStart} > ${ended}`),
+      and(
+        eq(rateLimits.key, keyOf(limit, subject)),
+        sql`${rateLimits.windowStart} > ${DB_NOW} - ${interval(limit.windowMs)}`,
+      ),
     );
 }
 
 /**
  * Whether this is the first time in `windowMs` that `name` happened to
  * `subject`, counting it: for doing something once per window (an audit
- * event when a limit trips) however often it happens.
+ * event when a limit trips) however often it happens. On the database's
+ * clock, as the limits are.
  */
 export async function firstInWindow(
-  services: Pick<Services, "clock" | "db">,
+  services: Pick<Services, "db">,
   name: string,
   subject: string,
   windowMs: number,
 ): Promise<boolean> {
-  const now = services.clock.now();
-  const ended = new Date(now.getTime() - windowMs);
   const rows = await services.db
     .insert(rateLimits)
-    .values({ key: keyOf({ name }, subject), windowStart: now, count: 1 })
+    .values({ key: keyOf({ name }, subject), windowStart: DB_NOW, count: 1 })
     .onConflictDoUpdate({
       target: rateLimits.key,
-      set: { count: 1, windowStart: now },
-      setWhere: sql`${rateLimits.windowStart} <= ${ended}`,
+      set: { count: 1, windowStart: DB_NOW },
+      setWhere: sql`${rateLimits.windowStart} <= ${DB_NOW} - ${interval(windowMs)}`,
     })
     .returning({ count: rateLimits.count });
   return rows.length > 0;
 }
 
 /** Deletes counters whose windows have long ended. Run by the pruning job. */
-export async function pruneRateLimits(services: Pick<Services, "clock" | "db">): Promise<void> {
-  const cutoff = new Date(services.clock.now().getTime() - 24 * 60 * 60_000);
-  await services.db.delete(rateLimits).where(lt(rateLimits.windowStart, cutoff));
+export async function pruneRateLimits(services: Pick<Services, "db">): Promise<void> {
+  await services.db
+    .delete(rateLimits)
+    .where(sql`${rateLimits.windowStart} < ${DB_NOW} - ${interval(24 * 60 * 60_000)}`);
 }

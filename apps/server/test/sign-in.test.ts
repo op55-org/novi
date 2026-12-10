@@ -1,5 +1,5 @@
 import { authRoutes, meRoutes, userRoutes } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, rateLimits, users } from "../src/db/schema.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
@@ -173,6 +173,25 @@ describe("sign-in limits", () => {
       expect((await signIn(email, `more-${i}`, "192.0.2.66")).status).toBe(429);
     }
     expect((await signIn(email, "a good password", "203.0.113.200")).status).toBe(200);
+  });
+
+  it("end their windows on the database's clock, whatever a server's own clock says", async () => {
+    const { email } = await person();
+    for (let i = 0; i < 10; i++) {
+      expect((await signIn(email, `guess-${i}`, "192.0.2.67")).status).toBe(401);
+    }
+    // This server's clock jumps past the window; the database's has not moved.
+    server.clock.advance(16 * 60_000);
+    const refused = await signIn(email, "a good password", "192.0.2.67");
+    expect(refused.status).toBe(429);
+    // And when it ends is the database's: the window began moments ago there.
+    const left = (refused.body as { error: { details: { retryAfterSeconds: number } } }).error
+      .details.retryAfterSeconds;
+    expect(left).toBeGreaterThan(14 * 60);
+    await server.services.db.execute(
+      sql`update rate_limits set window_start = window_start - interval '15 minutes'`,
+    );
+    expect((await signIn(email, "a good password", "192.0.2.67")).status).toBe(200);
   });
 
   it("hold an account to a ceiling of 100 failures from anywhere, counted at once, and audit its tripping once", async () => {

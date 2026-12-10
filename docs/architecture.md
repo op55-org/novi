@@ -2433,7 +2433,8 @@ makes its person an administrator ([Running Novi](running.md#locked-out)).
 Every limit is kept in the application database (one statement counts
 and reads, so attempts at once cannot pass together), counts a refused
 attempt nowhere, and is shaped so that only the person it limits can fill
-it. An address is counted by itself (IPv4) or by its /64 (IPv6), the
+it. Its windows begin and end on the database's clock, which every server
+shares: a server whose own clock runs fast cannot end one early. An address is counted by itself (IPv4) or by its /64 (IPv6), the
 block one subscriber is given.
 
 | Limit | At most, in 15 minutes | Counted |

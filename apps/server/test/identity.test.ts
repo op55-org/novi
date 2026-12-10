@@ -9,6 +9,7 @@ import {
   newId,
   userRoutes,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { memberships, signInProviders } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
@@ -238,7 +239,10 @@ describe("sign-in and sessions", () => {
     await server.client({ ip: "198.51.100.10" }).ok(authRoutes.signIn, {
       body: { email: "victim@example.com", password: "a good password" },
     });
-    server.clock.advance(16 * 60 * 1000);
+    // Its windows are on the database's clock: they end there.
+    await server.services.db.execute(
+      sql`update rate_limits set window_start = window_start - interval '16 minutes'`,
+    );
     await server.client({ ip: "198.51.100.9" }).ok(authRoutes.signIn, {
       body: { email: "victim@example.com", password: "a good password" },
     });
