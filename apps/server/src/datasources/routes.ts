@@ -1,5 +1,6 @@
 import { datasourceRoutes, metadataRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { questionSources } from "../content/sources.ts";
 import type { Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
 import {
@@ -56,6 +57,9 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   }));
   router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
     tableList(services, accessFor(services, subject), params.id, query),
+  );
+  router.route(metadataRoutes.questions, async ({ subject, params, query }) =>
+    questionSources(services, accessFor(services, subject), params.id, query),
   );
   router.route(metadataRoutes.table, async ({ subject, params }) =>
     tableWithFields(services, accessFor(services, subject), params.id),
