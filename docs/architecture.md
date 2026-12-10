@@ -1845,9 +1845,9 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
-**A chart as a picture.** "Download" on a question's answer and on a
-dashboard card offers the drawing on screen as SVG and PNG beside its
-rows, made in the browser from the same implementation, result, and
+**A chart as a picture.** "Download" on a question's answer, on a
+dashboard card, and on a card's expanded view offers the drawing on
+screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
 settings, by the registry alone (`drawPicture`, `Visualization`'s
 `onPicture`):
 

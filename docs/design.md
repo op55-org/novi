@@ -275,8 +275,9 @@ A question is shown, and edited, as a sentence of parts:
   "Nothing here yet." and offers "Add a question".
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
-  under its title), as a chart or a table, with its download and the
-  drills a click offers, from the same reading and answer as the card. The
+  under its title), as a chart or a table, with its download (its rows,
+  and the chart as a picture) and the drills a click offers, from the same
+  reading and answer as the card. The
   address names it (`expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open the question" goes to the saved question as
   saved.
