@@ -12,7 +12,10 @@ import type { AppEnv } from "./router.ts";
  * `assets/` have content hashes in their names and are cached for a year;
  * the build's other files are served by their exact names; every other
  * path gets the page, `index.html`, so the app's own router handles it
- * (the single-page fallback).
+ * (the single-page fallback), but for paths that are never pages
+ * (`NOT_PAGES`), which answer what their routes say or a plain `404`: a
+ * client following discovery under `/.well-known/`, or calling under the
+ * agents' endpoint, never reads the app's page.
  *
  * Each response of the page carries a style nonce of its own: the page
  * holds a placeholder in `<meta name="novi-style-nonce">`, its only nonce,
@@ -47,6 +50,16 @@ async function topFiles(dist: string): Promise<Set<string>> {
   );
 }
 
+/**
+ * Paths no page is at: the API, the agents' endpoint and what is under it,
+ * and the well-known locations of discovery (RFC 8615), which answer what
+ * a route there says, or `404`.
+ */
+const NOT_PAGES = /^\/(api|mcp|\.well-known)(\/|$)/;
+
+/** Whether a path is one the page may answer. */
+export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
+
 /** Mounts the web app when `dist` holds a build; returns whether it did. */
 export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
   if (dist === null || !existsSync(join(dist, "index.html"))) return false;
@@ -68,7 +81,7 @@ export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
     return next();
   });
   app.get("*", async (c, next) => {
-    if (c.req.path.startsWith("/api/")) return next();
+    if (!isPagePath(c.req.path)) return next();
     // Read on each request, so a rebuild is served without a restart.
     let page = await readFile(join(dist, "index.html"), "utf8");
     if (NONCE_META.test(page)) {

@@ -2910,7 +2910,10 @@ answers any request. In order:
    schemas, annotations, and an answer both as structured content and as
    the same JSON in text.
 
-Anything under the path (`/mcp/…`) answers `404`, never the app's page.
+Anything under the path (`/mcp/…`), and anything under `/.well-known/`
+but the resource's metadata, answers `404`, never the app's page: a
+client following discovery (the root form of the protected resource's
+metadata, an authorization server's) reads that there is none.
 
 | Protocol revision | Served |
 | --- | --- |
