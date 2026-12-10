@@ -775,6 +775,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
 | Sync (advanced) | Every hour | At most every 15 minutes. |
+| Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
 **The account.** A personal access token acts as the person who made it,
 who needs Basic access or higher and the **View analytics** permission in
@@ -827,9 +828,16 @@ moved to a project not copied, is gone from the copy, with its revisions
 and links. Once a week each table is read in full again. Analytics takes
 in changes within a few minutes, so a copy is that much behind the
 service at least. When Azure DevOps asks Novi to wait, it waits; a long
-wait stops the sync, and the next starts when the wait is over. "Stop
-sync" on the data source's page stops one within a batch; the next goes
-on from there.
+wait stops the sync, and the next starts when the wait is over (at most
+a day later). "Stop sync" on the data source's page stops one within a
+batch; the next goes on from there.
+
+**When a sync cannot finish.** One that has not finished a day after it
+began, or that reads nothing in a pass, ends "Sync did not finish", and
+the next begins again; questions read the copy before meanwhile. "Start
+the copy over", in the data source's menu, makes the copy again from the
+service whatever became of it (missing, damaged, written by another
+release of Novi); its questions wait until the new copy is made.
 
 **Reaching it.** Novi's server must reach `analytics.dev.azure.com`
 (and `login.microsoftonline.com` for a service principal) over HTTPS;
@@ -849,7 +857,12 @@ its own pages.
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder
 (a shared volume); a server that cannot find a copy refuses its
-questions and its syncs, saying so.
+questions and its syncs, saying so. The folder belongs to the
+installation that first used it (`.novi-installation.json` in it names
+it): a server of another installation, on another database, refuses to
+start on it. A sync stops, saying so, when the copy it makes would grow
+past the source's largest copy, or when the disk holding it is nearly
+full (less than 2 GB or 5% of the disk free, whichever is more).
 
 #### Trying it against an organization
 

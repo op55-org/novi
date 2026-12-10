@@ -1409,15 +1409,42 @@ asks its questions there.
   DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
   through the [pipeline](#running-a-query) unchanged: access rules, row
   policies, limits, the cache, downloads. Its tables have no schema.
-- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
-  file a question reads. When it has read every table it publishes the
-  working copy under a new name (`copy-<generation>-*.duckdb`, with its
-  tables' declaration beside it) and, in one transaction, makes it the
-  copy questions read and raises the source's metadata generation, so no
-  result kept from the copy before is served as this one's. Pools open on
-  the new copy at their next lease; runs in flight finish on the one they
-  began on, which is kept until no run, download, or sync can still be
-  reading it (`tidy-copies`, every five minutes).
+- **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
+  never a file a question reads: only files named `work-` are ever opened
+  for writing. When it has read every table it publishes the working copy
+  under a new name (`copy-<token>.duckdb`, with its tables' declaration
+  beside it) and, in one transaction, makes it the copy questions read and
+  raises the source's metadata generation, so no result kept from the copy
+  before is served as this one's. Pools open on the new copy at their next
+  lease; runs in flight finish on the one they began on, which is kept
+  until no run, download, or sync can still be reading it (`tidy-copies`,
+  every five minutes).
+- **A sync owns what it writes by a claim.** The job's key keeps one sync
+  of a source queued or running, but a server that only stalled may wake
+  and run on after its lease passed. So a sync writes a token on the
+  copy's row when it begins (`synced_copies.claim`), and every write it
+  makes there and to the source's sync state (progress, publishing, a
+  failure, a stop, the status) is made in a transaction that holds the
+  row only while the claim is still its own. Its working copy is named for
+  the claim; it goes on with the one before only when that sync let its
+  claim go (having closed the file), and otherwise begins its own from
+  the published copy, leaving the abandoned file to `tidy-copies`.
+  Publishing renames the working copy while the row is held, after
+  checking the claim, the job's signal, and the generation. A sync that
+  lost its claim, or whose job was stopped, publishes nothing and starts
+  no metadata sync. `pnpm several-servers` checks it with real processes,
+  one of them suspended in the middle of a sync.
+- **The folder of copies belongs to one installation**: a marker in it
+  (`.novi-installation.json`) names the installation (its id is in the
+  application database's settings). A server of another installation
+  refuses to start on it, and tidying touches nothing in a folder that is
+  not its own.
+- **Starting over.** "Start the copy over" (an administrator's, `POST
+  /api/v1/datasources/:id/copy/start-over`) lets go of the copy and any
+  sync under way, whatever state the copy is in (missing, damaged, written
+  by another release, its working copy of another version), and queues a
+  sync that reads the service from the beginning. Until it publishes,
+  questions are refused with words saying the copy is being made.
 - **Questions read only their copy.** The copy is opened read-only with
   external access off and the configuration locked: another source's
   file, a local file, an extension, or an attached database are refused
@@ -1430,23 +1457,49 @@ asks its questions there.
   where its pull goes on from, in one transaction. Rows reach the file a
   batch at a time, so a sync holds one batch whatever the size of the
   service, and the working copy's writer uses at most 64 MB
-  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
-  failure keeps the copy before. A change of scope starts the copy over;
-  a new token does not.
+  (`WRITER_MEMORY_MB`, more for a table of many columns), spilling to the
+  copy's folder beyond it. A failure keeps the copy before. A change of
+  scope starts the copy over; a new token does not. A copy's declaration
+  this release cannot build on (damaged, or written by an older release)
+  starts it over too, saying so in the last run; one a newer release wrote
+  is refused, naming that release.
+- **Bounds every kind is held to**, by the store and the sync whatever the
+  kind (`packages/connectors/src/synced/store.ts`):
+
+  | What | Bound |
+  | --- | --- |
+  | A batch | 1,000,000 values (rows × columns) and 32 MB of text |
+  | A table | 2,000 columns |
+  | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
+  | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
+  | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
+  | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
+  | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
+  | An error kept or shown | The form's secrets taken out (as sent, URL-encoded, and in Basic authentication's base64), at most 1,000 characters |
+
+  A kind's own reading is bounded too: Azure DevOps Boards asks for pages
+  of at most 1,000 items, counts a page's items before reading it, and
+  reads its metadata with a scanner whose work is linear in the
+  document's length (`synced/xml.ts`), refusing a document type
+  declaration.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync
   then marks the field inactive, as for a database.
-- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
-  host rules on the address each name resolves to (no private address
-  unless allowed), `https` only, no redirects, bounded bodies. A
+- **Waiting.** Requests go through `SyncedContext.fetch`, built on the
+  outbound module every request over HTTP uses
+  (`packages/connectors/src/outbound.ts`): the operator's host rules on
+  the address each name resolves to (no private address unless allowed),
+  `https` only, no redirects, bounded bodies. A
   `Retry-After` delays the next request; a `429` or `503` is sent again
   after the wait; a wait longer than a minute stops the pass, and the
   next sync is not queued before the wait is over (`synced_copies.wait_until`).
 - **State** is in `synced_copies`: the published copy, its generation,
   when its data was taken (`as_of`, the start of the sync that made it),
-  its size, the marks, the working copy, the last run (when, how long,
-  rows, requests, how it ended), and a stop asked for. An administrator's
+  its size, the marks, the working copy, the claim, the last run (when,
+  how long, rows, requests, how it ended, and a note when it made the
+  copy again), and a stop asked for. Its statement limit holds on each
+  server, which reads the copy on its own disk. An administrator's
   stop names the sync job it stops, so it cannot stop a later one; the
   pass stops within a batch, keeps what it wrote, and the next sync goes
   on from there.
