@@ -32,7 +32,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
-import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
+import { formatDuration, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
@@ -115,6 +115,7 @@ export function ResultArea({
   notice,
   tableFirst = false,
 }: ResultAreaProps) {
+  const limitLabel = useDownloadLimitLabel();
   const [chosenView, setView] = useState<"chart" | "table" | null>(null);
   const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
@@ -316,7 +317,7 @@ export function ResultArea({
               </Button>
             }
             entries={[
-              { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },
+              ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
               {
                 label: t("CSV"),
                 icon: <Download aria-hidden />,

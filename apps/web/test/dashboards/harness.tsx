@@ -443,6 +443,15 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({ datasourceId: DATASOURCE, tables: [orders, customers] });
     }
+    if (route === "GET /api/v1/settings") {
+      return ok({
+        siteName: "Novi",
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        revision: 0,
+        limits: { downloadRows: 1_000_000 },
+      });
+    }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {
       const search = url.searchParams.get("q")?.toLowerCase() ?? "";

@@ -23,13 +23,25 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
 };
 
 /**
- * The settings with the revision an update must name. Every update raises
- * it; an update naming an older one is refused with `conflict`, so two
- * administrators cannot silently undo each other's changes.
+ * What the server holds people's work to, which pages say: set where the
+ * server is started (`docs/running.md`), not changed here.
+ */
+export const instanceLimitsSchema = z.strictObject({
+  /** The most rows a download writes. */
+  downloadRows: z.number().int().min(1),
+});
+export type InstanceLimits = z.infer<typeof instanceLimitsSchema>;
+
+/**
+ * The settings with the revision an update must name, and the server's
+ * limits. Every update raises the revision; an update naming an older one
+ * is refused with `conflict`, so two administrators cannot silently undo
+ * each other's changes.
  */
 export const settingsReadSchema = z.strictObject({
   ...instanceSettingsSchema.shape,
   revision: z.number().int().min(0),
+  limits: instanceLimitsSchema,
 });
 export type SettingsRead = z.infer<typeof settingsReadSchema>;
 
@@ -38,7 +50,8 @@ export const settingsRoutes = {
     method: "GET",
     path: "/api/v1/settings",
     response: settingsReadSchema,
-    summary: "The instance's settings, with the revision they are at.",
+    summary:
+      "The instance's settings, with the revision they are at, and the limits the server holds work to.",
   }),
   update: defineRoute({
     method: "PATCH",

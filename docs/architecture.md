@@ -1586,7 +1586,9 @@ A result a limit cut carries `truncated`.
 as running the same question, card, or query is, and written from the
 driver as they are read. In the web app a dashboard's card and the
 question page offer the same "Download up to 1,000,000 rows" menu (CSV,
-JSON lines), and a table cut short offers all its rows: the question
+JSON lines), its number the server's download limit as the instance's
+settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
+table cut short offers all its rows: the question
 page downloads a saved question by its route, and a draft as the query
 it is. A download of a saved question names the revision the page shows,
 and a card's names the dashboard's and its question's; the server

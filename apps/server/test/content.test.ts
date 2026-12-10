@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
-import { revisionOf, wholeTree } from "./support/server.ts";
+import { createTestServer, revisionOf, wholeTree } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -780,11 +780,13 @@ describe("search and recent items", () => {
 
 describe("settings and audit", () => {
   it("lets administrators change instance settings", async () => {
+    const limits = { downloadRows: world.server.services.pipeline.limits.downloadMaxRows };
     expect(await world.viewer.ok(settingsRoutes.get, {})).toEqual({
       siteName: "Novi",
       reportTimeZone: "UTC",
       weekStart: 1,
       revision: 0,
+      limits,
     });
     await world.viewer.fails(
       settingsRoutes.update,
@@ -800,7 +802,17 @@ describe("settings and audit", () => {
       await world.admin.ok(settingsRoutes.update, {
         body: { revision: 0, siteName: "Acme BI", weekStart: 0 },
       }),
-    ).toEqual({ siteName: "Acme BI", reportTimeZone: "UTC", weekStart: 0, revision: 1 });
+    ).toEqual({ siteName: "Acme BI", reportTimeZone: "UTC", weekStart: 0, revision: 1, limits });
+  });
+
+  it("says the download limit the server holds downloads to", async () => {
+    const server = await createTestServer({ runLimits: { downloadMaxRows: 2500 } });
+    try {
+      const admin = await server.setupAdmin();
+      expect((await admin.ok(settingsRoutes.get, {})).limits).toEqual({ downloadRows: 2500 });
+    } finally {
+      await server.stop();
+    }
   });
 
   it("refuses a settings change over one its author did not read, and keeps the other", async () => {

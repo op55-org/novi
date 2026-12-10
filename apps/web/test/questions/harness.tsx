@@ -137,6 +137,8 @@ export class FakeQuestionApi {
   questions = new Map<string, Question>();
   /** How many questions are built on each, by id; none when absent. */
   dependents = new Map<string, number>();
+  /** The most rows a download writes, as the server's settings say. */
+  downloadRows = 1_000_000;
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -518,6 +520,15 @@ export class FakeQuestionApi {
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    if (route === "GET /api/v1/settings") {
+      return ok({
+        siteName: "Novi",
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        revision: 0,
+        limits: { downloadRows: this.downloadRows },
+      });
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {

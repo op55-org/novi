@@ -1,5 +1,6 @@
 import {
   DEFAULT_INSTANCE_SETTINGS,
+  type InstanceLimits,
   type InstanceSettings,
   instanceSettingsSchema,
   type Json,
@@ -46,13 +47,15 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
 /**
  * The settings with the revision they are at, read as of one moment (a
  * read-only transaction at repeatable read), so an update naming that
- * revision cannot undo a change its reader never saw.
+ * revision cannot undo a change its reader never saw; with `limits`, the
+ * server's, as it holds work to them.
  */
-export function readSettings(db: Database): Promise<SettingsRead> {
+export function readSettings(db: Database, limits: InstanceLimits): Promise<SettingsRead> {
   return db.transaction(
     async (tx) => ({
       ...(await readInstanceSettings(tx)),
       revision: await readCounter(tx, SETTINGS_REVISION),
+      limits,
     }),
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );

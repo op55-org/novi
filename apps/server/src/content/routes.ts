@@ -165,7 +165,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));
 
-  router.route(settingsRoutes.get, async () => readSettings(services.db));
+  // The limits a page says, from what this server holds runs to.
+  const limits = () => ({ downloadRows: services.pipeline.limits.downloadMaxRows });
+  router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
       await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
@@ -176,6 +178,6 @@ export function registerContentRoutes(router: Router, services: Services): void 
         details: { changed: Object.keys(body).filter((key) => key !== "revision") },
       });
     });
-    return readSettings(services.db);
+    return readSettings(services.db, limits());
   });
 }
