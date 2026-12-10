@@ -40,8 +40,9 @@ const form: FormSpec = {
         {
           key: "path",
           kind: "text",
-          label: "Database file",
-          placeholder: "/data/shop.db",
+          label: "File on the server that runs Novi",
+          help: "The path of a SQLite file in one of the folders below.",
+          serverPath: true,
           required: true,
         },
         {

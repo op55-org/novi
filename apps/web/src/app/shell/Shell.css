@@ -107,17 +107,6 @@
   font-weight: 650;
 }
 
-.app-nav__heading a {
-  color: inherit;
-  text-decoration: none;
-  border-radius: var(--radius-chip);
-}
-
-.app-nav__heading a:hover {
-  color: var(--ink);
-  text-decoration: underline;
-}
-
 .app-nav__heading .ui-button {
   margin-right: -6px;
 }

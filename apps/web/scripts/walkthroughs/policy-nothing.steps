@@ -1,0 +1,36 @@
+# A row policy that changes nothing: Everyone builds questions on the sample
+# data, so limiting the rows Sales sees of Orders limits nothing for anyone
+# in Sales. The line beside the policy says so and goes to Everyone's grant,
+# and so does the confirmation before saving. Prepared by
+# policy-nothing-prepare.mjs (a Sales group with a member and an attribute).
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/policy-nothing.steps
+
+/admin/permissions
+  expect=role=list[name="Groups on Sample data"]
+  click=role=button[name="Different access to a table or schema for Sales"]
+  expect=role=dialog[name="Different access for Sales"]
+  click=role=dialog >> role=button[name="Schema or table"]
+  click=role=option[name="Orders"]
+  click=role=dialog[name="Different access for Sales"] >> role=combobox[name="What Sales may do there"]
+  click=role=option[name="can build questions"]
+  click=role=dialog[name="Different access for Sales"] >> role=button[name="Add"]
+  click=role=button[name="Limit the rows of Sales on Orders"]
+  expect=role=dialog[name="Limit rows"]
+  click=role=dialog >> role=combobox[name="Column"]
+  click=role=option[name="Channel"]
+  fill=role=dialog >> role=combobox[name="Attribute"]::channel
+  click=role=dialog >> role=button[name="Limit rows"]
+  expect=text=Changes nothing: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
+  wait=300
+  shot=01-beside-the-policy
+  click=role=button[name="Save changes"]
+  expect=role=dialog[name=/^Save \d+ change/]
+  expect=role=dialog >> text=Changes nothing: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
+  wait=300
+  shot=02-confirmation
+  click=role=dialog >> role=button[name="Go to Everyone"]
+  expect-none=role=dialog
+  wait=600
+  shot=03-everyones-grant

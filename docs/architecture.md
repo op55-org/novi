@@ -159,7 +159,10 @@ The application database holds:
   question's answer says how many questions not put in the trash are
   built directly on it (`dependents`), as does the card of a dashboard's
   own question, so trashing it, or removing its card, can say what stops
-  running.
+  running: the removal's toast, which offers Undo for that card, adds how
+  many stop running once the dashboard is saved, when any do (read through
+  `stopsRunning` in the dashboard's `questions.ts`, the one place that
+  changes when the count gets a route of its own).
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
@@ -365,7 +368,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -401,48 +404,118 @@ is offered only where the engine has an approximate distinct count
 (DuckDB, ClickHouse, Redshift); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
-missing inside the statement, not infinite or not a number, so it is
-missing to every later step, and a result too small to hold is zero.
-Engines that hold infinity (DuckDB, ClickHouse, SQLite) pass
-each double that can leave the range through `Dialect.finite`. On engines
-that fail instead (PostgreSQL, Redshift), each sum, difference, product,
-and quotient is guarded before the engine computes it (`guardedSum`,
-`guardedProduct`, `exactDivide` in `dialects/common.ts`), and no step of a
-guard can fail whatever the values. The edge is where IEEE 754 rounding
-puts it: a result past the range is one that rounds to infinity, and a
-product too small to hold is one of at most 2^-1075, decided exactly (by
-Dekker's product where its 53 bits round to 2^-1075 itself). Powers and
-exponentials are within a few units in the last place of the exact value,
-as engines' math libraries give them, so a result within that of the
-largest double may be it or missing. `exp`'s edges are decided by its
-argument; a power's by its logarithm, and within 10^-9 of an edge by the
-product of its square root with itself (`powerWriter`).
+never infinite or not a number in an answer, and never so to a later step:
+it is missing, or the question fails with the message for a number too
+large. Which, depends on where it is computed:
 
-MySQL and MariaDB do not keep this yet: reading text, division, powers,
-and exponentials give missing there as everywhere, and a sum, a difference,
-a product, or an aggregate of doubles past the range fails. Planned: their
-dialect writes the same guards.
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| --- | --- | --- |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
+| For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
+| Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
+| `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL and Redshift, and the answer is missing on MySQL and MariaDB |
 
-A sum or an average of doubles is computed in two parts that never leave
-the range on the way: values of at least 2^-900 scaled by 2^-64 (exactly),
-and the rest as they are (`doubleSum`, `doubleAverage`). So it is missing
-only where its value is past the range: the average of four 1e308 is 1e308
-on every engine, and their sum is missing.
+Dividing by zero, or by a divisor that is not finite, is missing. The
+edge of the per-group guards is where IEEE 754 rounding puts it: a result
+past the range is one that rounds to infinity, and a product too small to
+hold is one of at most 2^-1075, decided exactly (by Dekker's product where
+its 53 bits round to 2^-1075 itself). Powers and exponentials are within a
+few units in the last place of the exact value, as engines' math libraries
+give them, so a result within that of the largest double may be it or
+missing. `exp`'s edges are decided by its argument; a power's by its
+logarithm, and within 10^-9 of an edge by the product of its square root
+with itself (`powerWriter`).
+
+The compiler marks each value that may not be finite (a stored double, a
+result of arithmetic on an engine that holds infinity, a sum, an average,
+a variance, a smallest or largest of doubles: `Compiled.nonFinite`) and
+makes it missing through `Dialect.finite` only where something would tell
+it apart: a comparison, a function that would make it finite, a grouping,
+a sort, a step after. An answer's own columns are read as the engine gives
+them, and the driver turns a value that is not finite into missing
+(`nonFinite`), so a plain sum is the engine's `SUM` and nothing more.
+
+That is an edge, stated: for each row, arithmetic of doubles is left to
+the engine, because guarding it costs past the budget below: guarded on
+each row, a weighted average of a million rows took three times the plain
+statement's time on PostgreSQL and four on SQLite.
+
+**What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
+rows of ordinary values, on every engine the tests run, a ratio of two
+sums, a margin, growth, a weighted average, and a sum for each group take
+at most 1.15 times the plain statement a person would write, and their
+text is at most 30 times the plain text. A step that groups is written as
+two selects where something combines its aggregates: the inner one groups
+and computes each grouping and each distinct aggregate once, as the
+engine's own aggregate of the column as stored, so an index, a sort key,
+or a projection that serves the plain aggregate still serves it; the one
+around it computes what combines them once for each group, sorts, and
+limits (`compile/groups.ts`).
+
+**Aggregates of doubles.** No aggregate is infinite or not a number inside
+a statement or in an answer, and none fails for the size of its values but
+where an engine's own sum fails a running total past the range (below).
+Over finite values each is near its exact value:
+
+- `sum` is the engine's own `SUM`: within `n · 2^-53 · Σ|x|` of the exact
+  sum of `n` values. `avg` is the engine's own `AVG`, except on PostgreSQL
+  and Redshift, whose `AVG` fails on values far apart, where it is `sum`
+  over `count`.
+- `median` and `percentile` interpolate between halves of the values,
+  doubled after (`quantileOf`), so the value between two finite values
+  near the largest double is finite.
+- `variance` and `stddev` are the engine's own sample statistics, missing
+  where the variance leaves the range; on MySQL and MariaDB `stddev` is the
+  root of the variance (MariaDB's own gives the largest double there).
+  Where the engine computes the squares of the values (PostgreSQL), a value
+  of more than 2^440 makes them missing: the variance of four 1e308 is
+  missing there and 0 elsewhere.
+- On MySQL and MariaDB a derived table holds a sum, an average, or a
+  variance past the range as the largest double, so one of exactly the
+  largest double is read as past the range (`Dialect.finite`), as is the
+  negative of it, which a variance that is not a number becomes.
+
+`packages/sql/test/aggregates.test.ts` holds every aggregate of the
+registry to this, on every engine, over values that are not finite placed
+first, last, and apart among 300,000 rows read by several threads, shown
+and passed to a step after. Where a group holds a stored infinity or not a
+number, or its running total leaves the range, an aggregate is missing or
+the answer over the group's finite values, as each engine gives it; that
+is an edge, stated:
+
+| Aggregate | SQLite | DuckDB | PostgreSQL | Redshift | ClickHouse | MySQL, MariaDB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `count`, `count-distinct`, `approx-distinct` of the column | Count an infinity (not a number is stored as missing) | Count them | Count them | Count them | Count them | Store neither |
+| `sum`, `avg` with an infinity or not a number | Missing; not a number is left out | Missing | Missing | Missing | Missing | |
+| `sum`, `avg` whose running total leaves the range | Missing | Missing | Fails (`NUMBER_OVERFLOW`) | Fails | Missing | Missing |
+| `min` | Missing with minus infinity | The same | The same | The same | The same | |
+| `max` | Missing with infinity | Missing with infinity or not a number | The same as DuckDB | The same | Missing with infinity; not a number is left out | |
+| `variance`, `stddev` with an infinity or not a number | Over the finite values | Missing | Missing | Not offered | Missing | |
+| `median`, `percentile` | Not offered | Over the finite values | The same | The same | The same | Not offered |
+| `count-if`, `sum-if`, `share` | Over the finite values | The same | The same | The same | The same | |
 
 **Stored values read as missing.** A dialect may read a stored column
 through an expression (`Dialect.storedRead`), on every path a column is
 read: a table's, a hand-written question's, a saved question's, a field
 filter's, and each subquery that passes the column on. A double stored as
-an infinity or as not a number is read as missing on every engine that
-stores one (PostgreSQL, Redshift, DuckDB, ClickHouse; SQLite stores not a
-number as missing): counted as missing, found by "is missing", left out of
-sums and comparisons, and grouped with the missing. A comparison with a
-constant compares the column as stored, bounded by the infinity on the far
-side (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
-still apply. Every double a statement computes from stored columns is
-therefore finite or missing; only a hand-written question run on its own
-returns what the database holds, and its driver reports a value that is
-not finite as missing (`nonFinite`).
+an infinity or as not a number (PostgreSQL, Redshift, DuckDB, ClickHouse;
+SQLite stores not a number as missing) is missing wherever a statement
+would tell it apart: found by "is missing", false in comparisons, grouped
+with the missing, and missing in an answer. A comparison with a constant
+compares the column as stored, bounded by the infinity on the far side
+(`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
+still apply. Two such columns compared for equality (a join's key)
+compare as stored, with one bounded by the infinities beside it, so an
+index serves the join (SQLite looks each key up; PostgreSQL joins on the
+bare columns). A group or a sort by such a column is by the column made
+missing where it is not finite, which merges the infinities with the
+missing: no index order or sort key serves it, so SQLite and PostgreSQL
+sort or hash those rows themselves and ClickHouse does not read in its
+sort key's order. Aggregates read the column as stored, so they cost what the
+plain aggregate does: each is missing over such a value, or the answer
+over the finite values, as the table above says. A hand-written question run on its own returns what the database
+holds, and its driver reports a value that is not finite as missing
+(`nonFinite`).
 
 The same hook reads MySQL's and MariaDB's other stored values as they
 are shown:
@@ -483,29 +556,58 @@ Custom columns built on each other are computed once each, one subquery
 per level of dependency, so a chain in which each uses the one before twice
 grows the statement linearly. A dialect whose planner would merge those
 subqueries back, copying each definition into its uses, names a `fence`
-that stops it (`OFFSET 0` on PostgreSQL). The query library's walks over
-custom columns visit each once.
+that stops it (`OFFSET 0` on PostgreSQL). Each subquery passes on only
+the columns and custom columns a later one reads, so a chain carries one
+value from level to level, not every one before it. Where rows pass one
+for one from the first subquery to the step's own select (the step
+neither groups nor filters on a custom column, and keeps the table's key
+order or none), the step's row limit picks its rows in the first, so the
+levels after it are computed for those rows only. The query library's
+walks over custom columns visit each once.
 
 A dialect's writer may also write an argument more than once: a guard
 tests a double before computing with it, a reading is converted through
 the offsets either side of it. An argument it repeats whose SQL is 500
-characters or more is computed once, as a custom column of the step in a
-subquery before the step's own (`compile/share.ts`), found by compiling the
-step once on trial. So a chain of guarded arithmetic, or of moved times,
-grows linearly too: ten moves of a time, by a day and an hour in turn, are
-1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, 13 KB
-on Redshift, and 26 KB on MariaDB (whose conversions from UTC alone check
-a reading's offsets either side and the range of the server's zones). A value bound more than once in a statement (a zone, an
-amount) is sent once where the dialect's placeholders number their
-parameters (`RenderTarget.namesParams`: all but MySQL's `?`). Only a part that reads a column and holds no aggregate
-is taken out; a chain over an aggregate still multiplies, and is refused
-past the budget. Redshift names no fence (the ones its planner is known to
-respect gather a subquery's rows in one place), so its planner may merge
-such subqueries back; the PostgreSQL stand-in for it does, and runs out of
-memory on a chain of eight guarded sums, five quotients, or four products
-of doubles, or of five moved times. DuckDB expands `NULLIF` into a
-`CASE` that copies its argument where the compiler cannot see it, so its
-dialect writes no `NULLIF` around a computed value.
+characters or more (64 in the select around a step that groups, where
+each part is computed once for each group) is computed once, as a custom
+column of the step in a subquery before the step's own
+(`compile/share.ts`), found by compiling the step once on trial. So a
+chain of guarded arithmetic, or of moved times, grows linearly too: ten
+moves of a time, by a day and an hour in turn, are 1 to 3 KB on SQLite,
+DuckDB, and PostgreSQL, 7 KB on ClickHouse, 26 KB on MariaDB, and 31 KB on
+MySQL (whose conversions from UTC alone check a reading's offsets either
+side and the range of the server's zones). Its cost grows by about a move's
+each move, so no chain is refused for its length on these engines: over a
+million instants, the latest moved one, five, and ten times in a zone takes
+27, 124, and 243 ms on DuckDB, 0.5, 3.6, and 6.3 s on PostgreSQL (PGlite),
+6, 22, and 39 ms on ClickHouse, and 2.4, 8.3, and 15 s on MariaDB; SQLite,
+whose zones are functions Novi gives it, takes 19 s for one move and 157 s
+for five. A wall-clock column read in a named zone starts higher on
+MariaDB, whose conversions of a reading repeat it: one move is 34 KB and
+12 s over a million rows, and each further move adds about 0.8 s
+(`running.md`, "Before MySQL's status changes", has how to time them). A value bound more than once in
+a statement (a zone, an amount) is sent once where the dialect's
+placeholders number their parameters (`RenderTarget.namesParams`: all but
+MySQL's `?`).
+
+Redshift names no fence (the ones its planner is known to respect gather
+a subquery's rows in one place), so its planner may merge such subqueries
+back, copying each part into each of its uses
+(`Dialect.mergesSubqueries`). The compiler works out the size of the
+statement so copied, and refuses one past 1,000,000 characters
+(`MAX_MERGED_SIZE`) before it runs: "This question's formulas build on
+each other too deeply for Amazon Redshift to compute. Use fewer steps in
+one formula, or compute part of it in a custom column of a step before."
+On the PostgreSQL stand-in for Redshift, that allows three moved times in
+a zone, five guarded sums of aggregates, two products, and three
+quotients; without the refusal, the stand-in ran out of memory on eight
+sums, four products, five quotients, or four moved times. Over a million
+rows the stand-in takes 5.8 s for the latest time moved once in a zone and
+47 s for twice, where PostgreSQL takes 0.5 and 2.1, since its planner
+copies each move into each of its uses. What a cluster's planner merges, and how
+far, is not known until one is run (`running.md`). DuckDB expands
+`NULLIF` into a `CASE` that copies its argument where the compiler cannot
+see it, so its dialect writes no `NULLIF` around a computed value.
 
 ### Native queries
 
@@ -600,8 +702,8 @@ every edit on generated queries broken in each of these ways.
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
-| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants. It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
+| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists: a
@@ -680,8 +782,8 @@ Engine requirements the dialects rely on:
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
-| MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as `DECIMAL(65, s)` up to the product's scale (30, 38) and refused past it. A product of decimals is not guarded yet: the server multiplies in 81 digits and, where the operands' digits do not fit, drops digits of their fractions without an error, so `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part, and the typed-column vectors leave these engines' decimal products out (`INEXACT_DECIMAL_PRODUCTS`); whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step). A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
-| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, with the message for a number past what the engine holds: a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
@@ -704,7 +806,11 @@ such tables for both directions.
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
   unit, so filters compare the stored column and cached results stay valid
-  until the unit turns.
+  until the unit turns. A relative period selects exactly the rows its
+  buckets count (R3): where a change of the clock sends readings back
+  across one of its ends (Chatham's going back from 03:45 to 02:45 crosses
+  the 03:00 hour), that end compares the bucket itself, and the other stays
+  a range of the column.
 - In results every time is an instant in epoch milliseconds. A calendar day
   and the start of a bucket are the first moment of that day or bucket in
   the report zone. The result carries the zone, and charts and tables write
@@ -730,7 +836,7 @@ engines are held to it by tests over instants around clock changes.
 | --- | --- |
 | R1. An instant stays that instant | ISO text with `Z` or an offset names that instant, value by value, on every engine, in a column that mixes offsets and forms too. Text without one is a reading of the data source's clock. Text outside the grammar below, or naming a day the calendar does not have, is missing. |
 | R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
-| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is named by its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
+| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2100. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
 
 `addUnits` and `time-add` move minutes and hours as exact spans of the
@@ -805,7 +911,7 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
@@ -1659,8 +1765,10 @@ says how.
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
   ("Needs a number that adds up"). Under such a measure a table's totals
-  cell is empty and says nothing on screen; its accessible name says the
-  measure is not totalled ("Average is not totalled").
+  cell is empty; its accessible name says the measure is not totalled
+  ("Average is not totalled"). "Total" stands under the first shown column
+  that is not a measure, wherever columns are moved or hidden, and under
+  no measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
   a time) that splits one number into series; otherwise it does not fit,
@@ -1836,7 +1944,12 @@ scheduled reports will use. A drawing can be written as SVG
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by
-  dragging or from the keyboard; the others move down to make room. A
+  dragging or from the keyboard; the others move down to make room. On a
+  phone the editor shows the phone's layout, cards in reading order, and a
+  card moves a step in that order from its menu (`step-card`): it trades
+  places with its neighbour, each keeping its size, or, where the sizes do
+  not allow that without reordering others, their whole boxes; a card
+  added there goes below every card. The grid library is not loaded there. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
   changes on top of theirs or to discard them. Keeping merges property by
@@ -2062,8 +2175,15 @@ and by the admin screens to explain):
 - The rows a person sees of a table are the union of what each group that
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
-  gives the same table unrestricted; the admin screen says so beside the
-  policy and shows each person's effective access.
+  gives the same table unrestricted.
+- What a change to one group's data grants does is worked out by `core`'s
+  `grantChangeEffect` over the grants before and after it: nothing, when
+  a wider grant in a group that holds every member (Everyone, or one the
+  server's data permissions answer lists in `overlaps`) gives the same;
+  nothing for some members, when such a group holds only some of them; or
+  a change. The data permissions screen says it on each change it
+  confirms and beside a standing exception or policy, naming the grant
+  that decides and going to it, and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2110,6 +2230,18 @@ and by the admin screens to explain):
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
+- **A new installation** starts with one content grant: Everyone `edit` on
+  the root collection, so the first people invited can save where their
+  colleagues will see it. It is made in the transaction that creates the
+  first administrator, shows in Permissions like any grant, and can be
+  narrowed there. An installation set up before keeps the grants it has:
+  no migration widens anyone's access.
+- **Who can open a collection** is part of every collection the API
+  returns (`audience`): its owner alone for a personal collection,
+  everyone when Everyone may see it, or the groups that may (the first
+  three by name, and how many more), each decided by `core`'s
+  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -2186,28 +2318,39 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
-| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
-| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
-| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
-| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
+| `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
+| `font-src`, `img-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
-  the page and writes them where the build left a placeholder (Vite's
-  `html.cspNonce`, on the page's tags and in
-  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
-  no-store`. Other responses name no nonce; scripts never take one.
-- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
-  gives it to the scroll lock (`get-nonce`) and to each Radix part that
-  takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Styles a script makes.** Herceg's grid adds `<style>` elements and
-  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
-  a table is one column of values. So from the start of the app, every
-  `<style>` element made with the page's `createElement` carries the
-  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
-  only the site's scripts run; a `<style>` that arrives as markup, which
-  is what the policy guards against, is still refused. When Herceg takes
-  a nonce or adopts its stylesheets without `<style>` elements, this goes.
+  the page and writes them in `<meta name="novi-style-nonce">`, where the
+  page holds a placeholder (`apps/web/index.html`): the nonce's only place
+  in the page, on no script or link. The policy names it in `style-src`
+  alone. The page is sent `Cache-Control: no-store`, and is never served
+  as a file, under any spelling of `index.html`; the build's other files
+  are served by their exact names. Other responses name no nonce.
+- **Who takes it.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to each library that adds a `<style>` element as the app runs:
+
+  | Library | Its `<style>` | Given the nonce through |
+  | --- | --- | --- |
+  | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
+  | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
+  | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+
+  A `<style>` element that arrives as markup, or that a script makes
+  without the nonce, is refused. Herceg adds none: its shared rules are
+  constructed stylesheets.
+- **No `eval`.** Zod tries `new Function` once, as it builds its first
+  object schema, to learn whether it may compile parsers; the policy
+  forbids it, so the app tells zod not to try (`noEval.ts`, imported
+  before anything else) and zod parses without compiling, as it would
+  anyway.
+- **Checked as it is served.** `pnpm walkthroughs` fails on any violation
+  of the policy, reported from before the page's own scripts run, with the
+  directive and what was refused.
 
 ## Web app
 
@@ -2218,7 +2361,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2313,9 +2456,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   started from is kept in the tab beside it (`question-saved.…`), so the
   page still knows what each side changed. Saves that waited in turn
   behind a refused one may be refused too: the page asks about each, one
-  at a time, in the order they came. On every screen, the choice opens
+  at a time, in the order they came.
+- An edit made in place (a question's name) is sent from the revision
+  shown when typing began, whatever the page reads in the background
+  since (`useEditBase`); only the page's own saves and the person's
+  choice move it. Once submitted and until it is saved or given up, it is
+  kept in the tab with that revision (`question-rename.…`), and a reload
+  sends it again from there. A save waiting for the person's choice is
+  kept too (`question-asking.…`; a dashboard's draft in
+  `dashboard-edit.…`, marked as sent or asked), and a reload, or the
+  person's sign-in after their session ended unasked, asks the choice
+  again; a rename sent and not saved counts as unsaved work the sign-in
+  page says is kept. A name still being typed ends with a reload, as with
+  Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
+- **Share**, on a saved question's page and in a dashboard's header,
+  says who can open it from the `audience` the server sends with it, and
+  copies its link. It never changes a grant: where only its owner can open
+  it, it moves it to a collection the person may add to and others can
+  open, through the routes Move uses; a dashboard's questions its new
+  readers could not open (each card's question carries its own
+  `audience`) move first, the dashboard last, so its readers never meet a
+  card left behind. The tree's answer says whether the person may add to
+  any shared collection (`canAddShared`), so Share can say whom to ask.
+  **Add to dashboard** on a saved question opens a dashboard the person
+  may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -2402,14 +2568,20 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
-  runs it again, since sorting the rows on screen would sort only some.
+  runs it again, since sorting the rows on screen would sort only some;
+  the arrows change when the answer, sorted, is shown, and while an answer
+  is out of date a header does nothing. A table's grid model sorts nothing
+  by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
+  page or the table answers, so one model serves both through a change of
+  who decides, keeping its scroll. A pivot's headers sort its rows.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
   light and dark, at desktop and phone widths and in a window zoomed to
-  200% (`--sizes zoomed`), and `--strict` fails on console errors and
-  warnings. With `--script` it
+  200% (`--sizes zoomed`). It fails on page errors and on any violation
+  of the content security policy, and with `--strict` on console errors and
+  warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script

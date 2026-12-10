@@ -24,7 +24,10 @@ export interface ListParts<T> {
   loadingMore: boolean;
   /** Nothing to show yet: the first part, or the parts after empty ones, are on their way. */
   isPending: boolean;
+  /** Why the last part asked for could not be read; with no items, the list could not be. */
   error: Error | null;
+  /** A part after the first could not be read: `loadMore` asks for it again. */
+  moreFailed: boolean;
   refetch: () => void;
 }
 
@@ -56,7 +59,7 @@ export function useListParts<R extends RouteContract, T>(
   const items = useMemo(() => (pages ?? []).flatMap(itemsOf), [pages]);
   const last = pages?.at(-1);
   const lastEmpty = last !== undefined && itemsOf(last).length === 0;
-  const { hasNextPage, isFetchingNextPage, fetchNextPage, isError } = query;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, isError, isFetchNextPageError } = query;
   useEffect(() => {
     if (lastEmpty && hasNextPage && !isFetchingNextPage && !isError) void fetchNextPage();
   }, [lastEmpty, hasNextPage, isFetchingNextPage, isError, fetchNextPage]);
@@ -69,6 +72,7 @@ export function useListParts<R extends RouteContract, T>(
     loadingMore: isFetchingNextPage,
     isPending: query.isPending || (items.length === 0 && hasNextPage && !isError),
     error: query.error,
+    moreFailed: isFetchNextPageError,
     refetch: () => void query.refetch(),
   };
 }

@@ -147,7 +147,10 @@ describe("connecting", () => {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
-    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/data/shop.db",
+    );
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));
 
@@ -170,7 +173,7 @@ describe("connecting", () => {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
-    const file = screen.getByRole("textbox", { name: /Database file/ });
+    const file = screen.getByRole("textbox", { name: /File on the server that runs Novi/ });
     await user.type(file, "/data/a.db");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));

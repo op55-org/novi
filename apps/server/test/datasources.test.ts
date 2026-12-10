@@ -84,7 +84,12 @@ const byName = (tables: TableMetadata[], name: string) => {
 
 describe("engines", () => {
   it("lists the registered drivers with their forms, for administrators", async () => {
-    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    const { engines, fileRoots } = await admin.ok(datasourceRoutes.engines, {});
+    // The folders file sources may open files from, as the operator set them, for the forms to show.
+    expect(fileRoots).toEqual([
+      server.services.config.filesDir,
+      ...server.services.config.fileRoots,
+    ]);
     expect(engines).toEqual([
       expect.objectContaining({
         id: "fake",

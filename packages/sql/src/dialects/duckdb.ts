@@ -1,7 +1,7 @@
 import type { TimeUnit } from "@novi/core";
 import {
   binWriter,
-  doubleSum,
+  quantileOf,
   roundDigits,
   roundLarge,
   STANDARD_FUNCTIONS,
@@ -25,12 +25,14 @@ import {
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  noList,
   nullsLast,
   numberOverflow,
   PAST_MILLISECONDS,
   plainOutput,
   quoted,
   quoteWith,
+  quotientOf,
   scaleOf,
   spaced,
   translateFold,
@@ -234,7 +236,6 @@ const functions: Record<string, FunctionWriter> = {
     if (value.type === "integer" && value.databaseType?.toUpperCase() === "UHUGEINT") {
       return context.unsupported(UNSIGNED_HUGE);
     }
-    if (value.type === "float") return doubleSum(context);
     // DuckDB sums whole numbers as HUGEINTs.
     const summed: Compiled = { sql: sql`SUM(${value.sql})`, type: context.call.type };
     return value.type === "integer" ? { ...summed, databaseType: "HUGEINT" } : summed;
@@ -246,11 +247,12 @@ const functions: Record<string, FunctionWriter> = {
     )})`,
     type: "string",
   }),
-  median: (context) => ({ sql: sql`MEDIAN(${(context.args[0] as Compiled).sql})`, type: "float" }),
-  percentile: (context) => ({
-    sql: sql`QUANTILE_CONT(${(context.args[0] as Compiled).sql}, ${param(Number(context.call.options.p), "number")})`,
-    type: "float",
-  }),
+  median: (context) => quantileOf(context, (value) => sql`MEDIAN(${value})`),
+  percentile: (context) =>
+    quantileOf(
+      context,
+      (value) => sql`QUANTILE_CONT(${value}, ${param(Number(context.call.options.p), "number")})`,
+    ),
   "to-number": (context) => {
     const value = context.args[0] as Compiled;
     if (value.type !== "string") return { sql: sql`CAST(${value.sql} AS DOUBLE)`, type: "float" };
@@ -361,6 +363,8 @@ export const duckdb: Dialect = {
           text: `CAST(${placeholder} AS TIMESTAMPTZ)`,
           value: new Date(value as number).toISOString(),
         };
+      case "list":
+        return noList("DuckDB");
     }
   },
   time: {
@@ -416,22 +420,26 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) => {
-    if (stored.baseType !== "float") return undefined;
-    const read = sql`(CASE WHEN ISFINITE(${column}) THEN ${column} END)`;
-    return finiteRead(
-      column,
-      read,
-      raw("CAST('-Infinity' AS DOUBLE)"),
-      raw("CAST('Infinity' AS DOUBLE)"),
-    );
-  },
+  storedRead: (column, stored) =>
+    stored.baseType === "float"
+      ? finiteRead(column, raw("CAST('-Infinity' AS DOUBLE)"), raw("CAST('Infinity' AS DOUBLE)"))
+      : undefined,
   // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
   // of the compiler's sharing (`share.ts`): nested, the copies multiply until
   // binding runs out of memory. So each value is written where it is used.
   finite: (value) => sql`(CASE WHEN ISFINITE(${value}) THEN ${value} END)`,
-  divide: (a, b) =>
-    sql`(CAST(${a} AS DOUBLE) / (CASE WHEN CAST(${b} AS DOUBLE) <> 0 THEN CAST(${b} AS DOUBLE) END))`,
+  overflow: "infinity",
+  // One condition for a divisor of zero and one that is not finite.
+  divide: (a, b) => {
+    const cast = (value: Sql) => sql`CAST(${value} AS DOUBLE)`;
+    const dividend = a.type === "float" ? a.sql : cast(a.sql);
+    const divisor = b.type === "float" ? b.sql : cast(b.sql);
+    return quotientOf(dividend, divisor, b, (value) => {
+      const usable =
+        b.nonFinite === true ? sql`ISFINITE(${value}) AND ${value} <> 0` : sql`${value} <> 0`;
+      return sql`(CASE WHEN ${usable} THEN ${value} END)`;
+    });
+  },
   intDivide: (a, b) => sql`(${a} // ${b})`,
   truncate: (value) => sql`TRUNC(${value})`,
   toInteger: (value) => sql`CAST(${value} AS INTEGER)`,

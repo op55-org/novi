@@ -1,20 +1,16 @@
 import * as fixtures from "@novi/viz/fixtures";
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import {
-  Visualization,
-  VisualizationRegistryProvider,
-} from "../../src/features/visualization/index.ts";
-import { TooltipProvider } from "../../src/ui/index.ts";
-import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
+import { Visualization } from "../../src/features/visualization/index.ts";
+import { renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /**
- * A table's totals row totals only the measures that add up. Under one
- * that does not, the cell is marked to show nothing (not even the "Total"
- * Herceg writes in the first column without a total), and its accessible
- * name says the measure is not totalled. The cells are Herceg's, used
- * again for other columns: a mark never outlives the column it was for,
- * and never costs a column its total.
+ * A table's totals row totals only the measures that add up. "Total"
+ * stands under the first shown column that is not a measure, wherever
+ * columns move and hide; a measure that does not add up has an empty
+ * cell, named for assistive technology as not totalled. The cells are
+ * Herceg's, used again for other columns: a name never outlives the column
+ * it was for.
  */
 describe("a table's totals row", () => {
   useBoxes();
@@ -28,6 +24,7 @@ describe("a table's totals row", () => {
         kind: "aggregation",
         additive: false,
       },
+      { name: "region", displayName: "Region", baseType: "string" },
       { name: "team", displayName: "Team", baseType: "string" },
       {
         name: "count",
@@ -36,76 +33,98 @@ describe("a table's totals row", () => {
         kind: "aggregation",
         additive: true,
       },
+      {
+        name: "amount",
+        displayName: "Amount",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: true,
+      },
     ],
     [
-      [1.5, "A", 3],
-      [2.5, "B", 4],
+      [1.5, "North", "A", 3, 10],
+      [2.5, "South", "B", 4, 20],
     ],
   );
 
-  /** The totals row's cells, in the order of their columns. */
-  const totals = (grid: HTMLElement) => {
+  const table = (settings: Record<string, unknown>) => (
+    <Visualization
+      run={{ status: "done", result }}
+      type="table"
+      settings={{ totals: true, ...settings }}
+      label="Teams"
+    />
+  );
+
+  /** The totals row. */
+  const totalsRow = (grid: HTMLElement) => {
     const rows = grid.querySelectorAll("[role=row]");
-    return [...(rows[rows.length - 1]?.querySelectorAll("[role=gridcell]") ?? [])].sort(
+    const row = rows[rows.length - 1];
+    if (row === undefined) throw new Error("No rows.");
+    return row;
+  };
+  /** The totals row's cells, in the order of their columns. */
+  const totals = (grid: HTMLElement) =>
+    [...totalsRow(grid).querySelectorAll("[role=gridcell]")].sort(
       (a, b) => Number(a.getAttribute("aria-colindex")) - Number(b.getAttribute("aria-colindex")),
     );
-  };
-  /** What a cell shows: nothing where it is marked as not totalled, else its text. */
-  const shown = (cell: Element) => (cell.hasAttribute("data-untotalled") ? "" : cell.textContent);
+  const texts = (grid: HTMLElement) => totals(grid).map((cell) => cell.textContent);
+  const names = (grid: HTMLElement) => totals(grid).map((cell) => cell.getAttribute("aria-label"));
 
-  it("leaves a measure that does not add up empty, named as not totalled", async () => {
-    renderWithRegistry(
-      <Visualization
-        run={{ status: "done", result }}
-        type="table"
-        settings={{ totals: true }}
-        label="Teams"
-      />,
-    );
+  it("says Total under the first grouping, never under a measure", async () => {
+    renderWithRegistry(table({ hidden: ["region", "amount"] }));
     const grid = await screen.findByRole("grid");
-    await waitFor(() => expect(totals(grid).map(shown)).toEqual(["", "", "7"]));
-    const [average, team, count] = totals(grid);
-    expect(average?.getAttribute("aria-label")).toBe("Average is not totalled");
-    expect(team?.hasAttribute("aria-label")).toBe(false);
-    expect(count?.hasAttribute("aria-label")).toBe(false);
+    await waitFor(() => expect(texts(grid)).toEqual(["", "Total", "7"]));
+    expect(names(grid)).toEqual(["Average is not totalled", null, null]);
+    expect(totalsRow(grid).getAttribute("aria-label")).toBe("Total");
   });
 
-  it("shows a column's total in a cell that was drawn for a measure not totalled", async () => {
-    const table = (settings: Record<string, unknown>) => (
-      <VisualizationRegistryProvider registry={registry}>
-        <TooltipProvider>
-          <Visualization
-            run={{ status: "done", result }}
-            type="table"
-            settings={{ totals: true, ...settings }}
-            label="Teams"
-          />
-        </TooltipProvider>
-      </VisualizationRegistryProvider>
-    );
-    const { rerender } = renderWithRegistry(
-      <Visualization
-        run={{ status: "done", result }}
-        type="table"
-        settings={{ totals: true }}
-        label="Teams"
-      />,
-    );
+  it("moves the word with the first shown grouping as columns move and hide", async () => {
+    const { rerender } = renderWithRegistry(table({ hidden: ["amount"] }));
     const grid = await screen.findByRole("grid");
-    await waitFor(() => expect(totals(grid).map(shown)).toEqual(["", "", "7"]));
+    await waitFor(() => expect(texts(grid)).toEqual(["", "Total", "", "7"]));
 
-    // The columns change places: the cell that was Average's is drawn for Count, and
-    // "Total" stands under Team, the first column that has none.
-    rerender(table({ order: ["count", "team", "average"] }));
-    await waitFor(() => expect(totals(grid).map(shown)).toEqual(["7", "Total", ""]));
-    const [count, , average] = totals(grid);
-    expect(count?.textContent).toBe("7");
-    expect(count?.hasAttribute("aria-label")).toBe(false);
+    rerender(table({ order: ["count", "team", "average", "region"], hidden: ["amount"] }));
+    await waitFor(() => expect(texts(grid)).toEqual(["7", "Total", "", ""]));
+    expect(names(grid)).toEqual([null, null, "Average is not totalled", null]);
+
+    rerender(table({ order: ["count", "team", "average", "region"], hidden: ["amount", "team"] }));
+    await waitFor(() => expect(texts(grid)).toEqual(["7", "", "Total"]));
+
+    // No grouping shown: no cell says it, and the row keeps its name.
+    rerender(table({ order: ["count", "team", "average", "region"], hidden: ["team", "region"] }));
+    await waitFor(() => expect(texts(grid)).toEqual(["7", "", "30"]));
+    expect(totalsRow(grid).getAttribute("aria-label")).toBe("Total");
+  });
+
+  it("never leaves a name on a cell drawn again for another column", async () => {
+    const { rerender } = renderWithRegistry(table({ hidden: ["region", "count"] }));
+    const grid = await screen.findByRole("grid");
+    await waitFor(() => expect(texts(grid)).toEqual(["", "Total", "30"]));
+    const [average] = totals(grid);
     expect(average?.getAttribute("aria-label")).toBe("Average is not totalled");
 
-    // Average hidden: no cell stays marked for it.
-    rerender(table({ order: ["count", "team", "average"], hidden: ["average"] }));
-    await waitFor(() => expect(totals(grid).map(shown)).toEqual(["7", "Total"]));
-    for (const cell of totals(grid)) expect(cell.hasAttribute("aria-label")).toBe(false);
+    // Average hides as Count shows: Herceg draws Count in the cell that was Average's.
+    rerender(table({ hidden: ["region", "average"] }));
+    await waitFor(() => expect(texts(grid)).toEqual(["Total", "7", "30"]));
+    expect(average?.isConnected).toBe(true);
+    expect(average?.textContent).toBe("7");
+    expect(names(grid)).toEqual([null, null, null]);
+
+    // Average back, where Count was: named again, and Count's cell is not.
+    rerender(
+      table({ order: ["region", "team", "average", "count", "amount"], hidden: ["region"] }),
+    );
+    await waitFor(() => expect(texts(grid)).toEqual(["Total", "", "7", "30"]));
+    expect(names(grid)).toEqual([null, "Average is not totalled", null, null]);
+
+    // Totals off, and on again with no measure that does not add up.
+    rerender(table({ totals: false }));
+    await waitFor(() =>
+      expect(grid.querySelectorAll("[aria-label$='not totalled']")).toHaveLength(0),
+    );
+    rerender(table({ hidden: ["average"] }));
+    await waitFor(() => expect(texts(grid)).toEqual(["Total", "", "7", "30"]));
+    expect(names(grid)).toEqual([null, null, null, null]);
   });
 });

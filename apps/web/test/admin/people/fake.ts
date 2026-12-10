@@ -92,6 +92,7 @@ export class FakePeopleNovi {
       personalOwnerId: null,
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "everyone" },
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
@@ -436,7 +437,30 @@ export class FakePeopleNovi {
       groups: this.summaries(),
       grants: held.grants,
       liftedPolicies: [],
+      overlaps: this.overlaps(),
     };
+  }
+
+  /** As the server counts them: for each group with members, the groups holding all of them, and some. */
+  private overlaps() {
+    const members = new Map<string, Set<string>>();
+    for (const row of this.memberships) {
+      if (row.groupId === ADMIN_GROUP_ID) continue;
+      members.set(row.groupId, (members.get(row.groupId) ?? new Set()).add(row.userId));
+    }
+    return [...members].flatMap(([groupId, mine]) => {
+      const within: string[] = [];
+      const sharing: string[] = [];
+      for (const [other, theirs] of members) {
+        if (other === groupId) continue;
+        const shared = [...mine].filter((userId) => theirs.has(userId)).length;
+        if (shared === mine.size) within.push(other);
+        else if (shared > 0) sharing.push(other);
+      }
+      return within.length + sharing.length > 0
+        ? [{ groupId, within: within.sort(), sharing: sharing.sort() }]
+        : [];
+    });
   }
 
   private explain(sourceId: string, userId: string): Answer {
@@ -606,7 +630,10 @@ export class FakePeopleNovi {
       const tops = this.collections.filter(
         (node) => node.parentId === null || !ids.has(node.parentId),
       );
-      return ok({ collections: tops.map((node) => this.withChildren(node)) });
+      return ok({
+        collections: tops.map((node) => this.withChildren(node)),
+        canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
     }
     const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);
     if (method === "GET" && children?.[1]) {
@@ -851,5 +878,13 @@ export function collection(
   name: string,
   parentId = ROOT_COLLECTION_ID,
 ): CollectionNode {
-  return { id, name, parentId, personalOwnerId: null, canEdit: true, hasChildren: false };
+  return {
+    id,
+    name,
+    parentId,
+    personalOwnerId: null,
+    canEdit: true,
+    hasChildren: false,
+    audience: { kind: "everyone" },
+  };
 }

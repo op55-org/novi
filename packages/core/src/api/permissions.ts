@@ -41,6 +41,18 @@ export const liftedPolicySchema = z.strictObject({
 });
 export type LiftedPolicy = z.infer<typeof liftedPolicySchema>;
 
+/**
+ * How one group's members are among other groups' (core's `GroupOverlap`):
+ * what a change to its grants does to its people depends on them.
+ */
+export const groupOverlapSchema = z.strictObject({
+  groupId: idSchema,
+  /** Other groups that hold every one of its members. Everyone always does, and is not listed. */
+  within: z.array(idSchema),
+  /** Other groups that hold some of its members, not all. */
+  sharing: z.array(idSchema),
+});
+
 export const dataPermissionsSchema = z.strictObject({
   datasourceId: idSchema,
   revision: z.number().int().min(0),
@@ -48,6 +60,12 @@ export const dataPermissionsSchema = z.strictObject({
   grants: z.array(dataGrantSchema),
   /** Row policies that other groups' grants lift, to show beside each policy. */
   liftedPolicies: z.array(liftedPolicySchema),
+  /**
+   * For each group with members, the groups that hold all of them and those
+   * that hold some (Administrators, who may do everything, left out): for
+   * saying what a change to one group's grants does to its people.
+   */
+  overlaps: z.array(groupOverlapSchema),
 });
 export type DataPermissions = z.infer<typeof dataPermissionsSchema>;
 

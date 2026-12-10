@@ -1,13 +1,6 @@
 import { NoviError, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
-import type {
-  ClockPart,
-  Compiled,
-  Dialect,
-  FunctionWriter,
-  StoredRead,
-  TextMatch,
-} from "../dialect.ts";
+import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
 import { raw, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
@@ -185,14 +178,25 @@ export function engineError(
 export const NUMBER_OVERFLOW =
   "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
 
+/** What a person reads when a number a question computes is too near zero for the engine to hold. */
+export const NUMBER_UNDERFLOW =
+  "A number this question computes is too near zero for the database to hold. Leave out the smallest values, or compute with larger ones.";
+
 /**
  * The engine's error for a number past what it holds, the same on every
- * engine: whole-number arithmetic fails there rather than wrap or narrow.
+ * engine: whole-number arithmetic fails there rather than wrap or narrow,
+ * and so does double arithmetic for each row on an engine that fails a
+ * double past its range (`Dialect.overflow`). With `underflow`, a number
+ * too near zero to hold, which such an engine fails too.
  */
-export function numberOverflow(error: unknown, details?: Record<string, string>): NoviError {
+export function numberOverflow(
+  error: unknown,
+  details?: Record<string, string>,
+  underflow = false,
+): NoviError {
   return new NoviError(
     "query-failed",
-    NUMBER_OVERFLOW,
+    underflow ? NUMBER_UNDERFLOW : NUMBER_OVERFLOW,
     details === undefined ? { cause: error } : { cause: error, details },
   );
 }
@@ -245,28 +249,34 @@ export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
   sql`DATE_TRUNC(${word(TRUNC_UNITS, unit)}, ${local})`;
 
 /**
- * A double column read with its infinities and not-a-number values as
- * missing (`Dialect.storedRead`), for an engine that stores them: `read` is
- * the column so read, and `negative` and `positive` the infinities as the
- * engine writes them. A comparison with a constant compares the column as
- * stored, bounded on the far side by the infinity it could pass: not a
- * number sorts above every number where the engine orders it (PostgreSQL,
- * DuckDB) and compares false where it does not, so `< +∞` leaves it out.
- * Equality with a constant, which is finite, is equality as stored.
- * `constantAs` writes the constant as the engine compares it with the
- * column best.
+ * A double column of an engine that stores infinities and not a number
+ * (`Dialect.storedRead`), read as it is stored, so the engine's own
+ * arithmetic and aggregates run over the column itself and an index, a
+ * sort key, or a projection that serves the column still serves them. Such
+ * a value is missing by the rules: the compiler makes it so where it is
+ * used (`StoredRead.nonFinite`). `negative` and `positive` are the
+ * infinities as the engine writes them. A comparison with a constant
+ * compares the column as stored, bounded on the far side by the infinity it
+ * could pass: not a number sorts above every number where the engine
+ * orders it (PostgreSQL, DuckDB) and compares false where it does not, so
+ * `< +∞` leaves it out. Equality with a constant, which is finite, is
+ * equality as stored, and two such columns are equal as stored where one is
+ * finite (`present`). `constantAs` writes the constant as the engine
+ * compares it with the column best.
  */
 export function finiteRead(
   column: Sql,
-  read: Sql,
   negative: Sql,
   positive: Sql,
   constantAs: (constant: Compiled) => Sql = (constant) => constant.sql,
 ): StoredRead {
   return {
-    sql: read,
+    sql: column,
     column,
+    nonFinite: true,
     equalsAsStored: true,
+    key: "double",
+    present: sql`(${column} > ${negative} AND ${column} < ${positive})`,
     compare: (operator, constant) => {
       const compared = sql`${column} ${raw(operator)} ${constantAs(constant)}`;
       if (operator === "=") return sql`(${compared})`;
@@ -279,133 +289,62 @@ export function finiteRead(
   };
 }
 
-/** The largest double, as SQL text. */
-const DOUBLE_MAX = "1.7976931348623157e308";
-/** The smallest double above zero, as SQL text. */
-const DOUBLE_TINY = "4.9406564584124654e-324";
-
-/** 2^`power`, as SQL text that reads back as exactly that double. */
-const two = (power: number): Sql => raw(String(2 ** power));
-
-/** Just under one, so a bound computed with one rounding is kept clear of the range's edge. */
-const UNDER_ONE = raw("0.99999999999999");
-
-/*
- * Double arithmetic for an engine that fails a result past a double's
- * range, or one too small to be told from zero (PostgreSQL, Redshift,
- * MySQL), where others hold infinity or zero: a result past the largest
- * double is missing, by the rules, and one too small to hold is zero, as on
- * those others. The edge is decided exactly as IEEE 754 rounding decides it
- * (a result is past the range when it rounds to infinity), by computing the
- * result halved, which rounds the same way and stays in range; ordinary
- * operands take the first branch and no more.
- *
- * No step can fail, whatever the values: PostgreSQL computes a part whose
- * operands are constants while planning, even in a branch the values would
- * not take, unless that branch's own condition is a constant that is false.
- * So each branch that scales an operand is entered on a condition on that
- * operand's own size.
+/**
+ * An operand of a division as the engine's double (`cast`), where it is not
+ * one, and a divisor that may not be finite made missing first
+ * (`Dialect.finite`), so a division by an infinity is missing rather than zero.
  */
+export function divisionOperands(
+  dialect: Dialect,
+  cast: (value: Sql) => Sql,
+  a: Compiled,
+  b: Compiled,
+): [Sql, Sql] {
+  const operand = (value: Sql, type: Compiled["type"]) => (type === "float" ? value : cast(value));
+  const divisor = b.nonFinite === true ? dialect.finite(b.sql) : b.sql;
+  return [operand(a.sql, a.type), operand(divisor, b.type)];
+}
 
-/** `a + b` or `a - b` of doubles: a sum past the range is missing. */
-export function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
-  const op = raw(` ${operator} `);
-  const small = sql`(ABS(${a}) < ${two(1022)} AND ABS(${b}) < ${two(1022)}) OR ABS(${a}) < ${two(960)} OR ABS(${b}) < ${two(960)}`;
-  // Here both are at least 2^960, so halving each is exact, and their halves' sum is in range.
-  const halved = sql`ABS(${a} * 0.5${op}${b} * 0.5) >= ${two(1023)}`;
-  return sql`(CASE WHEN ${small} THEN ${a}${op}${b} WHEN ${halved} THEN NULL ELSE ${a}${op}${b} END)`;
+/** The refusal of a `list` by a dialect that declares no `bindList`: the compiler never writes one there. */
+export function noList(engine: string): never {
+  throw new Error(`${engine} binds no list as one value: its dialect declares no bindList.`);
+}
+
+/** Whether `divisor` is a constant number other than zero, so dividing by it needs no test. */
+function constantDivisor(divisor: Compiled): boolean {
+  const value = divisor.literal?.value;
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && divisor.literal?.as === "number"
+        ? Number(value)
+        : Number.NaN;
+  return Number.isFinite(number) && number !== 0;
 }
 
 /**
- * Veltkamp's split of a double into a high part of 26 bits and the rest,
- * each a double, exactly: the parts Dekker's product multiplies.
+ * `dividend / divisor`, the divisor made missing at zero by `atZero` unless
+ * it is a constant other than zero (`given` is the divisor as compiled).
  */
-function split(value: Sql): [Sql, Sql] {
-  const spread = sql`${raw("134217729.0")} * ${value}`;
-  const high = sql`(${spread} - (${spread} - ${value}))`;
-  return [high, sql`(${value} - ${high})`];
+export function quotientOf(
+  dividend: Sql,
+  divisor: Sql,
+  given: Compiled,
+  atZero: (divisor: Sql) => Sql,
+): Sql {
+  return sql`(${dividend} / ${constantDivisor(given) ? divisor : atZero(divisor)})`;
 }
 
-/**
- * `a × b` of doubles: missing past the range, and zero where the product
- * is too small to hold, that is at most 2^-1075 (half the smallest double,
- * which IEEE 754 rounds to zero). Written as `a × (b, missing, or zero)`, so
- * each operand's own value is multiplied in one place.
- */
-export function guardedProduct(a: Sql, b: Sql): Sql {
-  const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-537)} AND ${two(511)}`;
-  // Both above one: past the range for certain, or decided from the halved product.
-  const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${b} END)`;
-  // Both below one, and the product above 2^-1076: scaled by 2^1200 (each
-  // operand by 2^600, exactly, to between 2^-474 and 2^600), it is compared
-  // with 2^125. Where it rounds to 2^125 itself, the sign of its rounding
-  // error decides, by Dekker's product, whose parts are all normal there.
-  const [left, right] = [sql`(ABS(${a}) * ${two(600)})`, sql`(ABS(${b}) * ${two(600)})`];
-  const [leftHigh, leftLow] = split(left);
-  const [rightHigh, rightLow] = split(right);
-  const error = sql`((((${leftHigh} * ${rightHigh} - ${two(125)}) + ${leftHigh} * ${rightLow}) + ${leftLow} * ${rightHigh}) + ${leftLow} * ${rightLow})`;
-  const small = sql`(CASE WHEN ABS(${a}) * 4 <= ${raw(DOUBLE_TINY)} / ABS(${b}) THEN 0 ELSE (CASE SIGN(${left} * ${right} - ${two(125)}) WHEN -1 THEN 0 WHEN 0 THEN (CASE WHEN ${error} <= 0 THEN 0 ELSE ${b} END) ELSE ${b} END) END)`;
-  const gate = sql`(CASE WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${b} = 0 THEN ${b} WHEN ABS(${a}) > 1 AND ABS(${b}) > 1 THEN ${large} WHEN ABS(${a}) < 1 AND ABS(${b}) < 1 THEN ${small} ELSE ${b} END)`;
-  return sql`${a} * ${gate}`;
+/** True division in `double precision` for each row, missing when dividing by zero. */
+export function doubleDivide(dialect: Dialect, a: Compiled, b: Compiled): Sql {
+  const [dividend, divisor] = divisionOperands(
+    dialect,
+    (value) => sql`CAST(${value} AS double precision)`,
+    a,
+    b,
+  );
+  return quotientOf(dividend, divisor, b, (value) => sql`NULLIF(${value}, 0)`);
 }
-
-/**
- * True division of doubles, missing when dividing by zero or past the
- * range, and zero where the quotient is too small to hold: there exactly,
- * as `|a| × 2^54 ≤ |b| × 2^-1021`, both sides exact.
- */
-export function exactDivide(a: Sql, b: Sql): Sql {
-  const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-511)} AND ${two(511)}`;
-  const quotient = sql`${a} / ${b}`;
-  // |b| < 1: past the range only where |a| ≥ |b| × 2^1022, so |a| ≥ 2^-52.
-  const large = sql`(CASE WHEN ABS(${a}) >= ABS(${b}) * ${two(1022)} THEN (CASE WHEN ABS(${a}) * ${UNDER_ONE} > ABS(${b}) * ${raw(DOUBLE_MAX)} THEN NULL WHEN ABS((${a} * 0.5) / ${b}) >= ${two(1023)} THEN NULL ELSE ${quotient} END) ELSE ${quotient} END)`;
-  // |b| > 1: zero only where |a| ≤ |b| × 2^-1075, so |a| < 1.
-  const small = sql`(CASE WHEN ABS(${a}) * ${two(54)} <= ABS(${b}) * ${two(-1021)} THEN ${a} * 0 ELSE ${quotient} END)`;
-  return sql`(CASE WHEN ${b} = 0 THEN NULL WHEN (${ordinary(a)} AND ${ordinary(b)}) OR ${a} = 0 THEN ${quotient} WHEN ABS(${b}) < 1 AND ABS(${a}) >= ${two(-52)} THEN ${large} WHEN ABS(${b}) > 1 AND ABS(${a}) < 1 THEN ${small} ELSE ${quotient} END)`;
-}
-
-/**
- * `+`, `-`, and `*` with a double result written through the guards above,
- * each operand as a double (`double`); others as `writers` write them.
- */
-export function guardedArithmetic(
-  writers: Record<"+" | "-" | "*" | "abs", FunctionWriter>,
-  double: (value: Sql) => Sql,
-): Record<"+" | "-" | "*" | "abs", FunctionWriter> {
-  const binary =
-    (name: "+" | "-" | "*", guard: (a: Sql, b: Sql) => Sql): FunctionWriter =>
-    (context) => {
-      const [left, right] = context.args as [Compiled, Compiled | undefined];
-      if (context.call.type !== "float" || right === undefined || context.args.length !== 2) {
-        return writers[name](context);
-      }
-      return { sql: guard(double(left.sql), double(right.sql)), type: "float" };
-    };
-  return {
-    ...writers,
-    "+": binary("+", (a, b) => guardedSum(a, b, "+")),
-    "-": binary("-", (a, b) => guardedSum(a, b, "-")),
-    "*": binary("*", guardedProduct),
-  };
-}
-
-/**
- * True division of doubles for an engine that fails a quotient past a
- * double's range, decided with one rounded bound each way: a quotient past
- * the largest double is missing, and one too small to hold is zero, near
- * those edges to within a rounding. Missing when dividing by zero.
- */
-export function guardedDivide(a: Sql, b: Sql): Sql {
-  const top = sql`ABS(${a})`;
-  const bottom = sql`ABS(${b})`;
-  const past = sql`${top} > LEAST(${bottom}, 1) * ${raw(DOUBLE_MAX)}`;
-  const below = sql`${bottom} > 1 AND ${top} <= GREATEST(${bottom}, 1) * ${raw(DOUBLE_TINY)}`;
-  return sql`(CASE WHEN ${past} THEN NULL WHEN ${below} THEN ${a} * 0 ELSE ${a} / NULLIF(${b}, 0) END)`;
-}
-
-/** True division in `double precision`, missing when dividing by zero or past a double's range. */
-export const doubleDivide = (a: Sql, b: Sql): Sql =>
-  exactDivide(sql`CAST(${a} AS double precision)`, sql`CAST(${b} AS double precision)`);
 
 /** Division in `double precision` with no guard, for `Dialect.quotient`. */
 export const doubleQuotient = (a: Sql, b: Sql): Sql =>
@@ -424,8 +363,8 @@ export function sqlstateError(
   const message = String(errorField(error, "message") ?? "");
   const details = state === "" ? undefined : { sqlstate: state };
   if (state === "57014") return engineError(cancel(message), error, details);
-  // numeric_value_out_of_range
-  if (state === "22003") return numberOverflow(error, details);
+  // numeric_value_out_of_range: past the range, or too near zero ("underflow")
+  if (state === "22003") return numberOverflow(error, details, /underflow/i.test(message));
   if (state.startsWith("08") || state.startsWith("28") || state === "57P01" || state === "57P03") {
     return engineError("datasource-unavailable", error, details);
   }
