@@ -859,7 +859,7 @@ every edit on generated queries broken in each of these ways.
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
 | `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. |
-| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. |
+| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. |
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
@@ -2563,6 +2563,13 @@ too, for scheduled reports.
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - Inviting says what the person will be able to do in the shared root
+    collection before any group gives them more: Everyone's level there,
+    worked out by the rule that will decide their own reads
+    (`GET /api/v1/invitations/access`, `access/invitations.ts`;
+    administrators only). The dialog says "They will be able to open and
+    change what is in Our analytics." for edit, "…open what is in…" for
+    view, nothing for none, with a link to the permissions on collections.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it
@@ -2827,6 +2834,12 @@ and by the admin screens to explain):
   a change. The data permissions screen says it on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
+  A change that changes nothing for anyone in the group is confirmed by
+  that alone, first ("Changes nothing for Sales: Everyone can build
+  questions on Shop, and everyone in Sales is in Everyone."), never by the
+  effect it will not have; one that changes nothing for some says what it
+  does, then for whom it does not (`changeLine`, one rule for every kind
+  of change).
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2907,7 +2920,22 @@ person would be refused.
 whether the person may make it, in the words the move would be refused
 with, decided by running the move itself as far as its decisions
 (`content/moves.ts`); whether the destination is their own items, and who
-can open it there. For a dashboard it lists the questions its cards show
+can open it there; for a question or a dashboard, which of those can also
+see its data there (`access/readers.ts`); and, for a thing in someone
+else's own items, whose they are and whether that person can open the
+destination. Share asks for the account of where a thing is as well as
+where it would go. Who can see the data is decided by the rules of a run
+as saved (`view` on every table read, through joins and the questions it
+is built on, and where each of those questions is; on the whole source
+for SQL), for each group as a member of it alone (its grants and
+Everyone's); a row policy is not counted. Groups are named only where the
+person may otherwise know them by name (theirs, those named as who can
+open the collection, any for an administrator); more are said as others.
+Only data the person may see is spoken of: of a question whose data they
+may not see themselves, as a run of it as saved would decide, nothing is
+said, as for one on a data source that does not exist, and a dashboard's
+account counts only the cards whose data they may see.
+For a dashboard it lists the questions its cards show
 that are in someone's own items and that the person may see, each with
 whose items it is in, whether it is offered checked (only the person's
 own are), whether that person can open the destination, and whether the
@@ -3394,7 +3422,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   changes stay, as the dashboard and collections do (`ConflictDialog`, or
   in the place of the move dialog): what they changed, by the page's
   labels (name, description, what it asks, how it is drawn, where it is,
-  the trash), and what the person changed, said before they choose.
+  the trash), and what the person changed, said before they choose. Under
+  a label whose two values are short text (a name, a description's first
+  line, a setting other than a secret), the choice shows "Yours" and
+  "Theirs" (`shortValues` in `app/saving.tsx`, the one rule every conflict
+  uses); a query or a chart is named alone.
   Keeping mine puts a draft's changes on top of theirs (what I changed
   replaces theirs, what only they changed stays theirs, and a line says
   where mine replaced theirs) to look over and save again; a rename, a
@@ -3470,8 +3502,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
-  `refresh`, `add`) are never a filter's slug. A number a double would
+  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
+  `~refresh`, `~add`, `~expand`) begin with `~`, which a slug
+  (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
+  called; an older address's `tab` and `refresh` are read where no filter
+  has that slug, and no new filter is given one. An expanded card that
+  cannot be shown closes and leaves the address. A number a double would
   change (`9007199254740993`) is kept as the text it was written as, from
   the address (which reads such a number as its digits), the controls,
   and clicks, to the server.
@@ -3490,7 +3526,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question (or, when its reading is newer, the dashboard) again, and the
   menu fills in when it comes. The table view is the answer itself; a
   download runs the card as the server has it then, so it is offered only
-  while the answer is current; Open the question opens the question, which
+  while the answer is current; Open saved question opens the question, which
   its page reads anew. A card whose run is refused, or whose question is
   not found, has the page read the dashboard again, so a question moved
   out of the person's sight or into the trash since the page read it

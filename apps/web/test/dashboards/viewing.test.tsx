@@ -242,6 +242,25 @@ describe("filtering a dashboard", () => {
     return { api, app, orders, chip, popover, search };
   }
 
+  it("says a filter's values could not be listed, with Retry, and lists them when they can be", async () => {
+    const { api, chip, popover } = await opened();
+    const user = userEvent.setup();
+    const kept = api.filterValues.get("status");
+    if (!kept) throw new Error("No values for Status.");
+    api.filterValues.delete("status");
+    await user.click(chip("Status"));
+    const failed = await within(popover()).findByText(
+      "The values could not be listed. Type the ones you want.",
+    );
+    api.filterValues.set("status", kept);
+    await user.click(
+      within(failed.closest(".ui-list-failure") as HTMLElement).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    expect(await within(popover()).findByRole("checkbox", { name: "Paid" })).toBeTruthy();
+  });
+
   it("sets and clears each kind of filter, running again only the cards wired to it", async () => {
     const { api, chip, popover, search } = await opened();
     const user = userEvent.setup();

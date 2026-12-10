@@ -147,10 +147,10 @@ describe("data permissions", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
-    // It gave what the wider grant gives: removing it changes nothing, and says so.
-    expect(
-      within(review).getByText("Everyone follows the wider grant on Orders. Changes nothing."),
-    ).toBeTruthy();
+    // It gave what the wider grant gives: removing it changes nothing, and says so first.
+    expect(within(review).getByRole("listitem").textContent).toBe(
+      "Changes nothing for Everyone: its wider grants give the same.",
+    );
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.callsTo("PUT", /permissions/)).toHaveLength(1));
     expect(
@@ -399,7 +399,7 @@ describe("data permissions", () => {
     );
     expect(
       await screen.findByText(
-        "Changes nothing: Everyone can see saved questions on Warehouse, and everyone in Support is in Everyone.",
+        "Changes nothing for Support: Everyone can see saved questions on Warehouse, and everyone in Support is in Everyone.",
       ),
     ).toBeTruthy();
     expect(customers).toBeTruthy();
@@ -439,14 +439,16 @@ describe("data permissions", () => {
     await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
 
     const line =
-      "Changes nothing: Everyone can build questions on Warehouse, and everyone in Support is in Everyone.";
+      "Changes nothing for Support: Everyone can build questions on Warehouse, and everyone in Support is in Everyone.";
     // Beside the exception while it stands, before it is saved.
     expect(await screen.findByText(line)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
     const change = within(review).getByRole("listitem");
-    expect(change.textContent).toContain("Support sees only some rows of Customers.");
-    expect(change.textContent).toContain(line);
+    // It leads with what it does not change, and says no effect it will not have.
+    expect(change.textContent?.startsWith(line)).toBe(true);
+    expect(change.textContent).not.toContain("sees only some rows");
+    expect(change.textContent).not.toContain("Support can build questions on Customers");
     // The act that goes to the grant that makes it so.
     await user.click(within(change).getByRole("button", { name: "Go to Everyone" }));
     await waitFor(() =>

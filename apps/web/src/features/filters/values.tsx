@@ -11,7 +11,7 @@ import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
 import { call } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Button, Checkbox, matches, Skeleton } from "../../ui/index.ts";
+import { Button, Checkbox, ListFailure, matches, Skeleton } from "../../ui/index.ts";
 
 /**
  * Values to filter by, for the question builder and a dashboard's filter
@@ -120,7 +120,16 @@ export function ValuesEditor(props: ValuesProps) {
         : listed && all.isError
           ? t("The values could not be listed. Type the ones you want.")
           : undefined;
-  return <TypedValues {...props} why={why} />;
+  return (
+    <TypedValues
+      {...props}
+      why={why}
+      // The list could not be read: Retry reads it again; the values can be typed meanwhile.
+      retry={
+        listed && all.isError ? { run: () => void all.refetch(), busy: all.isFetching } : undefined
+      }
+    />
+  );
 }
 
 function Checklist({
@@ -211,7 +220,11 @@ function TypedValues({
   label,
   single,
   why,
-}: ValuesProps & { why: string | undefined }) {
+  retry,
+}: ValuesProps & {
+  why: string | undefined;
+  retry?: { run: () => void; busy: boolean } | undefined;
+}) {
   const [text, setText] = useState("");
   const [debounced, setDebounced] = useState("");
   const listId = useId();
@@ -265,7 +278,13 @@ function TypedValues({
   const placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter");
   return (
     <div className="filter-values">
-      {why ? <p className="filter-values__hint">{why}</p> : null}
+      {why && retry ? (
+        <ListFailure className="filter-values__hint" onRetry={retry.run} retrying={retry.busy}>
+          {why}
+        </ListFailure>
+      ) : why ? (
+        <p className="filter-values__hint">{why}</p>
+      ) : null}
       {values.length > 0 ? (
         <ul
           className="filter-values__chips"

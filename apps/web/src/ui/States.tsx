@@ -197,6 +197,33 @@ export function ErrorState({
   );
 }
 
+/**
+ * A list, or the part of one, that could not be read: what failed in a line,
+ * and Retry, which shows it is working while the list is read again. Every
+ * list that can fail to load says so with this, in place of its items.
+ */
+export function ListFailure({
+  children,
+  onRetry,
+  retrying,
+  className,
+}: {
+  /** What could not be read: "Collections could not be loaded." */
+  children: ReactNode;
+  onRetry: () => void;
+  retrying?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cx("ui-list-failure", className)} role="alert">
+      <span>{children}</span>{" "}
+      <Button size="compact" variant="quiet" loading={retrying} onClick={onRetry}>
+        {t("Retry")}
+      </Button>
+    </div>
+  );
+}
+
 /** "Show details": an error's code and details, closed until asked for. */
 function ErrorDetails({ error }: { error: unknown }) {
   const [open, setOpen] = useState(false);

@@ -1,5 +1,6 @@
 import type {
   CollectionNode,
+  DataAudience,
   DatasourceSummary,
   FilterValues,
   Item,
@@ -35,7 +36,7 @@ import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { registry } from "../visualization/harness.tsx";
-import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -163,6 +164,15 @@ export class FakeQuestionApi {
       audience: { kind: "everyone" },
     },
   ];
+  /**
+   * Who of those who can open the question in a collection (by id) can see
+   * its data, as the server would decide it from data grants, which the
+   * fake does not keep; absent where everyone who can open it can.
+   */
+  dataSeen = new Map<string, DataAudience>();
+  /** Whether a person (by id) can open a collection (by id); by default, one everyone can. */
+  opens: (personId: string, collectionId: string) => boolean = (_person, collectionId) =>
+    this.collections.find((node) => node.id === collectionId)?.audience.kind === "everyone";
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
@@ -646,6 +656,8 @@ export class FakeQuestionApi {
       this.questions.set(next.id, next);
       return ok(next);
     }
+    const preview = /^GET \/api\/v1\/questions\/([^/]+)\/move-preview$/.exec(route);
+    if (preview?.[1]) return this.previewMove(preview[1], call.query?.get("to") ?? "");
     const move = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
     if (move?.[1]) {
       const found = this.questions.get(move[1]);
@@ -661,6 +673,23 @@ export class FakeQuestionApi {
       }
       const where = this.mayAddTo(String(body.collectionId));
       if (where) return where;
+      // As the server: into the person's own items only what they made, or what is theirs already.
+      const ownerOf = (collectionId: string | null) =>
+        this.collections.find((node) => node.id === collectionId)?.personalOwnerId ?? null;
+      const me = this.person?.user.id ?? null;
+      if (
+        me !== null &&
+        ownerOf(String(body.collectionId)) === me &&
+        !this.person?.isAdmin &&
+        ownerOf(found.collectionId) !== me &&
+        found.createdBy?.id !== me
+      ) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only the person who made it or an administrator can make this private.",
+        );
+      }
       const next = {
         ...found,
         collectionId: String(body.collectionId),
@@ -761,6 +790,55 @@ export class FakeQuestionApi {
    * that belongs to a dashboard is changed there; otherwise they may see it
    * but not change it.
    */
+  /**
+   * A move's account, as the server gives it: the move's own decision, run
+   * and undone, in its own words; who can open the destination where the
+   * person may see it, and who of them can see the data (`dataSeen`); and
+   * whose own items it is in, where someone else's.
+   */
+  private previewMove(id: string, to: string): Answer {
+    const found = this.questions.get(id);
+    if (!found) {
+      return refuse(
+        404,
+        "not-found",
+        "There is no such question, or you do not have access to it.",
+      );
+    }
+    const kept = new Map(this.questions);
+    const decided = this.route({
+      method: "POST",
+      path: `/api/v1/questions/${id}/move`,
+      body: { revision: found.revision, collectionId: to },
+    });
+    this.questions = kept;
+    const node = this.collections.find((each) => each.id === to);
+    const me = this.person?.user.id;
+    const ownerId = this.collections.find(
+      (each) => each.id === found.collectionId,
+    )?.personalOwnerId;
+    const owner =
+      ownerId && ownerId !== me ? this.people.find((each) => each.user.id === ownerId) : undefined;
+    return ok({
+      allowed: decided.status === 200,
+      refusal: decided.status === 200 ? null : messageOf(decided),
+      destination: {
+        id: to,
+        theirOwn: node?.personalOwnerId === me,
+        audience: node ? node.audience : null,
+      },
+      data: node ? (this.dataSeen.get(to) ?? null) : null,
+      owner: owner
+        ? {
+            id: owner.user.id,
+            name: owner.user.name,
+            canOpen: this.opens(owner.user.id, to),
+          }
+        : null,
+      questions: [],
+    });
+  }
+
   private mayNotChange(question: Question): Answer {
     return question.dashboardId !== null
       ? refuse(

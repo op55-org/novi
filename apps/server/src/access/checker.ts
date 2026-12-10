@@ -53,6 +53,12 @@ import { builtOnUnreadStatement, type ContentReach, type DataReach } from "./sta
  * may not see (`changesOnlyWhatItSees`).
  */
 
+/** Who can open what is in a collection, every group of them (`AccessChecker.openers`). */
+export type Openers =
+  | { kind: "personal" }
+  | { kind: "everyone" }
+  | { kind: "groups"; groupIds: readonly string[] };
+
 /** A collection's place in its tree. */
 export interface CollectionNode {
   id: string;
@@ -624,6 +630,26 @@ export class AccessChecker {
       .from(dashboards)
       .where(eq(dashboards.id, place.dashboardId));
     return dashboard?.collectionId ?? null;
+  }
+
+  /**
+   * Every group that can open what is in a collection, not only the first
+   * named (`collectionAudiences`), by the same rules: its owner alone for a
+   * personal collection; everyone when Everyone is among them; no group
+   * (administrators alone) when its path does not reach the top.
+   */
+  async openers(id: string): Promise<Openers> {
+    await this.#ensureNodes([id]);
+    const path = pathOf(this.#nodes, id);
+    if (!isWholePath(path)) return { kind: "groups", groupIds: [] };
+    if (path.at(-1)?.ownerId != null) return { kind: "personal" };
+    const can = groupsThatCanSee(
+      await this.#loadEveryContentGrant(),
+      path.map((node) => node.id),
+    );
+    return can.includes(EVERYONE_GROUP_ID)
+      ? { kind: "everyone" }
+      : { kind: "groups", groupIds: can };
   }
 
   /** Who can open what is in one collection; administrators alone for one that does not exist. */

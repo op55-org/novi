@@ -80,7 +80,8 @@ export type EditorAction =
   /**
    * A card added in the first free space of a tab, at `size`, or at its end
    * (`at: "end"`, below every card, as a phone adds one: last in the order
-   * a phone shows). `id` is made by the caller.
+   * a phone shows). `id` is made by the caller. Cards added by one choice
+   * share a `merge`, and are one step of undo.
    */
   | {
       type: "add-card";
@@ -89,6 +90,7 @@ export type EditorAction =
       card: NewCard;
       size: { w: number; h: number };
       at?: "end";
+      merge?: string;
     }
   | { type: "change-card"; id: string; change: CardChange; merge?: string }
   /** A question card shows another question; `wiring` is what still fits it. */
@@ -330,7 +332,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       const questions = owned
         ? [...draft.questions.filter((question) => question.id !== owned.id), owned]
         : draft.questions;
-      return step(state, { ...draft, cards: [...draft.cards, card], questions });
+      return step(state, { ...draft, cards: [...draft.cards, card], questions }, action.merge);
     }
     case "change-card": {
       const next = mapCards(draft, (card) => {

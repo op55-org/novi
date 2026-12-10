@@ -29,6 +29,8 @@ export interface ListParts<T> {
   /** A part after the first could not be read: `loadMore` asks for it again. */
   moreFailed: boolean;
   refetch: () => void;
+  /** The list is being read again from its first part (Retry). */
+  refetching: boolean;
 }
 
 /**
@@ -74,5 +76,7 @@ export function useListParts<R extends RouteContract, T>(
     error: query.error,
     moreFailed: isFetchNextPageError,
     refetch: () => void query.refetch(),
+    /** The list is being read again from its first part (Retry). */
+    refetching: query.isFetching && !isFetchingNextPage,
   };
 }

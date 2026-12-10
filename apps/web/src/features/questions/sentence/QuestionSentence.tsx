@@ -141,8 +141,8 @@ export function QuestionSentence({
   problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
-    () => sentence(query, metadata.provider, { supports: metadata.supports }),
-    [query, metadata],
+    () => sentence(query, metadata.provider, { supports: metadata.supports, timeZone }),
+    [query, metadata, timeZone],
   );
   const root = useRef<HTMLDivElement>(null);
   const narrow = useMediaQuery(COMPACT_SENTENCE[0]);

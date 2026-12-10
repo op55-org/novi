@@ -27,6 +27,14 @@ export const refuse = (
   body: { error: { code, message, ...(details === undefined ? {} : { details }) } },
 });
 
+/** The words of a refusal a fake would answer with. */
+export function messageOf(answer: Answer): string {
+  const body = answer.body as { error?: { message?: unknown } } | null;
+  const message = body?.error?.message;
+  if (typeof message !== "string") throw new Error("Not a refusal.");
+  return message;
+}
+
 /** One request the app sent. */
 export interface Call {
   method: string;

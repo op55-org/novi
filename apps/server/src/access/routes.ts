@@ -1,7 +1,8 @@
-import { permissionRoutes } from "@novi/core";
+import { permissionRoutes, userRoutes } from "@novi/core";
 import type { Router } from "../http/router.ts";
 import { policyProblems } from "../pipeline/policies.ts";
 import type { Services } from "../services.ts";
+import { accessFor } from "./checker.ts";
 import {
   explainAccess,
   readContentPermissions,
@@ -9,6 +10,7 @@ import {
   replaceContentGrants,
   replaceDataGrants,
 } from "./grants.ts";
+import { invitationAccess } from "./invitations.ts";
 
 /** The permissions screens' routes: administrators only, by their contracts. */
 export function registerAccessRoutes(router: Router, services: Services): void {
@@ -26,5 +28,8 @@ export function registerAccessRoutes(router: Router, services: Services): void {
     explainAccess(services.db, params.id, params.userId, (datasourceId, limited, attributes) =>
       policyProblems(services, datasourceId, limited, attributes),
     ),
+  );
+  router.route(userRoutes.invitationAccess, async ({ subject }) =>
+    invitationAccess(services, accessFor(services, subject)),
   );
 }

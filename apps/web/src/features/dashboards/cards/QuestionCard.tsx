@@ -241,7 +241,7 @@ export const QuestionCard = memo(function QuestionCard({
       onSelect: () => actions.expand(card.id),
     });
     menu.push({
-      label: t("Open the question"),
+      label: t("Open saved question"),
       icon: <ExternalLink aria-hidden />,
       onSelect: () =>
         void navigate({

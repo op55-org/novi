@@ -11,14 +11,15 @@
   expect=role=heading[name="Nothing here yet."]
   wait=300
   shot=01-empty
+  # Two questions in one choice, placed in the order checked.
   click=role=button[name="Add a question"]
   expect=role=dialog[name="Add a question"]
   click=role=dialog >> role=option[name=/^Orders by month/]
-  expect=role=region[name="Orders by month"]
-  click=role=button[name="Add"]
-  click=role=menuitem[name="Saved question"]
-  expect=role=dialog[name="Add a question"]
   click=role=dialog >> role=option[name=/^Revenue by channel/]
+  wait=300
+  shot=01b-two-checked
+  click=role=dialog >> role=button[name="Add 2"]
+  expect=role=region[name="Orders by month"]
   expect=role=region[name="Revenue by channel"]
   click=role=button[name="Add"]
   click=role=menuitem[name="Heading"]
@@ -48,6 +49,10 @@
   wait=300
   shot=05-filter
   click=role=dialog[name="Created at"] >> role=button[name="Close"]
+  # While editing, Add, Discard, and Save stay in the window below the top bar, the page scrolled to its end.
+  eval=window.scrollTo(0, document.documentElement.scrollHeight)
+  wait=300
+  eval=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
   click=role=button[name="Save"]
   expect=role=button[name="Edit"]
   wait=1000

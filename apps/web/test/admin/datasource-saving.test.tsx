@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { changedRows } from "../conflict.ts";
 import { engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
@@ -55,8 +56,8 @@ describe("a change someone else saved first", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Someone else changed this data source",
     });
-    // What they changed, in a few words.
-    expect(within(dialog).getByText("Port")).toBeTruthy();
+    // What they changed, in a few words, with their value beside the person's.
+    expect(changedRows(dialog)).toEqual([{ label: "Port", yours: "5432", theirs: "6543" }]);
     expect(patches(api).at(-1)?.body).toMatchObject({ settingsVersion: 1 });
     expect(api.sources.get(source.id)?.settings).toMatchObject({ host: "db.internal", port: 6543 });
 

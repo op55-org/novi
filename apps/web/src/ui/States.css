@@ -122,3 +122,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A list that could not be read, in a line, with Retry. */
+.ui-list-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}

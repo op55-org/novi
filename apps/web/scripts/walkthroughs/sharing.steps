@@ -1,0 +1,62 @@
+# Sharing, where some who can open a thing cannot read its data, and
+# where a move would take a question from someone. Share says who of
+# everyone can see a question's data, and Sam, who can open it, opens it
+# without the data; a dashboard's Share lists Noor's question on it
+# unchecked, saying Noor would lose it, and what only administrators could
+# see there; Move of Noor's question alone says the same. The sample
+# data's grants are given back at the end. Prepared by sharing-prepare.mjs.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/sharing.steps
+
+/question/${SHARING_QUESTION}
+  expect=css=.viz-chart
+  click=role=button[name="Share"]
+  expect=role=dialog >> text=Everyone can open this question, but only Analysts can see its data.
+  wait=300
+  shot=01-sentence
+  press=Escape
+  expect-none=role=dialog
+  # Sam can open its collection, not its data: the question is not Sam's to open.
+  sign-in=${SHARING_READER}
+  expect-error=**/api/v1/questions/${SHARING_QUESTION}
+  goto=/question/${SHARING_QUESTION}
+  expect=role=heading[name="You don't have access to this question"]
+  wait=300
+  shot=02-reader-without-data
+  # The administrator's dashboard, with Noor's question on it, shared where Noor cannot go.
+  sign-in=${NOVI_SCREENSHOT_EMAIL}::${NOVI_SCREENSHOT_PASSWORD}
+  goto=/dashboard/${SHARING_DASHBOARD}
+  expect=role=region[name="Products by category"]
+  click=role=button[name="Share"]
+  expect=role=dialog[name="Share “Shop review”"] >> text=Only you can open this dashboard.
+  click=role=dialog >> role=button[name=/Move it to/]
+  expect=role=dialog[name="Collections"]
+  click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]
+  click=role=dialog[name="Collections"] >> role=button[name="Sales team"]
+  expect=role=group[name="These questions on it can move with it:"]
+  expect=role=checkbox[name=/^Products by category/][checked=true]
+  expect=role=checkbox[name=/^Customers by country/][checked=false]
+  expect=role=dialog >> text=Noor Analyst will no longer be able to open it.
+  expect=role=dialog >> text=There, only administrators could see the data of 2 of its cards.
+  wait=300
+  shot=03-dashboard-share
+  press=Escape
+  expect-none=role=dialog
+  # Move of Noor's question alone.
+  goto=/question/${SHARING_NOORS}
+  expect=role=textbox[name="Question name"]
+  click=role=button[name="More"]
+  click=role=menuitem[name="Move"]
+  expect=role=dialog[name="Move “Customers by country”"]
+  click=role=dialog >> role=button[name=/Move to/]
+  click=role=dialog[name="Collections"] >> role=button[name="Show what is in Our analytics"]
+  click=role=dialog[name="Collections"] >> role=button[name="Sales team"]
+  expect=role=dialog[name="Move “Customers by country”"] >> text=Noor Analyst will no longer be able to open it.
+  expect=role=dialog[name="Move “Customers by country”"] >> text=There, only administrators could see its data.
+  wait=300
+  shot=04-move-one
+  press=Escape
+  expect-none=role=dialog
+  # The sample data as a new installation has it: everyone builds questions on it.
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const path = "/api/v1/permissions/data/${SHARING_SOURCE}"; const held = await (await fetch(path)).json(); const put = await fetch(path, { method: "PUT", headers, body: JSON.stringify({ revision: held.revision, grants: [{ groupId: "00000000-0000-7000-8000-000000000001", datasourceId: "${SHARING_SOURCE}", scope: { kind: "source" }, level: "query" }] }) }); if (!put.ok) throw new Error(`The sample data's grants were not given back: ${put.status}`); })()

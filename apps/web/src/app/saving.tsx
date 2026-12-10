@@ -315,12 +315,49 @@ export function useEditBase(shown: number, kept?: number): EditBase {
   );
 }
 
+/**
+ * One thing someone else changed, by the label the screen shows it under;
+ * where both are short text (a name, a description's first line), the
+ * person's value and theirs (`shortValues`).
+ */
+export interface ConflictChange {
+  label: string;
+  values?: { yours: string; theirs: string } | undefined;
+}
+
+/** How long a value shown in a conflict may be, in characters, before it is cut. */
+const SHORT = 80;
+
+/** A value as a conflict shows it, where it is text, a number, or nothing; otherwise null. */
+function shortText(value: unknown): string | null {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return String(value);
+  if (typeof value !== "string") return null;
+  const line = value.trim().split("\n", 1)[0]?.trim() ?? "";
+  return line.length > SHORT ? `${line.slice(0, SHORT - 1).trimEnd()}…` : line;
+}
+
+/**
+ * The person's value and theirs as a conflict shows them, where both are
+ * text, numbers, or nothing: each one's first line, cut at `SHORT`
+ * characters. Anything else (a list, a yes or no, a query) is not shown,
+ * and the row is its label alone. Never pass a secret.
+ */
+export function shortValues(
+  yours: unknown,
+  theirs: unknown,
+): { yours: string; theirs: string } | undefined {
+  const mine = shortText(yours);
+  const other = shortText(theirs);
+  return mine === null || other === null ? undefined : { yours: mine, theirs: other };
+}
+
 /** Someone else saved first: what to ask the person, and what each choice does. */
 export interface Conflict {
   /** "Someone else saved these permissions". */
   title: string;
-  /** What they changed, by the labels the screen shows, where the screen can tell. */
-  changed?: readonly string[] | undefined;
+  /** What they changed, where the screen can tell: labels, or rows with both values. */
+  changed?: readonly (string | ConflictChange)[] | undefined;
   /**
    * What the person changed, in words for a sentence ("the name", "how it
    * is drawn"), where the screen can tell: said before they choose, so they
@@ -362,21 +399,35 @@ function unsavedLine(mine: readonly string[] | undefined): string {
   return t("Your changes to {things} are not saved yet.", { things });
 }
 
-/** What they changed, why a choice failed, and the two ways on. */
+/** What they changed, each with both values where they are short text; why a choice failed; and the two ways on. */
 function ConflictChoice({
   changed,
   choice,
 }: {
-  changed: readonly string[] | undefined;
+  changed: readonly (string | ConflictChange)[] | undefined;
   choice: ReturnType<typeof useConflictChoice>;
 }) {
   return (
     <>
       {changed && changed.length > 0 ? (
         <ul className="app-conflict__changed" aria-label={t("What they changed")}>
-          {changed.map((label) => (
-            <li key={label}>{label}</li>
-          ))}
+          {changed.map((each) => {
+            const { label, values } =
+              typeof each === "string" ? { label: each, values: undefined } : each;
+            return (
+              <li key={label}>
+                {label}
+                {values ? (
+                  <dl className="app-conflict__values">
+                    <dt>{t("Yours")}</dt>
+                    <dd>{values.yours === "" ? t("Empty") : values.yours}</dd>
+                    <dt>{t("Theirs")}</dt>
+                    <dd>{values.theirs === "" ? t("Empty") : values.theirs}</dd>
+                  </dl>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       <DialogError error={choice.error} />

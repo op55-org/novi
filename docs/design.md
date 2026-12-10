@@ -185,9 +185,11 @@ stairs, and Novi turns a cell of a table into a point.
   without an action that arrive together are one toast that says each
   ("Renamed. Saved"). A failure stays beside it until it is dismissed or
   its time is up. Only a toast takes clicks, never the space around it;
-  toasts sit under a dialog's overlay, and rise above the page's primary
-  action, or a bar that holds it (`data-toast-clear`), when it is low in
-  the window, at any size.
+  toasts sit under a dialog's overlay, and never cover a control: at the
+  bottom of the window where that is clear, otherwise in the lowest band
+  that holds no control (nor a bar marked `data-toast-clear`), at any size
+  and zoom. A toast never says what the page itself shows (no welcome on
+  arriving).
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -306,14 +308,21 @@ A question is shown, and edited, as a sentence of parts:
   under its title), as a chart or a table, with its download (its rows,
   and the chart as a picture) and the drills a click offers, from the same
   reading and answer as the card. The
-  address names it (`expand`), so Back closes it as Escape does; on a phone
-  it fills the screen. "Open the question" goes to the saved question as
+  address names it (`~expand`), so Back closes it as Escape does; on a phone
+  it fills the screen. "Open saved question" goes to the saved question as
   saved.
 - **Editing** is the same page: nothing moves. The header's actions become
   Undo, Redo, **Add** (a saved question, a new question, text, a heading,
-  a link, a tab), **Discard**, and **Save**; cards are dragged by their
-  header and resized from a corner or edge, with a guide where they land.
-  Nothing changes for other people until Save.
+  a link, a tab), **Discard**, and **Save**, and the header that holds
+  them stays in view under the top bar however far the page scrolls;
+  cards are dragged by their header and resized from a corner or edge,
+  with a guide where they land. Nothing changes for other people until
+  Save.
+- **Adding saved questions** takes several at once: each is checked in
+  the list (a click, or Enter on the one the keyboard is on), what is
+  checked stays checked across searches, and one "Add 3" places them in
+  the order they were checked, as one step of Undo. Replacing a card's
+  question takes the one clicked.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -328,13 +337,20 @@ A question is shown, and edited, as a sentence of parts:
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
 - **Share** is in the header while viewing, as on a saved question's
-  page: who can open it, in one sentence; its link to copy; and, where
+  page: who can open it, in one sentence, which also says who of them can
+  see its data where some cannot ("Everyone can open this question, but
+  only Analysts and Sales can see its data"); its link to copy; and, where
   only its owner can open it, a move to a collection others can open,
   chosen there. The questions on it that its new readers could not open
-  are named and move with it, in the same act. While a shared dashboard
-  holds questions its readers cannot open, its editors see it said once,
-  above the cards, with Share. Where the person may add to no shared
-  collection, Share says to ask an administrator.
+  are listed and move with it, in the same act: the person's own checked,
+  someone else's unchecked, saying when that person would no longer be
+  able to open it. What the server would refuse is said under the place
+  chosen, and Move waits. While a shared dashboard holds questions its
+  readers cannot open, its editors see it said once, above the cards,
+  with Share. Where the person may add to no shared collection, Share
+  says to ask an administrator. Move, for one thing, says the same of the
+  place chosen: who could see its data there, whose items it would leave,
+  and a refusal.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.
@@ -371,6 +387,9 @@ A question is shown, and edited, as a sentence of parts:
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."
+- Inviting someone says, in one line, what they will be able to do in the
+  shared collection before any group gives them more, with "Change"
+  leading to that permission; no line when they could do nothing there.
 
 ### How much to say
 
@@ -413,9 +432,13 @@ alone, and its one action.
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
 "The rest of the list could not be loaded." under what was read, with
-Retry, and is not asked for again by scrolling. A reading a menu or panel
-waits for (what a click on a card offers, what a filter can be wired to)
-is the same: failed, it says why with Retry in its place.
+Retry, and is not asked for again by scrolling. Every list that can fail
+to load offers Retry in its failed state, by one piece (`ListFailure`):
+the sidebar's collections at every level, the collection picker, search,
+a filter's values. A reading a menu or panel waits for (what a click on a
+card offers, what a filter can be wired to) is the same: failed, it says
+why with Retry in its place, and the keyboard stays in the menu, on its
+first choice once the choices come (`useItemsLoading`).
 
 Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not
@@ -428,6 +451,12 @@ more, a count ("4 more") that opens them all.
   mimosa over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
   patterns; popovers return focus to what opened them.
+- What is focused or scrolled to comes to rest below the top bar and any
+  bar that stays in view, never under them; a menu whose control is partly
+  out of view brings it into view before it opens.
+- A tooltip shows on hover and on focus the keyboard moved there, not on
+  focus a closing menu or dialog hands back, and closes when a menu or
+  dialog opens over it.
 - Color is never the only signal: states also change an icon, a label, or
   a shape.
 - Charts are Herceg's: keyboard navigable, with screen-reader descriptions

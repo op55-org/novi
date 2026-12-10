@@ -2,6 +2,8 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { changedRows } from "../conflict.ts";
+import { pickCollection } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
@@ -175,9 +177,14 @@ describe("a rename someone else got ahead of", () => {
     expect(screen.queryByRole("textbox", { name: "Name", hidden: true })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel", hidden: true })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
-    expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
-      "Description",
-    );
+    // Theirs beside the person's, where the person can tell which to keep.
+    expect(changedRows(conflict)).toEqual([
+      {
+        label: "Description",
+        yours: "Numbers for the sales team",
+        theirs: "Changed by someone else",
+      },
+    ]);
     // Focus starts on the choice that loses nothing.
     await waitFor(() =>
       expect(document.activeElement).toBe(
@@ -362,6 +369,42 @@ describe("a list that could not be read", () => {
     expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
   });
 
+  it("says the top-level collections failed, with Retry", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/collections$/, unavailable);
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByText("Collections could not be loaded.")).toBeTruthy();
+    recover();
+    await user.click(within(nav).getByRole("button", { name: "Retry" }));
+    expect(await within(nav).findByRole("link", { name: "Our analytics" })).toBeTruthy();
+    expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
+  });
+
+  it("says a search that failed, with Retry, and keeps the keyboard in the field", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/search$/, unavailable);
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    await user.click(tab.page().getByRole("button", { name: "Search" }));
+    const field = await screen.findByRole("combobox", { name: "Search and commands" });
+    await user.type(field, "weekly");
+    const failed = await screen.findByText("Novi's server is restarting. Try again.");
+    const asked = api.callsTo("GET", /^\/api\/v1\/search$/).length;
+    recover();
+    await user.click(
+      within(failed.closest(".ui-list-failure") as HTMLElement).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    expect(await screen.findByText("Nothing matches “weekly”.")).toBeTruthy();
+    expect(api.callsTo("GET", /^\/api\/v1\/search$/).length).toBeGreaterThan(asked);
+    expect(document.activeElement).toBe(field);
+  });
+
   it("says a later part of a collection failed, keeps what was read, and reads it again on Retry", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
@@ -435,6 +478,50 @@ describe("the collection picker", () => {
     await user.click(await within(tree).findByRole("button", { name: "Finance" }));
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(api.collections.get(sales)?.parentId).toBe(finance));
+  });
+
+  it("says, before an administrator moves someone's own question, that they will lose it", async () => {
+    const user = userEvent.setup();
+    const { api, finance } = office();
+    const admin = api.addPerson("Ada", { isAdmin: true });
+    const bo = api.addPerson("Bo");
+    const theirs = api.addThing("question", "Bo's numbers", bo.personalCollectionId);
+    // Of those who can open Finance, none may read the data it reads: only administrators.
+    api.dataSeen.set(`${theirs} ${finance}`, { groups: [], others: false, questions: 1 });
+    api.signedIn = admin.id;
+    const tab = openTab(api, `/collection/${bo.personalCollectionId}`);
+    await user.click(await tab.page().findByRole("button", { name: "Actions for Bo's numbers" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Bo's numbers”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["Our analytics", "Finance"]);
+    expect(await within(dialog).findByText("Bo will no longer be able to open it.")).toBeTruthy();
+    expect(within(dialog).getByText("There, only administrators could see its data.")).toBeTruthy();
+    // The administrator may still make the move.
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(api.things.get(theirs)?.collectionId).toBe(finance));
+  });
+
+  it("says where it was chosen that only the person who made it may make it private", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const chart = api.addThing("question", "Weekly totals", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await user.click(await tab.page().findByRole("button", { name: "Actions for Weekly totals" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Weekly totals”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["My items"]);
+    expect(
+      await within(dialog).findByText(
+        "Only the person who made it or an administrator can make this private.",
+      ),
+    ).toBeTruthy();
+    expect(
+      (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(api.callsTo("POST", /\/move$/)).toEqual([]);
+    expect(api.things.get(chart)?.collectionId).toBe(sales);
   });
 
   it("offers no collection the person may not add to", async () => {

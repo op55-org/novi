@@ -2,6 +2,7 @@ import type { Question, StructuredQuery } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { changedRows } from "../conflict.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
@@ -117,6 +118,17 @@ const theirOwn = (part: keyof typeof THEIRS): unknown =>
   part === "visualization" ? "table" : Object.values(THEIRS[part].change)[0];
 const sameProperty = (mine: keyof typeof MINE, theirs: keyof typeof THEIRS) =>
   (mine as string) === (theirs as string);
+/** What the choice lists of theirs: a name or description with the person's value and theirs. */
+const listed = (mine: keyof typeof MINE, theirs: keyof typeof THEIRS) =>
+  theirs === "name"
+    ? {
+        label: "Name",
+        yours: mine === "name" ? "Mine" : "Order count",
+        theirs: "Order count (theirs)",
+      }
+    : theirs === "description"
+      ? { label: "Description", yours: "Empty", theirs: "Counted by them" }
+      : { label: THEIRS[theirs].label };
 
 /** Sends the person's save, which meets theirs: Save changes, or Enter in the name. */
 async function save(user: User, mine: keyof typeof MINE) {
@@ -146,9 +158,7 @@ describe("someone else saved the question first", () => {
       await save(user, mine);
 
       const dialog = await asked();
-      expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
-        THEIRS[theirs].label,
-      );
+      expect(changedRows(dialog)).toEqual([listed(mine, theirs)]);
       expect(dialog.textContent).toContain(
         `Your changes to ${MINE[mine].words} are not saved yet.`,
       );
@@ -376,9 +386,7 @@ describe("the choice put aside", () => {
     await save(user, "query");
     const again = await asked();
     expect(api.updates.at(-1)).toMatchObject({ revision: 1 });
-    expect(within(again).getByRole("list", { name: "What they changed" }).textContent).toBe(
-      "How it is drawn",
-    );
+    expect(changedRows(again)).toEqual([{ label: "How it is drawn" }]);
     await user.click(
       within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );
@@ -426,9 +434,9 @@ describe("a save from a dialog someone else got ahead of", () => {
     // One frame: the choice, and nothing of the move beneath it.
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(within(dialog).queryByRole("button", { name: "Move" })).toBeNull();
-    expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
-      "Description",
-    );
+    expect(changedRows(dialog)).toEqual([
+      { label: "Description", yours: "Empty", theirs: "Counted by them" },
+    ]);
     expect(dialog.textContent).toContain("Your changes to where it is are not saved yet.");
     await user.click(
       within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
@@ -477,9 +485,7 @@ describe("a save from a dialog someone else got ahead of", () => {
     const dialog = await asked();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(within(dialog).getByRole("list", { name: "What they changed" }).textContent).toBe(
-      "What it asks",
-    );
+    expect(changedRows(dialog)).toEqual([{ label: "What it asks" }]);
     await user.click(
       within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
     );
