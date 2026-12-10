@@ -11,7 +11,7 @@ import {
   partShape,
   personSummarySchema,
 } from "./common.ts";
-import { cardInputSchema, ownedQuestionSchema, tabSchema } from "./dashboards.ts";
+import { cardSchema, ownedQuestionSchema, tabSchema } from "./dashboards.ts";
 import { visualizationSchema } from "./questions.ts";
 
 /**
@@ -163,7 +163,8 @@ export const draftSchema = z.discriminatedUnion("kind", [
     description: z.string().nullable(),
     parameters: z.array(parameterSchema),
     tabs: z.array(tabSchema),
-    cards: z.array(cardInputSchema),
+    /** Each question card with its question as the dashboard's page shows it to the person. */
+    cards: z.array(cardSchema),
     questions: z.array(ownedQuestionSchema),
     replaces: replacesSchema.nullable(),
     collectionId: idSchema.nullable(),

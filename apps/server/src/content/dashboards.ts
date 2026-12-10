@@ -261,6 +261,97 @@ function describeCard(
   };
 }
 
+/**
+ * The cards of a dashboard that is not saved yet (an agent's draft), as
+ * the dashboard's page shows them to the subject: a saved question's card
+ * as `describeDashboard` would show it, and a card of one of `owned` (the
+ * draft's own questions) from the draft, with its columns where the
+ * subject may build its query; the page runs it either way, and is told
+ * then what it may not.
+ */
+export async function draftCards(
+  services: Services,
+  checker: AccessChecker,
+  dashboardId: string | null,
+  cards: readonly CardInput[],
+  owned: readonly OwnedQuestion[],
+): Promise<Card[]> {
+  const mine = new Map(owned.map((question) => [question.id, question]));
+  const saved = cards.flatMap((card) =>
+    card.kind === "question" && !mine.has(card.questionId) ? [card.questionId] : [],
+  );
+  const shown = await cardQuestions(services, checker, saved);
+  const columns = new Map<string, QueryColumn[]>();
+  for (const question of owned) {
+    const described = await authorizeQueryChange(services, checker, question.query).catch(
+      (error: unknown) => {
+        if (error instanceof NoviError) return { resultColumns: null };
+        throw error;
+      },
+    );
+    columns.set(question.id, described.resultColumns ?? []);
+  }
+  return cards.map((card): Card => {
+    if (card.kind !== "question") return card;
+    const layout = { id: card.id, tabId: card.tabId, x: card.x, y: card.y, w: card.w, h: card.h };
+    const draft = mine.get(card.questionId);
+    if (draft) {
+      return {
+        ...layout,
+        kind: "question",
+        questionId: card.questionId,
+        question: {
+          available: true,
+          name: draft.name,
+          description: draft.description,
+          queryType: draft.query.type,
+          datasourceId: draft.query.datasourceId,
+          visualization: draft.visualization,
+          resultColumns: columns.get(draft.id) ?? [],
+          ownedByDashboard: true,
+          canEdit: true,
+          // Not saved yet, it runs as its query, which no revision is asked of.
+          revision: draft.revision ?? 1,
+        },
+        overrides: card.overrides ?? {},
+        wiring: card.wiring ?? [],
+      };
+    }
+    const seen = shown.visible.get(card.questionId);
+    if (!seen) {
+      const why = shown.unavailable.get(card.questionId);
+      return {
+        ...layout,
+        kind: "question",
+        questionId: card.questionId,
+        question: { available: false, ...(why ? { message: why } : {}) },
+        overrides: {},
+        wiring: [],
+      };
+    }
+    const { row, canEdit } = seen;
+    return {
+      ...layout,
+      kind: "question",
+      questionId: row.id,
+      question: {
+        available: true,
+        name: row.name,
+        description: row.description,
+        queryType: row.queryType,
+        datasourceId: row.query.datasourceId,
+        visualization: row.visualization,
+        resultColumns: row.resultColumns,
+        ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
+        canEdit,
+        revision: row.revision,
+      },
+      overrides: card.overrides ?? {},
+      wiring: card.wiring ?? [],
+    };
+  });
+}
+
 /** The dashboard document as the subject may see it. */
 export async function describeDashboard(
   services: Pick<Services, "db">,

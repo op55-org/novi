@@ -195,7 +195,7 @@ export function registerAgents(router: Router, services: Services): void {
   });
 
   router.route(draftRoutes.get, async ({ subject, params }) =>
-    readDraft(services, subject.userId, params.id),
+    readDraft(services, subject, params.id),
   );
 
   services.jobs.register(

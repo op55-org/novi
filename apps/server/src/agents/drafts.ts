@@ -14,8 +14,11 @@ import {
 } from "@novi/core";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { z } from "zod";
+import { accessFor } from "../access/checker.ts";
+import { draftCards } from "../content/dashboards.ts";
 import type { Executor } from "../db/database.ts";
 import { drafts } from "../db/schema.ts";
+import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
 import type { ToolContext } from "./registry.ts";
@@ -120,10 +123,11 @@ export const noDraft = () =>
  * expiry, and one already published answer as one that does not exist.
  */
 export async function readDraft(
-  services: Pick<Services, "db" | "clock">,
-  userId: string,
+  services: Services,
+  subject: UserSubject,
   id: string,
 ): Promise<Draft> {
+  const userId = subject.userId;
   const [row] = await services.db
     .select()
     .from(drafts)
@@ -160,7 +164,13 @@ export async function readDraft(
     description: document.description,
     parameters: document.parameters,
     tabs: document.tabs,
-    cards: document.cards,
+    cards: await draftCards(
+      services,
+      accessFor(services, subject),
+      row.replacesId,
+      document.cards,
+      document.questions,
+    ),
     questions: document.questions,
   };
 }

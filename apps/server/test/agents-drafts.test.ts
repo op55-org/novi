@@ -12,6 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readDraft } from "../src/agents/drafts.ts";
 import { revisions } from "../src/db/schema.ts";
+import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { ORIGIN } from "./support/server.ts";
@@ -25,14 +26,17 @@ import { ORIGIN } from "./support/server.ts";
 let world: SampleWorld;
 let analyst: Client;
 let analystToken: { secret: string; id: string };
-let analystUserId: string;
+let analystSubject: UserSubject;
 
 beforeAll(async () => {
   world = await buildSampleWorld();
   await turnOnAgents(world.clients.admin);
   analystToken = await makeToken(world.clients.analyst, ["drafts:write", "content:publish"]);
   analyst = await connect(world.server, analystToken.secret);
-  analystUserId = (await world.clients.analyst.me()).user.id;
+  const analystId = (await world.clients.analyst.me()).user.id;
+  const subject = await loadUserSubject(world.server.services.db, analystId, null);
+  if (!subject) throw new Error("The analyst cannot be loaded.");
+  analystSubject = subject;
 });
 
 afterAll(async () => {
@@ -189,7 +193,7 @@ describe("a question drafted and published", () => {
     world.server.clock.advance(7 * 24 * 60 * 60_000 + 1);
     try {
       await expect(
-        readDraft(world.server.services, analystUserId, drafted.draft.id),
+        readDraft(world.server.services, analystSubject, drafted.draft.id),
       ).rejects.toMatchObject({ code: "not-found" });
       const refused = await callRefused(analyst, "publish_draft", {
         draftId: drafted.draft.id,
@@ -274,6 +278,14 @@ describe("a dashboard drafted and published", () => {
       params: { id: drafted.draft.id },
     });
     expect(draft).toMatchObject({ kind: "dashboard", name: "Drafted overview" });
+    if (draft.kind !== "dashboard") throw new Error("Not a dashboard's draft.");
+    // Each card comes with its question as the dashboard's page shows it.
+    expect(
+      draft.cards.flatMap((card) => (card.kind === "question" ? [card.question] : [])),
+    ).toMatchObject([
+      { available: true, name: "By status", ownedByDashboard: true, resultColumns: [{}, {}] },
+      { available: true, name: "Orders", ownedByDashboard: false },
+    ]);
 
     const done = (await callOk(analyst, "publish_draft", {
       draftId: drafted.draft.id,
