@@ -15,6 +15,7 @@ import {
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { cellFaults } from "./cells.ts";
 import {
   type AxisSide,
   axisMap,
@@ -73,6 +74,7 @@ import { categoryFaults, markTextFaults, tileTextFaults, tooltipFaults } from ".
  * | Treemaps | Each rectangle's area as its amount's share of the whole |
  * | Sunbursts | Each ring's slices as their groups' shares of the whole |
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
+ * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
@@ -81,6 +83,7 @@ import { categoryFaults, markTextFaults, tileTextFaults, tooltipFaults } from ".
 /** Herceg's mark types the suite reads from the drawing, as the table above says. */
 export const MARKS_READ: ReadonlySet<string> = new Set([
   "bar",
+  "heatmap",
   "histogram",
   "line",
   "area",
@@ -329,6 +332,8 @@ function chartFaults(
   if (sunbursts.length > 0) faults.push(...sunburstFaults(read, sunbursts, result));
   const gauges = of("gauge");
   if (gauges.length > 0) faults.push(...gaugeFaults(read, gauges, result));
+  const heatmaps = of("heatmap");
+  if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   return faults;

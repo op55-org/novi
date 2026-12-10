@@ -90,7 +90,6 @@ export interface SuiteOptions {
  * place and size are the result's, though their pixels are not read.
  */
 export const UNREAD: Readonly<Record<string, string>> = {
-  heatmap: "Herceg draws a heatmap's cells as one raster image in its SVG.",
   boxplot:
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",

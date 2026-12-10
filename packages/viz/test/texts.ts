@@ -42,7 +42,7 @@ export function writtenNumber(text: string): { value: number; half: number } | u
 }
 
 /** Whether a number written stands for a value: within half its last digit, and a hair. */
-function says(written: { value: number; half: number }, value: number): boolean {
+export function says(written: { value: number; half: number }, value: number): boolean {
   return Math.abs(written.value - value) <= written.half * (1 + 1e-9) + Math.abs(value) * 1e-12;
 }
 
@@ -78,7 +78,7 @@ function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
 }
 
 /** The ticks an axis writes: beside the plot below it, or down its left side. */
-function ticksOf(read: DrawingRead, side: boolean): Writing[] {
+export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
   const plot = read.plots[0];
   if (plot === undefined) return [];
   // Ticks stand clear of the plot, beside the stretch of it they name.
@@ -94,7 +94,7 @@ function ticksOf(read: DrawingRead, side: boolean): Writing[] {
 }
 
 /** A category's keys in the result's order: as rows first hold them, the empty group last. */
-function keysInOrder(result: ResultSet, field: string): string[] {
+export function keysInOrder(result: ResultSet, field: string): string[] {
   const keys: string[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const key = keyOf(rowValue(result, field, row));

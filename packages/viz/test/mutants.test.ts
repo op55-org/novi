@@ -489,6 +489,24 @@ describe("the third re-check's charts made to be wrong", () => {
     ]);
   });
 
+  it("a heatmap whose color scale runs past its values fails: its cells are not their values' colors", async () => {
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        colorDomain: [0, 40],
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", cells(), { x: "x", y: "y", color: "v" })).toEqual([
+      "its color scale runs from 0 to 40 for values from 1 to 4",
+      "3 cells are not drawn in the color their value takes on the scale",
+    ]);
+  });
+
   it("a heatmap colored by another column than its settings choose fails: a mark reads a column no setting chose", async () => {
     const result = cells();
     const mutant = await changed("heatmap", (input, build) => {

@@ -125,6 +125,18 @@ export interface Writing {
   muted: boolean;
 }
 
+/**
+ * A continuous color scale as a legend draws it: a box filled with a
+ * gradient of stops (`offset` from 0 to 1 along its length), and the
+ * texts written at its two ends, the scale's lowest and highest values.
+ */
+export interface Ramp {
+  stops: { offset: number; color: string }[];
+  box: Rect;
+  low: string | undefined;
+  high: string | undefined;
+}
+
 /** What a chart drew inside its plots. */
 export interface DrawingRead {
   plots: Rect[];
@@ -137,6 +149,8 @@ export interface DrawingRead {
   images: number;
   /** Every closed shape in a plot small enough to be a point, read as a point's symbol (`Glyph`). */
   glyphs: Glyph[];
+  /** The continuous color scales its legends draw. */
+  ramps: Ramp[];
   /** The text alternative: the SVG's `<desc>`. */
   description: string;
   /** Every text the drawing writes, in order. */
@@ -200,6 +214,7 @@ export function readDrawing(svg: string): DrawingRead {
     dots: [],
     images: 0,
     glyphs: [],
+    ramps: [],
     description: decoded(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
       decoded(match[1] ?? ""),
@@ -208,6 +223,17 @@ export function readDrawing(svg: string): DrawingRead {
     labels: [],
     legend: [],
   };
+  // Gradients, by id: each stop's offset and color.
+  const gradients = new Map<string, Ramp["stops"]>();
+  for (const match of svg.matchAll(/<linearGradient id="([^"]+)"[^>]*>(.*?)<\/linearGradient>/g)) {
+    const stops = [...(match[2] ?? "").matchAll(/<stop([^>]*)\/>/g)].map((stop) => ({
+      offset: Number.parseFloat(attribute(stop[1] ?? "", "offset") ?? "0") / 100,
+      color: (attribute(stop[1] ?? "", "stop-color") ?? "").toLowerCase(),
+    }));
+    gradients.set(match[1] ?? "", stops);
+  }
+  const ramps: Rect[] = [];
+  const rampStops: Ramp["stops"][] = [];
   // A legend's swatches: small squares outside the plots, each before its text.
   const swatches: { x: number; y: number; size: number; fill: string }[] = [];
   // Groups open and close around the shapes: what each is clipped to, filled
@@ -278,6 +304,14 @@ export function readDrawing(svg: string): DrawingRead {
       if (plot === undefined) read.labels.push({ text, x, y, anchor });
       continue;
     }
+    const gradient = /^url\(#([^)]+)\)$/.exec(attribute(own, "fill") ?? "")?.[1];
+    if (tag === "rect" && gradient !== undefined && gradients.has(gradient)) {
+      const x = number(own, "x");
+      const y = number(own, "y");
+      ramps.push({ x0: x, y0: y, x1: x + number(own, "width"), y1: y + number(own, "height") });
+      rampStops.push(gradients.get(gradient) ?? []);
+      continue;
+    }
     if (tag === "rect" && plot === undefined) {
       const size = number(own, "width");
       if (size > 0 && size <= 16 && Math.abs(number(own, "height") - size) < 0.01) {
@@ -341,6 +375,26 @@ export function readDrawing(svg: string): DrawingRead {
       }
     }
   }
+  // A ramp's ends: the texts beside it on its line, or above and below it.
+  ramps.forEach((box, index) => {
+    const across = box.x1 - box.x0 >= box.y1 - box.y0;
+    const middle = across ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2;
+    const near = read.labels.filter((label) =>
+      across ? Math.abs(label.y - middle) <= 8 : Math.abs(label.x - middle) <= 40,
+    );
+    const before = near
+      .filter((label) => (across ? label.x <= box.x0 : label.y >= box.y1))
+      .sort((a, b) => (across ? b.x - a.x : a.y - b.y))[0];
+    const after = near
+      .filter((label) => (across ? label.x >= box.x1 : label.y <= box.y0))
+      .sort((a, b) => (across ? a.x - b.x : b.y - a.y))[0];
+    read.ramps.push({
+      stops: rampStops[index] ?? [],
+      box,
+      low: before?.text,
+      high: after?.text,
+    });
+  });
   // Each swatch's text is the nearest after it on its line.
   for (const swatch of swatches) {
     const middle = swatch.y + swatch.size / 2;
