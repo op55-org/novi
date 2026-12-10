@@ -10,6 +10,7 @@ import {
   type UserAttributes,
 } from "@novi/core";
 import { and, desc, eq, sql } from "drizzle-orm";
+import { grantStartingContent } from "../access/grants.ts";
 import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -199,6 +200,7 @@ export async function completeSetup(
       groupIds: [ADMIN_GROUP_ID],
       grantedBy: null,
     });
+    await grantStartingContent(tx, services.clock.now());
     if (input.siteName !== undefined) {
       await writeInstanceSettings(
         tx,

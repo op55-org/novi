@@ -293,12 +293,13 @@ describe("cross-site requests", () => {
 });
 
 describe("security headers", () => {
-  it("sends a content security policy without inline scripts", async () => {
+  it("sends a content security policy without inline scripts or styles", async () => {
     const result = await server.client().call(healthRoutes.live, {});
     const csp = result.headers.get("content-security-policy")!;
     expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("style-src-attr 'unsafe-inline'");
-    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(csp).toContain("style-src-attr 'none'");
+    expect(csp).not.toContain("unsafe-");
+    expect(csp).not.toMatch(/data:|blob:/);
     expect(result.headers.get("x-content-type-options")).toBe("nosniff");
     expect(result.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(result.headers.get("cache-control")).toBe("no-store");

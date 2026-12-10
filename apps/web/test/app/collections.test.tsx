@@ -340,6 +340,56 @@ describe("the sidebar's collections", () => {
   });
 });
 
+describe("a list that could not be read", () => {
+  const unavailable = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+
+  it("says the sidebar's first level failed, with Retry, never as nothing there", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile(
+      "GET",
+      new RegExp(`/api/v1/collections/${ROOT_COLLECTION_ID}/children$`),
+      unavailable,
+    );
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByText("Collections could not be loaded.")).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: "Sales" })).toBeNull();
+    recover();
+    await user.click(within(nav).getByRole("button", { name: "Retry" }));
+    expect(await within(nav).findByRole("link", { name: "Sales" })).toBeTruthy();
+    expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
+  });
+
+  it("says a later part of a collection failed, keeps what was read, and reads it again on Retry", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    for (let index = 1; index <= 60; index++) {
+      api.addThing("question", `Report ${String(index).padStart(2, "0")}`, sales);
+    }
+    const tab = openTab(api, `/collection/${sales}`);
+    const table = await tab.page().findByRole("table", { name: "What is in this collection" });
+    await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(50));
+    const recover = api.wire.failWhile("GET", /\/collections\/[^/]+\/items$/, unavailable);
+    await user.click(tab.page().getByRole("button", { name: "Show more" }));
+    expect(await tab.page().findByText("The rest of the list could not be loaded.")).toBeTruthy();
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(50);
+    recover();
+    await user.click(tab.page().getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(60));
+    expect(tab.page().queryByText("The rest of the list could not be loaded.")).toBeNull();
+  });
+
+  it("says the trash failed rather than empty", async () => {
+    const { api } = office();
+    api.wire.failWhile("GET", /^\/api\/v1\/trash$/, unavailable);
+    const tab = openTab(api, "/trash");
+    expect(await tab.page().findByText("Novi could not load the trash")).toBeTruthy();
+    expect(tab.page().queryByText("The trash is empty")).toBeNull();
+  });
+});
+
 describe("the collection picker", () => {
   it("says it failed and offers Retry, then shows the tree", async () => {
     const user = userEvent.setup();
@@ -420,6 +470,86 @@ describe("the collection picker", () => {
       (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(chart).toBeTruthy();
+  });
+});
+
+describe("who can open a collection", () => {
+  it("is said on the collection's page, in the sidebar where it changes, and in the picker", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const bo = api.addPerson("Bo");
+    api.addCollection("Team", ROOT_COLLECTION_ID);
+    const board = api.addCollection("Board", ROOT_COLLECTION_ID);
+    api.grantEveryone(ROOT_COLLECTION_ID, "edit");
+    api.grantEveryone(board, "none");
+    api.grant(ana.id, board, "edit");
+    api.grant(bo.id, board, "view");
+    api.signedIn = ana.id;
+    const tab = openTab(api, `/collection/${board}`);
+    await tab.page().findByRole("heading", { name: "Board" });
+    expect(tab.page().getByText("People in Ana and Bo can open it")).toBeTruthy();
+
+    // In the sidebar: the root says who can open it, by its name; My items and Board differ
+    // from what they are in; Team follows the root, which holds it.
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    const described = (name: string) =>
+      within(nav).getByRole("link", { name }).getAttribute("aria-describedby");
+    await within(nav).findByRole("link", { name: "Team" });
+    expect(document.getElementById(described("Our analytics") ?? "")?.textContent).toBe("Everyone");
+    expect(
+      within(nav)
+        .getByRole("button", { name: "Hide what is in Our analytics" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(described("Team")).toBeNull();
+    expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
+    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");
+
+    // The new collection dialog's picker says it of what is chosen and of each choice.
+    const dialog = await newCollection(user, tab);
+    const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
+    expect(picker.textContent).toContain("Ana and Bo");
+    await user.click(picker);
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    const mine = within(tree).getByRole("button", { name: "My items" });
+    expect(mine.getAttribute("aria-describedby")).not.toBeNull();
+    expect(document.getElementById(mine.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "Only you",
+    );
+    await user.click(mine);
+    expect(picker.textContent).toContain("Only you");
+  });
+
+  it("is found by the server's search, a part at a time, with where each is", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const deep = api.addCollection("Quarterly", sales);
+    for (let index = 1; index <= 55; index++) api.addCollection(`Quarter ${index}`, deep);
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const dialog = await newCollection(user, tab);
+    await user.click(within(dialog).getByRole("button", { name: /Where it goes/ }));
+    const tree = await screen.findByRole("dialog", { name: "Collections" });
+    await user.type(within(tree).getByRole("searchbox", { name: "Search collections" }), "quarter");
+    // Found without opening Sales or Quarterly, each said where it is.
+    const found = await within(tree).findByRole("button", { name: "Quarter 1" });
+    expect(found.closest("li")?.textContent).toContain("Our analytics / Sales / Quarterly");
+    // Asked once typing rests, not at each key.
+    const searches = api.wire.calls.filter((call) => call.path === "/api/v1/search/collections");
+    expect(searches.length).toBeLessThan("quarter".length);
+    expect(searches.at(-1)?.query?.get("q")).toBe("quarter");
+    expect(within(tree).queryByRole("button", { name: "Quarter 55" })).toBeNull();
+    await user.click(within(tree).getByRole("button", { name: "Show more" }));
+    await user.click(await within(tree).findByRole("button", { name: "Quarter 55" }));
+    expect(within(dialog).getByRole("button", { name: /Where it goes/ }).textContent).toContain(
+      "Quarter 55",
+    );
+    // Nothing matching says so.
+    await user.click(within(dialog).getByRole("button", { name: /Where it goes/ }));
+    const again = await screen.findByRole("dialog", { name: "Collections" });
+    await user.type(within(again).getByRole("searchbox", { name: "Search collections" }), "zzz");
+    expect(await within(again).findByText("No collection matches.")).toBeTruthy();
   });
 });
 

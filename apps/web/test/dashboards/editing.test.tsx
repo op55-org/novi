@@ -284,6 +284,75 @@ describe("editing a dashboard", () => {
     ).toBeDefined();
   });
 
+  it("keeps the revision editing began on through a background read, so Save meets the conflict", async () => {
+    const api = shop();
+    const { app, user } = await editing(api);
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Shop, weekly");
+    api.board = { ...api.board, revision: 2, name: "Shop (theirs)" };
+    await app.queryClient.refetchQueries({ queryKey: ["api"] });
+    await waitFor(() =>
+      expect(
+        api.calls.filter((call) => call.method === "GET" && call.path.endsWith(DASHBOARD_ID)),
+      ).toHaveLength(2),
+    );
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Shop, weekly",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Someone else saved this dashboard" }),
+    ).toBeDefined();
+    expect(saved(api).revision).toBe(1);
+    expect(api.board.name).toBe("Shop (theirs)");
+  });
+
+  it("waits for the person's choice through a reload, and asks it again", async () => {
+    const api = shop();
+    const { app, user } = await editing(api);
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Shop, weekly");
+    api.theirs = { ...api.board, revision: 2, name: "Shop (theirs)" };
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Someone else saved this dashboard" });
+
+    app.unmount();
+    openDashboard(api, undefined, undefined, { reload: true });
+    const again = await screen.findByRole("dialog", { name: "Someone else saved this dashboard" });
+    expect(
+      (screen.getByRole("textbox", { name: "Name", hidden: true }) as HTMLInputElement).value,
+    ).toBe("Shop, weekly");
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(saved(api)).toMatchObject({ revision: 2, name: "Shop, weekly" });
+  });
+
+  it("brings back changes whose save was on its way at a reload, unless the server took it", async () => {
+    const api = shop();
+    const first = await editing(api);
+    await first.user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await first.user.type(screen.getByRole("textbox", { name: "Name" }), "Shop, weekly");
+    api.savesGate.close();
+    await first.user.click(screen.getByRole("button", { name: "Save" }));
+    first.app.unmount();
+    // Not answered yet: the changes come back to be saved.
+    const second = openDashboard(api, undefined, undefined, { reload: true });
+    expect(((await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement).value).toBe(
+      "Shop, weekly",
+    );
+    // The server takes the first save after all: the next reload finds it saved, and keeps nothing.
+    api.savesGate.release();
+    await waitFor(() => expect(api.board.name).toBe("Shop, weekly"));
+    second.unmount();
+    openDashboard(api, undefined, undefined, { reload: true });
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop, weekly" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
+  });
+
   it("keeps my changes on top of someone else's save, losing neither", async () => {
     const api = shop();
     const { user } = await editing(api);

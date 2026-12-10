@@ -40,6 +40,7 @@ export function shown(
     visualization: { type: options.visualization ?? "auto", settings: {} },
     resultColumns: options.columns ?? [],
     ownedByDashboard: false,
+    audience: { kind: "everyone" },
     canEdit: true,
     revision: 1,
   };
@@ -95,6 +96,7 @@ export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     questions: [],
     revision: 1,
     archived: false,
+    audience: { kind: "everyone" },
     createdBy: null,
     updatedBy: null,
     createdAt: NOW,

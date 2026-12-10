@@ -177,6 +177,16 @@ describe("resolveFile", () => {
     expect(error.message).toMatch(message);
   });
 
+  it("says where a missing file was looked for, that it must be on that server, and where", async () => {
+    const missing = join(root, "missing.db");
+    const error = await refusal(context.resolveFile(missing));
+    expect(error.message).toBe(
+      `Novi looked for "${missing}" on the server that runs it, and there is no file there. The file must be on that server, or mounted into its container, in one of these folders: ${root}.`,
+    );
+    const elsewhere = await refusal(context.resolveFile(join(outside, "secret.db")));
+    expect(elsewhere.message).toContain(`may open files from: ${root}.`);
+  });
+
   it("refuses every file when the operator lists no roots", async () => {
     const closed = createConnectContext({});
     const error = await refusal(closed.resolveFile(join(root, "shop.db")));

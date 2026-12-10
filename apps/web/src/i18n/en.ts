@@ -13,6 +13,10 @@ export const en: Catalog = {
     one: "A question built on it will not run while it is in the trash.",
     other: "{count} questions built on it will not run while it is in the trash.",
   },
+  "{count} questions built on it will stop running when the dashboard is saved.": {
+    one: "A question built on it will stop running when the dashboard is saved.",
+    other: "{count} questions built on it will stop running when the dashboard is saved.",
+  },
   "{count} more": { one: "{count} more", other: "{count} more" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },

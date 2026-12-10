@@ -84,6 +84,23 @@ export function resolveContentLevel(
   return level;
 }
 
+/**
+ * The groups whose members can open what is in a collection: each group
+ * whose level on it, as `resolveContentLevel` decides for that group alone,
+ * is `view` or more. Only groups that some grant names can be among them.
+ * Administrators can open everything whatever this says. `path` is as for
+ * `resolveContentLevel`.
+ */
+export function groupsThatCanSee(
+  grants: readonly ContentGrant[],
+  path: readonly string[],
+): string[] {
+  const groups = [...new Set(grants.map((grant) => grant.groupId))];
+  return groups.filter((groupId) =>
+    contentLevels.allows(resolveContentLevel(grants, new Set([groupId]), path), "view"),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
@@ -239,6 +256,116 @@ export function grantChangesNothing(
 ): boolean {
   if (grant.scope.kind === "source" || grant.rowPolicy !== undefined) return false;
   return grant.level === widerLevel(grants, grant.groupId, grant.datasourceId, grant.scope, schema);
+}
+
+/**
+ * The grant that decides one group's access at a schema or a table, or on
+ * the whole source: the most specific of its grants that covers the place.
+ * Undefined when none does (the group gives nothing there).
+ */
+export function groupGrantAt(
+  grants: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  scope: DataScope,
+  /** The table's schema, for a table. */
+  schema: string | null,
+): DataGrant | undefined {
+  if (scope.kind === "source") {
+    return grants.find(
+      (grant) =>
+        grant.groupId === groupId &&
+        grant.datasourceId === datasourceId &&
+        grant.scope.kind === "source",
+    );
+  }
+  const place: Place =
+    scope.kind === "table"
+      ? { tableId: scope.tableId, schema }
+      : { tableId: null, schema: scope.schema };
+  return decidingGrant(grants, groupId, datasourceId, place);
+}
+
+/**
+ * How one group's members are among other groups', as the server counts
+ * them: the groups that hold every one of them, and those that hold some.
+ * Everyone holds every group's members and is not listed.
+ */
+export interface GroupOverlap {
+  groupId: string;
+  /** Other groups that hold every member of this one. */
+  within: readonly string[];
+  /** Other groups that hold some of its members, not all. */
+  sharing: readonly string[];
+}
+
+/**
+ * What a change to one group's grants on a data source does to the people
+ * in it, worked out with the rules that decide (`resolveTableAccess`,
+ * `resolveSourceAccess`) over the grants before and after it:
+ *
+ * - `changes`: something changes for its members.
+ * - `own`: nothing changes for anyone: the group's own wider grants give
+ *   the same.
+ * - `nothing`: nothing changes for anyone in it, since `groupId` holds every
+ *   one of them and gives at least as much, before and after.
+ * - `some`: nothing changes for those also in one of `groupIds`, which give
+ *   at least as much; it changes for the rest.
+ */
+export type GrantChangeEffect =
+  | { kind: "changes" }
+  | { kind: "own" }
+  | { kind: "nothing"; groupId: string }
+  | { kind: "some"; groupIds: string[] };
+
+/** Whether a set of groups has the same access before and after, on every table and the source. */
+function sameAccessFor(
+  before: readonly DataGrant[],
+  after: readonly DataGrant[],
+  groupIds: ReadonlySet<string>,
+  datasourceId: string,
+  tables: readonly { tableId: string; schema: string | null }[],
+): boolean {
+  const was = resolveSourceAccess(before, groupIds, datasourceId);
+  const is = resolveSourceAccess(after, groupIds, datasourceId);
+  if (was.level !== is.level || was.native !== is.native) return false;
+  return tables.every((table) => {
+    const one = resolveTableAccess(before, groupIds, datasourceId, table);
+    const two = resolveTableAccess(after, groupIds, datasourceId, table);
+    return one.level === two.level && JSON.stringify(one.rows) === JSON.stringify(two.rows);
+  });
+}
+
+/**
+ * What changing `groupId`'s grants from `before` to `after` does to the
+ * people in that group (see `GrantChangeEffect`). A person's access is the
+ * most permissive of their groups', so a member also in another group is
+ * unaffected when that group alone with this one gives them the same
+ * before and after; their other groups, whose grants do not change, add
+ * the same either way. `tables` are the source's tables; `overlap` is the
+ * group's, from the server (Everyone holds every group's members).
+ */
+export function grantChangeEffect(
+  before: readonly DataGrant[],
+  after: readonly DataGrant[],
+  groupId: string,
+  datasourceId: string,
+  tables: readonly { tableId: string; schema: string | null }[],
+  overlap: GroupOverlap | undefined,
+): GrantChangeEffect {
+  const same = (groups: string[]) =>
+    sameAccessFor(before, after, new Set(groups), datasourceId, tables);
+  if (same([groupId])) return { kind: "own" };
+  const within = [
+    ...(groupId === EVERYONE_GROUP_ID ? [] : [EVERYONE_GROUP_ID]),
+    ...(overlap?.within ?? []),
+  ].filter((other) => other !== groupId);
+  const whole = within.find((other) => same([groupId, other]));
+  if (whole !== undefined) return { kind: "nothing", groupId: whole };
+  const some = (overlap?.sharing ?? []).filter(
+    (other) => other !== groupId && same([groupId, other]),
+  );
+  return some.length > 0 ? { kind: "some", groupIds: some } : { kind: "changes" };
 }
 
 /** A person's access to one table, and which of their groups make it so. */

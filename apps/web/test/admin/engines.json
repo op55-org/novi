@@ -264,8 +264,9 @@
             {
               "key": "path",
               "kind": "text",
-              "label": "Database file",
-              "placeholder": "/data/shop.db",
+              "label": "File on the server that runs Novi",
+              "help": "The path of a SQLite file in one of the folders below.",
+              "serverPath": true,
               "required": true
             },
             {
@@ -304,15 +305,17 @@
             {
               "key": "path",
               "kind": "text",
-              "label": "Database file",
-              "placeholder": "/data/analytics.duckdb"
+              "label": "File on the server that runs Novi",
+              "help": "The path of a DuckDB file in one of the folders below. Leave it empty to read data files alone.",
+              "serverPath": true
             },
             {
               "key": "dataFiles",
               "kind": "text",
               "multiline": true,
-              "label": "Data files",
-              "placeholder": "/data/sales.csv\n/data/events.parquet"
+              "label": "Data files on the server that runs Novi",
+              "help": "CSV, Parquet, or JSON files in those folders, one path a line.",
+              "serverPath": true
             },
             {
               "key": "maxConnections",

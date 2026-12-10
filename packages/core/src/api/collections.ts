@@ -56,6 +56,30 @@ export const collectionCrumbSchema = z.strictObject({
 });
 export type CollectionCrumb = z.infer<typeof collectionCrumbSchema>;
 
+/** How many groups an audience names; the rest are counted. */
+export const AUDIENCE_NAMES = 3;
+
+/**
+ * Who can open what is in a collection, as the server decides it from the
+ * grants: its owner alone (a personal collection), everyone, or the people
+ * in some groups. Administrators can open everything and are not named.
+ */
+export const collectionAudienceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("personal") }),
+  z.strictObject({ kind: z.literal("everyone") }),
+  z.strictObject({
+    kind: z.literal("groups"),
+    /**
+     * The first groups by name, at most `AUDIENCE_NAMES`. Empty when no
+     * group can: then administrators alone can.
+     */
+    groups: z.array(z.strictObject({ id: idSchema, name: z.string() })).max(AUDIENCE_NAMES),
+    /** How many more groups can. */
+    more: z.number().int().min(0),
+  }),
+]);
+export type CollectionAudience = z.infer<typeof collectionAudienceSchema>;
+
 export const collectionSchema = z.strictObject({
   id: idSchema,
   name: z.string(),
@@ -72,6 +96,8 @@ export const collectionSchema = z.strictObject({
   revision: z.number().int().min(1),
   /** What the person may do to it; `edit` is putting new things in it. */
   actions: contentActionsSchema,
+  /** Who can open what is in it. */
+  audience: collectionAudienceSchema,
 });
 export type Collection = z.infer<typeof collectionSchema>;
 
@@ -84,8 +110,18 @@ export const collectionNodeSchema = z.strictObject({
   canEdit: z.boolean(),
   /** Whether it holds a collection the person may see that is not in the trash. */
   hasChildren: z.boolean(),
+  /** Who can open what is in it. */
+  audience: collectionAudienceSchema,
 });
 export type CollectionNode = z.infer<typeof collectionNodeSchema>;
+
+/** A collection a search found: as the tree lists it, with where it is. */
+export const collectionMatchSchema = z.strictObject({
+  ...collectionNodeSchema.shape,
+  /** From the top of its tree (the root, or a personal collection) to the one it is in. */
+  path: z.array(collectionCrumbSchema),
+});
+export type CollectionMatch = z.infer<typeof collectionMatchSchema>;
 
 /**
  * Something in a collection, in the trash, in search results, or among
@@ -127,9 +163,16 @@ export const collectionRoutes = {
   tree: defineRoute({
     method: "GET",
     path: "/api/v1/collections",
-    response: z.strictObject({ collections: z.array(collectionNodeSchema) }),
+    response: z.strictObject({
+      collections: z.array(collectionNodeSchema),
+      /**
+       * Whether the person may put things in some collection that is not
+       * personal and not in the trash: somewhere others can open them.
+       */
+      canAddShared: z.boolean(),
+    }),
     summary:
-      "The tops of the collection tree as the person may see it, not in the trash: the root, each collection whose parent they may not see (by name), and their own personal collection. What each holds comes from `children`.",
+      "The tops of the collection tree as the person may see it, not in the trash: the root, each collection whose parent they may not see (by name), and their own personal collection. What each holds comes from `children`. Says too whether they may add to any collection that is not personal.",
   }),
   children: defineRoute({
     method: "GET",
