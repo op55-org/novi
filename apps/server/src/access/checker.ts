@@ -2,6 +2,7 @@ import {
   AUDIENCE_NAMES,
   type CollectionAudience,
   type ContentGrant,
+  ContentGrantIndex,
   type ContentLevel,
   compareSortKeys,
   type DataGrant,
@@ -151,7 +152,7 @@ export class AccessChecker {
   readonly subject: Subject;
   readonly #services: CheckerServices;
   #contentGrants: Promise<ContentGrant[]> | undefined;
-  #everyContentGrant: Promise<ContentGrant[]> | undefined;
+  #everyContentGrant: Promise<ContentGrantIndex> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
@@ -227,9 +228,16 @@ export class AccessChecker {
     return this.#contentGrants;
   }
 
-  /** Every group's content grants, for saying who can open a collection. */
-  #loadEveryContentGrant(): Promise<ContentGrant[]> {
-    this.#everyContentGrant ??= this.#services.db.select().from(contentGrants);
+  /**
+   * Every group's content grants, for saying who can open a collection:
+   * read once for a request and indexed by collection, so each collection
+   * shown reads only the grants on its own path.
+   */
+  #loadEveryContentGrant(): Promise<ContentGrantIndex> {
+    this.#everyContentGrant ??= this.#services.db
+      .select()
+      .from(contentGrants)
+      .then((grants) => new ContentGrantIndex(grants));
     return this.#everyContentGrant;
   }
 
@@ -238,8 +246,8 @@ export class AccessChecker {
    * personal collection; otherwise every group `core`'s rules give `view`
    * there (`groupsThatCanSee`), said as everyone when Everyone is among
    * them. A collection whose path does not reach the top of its tree is
-   * open to administrators alone. It reads every group's grants, as many
-   * as there are, whatever the size of the tree.
+   * open to administrators alone. It reads every group's grants once for
+   * the request, and then for each collection only those on its path.
    */
   async collectionAudiences(ids: readonly string[]): Promise<Map<string, CollectionAudience>> {
     await this.#ensureNodes(ids);

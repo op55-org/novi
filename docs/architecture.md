@@ -2596,7 +2596,9 @@ and by the admin screens to explain):
   returns (`audience`): its owner alone for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
-  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  `groupsThatCanSee`: every group's grants are read once for a request and
+  indexed by collection (`ContentGrantIndex`), and each collection's path
+  is walked once, reading only the grants on it. Screens say it wherever a
   collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
