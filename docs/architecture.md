@@ -2463,14 +2463,14 @@ says how.
   `format` writes its ticks alone (`valueAxisFormat`), and Novi gives no
   `tooltipFormat`.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
-  calendar labels: the first written whole, the others to the unit, a
-  boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
-  09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
-  not "2026" under a lone January), ticked by the buckets' count so no
-  tick is finer than the unit. Years ("2026"), quarters ("Q1 2024"),
-  weeks (by their first day), and a format a person chose are written as
-  the column writes them, whole at each tick.
+  (`timeAxisFormat`). Minutes, hours, days, months, and years take
+  Herceg's calendar labels: the first written whole, the others to the
+  unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
+  2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
+  "2026"), with no tick finer than the unit (`ticks: { finest }`).
+  Quarters ("Q1 2024"), weeks (by their first day, which the data source
+  sets and Herceg's Monday weeks may not match), and a format a person
+  chose are written as the column writes them, whole at each tick.
 - **A combined chart writes no values** and offers no "Show values": a
   bar's values and a line's do not keep off one another, so they would be
   written over each other wherever a line meets its bars.

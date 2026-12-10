@@ -167,32 +167,34 @@ export const isTimeAxis = (column: VizColumn): boolean => family(column) === "te
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
- * does: a tick of each is the start of its bucket, written to the unit,
- * and a lone one as finely as its value needs. A year's lone tick would
- * read as its January ("Jan 2026"), so years keep their own "2026".
+ * does, and whose starts it ticks (`ticks: { finest }`): a tick of each
+ * is the start of its bucket, written to the unit. Quarters are no unit of
+ * Herceg's, and its weeks start on Mondays where Novi's start on the day
+ * the data source sets, so neither is one.
  */
-const CALENDAR_UNITS: ReadonlySet<string> = new Set(["minute", "hour", "day", "month"]);
+const CALENDAR_UNITS = ["minute", "hour", "day", "month", "year"] as const;
+type CalendarUnit = (typeof CALENDAR_UNITS)[number];
+const isCalendarUnit = (unit: string): unit is CalendarUnit =>
+  (CALENDAR_UNITS as readonly string[]).includes(unit);
 
 /**
  * How a time axis writes its ticks. Buckets of a calendar unit (a minute,
- * an hour, a day, a month) and instants of none take Herceg's calendar
- * labels: the first written whole, with its year and a time's day, the
- * others to the unit, a boundary as the larger unit ("Feb 2024 · Mar ·
- * Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as finely as it
- * needs ("Jan 2026", not "2026"). So the year is said once, and again
- * where a year starts, never on every tick. Their ticks are asked for by
- * the buckets' count, so Herceg steps no finer than the unit (left to
- * itself it ticks four months by their weeks), and fewer where labels
- * would meet. Years ("2026"), quarters and weeks, which no calendar label
- * names ("Q1 2024", a week by its first day), and a format a person chose,
- * are written as the column writes them, whole at each tick, which Herceg
- * thins to fit.
+ * an hour, a day, a month, a year) and instants of none take Herceg's
+ * calendar labels: the first written whole, with its year and a time's
+ * day, the others to the unit, a boundary as the larger unit ("Feb 2024 ·
+ * Mar · Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as its
+ * bucket reads ("Jan 2026", "2026"). So the year is said once, and again
+ * where a year starts, never on every tick. Their ticks go no finer than
+ * the unit (`finest`; left to itself Herceg ticks four months by their
+ * weeks), and step by larger ones where labels would meet. Quarters and
+ * weeks, which no calendar label names ("Q1 2024", a week by its first
+ * day), and a format a person chose, are written as the column writes
+ * them, whole at each tick, which Herceg thins to fit.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
   column: VizColumn,
-  stats: ResultStats,
-): { format?: Format; ticks?: { count: number } } {
+): { format?: Format; ticks?: { finest: CalendarUnit } } {
   if (!isTimeAxis(column)) return {};
   const format = formatOf(rules, column.name);
   if (format === undefined) return {};
@@ -204,9 +206,8 @@ export function timeAxisFormat(
     "time" in format &&
     format.time === own &&
     Object.keys(format).length === 1;
-  if (!byUnit || unit === undefined || !CALENDAR_UNITS.has(unit)) return { format };
-  const { distinct, distinctCapped } = statsOf(stats, column.name);
-  return distinctCapped ? {} : { ticks: { count: Math.max(1, distinct) } };
+  if (!byUnit || unit === undefined || !isCalendarUnit(unit)) return { format };
+  return { ticks: { finest: unit } };
 }
 
 /**
