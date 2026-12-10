@@ -138,15 +138,22 @@
     {
       "idx": 19,
       "version": "7",
-      "when": 1796886788505,
-      "tag": "0019_sync_unfinished",
+      "when": 1796886369027,
+      "tag": "0019_synced_copies",
       "breakpoints": true
     },
     {
       "idx": 20,
       "version": "7",
-      "when": 1796886790175,
-      "tag": "0020_datasource_revision",
+      "when": 1796890079395,
+      "tag": "0020_sync_unfinished",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796890080455,
+      "tag": "0021_datasource_revision",
       "breakpoints": true
     }
   ]

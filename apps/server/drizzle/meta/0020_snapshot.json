@@ -1,6 +1,6 @@
 {
-  "id": "83660db9-0bb9-44b2-929a-3aca911bf507",
-  "prevId": "3fbd3d3a-b75c-4288-9d93-fa6ac34a743a",
+  "id": "e08d7b15-bf43-453f-9ea6-533ba632a61f",
+  "prevId": "bae4ab1f-b1d5-49ef-a7b3-1b8717270749",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1550,13 +1550,6 @@
         },
         "settings_version": {
           "name": "settings_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "revision": {
-          "name": "revision",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -4342,6 +4335,112 @@
           "value": "\"stored_results\".\"kind\" in ('cache', 'handover')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.synced_copies": {
+      "name": "synced_copies",
+      "schema": "",
+      "columns": {
+        "datasource_id": {
+          "name": "datasource_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "file": {
+          "name": "file",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marks": {
+          "name": "marks",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "working": {
+          "name": "working",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "superseded": {
+          "name": "superseded",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_run": {
+          "name": "last_run",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stop_job_id": {
+          "name": "stop_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wait_until": {
+          "name": "wait_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "synced_copies_datasource_id_data_sources_id_fk": {
+          "name": "synced_copies_datasource_id_data_sources_id_fk",
+          "tableFrom": "synced_copies",
+          "tableTo": "data_sources",
+          "columnsFrom": [
+            "datasource_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.tables": {

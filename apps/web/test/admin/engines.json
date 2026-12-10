@@ -562,5 +562,128 @@
       "billsByRead": false,
       "resumesListing": true
     }
+  },
+  {
+    "id": "azure-devops-boards",
+    "displayName": "Azure DevOps Boards",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "organization",
+              "kind": "text",
+              "label": "Organization",
+              "placeholder": "fabrikam",
+              "help": "As in dev.azure.com/fabrikam.",
+              "required": true,
+              "visibleWhen": { "key": "where", "in": ["services"] }
+            },
+            {
+              "key": "serverUrl",
+              "kind": "text",
+              "label": "Collection address",
+              "placeholder": "https://devops.example.com/tfs/DefaultCollection",
+              "help": "Azure DevOps Server 2020 or later.",
+              "required": true,
+              "visibleWhen": { "key": "where", "in": ["server"] }
+            },
+            {
+              "key": "projects",
+              "kind": "choice",
+              "label": "Projects",
+              "options": [
+                { "value": "all", "label": "Every project the account can read" },
+                { "value": "chosen", "label": "Chosen projects" }
+              ],
+              "default": "all"
+            },
+            {
+              "key": "projectNames",
+              "kind": "text",
+              "label": "Project names",
+              "help": "One per line.",
+              "multiline": true,
+              "required": true,
+              "visibleWhen": { "key": "projects", "in": ["chosen"] }
+            },
+            {
+              "key": "signIn",
+              "kind": "choice",
+              "label": "Sign in with",
+              "options": [
+                { "value": "pat", "label": "Personal access token" },
+                { "value": "entra", "label": "Microsoft Entra service principal" }
+              ],
+              "default": "pat"
+            },
+            {
+              "key": "token",
+              "kind": "secret",
+              "label": "Token",
+              "help": "With the Analytics (Read) scope. Everyone Novi lets see this data source sees all the token can read: Azure DevOps area permissions do not carry over.",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["pat"] }
+            },
+            {
+              "key": "tenantId",
+              "kind": "text",
+              "label": "Tenant ID",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["entra"] }
+            },
+            {
+              "key": "clientId",
+              "kind": "text",
+              "label": "Client ID",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["entra"] }
+            },
+            {
+              "key": "clientSecret",
+              "kind": "secret",
+              "label": "Client secret",
+              "help": "Everyone Novi lets see this data source sees all the service principal can read: Azure DevOps area permissions do not carry over.",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["entra"] }
+            },
+            {
+              "key": "where",
+              "kind": "choice",
+              "label": "Service",
+              "options": [
+                { "value": "services", "label": "Azure DevOps Services" },
+                { "value": "server", "label": "Azure DevOps Server" }
+              ],
+              "default": "services",
+              "advanced": true
+            },
+            {
+              "key": "boardDays",
+              "kind": "number",
+              "label": "Days of board history",
+              "integer": true,
+              "min": 1,
+              "max": 1830,
+              "default": 365,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": false,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "connection",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   }
 ]

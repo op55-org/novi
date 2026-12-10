@@ -436,6 +436,10 @@ export interface OpenDownload {
   maxRows: number;
   /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
   batches: AsyncIterator<DriverValue[][], RunEnd>;
+  /** For a synced source: when the copy the file is read from was taken. Null otherwise. */
+  asOf: Date | null;
+  /** The zone the run reports times in (the instance's report zone). */
+  timeZone: string;
   /** Stops the statement. */
   stop(): void;
   /**
@@ -520,6 +524,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     return {
       columns,
       maxRows: statement.maxRows,
+      asOf: (pool as PoolLease | null)?.asOf ?? null,
+      timeZone: need(context.zones, "load").report,
       batches: handle.batches[Symbol.asyncIterator](),
       stop: () => stopper.abort(),
       async finish(rows, error) {
@@ -1380,10 +1386,13 @@ async function executeStatement(
       deadline: context.deadline,
     });
     hold.shrink(collected.bytes);
+    const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const result: CachedResult = {
       collected,
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
+      // A property of the copy the statement read, whatever engine reads it.
+      ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
     return { result, hold };
   } catch (error) {
@@ -1445,6 +1454,7 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     durationMs: executed.durationMs,
     cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+    ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
 }
 

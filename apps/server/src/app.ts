@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { createSyncedKindRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId } from "@novi/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -108,6 +109,9 @@ export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
   const signIn = deps.signIn ?? createSignInRegistry();
   const engines = createEngineRegistry(deps.engines);
+  const syncedKinds = createSyncedKindRegistry(
+    engines.list().flatMap((engine) => (engine.synced ? [engine.synced] : [])),
+  );
   // The built-in providers, where a registry given does not have its own of that kind.
   for (const provider of builtinSignInProviders()) {
     const present =
@@ -153,6 +157,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     secrets: deps.secrets,
     passwords: deps.passwords ?? createPasswordHasher(),
     engines,
+    syncedKinds,
     pipeline,
     connections: createConnectionManager({
       db: deps.db,
@@ -161,6 +166,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       connectContext: deps.connectContext,
       logger: deps.logger,
       workRoot: join(deps.config.dataDir, "work"),
+      synced: { folder: deps.config.syncDir, loopbackHttp: deps.config.syncLoopbackHttp },
       // The longest a use of a pool may last: a run, a download, or a sync pass, with a margin.
       retireAfterMs:
         Math.max(
