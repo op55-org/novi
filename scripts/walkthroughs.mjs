@@ -80,6 +80,20 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "sql",
+    script: "sql.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "sql-prepare.mjs" },
+  },
+  {
+    name: "sql-phone",
+    script: "sql-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["sql"],
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
