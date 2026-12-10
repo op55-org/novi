@@ -130,7 +130,30 @@ function toyDriver(id: string, options: ToyOptions): Driver {
           if (!options.binds && params.length > 0) {
             throw new NoviError("unsupported", "The toy takes no bound values.");
           }
-          const statement = db.prepare(request.text);
+          // An engine that names where a statement fails: SQLite's "near" word, as characters
+          // from 1 into the statement it was given.
+          let statement: ReturnType<typeof db.prepare>;
+          try {
+            statement = db.prepare(request.text);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const near = /near "([^"]+)"/.exec(message)?.[1];
+            const at = near === undefined ? -1 : request.text.indexOf(near);
+            // Marked so, it counts bytes of the statement's UTF-8, as some engines do.
+            const bytes = request.text.includes("/* counts bytes */");
+            const position = bytes ? Buffer.byteLength(request.text.slice(0, at)) + 1 : at + 1;
+            throw new NoviError("query-failed", "The toy could not run this query.", {
+              details: {
+                databaseMessage: message,
+                ...(at < 0
+                  ? {}
+                  : {
+                      databasePosition: position,
+                      databasePositionUnit: bytes ? "byte" : "character",
+                    }),
+              },
+            });
+          }
           statement.setReturnArrays(true);
           const rows = statement.all(...(params as never[])) as unknown as DriverValue[][];
           // Typed by what the first row holds, as a driver of an untyped engine would.
@@ -315,6 +338,53 @@ describe("an engine registered from outside", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(await recorded()).toMatchObject({ rowsRead: 4, bytesBilled: 128, readFinal: true });
+  });
+
+  it("says where in a SQL question's text the engine says it failed, to whoever may write SQL", async () => {
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy", { binds: true, sessions: [] }),
+      dialect: toyDialect,
+    });
+    // The statement the engine runs has a placeholder where the text has a tag, and drops the
+    // optional clause: the engine's place is found in the text past both.
+    const text =
+      "SELECT region FROM sales WHERE amount > {{least}} [[AND region = {{region}}]] ordr BY 1";
+    const failed = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: source.id,
+          text,
+          tags: [
+            { name: "least", kind: "value", type: "number" },
+            { name: "region", kind: "value", type: "text" },
+          ],
+        },
+        parameters: { least: 5 },
+      },
+    });
+    expect(failed.code).toBe("query-failed");
+    expect(failed.details?.position).toBe(text.indexOf("ordr"));
+    expect(failed.details?.databasePosition).toBeUndefined();
+    expect(String(failed.details?.databaseMessage)).toContain("ordr");
+
+    // An engine that counts bytes: "é" and "€" are two and three, the text's index one each.
+    const wide =
+      "SELECT 'é€' AS e /* counts bytes */, region FROM sales WHERE amount > {{least}} ordr BY 1";
+    const counted = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: source.id,
+          text: wide,
+          tags: [{ name: "least", kind: "value", type: "number" }],
+        },
+        parameters: { least: 5 },
+      },
+    });
+    expect(counted.details?.position).toBe(wide.indexOf("ordr"));
   });
 
   it("runs only SQL without tags on an engine that takes no bound values", async () => {

@@ -208,6 +208,9 @@ describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
     expect((error as { details?: Record<string, unknown> }).details).toMatchObject({
       databaseMessage: expect.stringMatching(/missing_column/),
       databaseCode: "42703",
+      // Where the server says it failed: characters from 1 into the statement.
+      databasePosition: 8,
+      databasePositionUnit: "character",
     });
   });
 

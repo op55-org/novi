@@ -435,8 +435,14 @@ class ClickHouseConnection implements Connection {
         return unavailable(
           "ClickHouse is running as many queries as it allows for this user. Try again in a moment.",
         );
-      default:
-        return queryFailed(redact(message, secrets), { code });
+      default: {
+        // A syntax error names its place: "failed at position 8", counted in bytes from 1.
+        const at = Number(/\bfailed at position (\d+)/.exec(message)?.[1]);
+        return queryFailed(redact(message, secrets), {
+          code,
+          ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "byte" } } : {}),
+        });
+      }
     }
   };
 

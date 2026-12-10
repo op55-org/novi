@@ -249,6 +249,49 @@ describe("a question drafted and published", () => {
   });
 });
 
+describe("a question drafted in SQL", () => {
+  it("is saved with its tags by a token that may send SQL, for someone who may write it", async () => {
+    const written = world.native(
+      "SELECT status, count(*) AS orders FROM orders [[WHERE status = {{status}}]] GROUP BY status",
+      [{ name: "status", kind: "value", type: "text", displayName: "Order status" }],
+    );
+    const draftWith = async (client: Client) =>
+      client.callTool({
+        name: "draft_question",
+        arguments: { name: "Orders by status in SQL", query: written },
+      });
+
+    const sqlToken = await makeToken(world.clients.analyst, [
+      "drafts:write",
+      "data:read",
+      "data:sql",
+    ]);
+    const withSql = await connect(world.server, sqlToken.secret);
+    const answer = structured(await draftWith(withSql)) as DraftAnswer;
+    const draft = await world.clients.analyst.ok(draftRoutes.get, {
+      params: { id: answer.draft.id },
+    });
+    expect(draft).toMatchObject({ kind: "question", query: written });
+    await withSql.close();
+
+    // Without data:sql the token may not send SQL, though its person may write it.
+    const refused = structured(await draftWith(analyst)) as { error: { code: string } };
+    expect(refused.error.code).toBe("forbidden");
+
+    // A builder may build questions on the source, but not write SQL on it.
+    const builderToken = await makeToken(world.clients.builder, [
+      "drafts:write",
+      "data:read",
+      "data:sql",
+    ]);
+    const builder = await connect(world.server, builderToken.secret);
+    expect((structured(await draftWith(builder)) as { error: { code: string } }).error.code).toBe(
+      "forbidden",
+    );
+    await builder.close();
+  });
+});
+
 describe("what a draft may propose", () => {
   it("refuses to replace a question the person may not change", async () => {
     const token = await makeToken(world.clients.viewer, ["drafts:write"]);
