@@ -536,7 +536,7 @@ describe("a saved SQL question", () => {
 describe("a built question", () => {
   useBoxes(1200, 800);
 
-  it("can be copied as SQL, which no longer follows it", async () => {
+  it("can be copied as SQL, which is its own from then on", async () => {
     const api = shop();
     api.questions.set(ID, savedQuestion(ID, "Orders", ordersQuery()));
     const tab = openQuestion(api, `/question/${ID}`);
