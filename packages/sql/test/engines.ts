@@ -69,6 +69,12 @@ export interface Engine {
    * engine's type, which may hold missing values), and inserts `rows`.
    */
   create(table: string, columns: [string, string][], rows: readonly SqlParam[][]): Promise<void>;
+  /**
+   * Adds rows to a table `create` made, for an engine whose SQL cannot
+   * (InfluxDB's query API only reads): tests that load a table with
+   * `INSERT` give such an engine the rows instead.
+   */
+  append?(table: string, rows: readonly SqlParam[][]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -287,11 +293,18 @@ async function openClickhouse(): Promise<Engine | null> {
   const url = server.url;
   const database = SCHEMAS.clickhouse as string;
   const settings = { ...clickhouse.session?.settings, ...CLICKHOUSE_OUTPUT };
-  const post = async (text: string, params: readonly SqlParam[], format = true) => {
+  const post = async (
+    text: string,
+    params: readonly SqlParam[],
+    format = true,
+    kinds: readonly ParamKind[] = [],
+  ) => {
     const body = new FormData();
     body.set("query", text);
+    // A list is sent as the dialect wrote it, as the driver sends one.
     params.forEach((value, index) => {
-      body.set(`param_p${index + 1}`, clickhouseParam(value));
+      const list = kinds[index] === "list" && typeof value === "string";
+      body.set(`param_p${index + 1}`, list ? value : clickhouseParam(value));
     });
     const query = new URLSearchParams(
       Object.entries({
@@ -329,7 +342,8 @@ async function openClickhouse(): Promise<Engine | null> {
       false,
     );
     // ISO 8601 instants as ClickHouse's parameters read them: UTC readings.
-    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+)?Z$/;
+    // A fraction that is not zero is kept, for a \`DateTime64\`.
+    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+|(\.\d+))?Z$/;
     // One statement, so the table is one part, as a loaded table is.
     if (rows.length === 0) return;
     // Past the thousand values ClickHouse takes as parameters, the rows go in the body.
@@ -350,7 +364,7 @@ async function openClickhouse(): Promise<Engine | null> {
     const params = rows.flatMap((row) =>
       row.map((value, index) =>
         typeof value === "string" && String(typed[index]?.[1]).includes("DateTime")
-          ? value.replace(instant, "$1 $2")
+          ? value.replace(instant, "$1 $2$3")
           : value,
       ),
     );
@@ -368,8 +382,8 @@ async function openClickhouse(): Promise<Engine | null> {
     dialect: clickhouse,
     standIn: false,
     create,
-    async raw(text, params) {
-      const output = await post(text, params);
+    async raw(text, params, kinds) {
+      const output = await post(text, params, true, kinds);
       return output
         .split("\n")
         .filter((line) => line !== "")
@@ -720,29 +734,17 @@ export async function openInfluxdb(): Promise<Engine | null> {
     });
     await fetch(`${url}/api/v3/configure/table?${at}`, { method: "DELETE", headers });
   };
-  const create = async (
-    table: string,
-    columns: [string, string][],
-    rows: readonly SqlParam[][],
-  ) => {
+  const isTime = ([name, type]: [string, string]) => name === "time" && type === "Timestamp(ns)";
+  /** Each table's columns, and how many rows it was given (the next row's nanosecond). */
+  const made = new Map<string, { columns: [string, string][]; written: number }>();
+  const append = async (table: string, rows: readonly SqlParam[][]) => {
+    const target = made.get(table);
+    if (target === undefined) throw new Error(`No table ${table} was made.`);
+    const { columns } = target;
     const stored = `${prefix}${table}`;
-    if (tables.has(table)) await drop(table);
-    tables.add(table);
-    const isTime = ([name, type]: [string, string]) => name === "time" && type === "Timestamp(ns)";
     const timeAt = columns.findIndex(isTime);
-    await post("/api/v3/configure/table", {
-      db: database,
-      table: stored,
-      tags: columns.filter(([, type]) => type === INFLUX_TAG).map(([name]) => name),
-      fields: [
-        ...columns
-          .filter((column) => column[1] !== INFLUX_TAG && !isTime(column))
-          .map(([name, type]) => ({ name, type: INFLUX_FIELDS[type] ?? "utf8" })),
-        { name: "novi_row", type: "int64" },
-      ],
-    });
-    if (rows.length === 0) return;
-    const lines = rows.map((row, index) => {
+    const lines = rows.map((row) => {
+      const index = target.written++;
       const tags = columns
         .map(([name, type], column) => [name, type, row[column]] as const)
         .filter(([, type, value]) => type === INFLUX_TAG && value !== null && value !== "")
@@ -757,12 +759,37 @@ export async function openInfluxdb(): Promise<Engine | null> {
       const at = timeAt < 0 ? String(index) : String(row[timeAt]);
       return `${lineName(stored)}${tags.join("")} ${fields.join(",")} ${at}`;
     });
-    const response = await fetch(`${url}/api/v3/write_lp?db=${database}&precision=nanosecond`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: lines.join("\n"),
+    // In pieces well within the server's 10 MB a request.
+    for (let start = 0; start < lines.length; start += 20_000) {
+      const response = await fetch(`${url}/api/v3/write_lp?db=${database}&precision=nanosecond`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: lines.slice(start, start + 20_000).join("\n"),
+      });
+      if (!response.ok) throw new Error(await response.text());
+    }
+  };
+  const create = async (
+    table: string,
+    columns: [string, string][],
+    rows: readonly SqlParam[][],
+  ) => {
+    const stored = `${prefix}${table}`;
+    if (tables.has(table)) await drop(table);
+    tables.add(table);
+    made.set(table, { columns, written: 0 });
+    await post("/api/v3/configure/table", {
+      db: database,
+      table: stored,
+      tags: columns.filter(([, type]) => type === INFLUX_TAG).map(([name]) => name),
+      fields: [
+        ...columns
+          .filter((column) => column[1] !== INFLUX_TAG && !isTime(column))
+          .map(([name, type]) => ({ name, type: INFLUX_FIELDS[type] ?? "utf8" })),
+        { name: "novi_row", type: "int64" },
+      ],
     });
-    if (!response.ok) throw new Error(await response.text());
+    if (rows.length > 0) await append(table, rows);
   };
   for (const table of TABLES) {
     await create(
@@ -780,6 +807,7 @@ export async function openInfluxdb(): Promise<Engine | null> {
     },
     standIn: false,
     create,
+    append,
     async raw(text, params) {
       const described = await query(`DESCRIBE ${text}`, params);
       const columns = described.map((row) => ({
@@ -802,19 +830,6 @@ export async function openInfluxdb(): Promise<Engine | null> {
       for (const table of tables) await drop(table);
     },
   };
-}
-
-/**
- * Engines whose dialect does not keep doubles in range (R6): a sum, a
- * difference, a product, or an aggregate of doubles past a double's range
- * fails on MySQL and MariaDB, where the other engines give missing. The
- * tests of that rule ask the engines that keep it (`keepingRange`).
- */
-const FAILS_PAST_RANGE: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
-
-/** The engines that keep double arithmetic in range. */
-export function keepingRange(engines: readonly Engine[]): Engine[] {
-  return engines.filter((engine) => !FAILS_PAST_RANGE.has(engine.id));
 }
 
 /**

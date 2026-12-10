@@ -1,0 +1,434 @@
+import {
+  authRoutes,
+  meRoutes,
+  type SignInFailure,
+  signInProviderRoutes,
+  type TrialProblem,
+  userRoutes,
+} from "@novi/core";
+import { sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
+import { Browser } from "./support/browser.ts";
+import type { Misbehaviour, TestPerson } from "./support/oidc-provider.ts";
+import { ORIGIN } from "./support/server.ts";
+import { person, type SsoWorld, ssoWorld } from "./support/sso.ts";
+
+/**
+ * Signing in through an OpenID Connect provider, against the test
+ * provider: the flow, and every way it must refuse, each leaving nothing
+ * behind.
+ */
+
+let world: SsoWorld;
+let people = 0;
+
+beforeAll(async () => {
+  world = await ssoWorld({ admission: { newPeople: "anyone" } });
+});
+afterAll(() => world.stop());
+afterEach(() => {
+  world.idp.misbehave = {};
+});
+
+const someone = (claims: Record<string, unknown> = {}): TestPerson => {
+  const n = ++people;
+  return person(`subject-${n}`, {
+    email: `person-${n}@example.com`,
+    email_verified: true,
+    name: `Person ${n}`,
+    ...claims,
+  });
+};
+
+/** How many of each thing a sign-in could leave behind. */
+async function counts() {
+  const result = await world.server.services.db.execute(sql`
+    select (select count(*) from users)::int as users,
+           (select count(*) from identities)::int as identities,
+           (select count(*) from sessions)::int as sessions,
+           (select count(*) from memberships)::int as memberships`);
+  return rowsOf(result)[0];
+}
+
+/** Starts a sign-in and takes it to the provider and back to the door of the callback, without going in. */
+async function toCallback(who: TestPerson, browser = new Browser(world.server)) {
+  world.idp.approveAs(who);
+  const { redirectUrl } = await browser.ok(authRoutes.startProvider, {
+    params: { id: world.provider.id },
+    body: {},
+  });
+  const atProvider = await browser.visit(redirectUrl);
+  expect(atProvider.status).toBe(302);
+  return { browser, callback: atProvider.location ?? "" };
+}
+
+/** Where a callback sends the browser, and the failure it names. */
+async function enter(browser: Browser, callback: string) {
+  const visit = await browser.visit(callback);
+  const url = new URL(visit.location ?? "/", ORIGIN);
+  return { url, failed: url.searchParams.get("failed") as SignInFailure | null };
+}
+
+const sessionCookie = (browser: Browser) => browser.cookies("novi_session").length > 0;
+
+describe("signing in", () => {
+  it("gives a new person an account with no password, in Everyone, and returns them where they were going", async () => {
+    const who = someone();
+    const result = await world.signIn(who, { next: "/collection/abc?tab=2#top" });
+    expect(result.failed).toBeNull();
+    expect(`${result.url.pathname}${result.url.search}${result.url.hash}`).toBe(
+      "/collection/abc?tab=2#top",
+    );
+    const me = await result.browser.ok(meRoutes.get, {});
+    expect(me.user.email).toBe(who.claims.email);
+    expect(me.user.name).toBe(who.claims.name);
+    expect(me.groups.map((group) => group.name)).toEqual(["Everyone"]);
+    expect(me.signIn).toEqual({
+      canChangePassword: false,
+      password: false,
+      providers: [{ id: world.provider.id, name: "Acme" }],
+      sessionProvider: { id: world.provider.id, name: "Acme" },
+    });
+    // The binding cookie is gone once used.
+    expect(result.browser.cookies("novi_sign_in_")).toEqual([]);
+  });
+
+  it("signs the same person in to the same account the next time", async () => {
+    const who = someone();
+    const first = await world.signIn(who);
+    const second = await world.signIn(who);
+    const [a, b] = await Promise.all([
+      first.browser.ok(meRoutes.get, {}),
+      second.browser.ok(meRoutes.get, {}),
+    ]);
+    expect(b.user.id).toBe(a.user.id);
+  });
+
+  it("returns only to a path of this site", async () => {
+    for (const next of [
+      "https://evil.example/",
+      "//evil.example/path",
+      "/\\evil.example",
+      "/auth/sign-in",
+      "javascript:alert(1)",
+      "/ok\nSet-Cookie: x=1",
+    ]) {
+      const result = await world.signIn(someone(), { next });
+      expect(result.failed).toBeNull();
+      expect(result.url.origin).toBe(ORIGIN);
+      expect(result.url.pathname).toBe("/");
+    }
+  });
+
+  it("works for a public client, with PKCE alone", async () => {
+    const pub = await ssoWorld({ admission: { newPeople: "anyone" }, clientSecret: null });
+    try {
+      const result = await pub.signIn(
+        person("pub-1", { email: "pub@example.com", email_verified: true }),
+      );
+      expect(result.failed).toBeNull();
+      expect(pub.idp.exchanges.ok).toBe(1);
+    } finally {
+      await pub.stop();
+    }
+  });
+
+  it("ends only Novi's session at sign-out", async () => {
+    const result = await world.signIn(someone());
+    await result.browser.ok(authRoutes.signOut, {});
+    const after = await result.browser.call(meRoutes.get, {});
+    expect(after.status).toBe(401);
+    // Nothing was sent to the provider to sign out there.
+    expect(world.idp.requests.filter((path) => path.includes("logout"))).toEqual([]);
+  });
+});
+
+describe("refusing", () => {
+  type Case = {
+    name: string;
+    failure: SignInFailure;
+    /** What the server's log says was wrong, in Novi's names. */
+    problem?: TrialProblem;
+    misbehave?: Misbehaviour;
+    /** Something done between the start and the callback, or to the callback itself. */
+    run?: (
+      callback: string,
+      browser: Browser,
+    ) => Promise<{ url: URL; failed: SignInFailure | null }>;
+  };
+  const cases: Case[] = [
+    {
+      name: "a nonce that is not the attempt's",
+      failure: "invalid-response",
+      problem: "nonce",
+      misbehave: { nonce: "another nonce" },
+    },
+    {
+      name: "a token for another audience",
+      failure: "invalid-response",
+      problem: "audience",
+      misbehave: { audience: "someone-else" },
+    },
+    {
+      name: "a token from another issuer",
+      failure: "invalid-response",
+      problem: "issuer",
+      misbehave: { tokenIssuer: "http://127.0.0.1:1/other" },
+    },
+    {
+      name: "a response naming another issuer",
+      failure: "invalid-response",
+      problem: "issuer",
+      misbehave: { responseIss: "other" },
+    },
+    {
+      name: "a response without the issuer it declares it sends",
+      failure: "invalid-response",
+      problem: "issuer",
+      misbehave: { responseIss: "none" },
+    },
+    {
+      name: "a token with no signature",
+      failure: "invalid-response",
+      problem: "unsigned",
+      misbehave: { signing: "none" },
+    },
+    {
+      name: "a token signed with the client's secret",
+      failure: "invalid-response",
+      problem: "unsigned",
+      misbehave: { signing: "hs256" },
+    },
+    {
+      name: "a token signed by a key the issuer does not publish",
+      failure: "invalid-response",
+      problem: "unknown-key",
+      misbehave: { signing: "unpublished" },
+    },
+    {
+      name: "an expired token",
+      failure: "invalid-response",
+      problem: "token-expired",
+      misbehave: { expiresIn: -600 },
+    },
+    {
+      name: "no ID token",
+      failure: "invalid-response",
+      problem: "no-id-token",
+      misbehave: { noIdToken: true },
+    },
+    {
+      name: "user information about someone else",
+      failure: "invalid-response",
+      problem: "subject",
+      misbehave: { userinfoSubject: "someone-else" },
+    },
+    {
+      name: "the person declining at the provider",
+      failure: "cancelled",
+      misbehave: { authorizeError: "access_denied" },
+    },
+    {
+      name: "the provider answering with an error",
+      failure: "refused",
+      misbehave: { authorizeError: "server_error" },
+    },
+    {
+      name: "the token endpoint refusing",
+      failure: "refused",
+      problem: "code",
+      misbehave: { tokenError: "invalid_grant" },
+    },
+    {
+      name: "a callback without the browser's cookie",
+      failure: "other-browser",
+      run: (callback) => enter(new Browser(world.server), callback),
+    },
+    {
+      name: "a callback with another browser's cookie",
+      failure: "other-browser",
+      run: async (callback, browser) => {
+        const other = await toCallback(someone());
+        // The other browser's binding cookie, renamed to this attempt's.
+        const [mine] = browser.cookies("novi_sign_in_");
+        const [theirs] = other.browser.cookies("novi_sign_in_");
+        const value = other.browser.jar.get(theirs ?? "")?.value ?? "";
+        const thief = new Browser(world.server);
+        thief.jar.set(mine ?? "", { value, path: "/auth" });
+        return enter(thief, callback);
+      },
+    },
+    {
+      name: "an attempt that has expired",
+      failure: "expired",
+      run: async (callback, browser) => {
+        world.server.clock.advance(11 * 60_000);
+        return enter(browser, callback);
+      },
+    },
+    {
+      name: "a state nobody began",
+      failure: "expired",
+      run: (callback, browser) => {
+        const url = new URL(callback);
+        url.searchParams.set("state", "x".repeat(43));
+        return enter(browser, url.href);
+      },
+    },
+    {
+      name: "the provider turned off between the start and the callback",
+      failure: "unavailable",
+      run: async (callback, browser) => {
+        await world.admin.ok(signInProviderRoutes.setEnabled, {
+          params: { id: world.provider.id },
+          body: { enabled: false },
+        });
+        try {
+          return await enter(browser, callback);
+        } finally {
+          await world.admin.ok(signInProviderRoutes.setEnabled, {
+            params: { id: world.provider.id },
+            body: { enabled: true },
+          });
+        }
+      },
+    },
+    {
+      name: "the provider's secret changed between the start and the callback",
+      failure: "changed",
+      run: async (callback, browser) => {
+        const { CLIENT_SECRET } = await import("./support/sso.ts");
+        await world.change({
+          settings: {
+            issuer: world.idp.issuer,
+            clientId: "novi-client",
+            clientSecret: CLIENT_SECRET,
+          },
+        });
+        return enter(browser, callback);
+      },
+    },
+  ];
+
+  it.each(cases)("refuses $name, leaving nothing behind", async (each) => {
+    const before = await counts();
+    world.idp.misbehave = each.misbehave ?? {};
+    const { browser, callback } = await toCallback(someone());
+    const result = each.run ? await each.run(callback, browser) : await enter(browser, callback);
+    expect(result.failed).toBe(each.failure);
+    expect(result.url.pathname).toBe("/auth/sign-in");
+    const logged = world.server.logs.lines.filter(
+      (line) => line.msg === "A sign-in through a provider did not sign anyone in.",
+    );
+    expect(logged.at(-1)).toMatchObject({ failure: each.failure, problem: each.problem ?? null });
+    expect(sessionCookie(browser)).toBe(false);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("refuses a state used again, even with its cookie", async () => {
+    const { browser, callback } = await toCallback(someone());
+    // A copy of the browser's binding cookie, kept to replay the callback with.
+    const replay = new Browser(world.server);
+    for (const [name, cookie] of browser.jar) replay.jar.set(name, { ...cookie });
+    expect((await enter(browser, callback)).failed).toBeNull();
+    const before = await counts();
+    expect((await enter(replay, callback)).failed).toBe("used");
+    expect(sessionCookie(replay)).toBe(false);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("lets only one of two callbacks at once go on, and exchanges the code once", async () => {
+    const { browser, callback } = await toCallback(someone());
+    const twin = new Browser(world.server);
+    for (const [name, cookie] of browser.jar) twin.jar.set(name, { ...cookie });
+    const exchanged = world.idp.exchanges.ok + world.idp.exchanges.refused;
+    const [one, two] = await Promise.all([enter(browser, callback), enter(twin, callback)]);
+    expect([one.failed, two.failed].sort()).toEqual([null, "used"].sort());
+    expect(world.idp.exchanges.ok + world.idp.exchanges.refused - exchanged).toBe(1);
+  });
+
+  it("refuses a provider deleted between the start and the callback", async () => {
+    const other = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      other.idp.approveAs(person("gone-1", { email: "gone@example.com", email_verified: true }));
+      const browser = new Browser(other.server);
+      const { redirectUrl } = await browser.ok(authRoutes.startProvider, {
+        params: { id: other.provider.id },
+        body: {},
+      });
+      const atProvider = await browser.visit(redirectUrl);
+      await other.admin.ok(signInProviderRoutes.delete, { params: { id: other.provider.id } });
+      const visit = await browser.visit(atProvider.location ?? "");
+      expect(new URL(visit.location ?? "", ORIGIN).searchParams.get("failed")).toBe("unavailable");
+      expect(browser.cookies("novi_session")).toEqual([]);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("refuses a sign-in begun at a provider that is turned off", async () => {
+    await world.admin.ok(signInProviderRoutes.setEnabled, {
+      params: { id: world.provider.id },
+      body: { enabled: false },
+    });
+    try {
+      const error = await new Browser(world.server).fails(authRoutes.startProvider, {
+        params: { id: world.provider.id },
+        body: {},
+      });
+      expect(error.code).toBe("not-found");
+    } finally {
+      await world.admin.ok(signInProviderRoutes.setEnabled, {
+        params: { id: world.provider.id },
+        body: { enabled: true },
+      });
+    }
+  });
+
+  it("refuses a deactivated person", async () => {
+    const who = someone();
+    const first = await world.signIn(who);
+    const me = await first.browser.ok(meRoutes.get, {});
+    const read = await world.admin.ok(userRoutes.get, { params: { id: me.user.id } });
+    await world.admin.ok(userRoutes.update, {
+      params: { id: me.user.id },
+      body: { revision: read.revision, active: false },
+    });
+    const before = await counts();
+    const again = await world.signIn(who);
+    expect(again.failed).toBe("deactivated");
+    expect(await counts()).toEqual(before);
+  });
+
+  it("never repeats what the provider said", async () => {
+    world.idp.misbehave = { authorizeError: "access_denied" };
+    const { browser, callback } = await toCallback(someone());
+    const visit = await browser.visit(callback);
+    expect(visit.location ?? "").not.toMatch(/script|provider text|error_description/);
+    expect(JSON.stringify(world.server.logs.lines)).not.toMatch(/provider text|hunter2|<script>/);
+  });
+});
+
+describe("limits", () => {
+  it("count failed returns from a provider by address, in the database", async () => {
+    const limited = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      const browser = new Browser(limited.server, { ip: "198.51.100.77" });
+      const failures: (string | null)[] = [];
+      for (let i = 0; i < 51; i++) {
+        const visit = await browser.visit(`/auth/oidc/callback?state=${"s".repeat(43)}&code=x`);
+        failures.push(new URL(visit.location ?? "", ORIGIN).searchParams.get("failed"));
+      }
+      expect(failures.slice(0, 50).every((failure) => failure === "expired")).toBe(true);
+      expect(failures[50]).toBe("rate-limited");
+      // Another address is not held back.
+      const elsewhere = await limited.signIn(
+        person("free-1", { email: "free@example.com", email_verified: true }),
+      );
+      expect(elsewhere.failed).toBeNull();
+    } finally {
+      await limited.stop();
+    }
+  });
+});

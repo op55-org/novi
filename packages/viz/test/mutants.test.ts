@@ -123,14 +123,15 @@ describe("charts made to be wrong", () => {
       const drawing = chart(build(input));
       const info = drawing.marks.bar;
       if (!info) throw new Error("no bar mark");
-      // The same bars again, declared as a mark of the result's rows.
+      // The same bars again, over the whole band, declared as a mark of the
+      // result's rows.
       return {
         ...drawing,
         options: {
           ...drawing.options,
           marks: [
             ...drawing.options.marks,
-            bar(info.table, { id: "again", x: "team", y: "count" }),
+            bar(info.table, { id: "again", x: "team", y: "count", dodge: false }),
           ],
         },
         marks: { ...drawing.marks, again: info },

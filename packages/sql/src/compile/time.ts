@@ -10,6 +10,7 @@ import {
   formatLocal,
   parseTime,
   shiftBucket,
+  skippedLabelDistances,
   startOf,
   zoneOffset,
 } from "@novi/core";
@@ -19,6 +20,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  TimeDialect,
   TimeOps,
   TimeSettings,
 } from "../dialect.ts";
@@ -129,6 +131,32 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const source = settings.sourceTimeZone;
   const weekStart = settings.weekStart as WeekStart;
 
+  /** How far a skipped bucket reading can lie past its change, in the report zone (`skippedLabelDistances`). */
+  let distances: readonly number[] | undefined;
+  const labelDistances = (): readonly number[] => {
+    distances ??= skippedLabelDistances(report, weekStart).filter((d) => d % 60_000 === 0);
+    return distances;
+  };
+
+  /**
+   * The first moment of the bucket whose first reading is `label` (R3): the
+   * reading's instant (R2), or where the zone skips the reading part of the
+   * way into a change, the change. Read with the offset before the change,
+   * a skipped reading is its distance past the change's start; the largest
+   * known distance back from it at which the clock reads `label` or later
+   * is the change. Zones with no such distance (most) read it by R2 alone.
+   */
+  const firstMoment = (label: Sql): Sql => {
+    const read = t.fromLocal(label, report);
+    const known = report === "UTC" ? [] : labelDistances();
+    if (known.length === 0) return read;
+    const steps = known.map((distance) => {
+      const back = t.addMinutes(read, param(-distance / 60_000, "integer"));
+      return sql`WHEN ${t.toLocal(back, report)} >= ${label} THEN ${back}`;
+    });
+    return sql`(CASE ${join(steps, " ")} ELSE ${read} END)`;
+  };
+
   const toInstant = (value: Compiled): Sql => {
     switch (value.time ?? "instant") {
       case "instant":
@@ -136,7 +164,9 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       case "source-local":
         return t.fromLocal(value.sql, source);
       case "report-local":
-        return t.fromLocal(value.sql, report);
+        return value.reading === "ordered"
+          ? firstMoment(value.sql)
+          : t.fromLocal(value.sql, report);
       case "date":
         return t.fromLocal(t.dateToLocal(value.sql), report);
     }
@@ -156,8 +186,12 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return t.toLocal(value.sql, report);
       case "report-local":
         // A computed reading may be one the zone skips (the start of a day
-        // whose midnight it skips): read as the instant it stands for (R2).
-        return report === "UTC" || value.reading === "shown" ? value.sql : shown(value.sql);
+        // whose midnight it skips): read as the instant it stands for (R2),
+        // and a bucket's first reading as its first moment (R3).
+        if (report === "UTC" || value.reading === "shown") return value.sql;
+        return value.reading === "ordered" && labelDistances().length > 0
+          ? t.toLocal(firstMoment(value.sql), report)
+          : shown(value.sql);
       case "source-local":
         // A reading the zone skips becomes the reading it stands for, so even
         // in the same zone a stored reading is read as an instant first.
@@ -295,12 +329,61 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${toInstant(value)} ${raw(operator)} ${param(at, "instant")})`;
   };
 
+  /**
+   * A condition on a stored column compared as stored, with the check that
+   * it is present (`StoredRead.present`) once for the whole range, or not
+   * at all where the range holds only days that are (`presentBetween`) or
+   * is one day. Undefined where the column is not compared as stored.
+   */
+  const storedCondition = (condition: Condition, value: Compiled): Sql | undefined => {
+    const read = value.storedRead;
+    if (value.stored === undefined || read?.present === undefined || condition.kind === "none") {
+      return undefined;
+    }
+    const compare = (operator: Comparison, at: number) =>
+      compareStored(
+        operator,
+        value.stored as NonNullable<Compiled["stored"]>,
+        at,
+        value.databaseType,
+      );
+    const parts: Sql[] = [];
+    let from: string | undefined;
+    let to: string | undefined;
+    if (condition.kind === "point") {
+      const part = compare("=", condition.at);
+      if (part === undefined) return undefined;
+      parts.push(part);
+      from = formatDay(condition.at, report);
+      to = from;
+    } else {
+      for (const [bound, operator, end] of [
+        [condition.from, condition.from?.inclusive ? ">=" : ">", "from"],
+        [condition.to, condition.to?.inclusive ? "<=" : "<", "to"],
+      ] as const) {
+        if (bound === undefined) continue;
+        const part = compare(operator, bound.at);
+        if (part === undefined) return undefined;
+        parts.push(part);
+        if (end === "from") from = formatDay(bound.at, report);
+        else to = formatDay(bound.at, report);
+      }
+    }
+    const dates = value.stored.storage === "date";
+    if (!dates || read.presentBetween?.(from, to) !== true) parts.push(read.present);
+    return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
+  };
+
   /** A condition on a value, as SQL. */
   const conditionSql = (
     condition: Condition,
     value: Compiled,
     compareAt: (operator: Comparison, value: Compiled, at: number) => Sql,
   ): Sql => {
+    if (compareAt === compareInstant) {
+      const stored = storedCondition(condition, value);
+      if (stored !== undefined) return stored;
+    }
     switch (condition.kind) {
       case "none":
         return FALSE();
@@ -319,9 +402,79 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
 
   /** A time compared with a date or time constant. */
   const compareConstant = (operator: Comparison, value: Compiled, constant: Compiled): Sql => {
+    const condition = constantCondition(operator, value, constant);
+    if (condition === undefined) return FALSE();
+    // A date and time against a day is its day in the report zone against it (R4).
+    const byDay = constant.literal?.as === "date" && value.time !== "date" && value.type !== "date";
+    return conditionOn(condition, value, byDay);
+  };
+
+  /**
+   * `written`, a condition on `value` that stands for one on its bucket or
+   * day in the report zone, kept to the instants the engine reads in a zone
+   * (`TimeDialect.zoneRange`), so it holds exactly where the bucket is
+   * shown: as bounds on the stored column where its storage has them, else
+   * as the reading itself being present. Nothing is added where the
+   * condition's instants all lie in the span every server converts, or no
+   * zone but UTC reads the value.
+   */
+  const inZoneRange = (written: Sql, condition: Condition, value: Compiled): Sql => {
+    const range = t.zoneRange;
+    const zoned = report !== "UTC" || (value.time === "source-local" && source !== "UTC");
+    if (range === undefined || !zoned || condition.kind === "none" || value.time === "date") {
+      return written;
+    }
+    const [first, last] = range.surely;
+    const inside =
+      condition.kind === "point"
+        ? condition.at >= first && condition.at <= last
+        : condition.from !== undefined &&
+          condition.to !== undefined &&
+          condition.from.at >= first &&
+          (condition.to.inclusive ? condition.to.at <= last : condition.to.at <= last + 1);
+    if (inside) return written;
+    const bounds = storedBounds(value, range);
+    const kept = bounds ?? sql`(${toReportLocal(value)} IS NOT NULL)`;
+    return sql`(${written} AND ${kept})`;
+  };
+
+  /** The range a zone converts (`TimeDialect.zoneRange`) on a stored column, or undefined for a storage without one. */
+  const storedBounds = (
+    value: Compiled,
+    range: NonNullable<TimeDialect["zoneRange"]>,
+  ): Sql | undefined => {
+    const { from, to } = range;
+    const stored = value.stored;
+    if (stored === undefined) return undefined;
+    const column = stored.column;
+    const within = (low: Sql, high: Sql) => sql`((${column} >= ${low}) AND (${column} < ${high}))`;
+    const seconds = (instant: Sql) => t.epochSeconds(instant, "instant");
+    switch (stored.storage) {
+      case "instant":
+        return within(from, to);
+      case "local": {
+        if (source === "UTC") return within(from, to);
+        const readings = range.readings(source);
+        return within(readings.from, readings.to);
+      }
+      case "epoch-seconds":
+        return within(seconds(from), seconds(to));
+      case "epoch-ms":
+        return within(sql`(${seconds(from)} * 1000)`, sql`(${seconds(to)} * 1000)`);
+      default:
+        return undefined;
+    }
+  };
+
+  /** The condition `value op constant` puts on the value, or undefined where the constant names no time. */
+  const constantCondition = (
+    operator: Comparison,
+    value: Compiled,
+    constant: Compiled,
+  ): Condition | undefined => {
     const literal = constant.literal as NonNullable<Compiled["literal"]>;
     let at = instantOf(literal);
-    if (at === null) return FALSE();
+    if (at === null) return undefined;
     // A date compared with an instant is compared with the instant's day (R4).
     if (value.time === "date" && literal.as === "datetime")
       at = startOf(at, "day", report, weekStart);
@@ -338,7 +491,17 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       };
       condition = day[operator];
     } else condition = conditionOf(operator, at);
+    return condition;
+  };
+
+  /**
+   * A condition on a time as SQL: through the buckets it was made from,
+   * where it can be. `byDay`: the condition is one on the time's day.
+   */
+  const conditionOn = (given: Condition, value: Compiled, byDay = false): Sql => {
+    let condition = given;
     let subject = value;
+    let zoned = byDay;
     while (subject.bucket) {
       const { unit, of } = subject.bucket;
       const through = throughBuckets(condition, timeBuckets(unit));
@@ -348,11 +511,13 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       if (of !== undefined && boundsExact(through, unit)) {
         condition = through;
         subject = of;
+        zoned = zoned || unit !== "minute";
         continue;
       }
       return labelCondition(through, subject, unit);
     }
-    return conditionSql(condition, subject, compareInstant);
+    const written = conditionSql(condition, subject, compareInstant);
+    return zoned ? inZoneRange(written, condition, subject) : written;
   };
 
   /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */
@@ -386,6 +551,25 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return conditionSql(condition, bucket, compareLabel);
   };
 
+  const between = (value: Compiled, from: Compiled, to: Compiled): Sql => {
+    const low = constantCondition(">=", value, from);
+    const high = constantCondition("<", value, to);
+    if (low === undefined || high === undefined) return FALSE();
+    if (low.kind === "none" || high.kind === "none") return FALSE();
+    // `>=` gives a range from its constant on, `<` one up to its constant.
+    if (
+      low.kind !== "range" ||
+      high.kind !== "range" ||
+      low.to !== undefined ||
+      high.from !== undefined
+    ) {
+      return sql`(${conditionOn(low, value)} AND ${conditionOn(high, value)})`;
+    }
+    if (low.from !== undefined && high.to !== undefined && low.from.at >= high.to.at)
+      return FALSE();
+    return conditionOn({ kind: "range", from: low.from, to: high.to }, value);
+  };
+
   const isTimeConstant = (value: Compiled): boolean =>
     value.literal !== undefined &&
     typeof value.literal.value === "string" &&
@@ -407,18 +591,23 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         value.time === "date" ? value.sql : t.localToDate(toReportLocal(value));
       return sql`(${day(left)} ${op} ${day(right)})`;
     }
-    // Readings of one kind compare as they read where that is their instants' order.
+    // Readings of one kind compare as they read where that is their instants'
+    // order: a bucket's first reading against another's, not against a
+    // reading shown, which its first moment may show later (R3).
     const same =
       left.time === right.time &&
       (left.time === "date" ||
-        ((left.time === "report-local" || left.time === "source-local") && timeOrdered(left)));
+        ((left.time === "report-local" || left.time === "source-local") &&
+          timeOrdered(left) &&
+          timeOrdered(right) &&
+          (report === "UTC" || left.reading === right.reading)));
     if (same) return sql`(${left.sql} ${op} ${right.sql})`;
     if (left.time === undefined || right.time === undefined)
       return sql`(${left.sql} ${op} ${right.sql})`;
     return sql`(${toInstant(left)} ${op} ${toInstant(right)})`;
   };
 
-  return { toInstant, toReportLocal, shown, compare, sortable };
+  return { toInstant, toReportLocal, shown, compare, between, sortable };
 }
 
 /**
@@ -658,6 +847,11 @@ const timeBucket: FunctionWriter = (context) => {
       bucket,
     };
   }
+  // A date's day is the date as it is read: grouped as stored, so an index
+  // or a sort key on the column still serves it.
+  if (unit === "day" && value.time === "date" && context.call.type === "date") {
+    return { ...value, type: "date", bucket, reading: "ordered" };
+  }
   const local = context.time.toReportLocal(value);
   const truncated = t.truncate(local, unit, weekStartParam(context));
   return { ...timeResult(context.call, truncated, t.localToDate), bucket, reading: "ordered" };
@@ -764,6 +958,12 @@ const timeAdd: FunctionWriter = (context) => {
 /** A time in a half-open range: from (included) up to (not included). */
 const timeRange: FunctionWriter = (context) => {
   const [value, from, to] = context.args as [Compiled, Compiled, Compiled];
+  const constant = (end: Compiled) =>
+    typeof end.literal?.value === "string" &&
+    (end.literal.as === "date" || end.literal.as === "datetime");
+  if (constant(from) && constant(to) && value.literal === undefined) {
+    return { sql: context.time.between(value, from, to), type: "boolean" };
+  }
   const conditions: Sql[] = [];
   if (from.literal?.value !== null) conditions.push(context.time.compare(">=", value, from));
   if (to.literal?.value !== null) conditions.push(context.time.compare("<", value, to));

@@ -6,7 +6,7 @@ import type {
   TemporalStorage,
   TimeUnit,
 } from "@novi/core";
-import type { FunctionRegistry, ResolvedCall } from "@novi/query";
+import type { ExpansionBuilder, FunctionRegistry, ResolvedCall, ResolvedExpr } from "@novi/query";
 import { writerFor } from "./functions.ts";
 import type { LexerSyntax } from "./native/lexer.ts";
 import type { ParamKind, RenderTarget, Sql } from "./sql.ts";
@@ -89,12 +89,27 @@ export interface StoredRead {
    */
   key?: string | undefined;
   /**
-   * For a time: a condition on the stored column that holds exactly where
-   * the column as read is present. A comparison of a time column as stored
-   * with a constant (`TimeDialect.ordered`), which `compare` does not
-   * write, holds only where it does too.
+   * A condition on the stored column that holds exactly where the column as
+   * read is present. A comparison of a time column as stored with a
+   * constant (`TimeDialect.ordered`), which `compare` does not write, and an
+   * equality of two columns compared as stored (`key`), hold only where it
+   * does too.
    */
   present?: Sql | undefined;
+  /**
+   * Whether every stored value from the day `from` to the day `to`
+   * (`YYYY-MM-DD`, both included; either open) is present, so a range of
+   * dates between them needs no `present` beside it. Undefined: a range
+   * always takes it, once.
+   */
+  presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
+  /**
+   * Set where `sql` is the stored column itself and may hold an infinity
+   * or not a number (a double): the compiler makes it missing
+   * (`Dialect.finite`) only where it is used in a way that would tell such
+   * a value from missing (`Compiled.nonFinite`).
+   */
+  nonFinite?: boolean | undefined;
 }
 
 /** An expression written for a dialect, with what the compiler knows of its value. */
@@ -111,8 +126,8 @@ export interface Compiled {
    * reading of a bucket (`time-bucket`), since every reading in a bucket
    * follows it and precedes the next bucket's. A bucket's first reading
    * stands for the bucket's first moment (`clockStart` of `@novi/core`),
-   * which for one the clock skips is the change that skips it; read as an
-   * instant in SQL, it is read by R2.
+   * which for one the clock skips is the change that skips it, and is read
+   * as that moment wherever it is used (`TimeOps.toInstant`).
    */
   reading?: "shown" | "ordered" | undefined;
   /**
@@ -169,6 +184,17 @@ export interface Compiled {
   binned?: { width: number; origin: number; of: Compiled; exact: boolean } | undefined;
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
+  /**
+   * For a double: set where its SQL may be an infinity or not a number (a
+   * stored double read as it is stored, a result of arithmetic on an engine
+   * that holds infinity, an aggregate of either). By the rules such a value
+   * is missing; the compiler passes it through `Dialect.finite` where it is
+   * shown, passed to the next step, compared, grouped, sorted, or given to a
+   * function that would tell it from missing, and leaves it as it is where
+   * arithmetic and the aggregates that carry it on read it, so the engine
+   * computes ordinary values with its own operators.
+   */
+  nonFinite?: boolean | undefined;
 }
 
 /** Where and how a statement runs: what the time functions are computed against. */
@@ -189,12 +215,31 @@ export interface CallContext {
   settings: TimeSettings;
   /** Conversions between kinds of time values, built on the dialect's primitives. */
   time: TimeOps;
+  /**
+   * Whether the call is computed once for each group, over the aggregates
+   * of a step (the select around the one that groups), rather than for
+   * each row: a writer may afford an exact guard there that it could not
+   * afford on every row.
+   */
+  perGroup: boolean;
+  /**
+   * Whether an aggregate here is over a group of the step's groupings,
+   * which holds at least one row; false for one over a whole step, which
+   * may hold none.
+   */
+  inGroups: boolean;
   /** Records that the dialect cannot write this call (a diagnostic) and gives a placeholder. */
   unsupported(message: string): Compiled;
 }
 
 /** Writes one registry function for a dialect. */
 export type FunctionWriter = (context: CallContext) => Compiled;
+
+/** A dialect's formula for a call (`Dialect.expansions`), or undefined to write the call. */
+export type DialectExpansion = (
+  call: ResolvedCall,
+  build: ExpansionBuilder,
+) => ResolvedExpr | undefined;
 
 /** Where a needle must be found in text. */
 export type TextMatch = "contains" | "starts" | "ends";
@@ -217,6 +262,12 @@ export interface TimeOps {
    * is ordered (`TimeDialect.ordered`). Missing when either is missing.
    */
   compare(operator: Comparison, left: Compiled, right: Compiled): Sql;
+  /**
+   * A time from one time constant up to another (`from <= value < to`): as
+   * two comparisons, but written as one range, so what a range of a stored
+   * column needs beside it is written once.
+   */
+  between(value: Compiled, from: Compiled, to: Compiled): Sql;
   /**
    * The value as one whose order is its time order, for sorting and for the
    * smallest and largest: itself, or, for wall-clock readings on a zone
@@ -290,6 +341,28 @@ export interface TimeDialect {
    * absent.
    */
   finerThanMilliseconds?: ((databaseType: string) => boolean) | undefined;
+  /**
+   * Where a conversion with a zone other than UTC holds only a range of
+   * instants (MySQL's and MariaDB's `CONVERT_TZ`), so a time outside it
+   * reads as missing wherever such a zone reads it. `surely` is a span
+   * every server of the engine converts (epoch milliseconds, both ends
+   * included); `from` (included) and `to` (not included) are the range as
+   * the server running the statement has it, instants written as the
+   * engine compares them with a column stored as instants, and `readings`
+   * the same range as readings of a zone's clock, for a column of
+   * wall-clock times there. A filter on a time's bucket or day rewritten to
+   * a range of the stored column keeps them as bounds on the column where
+   * its range reaches outside `surely`, so it selects exactly the rows
+   * whose bucket is shown. Leave it out where every instant converts.
+   */
+  zoneRange?:
+    | {
+        surely: readonly [number, number];
+        from: Sql;
+        to: Sql;
+        readings(zone: string): { from: Sql; to: Sql };
+      }
+    | undefined;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
@@ -342,8 +415,30 @@ export interface Dialect extends RenderTarget {
    * subquery's columns once without one.
    */
   fence?: string | undefined;
+  /**
+   * Whether the engine's planner may merge a subquery into the query around
+   * it, copying each of its columns into each use, and no `fence` stops it.
+   * A statement whose size so copied passes `MAX_MERGED_SIZE` is refused
+   * before it runs.
+   */
+  mergesSubqueries?: boolean | undefined;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
+  /**
+   * A list of constants of one kind a value is compared with (`in`,
+   * `not-in`), bound as one value, where the engine takes a list as one
+   * parameter: so a list of any length binds one value, and `maxParams`
+   * counts it once. Given the constants (none missing: the compiler keeps
+   * Novi's rule for a missing one), the list's fragment (`listParam`), why
+   * it is refused (past what one value may hold), or undefined to bind each
+   * constant as its own.
+   */
+  bindList?:
+    | ((
+        values: readonly (string | number | boolean)[],
+        kind: ParamKind,
+      ) => Sql | { refused: string } | undefined)
+    | undefined;
   /**
    * The longest statement text, in UTF-8 bytes, where the engine's
    * transport limits it below `MAX_STATEMENT_SIZE`. A longer one is refused
@@ -413,23 +508,51 @@ export interface Dialect extends RenderTarget {
       ) => StoredRead | undefined)
     | undefined;
   /**
-   * A double made missing where it is infinite or not a number, for an
-   * engine whose double arithmetic gives those past the largest double
-   * instead of failing. The compiler passes through it every function whose
-   * double result can leave the range from finite arguments (`OVERFLOWS`
-   * in `compile/expr.ts`), so no statement holds an infinity: by the rules
-   * a value past a double's range is missing. Absent where the engine fails
-   * such arithmetic: division (`guardedDivide`), powers, and exponentials
-   * are then guarded before the engine computes them, and the rest
-   * (sums, products, aggregates of doubles past the range) fail.
+   * A double made missing where it is infinite or not a number. By the
+   * rules a value past a double's range is missing; the compiler passes a
+   * value that may be one (`Compiled.nonFinite`) through this where it is
+   * used, not at every step of arithmetic.
    */
-  finite?: ((value: Sql) => Sql) | undefined;
+  finite(value: Sql): Sql;
   /**
-   * True division: a fraction even for whole numbers, and missing when
-   * dividing by zero or, where the engine fails a double past its range,
-   * when the quotient is past it (`guardedDivide`).
+   * What the engine's double arithmetic gives for a result past a double's
+   * range: `infinity` (and not a number), which the compiler makes missing
+   * where the value is used; or an `error`, which is then the answer of a
+   * question computing one for a row (with the message for a number too
+   * large, `NUMBER_OVERFLOW`). Arithmetic computed once for each group is
+   * guarded on such an engine (`double`), so it is missing there instead.
    */
-  divide(dividend: Sql, divisor: Sql): Sql;
+  overflow: "infinity" | "error";
+  /**
+   * A number as the engine's double, as a cast writes it, where `overflow`
+   * is `error`: double arithmetic computed once for each group
+   * (`CallContext.perGroup`) is then written through the exact guards of
+   * `dialects/doubles.ts` (`guardedSum`, `guardedProduct`, `exactDivide`),
+   * each operand made a double with this, so a result past the range is
+   * missing and no step can fail. A step that groups is then written as two
+   * selects, each aggregate computed once in the inner one, since the
+   * guards repeat it (`compile/groups.ts`). Without `double`, a step that
+   * groups is one select, and the engine must compute each distinct
+   * aggregate in a select once.
+   */
+  double?: ((value: Sql) => Sql) | undefined;
+  /**
+   * Functions the dialect writes as a formula of other functions for some
+   * calls, in place of its writer: given the call and a builder, the
+   * formula, or undefined to write the call. An aggregate written so has
+   * the aggregates of its formula computed in the select that groups, and
+   * the rest once for each group in the select around it (an average as a
+   * sum over a count, where the engine's own average fails on values far
+   * apart).
+   */
+  expansions?: Readonly<Record<string, DialectExpansion>> | undefined;
+  /**
+   * True division for each row: a fraction even for whole numbers, and
+   * missing when dividing by zero or by a divisor that is not finite (which
+   * would make the quotient zero; `Compiled.nonFinite`). A quotient past a
+   * double's range is the engine's (`overflow`).
+   */
+  divide(dividend: Compiled, divisor: Compiled): Sql;
   /**
    * True division the compiler knows needs no guard: by a divisor that is
    * never zero (a constant, or a count made missing where it is zero), with

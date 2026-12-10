@@ -1,6 +1,7 @@
 import "./people.css";
 import {
   ADMIN_GROUP_ID,
+  type AttributeValue,
   type GroupDetail,
   isNoviError,
   type UserDetail,
@@ -14,7 +15,7 @@ import { call, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
-import { t } from "../../../i18n/index.ts";
+import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
   ButtonLink,
@@ -121,8 +122,14 @@ export function PersonPage() {
 function PersonHeader({ person }: { person: UserDetail }) {
   const actions = usePersonActions({ includeLink: false, people: [person] });
   const status = statusOf(person);
+  const providers = person.identities.map((identity) => identity.providerName);
   const facts = [
     isAdministrator(person) ? t("Administrator") : null,
+    providers.length > 0
+      ? t("Signs in with {providers}", {
+          providers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(providers),
+        })
+      : null,
     status === "active" ? null : statusWords(person),
     person.lastSignInAt
       ? t("Signed in {when}", { when: formatRelative(person.lastSignInAt) })
@@ -191,7 +198,10 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
 
   const changes = changesOf(base, draft);
-  const rowErrors = attributeErrors(draft.attributes);
+  const given = new Map(
+    Object.entries(base.providedAttributes).map(([name, from]) => [name, from.providerName]),
+  );
+  const rowErrors = attributeErrors(draft.attributes, given);
   // An attribute without a name or a value yet is an edit too, though it is not sent.
   const dirty = hasChanges(changes) || rowErrors.size > 0;
   if (!dirty && !saving && person !== base) {
@@ -322,6 +332,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
         error={attributesError}
         onChange={(attributes) => change({ attributes })}
       />
+      <GivenAttributes person={base} />
       <DialogError error={shownError} />
       <div className="people-form__actions">
         <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
@@ -471,5 +482,49 @@ function AttributesField({
       </Button>
       {error ? <p className="ui-field__error">{error}</p> : null}
     </div>
+  );
+}
+
+/**
+ * The attributes a provider gives the person, by provider: shown as they
+ * are, and changed only when the person signs in through it.
+ */
+function GivenAttributes({ person }: { person: UserDetail }) {
+  const byProvider = new Map<string, { name: string; attributes: [string, AttributeValue][] }>();
+  for (const [name, from] of Object.entries(person.providedAttributes)) {
+    const value = person.attributes[name];
+    if (value === undefined) continue;
+    const entry = byProvider.get(from.providerId) ?? { name: from.providerName, attributes: [] };
+    entry.attributes.push([name, value]);
+    byProvider.set(from.providerId, entry);
+  }
+  if (byProvider.size === 0) return null;
+  return (
+    <>
+      {[...byProvider].map(([id, provider]) => (
+        <div key={id} className="ui-field">
+          <span className="ui-field__label">
+            {t("Attributes from {provider}", { provider: provider.name })}
+          </span>
+          <dl className="people-given">
+            {provider.attributes
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, value]) => (
+                <div key={name} className="people-given__row">
+                  <dt>{name}</dt>
+                  <dd>
+                    {(Array.isArray(value) ? value : [value]).map((one, index) => (
+                      // Values may repeat; their place is what tells them apart.
+                      <span key={index} className="people-given__value">
+                        {String(one)}
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+          </dl>
+        </div>
+      ))}
+    </>
   );
 }

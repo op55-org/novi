@@ -1,0 +1,469 @@
+import {
+  ADMIN_GROUP_ID,
+  type Admission,
+  type AttributeMapping,
+  DEFAULT_ADMISSION,
+  EVERYONE_GROUP_ID,
+  type FormValue,
+  type GroupMapping,
+  type Me,
+  type ProviderCheck,
+  type SignInProviderKind,
+  signInProviderKindSchema,
+  signInProviderRoutes,
+  signInSettingsRoutes,
+  type TrialAnswer,
+} from "@novi/core";
+import { type Answer, type Call, ok, refuse, Wire } from "../../wire.ts";
+import served from "../sign-in-kinds.json" with { type: "json" };
+
+/**
+ * Novi's sign-in administration in memory, answering as the server does:
+ * every body is checked against the route's contract; a change names the
+ * revision it read and one based on an older read is refused; a secret is
+ * never sent back, kept when left out, and removed by null; a new
+ * provider's address must be the one the kinds offered; the last provider
+ * that is on is neither turned off nor deleted while single sign-on is
+ * required, which only an administrator whose session began through a
+ * provider that is on may turn on; a trial completes once, for the
+ * administrator who began it. Only administrators get answers. The kinds
+ * and their forms are the server's own (`sign-in-kinds.json`, written by
+ * `pnpm fixtures`).
+ */
+
+export const ADMIN_ID = "01a24000-0000-7000-8000-000000000a01";
+export const SALES_ID = "01a24000-0000-7000-8000-000000000b01";
+const NOW = "2026-12-05T10:00:00.000Z";
+const SITE = "https://novi.example.com";
+
+const KINDS = signInProviderKindSchema
+  .omit({ slug: true, callbackUrl: true })
+  .array()
+  .parse(served);
+
+let counter = 0;
+function newId(): string {
+  counter++;
+  return `01a24000-0000-7000-8000-${String(counter).padStart(12, "0")}`;
+}
+
+export interface StoredProvider {
+  id: string;
+  type: string;
+  name: string;
+  slug: string;
+  enabled: boolean;
+  settings: FormValue;
+  /** Whether each secret has a stored value. */
+  secrets: Record<string, boolean>;
+  admission: Admission;
+  groupMappings: GroupMapping[];
+  attributeMappings: AttributeMapping[];
+  revision: number;
+  /** How many people sign in through it. */
+  people: number;
+}
+
+/** What a contract found wrong with a body. */
+interface Issues {
+  issues: readonly { path: readonly PropertyKey[]; message: string }[];
+}
+
+/** Why each body is refused, in the server's shape: issues with paths under `body`. */
+function invalid(error: Issues): Answer {
+  return refuse(400, "invalid-request", "Some of what was sent is not valid.", {
+    issues: error.issues.map((issue) => ({
+      path: ["body", ...issue.path.map(String)].join("."),
+      message: issue.message,
+    })),
+  });
+}
+
+export class FakeSignInNovi {
+  isAdmin = true;
+  providers = new Map<string, StoredProvider>();
+  groups = [
+    { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone" as const },
+    { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators" as const },
+    { id: SALES_ID, name: "Sales", kind: "custom" as const },
+  ];
+  required = false;
+  settingsRevision = 0;
+  /** The provider the administrator's session began through; null for a password. */
+  sessionThrough: string | null = null;
+  /** People who could not sign in were single sign-on required. */
+  stranded: { id: string; name: string; email: string }[] = [];
+  /** What a check of settings finds. */
+  check: (settings: FormValue) => ProviderCheck = () => ({ ok: true });
+  /** What a trial's completion shows, for the response it is given. */
+  trialAnswer: (response: string) => TrialAnswer = () => ({
+    status: "failed",
+    failure: "cancelled",
+    problem: null,
+  });
+  /** Trials begun, by the state the provider sends back: whose, and whether completed. */
+  trials = new Map<string, { providerId: string; by: string; done: boolean }>();
+  readonly wire = new Wire((call) => this.answer(call));
+  readonly fetch = this.wire.fetch;
+
+  get calls(): Call[] {
+    return this.wire.calls;
+  }
+
+  callsTo(method: string, path: RegExp): Call[] {
+    return this.wire.callsTo(method, path);
+  }
+
+  /** Adds a provider, turned off unless said otherwise. */
+  addProvider(changes: Partial<StoredProvider> & { name: string }): StoredProvider {
+    const provider: StoredProvider = {
+      id: newId(),
+      type: "oidc",
+      slug: this.nextSlug("oidc"),
+      enabled: false,
+      settings: {
+        issuer: "https://login.example.com",
+        clientId: "novi",
+        scopes: "openid email profile",
+      },
+      secrets: { clientSecret: true },
+      admission: DEFAULT_ADMISSION,
+      groupMappings: [],
+      attributeMappings: [],
+      revision: 1,
+      people: 0,
+      ...changes,
+    };
+    this.providers.set(provider.id, provider);
+    return provider;
+  }
+
+  /** Another administrator's save, as the server takes it. */
+  changeElsewhere(id: string, changes: Partial<StoredProvider>): void {
+    const provider = this.providers.get(id);
+    if (!provider) throw new Error(`No provider ${id}`);
+    Object.assign(provider, changes);
+    provider.revision++;
+  }
+
+  me(): Me {
+    const through = this.sessionThrough ? this.providers.get(this.sessionThrough) : undefined;
+    return {
+      user: {
+        id: ADMIN_ID,
+        email: "ana@example.com",
+        name: "Ana",
+        attributes: {},
+        personalCollectionId: "01a24000-0000-7000-8000-000000000c01",
+        lastSignInAt: null,
+      },
+      groups: [],
+      isAdmin: this.isAdmin,
+      can: {
+        manageDataSources: this.isAdmin,
+        managePeople: this.isAdmin,
+        managePermissions: this.isAdmin,
+        manageSettings: this.isAdmin,
+      },
+      sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+      signIn: {
+        canChangePassword: !this.required,
+        password: !this.required,
+        providers: through ? [{ id: through.id, name: through.name }] : [],
+        sessionProvider: through ? { id: through.id, name: through.name } : null,
+      },
+    };
+  }
+
+  private nextSlug(type: string): string {
+    const taken = new Set([...this.providers.values()].map((provider) => provider.slug));
+    if (!taken.has(type)) return type;
+    for (let number = 2; ; number++) {
+      if (!taken.has(`${type}-${number}`)) return `${type}-${number}`;
+    }
+  }
+
+  private kinds(): SignInProviderKind[] {
+    return KINDS.map((kind) => {
+      const slug = this.nextSlug(kind.type);
+      return { ...kind, slug, callbackUrl: `${SITE}/auth/${slug}/callback` };
+    });
+  }
+
+  private kindOf(type: string) {
+    return KINDS.find((kind) => kind.type === type);
+  }
+
+  private secretKeys(type: string): string[] {
+    const kind = this.kindOf(type);
+    if (!kind) return [];
+    return kind.form.sections
+      .flatMap((section) => section.controls)
+      .filter((control) => control.kind === "secret")
+      .map((control) => control.key);
+  }
+
+  private summary(provider: StoredProvider) {
+    return {
+      id: provider.id,
+      type: provider.type,
+      typeName: this.kindOf(provider.type)?.displayName ?? provider.type,
+      name: provider.name,
+      enabled: provider.enabled,
+      people: provider.people,
+    };
+  }
+
+  private detail(provider: StoredProvider) {
+    return {
+      ...this.summary(provider),
+      typeAvailable: this.kindOf(provider.type) !== undefined,
+      slug: provider.slug,
+      callbackUrl: `${SITE}/auth/${provider.slug}/callback`,
+      settings: provider.settings,
+      secrets: Object.fromEntries(
+        Object.entries(provider.secrets).map(([key, set]) => [key, { set }]),
+      ),
+      admission: provider.admission,
+      groupMappings: provider.groupMappings.map((mapping) => ({
+        ...mapping,
+        groupName: this.groups.find((group) => group.id === mapping.groupId)?.name ?? null,
+      })),
+      attributeMappings: provider.attributeMappings,
+      revision: provider.revision,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+  }
+
+  private settingsAnswer() {
+    const enabled = [...this.providers.values()].filter((provider) => provider.enabled);
+    return {
+      required: this.required,
+      revision: this.settingsRevision,
+      cannotRequire: this.required
+        ? null
+        : enabled.length === 0
+          ? ("no-provider" as const)
+          : enabled.some((provider) => provider.id === this.sessionThrough)
+            ? null
+            : ("not-through-provider" as const),
+      stranded: { people: this.stranded.slice(0, 20), total: this.stranded.length },
+    };
+  }
+
+  /** Splits a body's settings into what is kept and the secrets it sets or removes. */
+  private takeSettings(provider: StoredProvider, settings: FormValue): Answer | null {
+    if (typeof settings.issuer === "string" && !settings.issuer.startsWith("https://")) {
+      return refuse(400, "invalid-request", "The issuer must be an https address.", {
+        issues: [{ path: "body.settings.issuer", message: "The issuer must be an https address." }],
+      });
+    }
+    const secrets = this.secretKeys(provider.type);
+    const kept: Record<string, FormValue[string]> = {};
+    for (const [key, value] of Object.entries(settings)) {
+      if (secrets.includes(key)) {
+        // Left out keeps it, text replaces it, null removes it.
+        provider.secrets[key] = value !== null;
+      } else {
+        kept[key] = value;
+      }
+    }
+    provider.settings = kept;
+    return null;
+  }
+
+  private lastOnWhileRequired(provider: StoredProvider): boolean {
+    const on = [...this.providers.values()].filter((each) => each.enabled);
+    return this.required && provider.enabled && on.length === 1;
+  }
+
+  private answer({ method, path, body = {} }: Call): Answer {
+    const route = `${method} ${path}`;
+    if (route === "GET /api/v1/auth/status") {
+      return ok({ setupRequired: false, signedIn: true, siteName: "Novi", methods: [] });
+    }
+    if (route === "GET /api/v1/me") return ok(this.me());
+    if (!this.isAdmin) return refuse(403, "forbidden", "Only administrators can do this.");
+    if (route === "GET /api/v1/groups") {
+      return ok({
+        groups: this.groups.map((group) => ({
+          ...group,
+          description: null,
+          memberCount: 1,
+          canEdit: group.kind === "custom",
+          canDelete: group.kind === "custom",
+          canManageMembers: group.kind !== "everyone",
+        })),
+      });
+    }
+    if (route === "GET /api/v1/sign-in-provider-kinds") return ok({ kinds: this.kinds() });
+    if (route === "GET /api/v1/sign-in-providers") {
+      return ok({
+        providers: [...this.providers.values()]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((provider) => this.summary(provider)),
+      });
+    }
+    if (route === "POST /api/v1/sign-in-providers/check") {
+      const parsed = signInProviderRoutes.check.body?.safeParse(body);
+      if (!parsed?.success) return invalid(parsed?.error ?? missing());
+      return ok(this.check(parsed.data.settings));
+    }
+    if (route === "POST /api/v1/sign-in-providers") return this.create(body);
+    if (route === "GET /api/v1/sign-in-settings") return ok(this.settingsAnswer());
+    if (route === "PATCH /api/v1/sign-in-settings") return this.require(body);
+
+    const match = /^\/api\/v1\/sign-in-providers\/([^/]+)(\/[a-z/]+)?$/.exec(path);
+    if (match?.[1]) {
+      const provider = this.providers.get(match[1]);
+      if (!provider) return refuse(404, "not-found", "There is no such sign-in provider.");
+      const rest = match[2];
+      if (method === "GET" && rest === undefined) return ok(this.detail(provider));
+      if (method === "PATCH" && rest === undefined) return this.update(provider, body);
+      if (method === "PUT" && rest === "/enabled") return this.setEnabled(provider, body);
+      if (method === "DELETE" && rest === undefined) {
+        if (this.lastOnWhileRequired(provider)) {
+          return refuse(
+            409,
+            "conflict",
+            "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+          );
+        }
+        this.providers.delete(provider.id);
+        return ok({ ok: true });
+      }
+      if (method === "POST" && rest === "/trial") {
+        const state = `t${this.trials.size + 1}`;
+        this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
+        return ok({ redirectUrl: `https://login.example.com/authorize?state=${state}` });
+      }
+      if (method === "POST" && rest === "/trial/complete") {
+        const parsed = signInProviderRoutes.completeTrial.body?.safeParse(body);
+        if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        const state = new URLSearchParams(parsed.data.response).get("state") ?? "";
+        const trial = this.trials.get(state);
+        if (!trial || trial.done || trial.providerId !== provider.id || trial.by !== ADMIN_ID) {
+          return refuse(
+            404,
+            "not-found",
+            "This trial is over or was not yours. Try the provider again.",
+          );
+        }
+        trial.done = true;
+        return ok(this.trialAnswer(parsed.data.response));
+      }
+    }
+    return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  private create(body: Record<string, unknown>): Answer {
+    const parsed = signInProviderRoutes.create.body?.safeParse(body);
+    if (!parsed?.success) return invalid(parsed?.error ?? missing());
+    const input = parsed.data;
+    if (!this.kindOf(input.type)) {
+      return refuse(400, "invalid-request", "This server has no such kind of provider.");
+    }
+    if ([...this.providers.values()].some((provider) => provider.slug === input.slug)) {
+      return refuse(
+        409,
+        "conflict",
+        "Another provider took this address since the page was loaded. Reload it to get a new one.",
+      );
+    }
+    const provider = this.addProvider({
+      name: input.name,
+      type: input.type,
+      slug: input.slug,
+      secrets: {},
+      admission: input.admission ?? DEFAULT_ADMISSION,
+      groupMappings: input.groupMappings ?? [],
+      attributeMappings: input.attributeMappings ?? [],
+    });
+    const refused = this.takeSettings(provider, input.settings);
+    if (refused) {
+      this.providers.delete(provider.id);
+      return refused;
+    }
+    return ok(this.detail(provider));
+  }
+
+  private update(provider: StoredProvider, body: Record<string, unknown>): Answer {
+    const parsed = signInProviderRoutes.update.body?.safeParse(body);
+    if (!parsed?.success) return invalid(parsed?.error ?? missing());
+    const input = parsed.data;
+    if (input.revision !== provider.revision) {
+      return refuse(
+        409,
+        "conflict",
+        `Someone changed ${provider.name} while you were editing. Reload it and make your changes again.`,
+      );
+    }
+    for (const mapping of input.groupMappings ?? []) {
+      if (!this.groups.some((group) => group.id === mapping.groupId && group.kind !== "everyone")) {
+        return refuse(400, "invalid-request", "One of the mapped groups does not exist.");
+      }
+    }
+    // Checked first, then done whole, as one transaction is.
+    const next = structuredClone(provider);
+    if (input.settings !== undefined) {
+      const refused = this.takeSettings(next, input.settings);
+      if (refused) return refused;
+    }
+    if (input.name !== undefined) next.name = input.name;
+    if (input.admission !== undefined) next.admission = input.admission;
+    if (input.groupMappings !== undefined) next.groupMappings = input.groupMappings;
+    if (input.attributeMappings !== undefined) next.attributeMappings = input.attributeMappings;
+    next.revision++;
+    this.providers.set(provider.id, next);
+    return ok(this.detail(next));
+  }
+
+  private setEnabled(provider: StoredProvider, body: Record<string, unknown>): Answer {
+    const parsed = signInProviderRoutes.setEnabled.body?.safeParse(body);
+    if (!parsed?.success) return invalid(parsed?.error ?? missing());
+    if (!parsed.data.enabled && this.lastOnWhileRequired(provider)) {
+      return refuse(
+        409,
+        "conflict",
+        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+      );
+    }
+    provider.enabled = parsed.data.enabled;
+    return ok(this.detail(provider));
+  }
+
+  private require(body: Record<string, unknown>): Answer {
+    const parsed = signInSettingsRoutes.update.body?.safeParse(body);
+    if (!parsed?.success) return invalid(parsed?.error ?? missing());
+    if (parsed.data.revision !== this.settingsRevision) {
+      return refuse(409, "conflict", "Someone changed this setting since you read it.");
+    }
+    if (parsed.data.required && !this.required) {
+      const why = this.settingsAnswer().cannotRequire;
+      if (why === "no-provider") {
+        return refuse(
+          409,
+          "conflict",
+          "Enable a sign-in provider before requiring single sign-on.",
+        );
+      }
+      if (why === "not-through-provider") {
+        return refuse(
+          403,
+          "forbidden",
+          "Sign in through an enabled provider first, so you know it works, then require single sign-on.",
+        );
+      }
+    }
+    if (parsed.data.required !== this.required) {
+      this.required = parsed.data.required;
+      this.settingsRevision++;
+    }
+    return ok(this.settingsAnswer());
+  }
+}
+
+function missing(): Issues {
+  throw new Error("The route has no body schema.");
+}

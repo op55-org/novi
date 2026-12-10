@@ -31,6 +31,24 @@ export const SIGN_IN_PER_ADDRESS: RateLimit = {
   windowMs: 15 * 60_000,
 };
 
+/**
+ * Sign-ins through a provider begun per client address: 200 in 15 minutes.
+ * Each makes a row and may ask the provider for its settings, so they are
+ * counted whether they end well or not.
+ */
+export const PROVIDER_START_PER_ADDRESS: RateLimit = {
+  name: "provider-start-address",
+  max: 200,
+  windowMs: 15 * 60_000,
+};
+
+/** Returns from a provider per client address that did not sign anyone in: 50 in 15 minutes. */
+export const PROVIDER_CALLBACK_PER_ADDRESS: RateLimit = {
+  name: "provider-callback-address",
+  max: 50,
+  windowMs: 15 * 60_000,
+};
+
 /** Attempts at setup per client address: 20 in 15 minutes. */
 export const SETUP_PER_ADDRESS: RateLimit = {
   name: "setup-address",

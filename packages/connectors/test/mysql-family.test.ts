@@ -286,6 +286,19 @@ describe("types", () => {
     expect(mysqlFieldType(field).baseType).toBe(baseType);
   });
 
+  it("names a decimal column with its digits, from its length, sign, and places", () => {
+    const named = (columnLength: number, decimals: number, flags = 0) =>
+      mysqlFieldType({ columnType: 0xf6, columnLength, decimals, flags }).name;
+    // DECIMAL(10, 2): ten digits, a sign, and a point.
+    expect(named(12, 2)).toBe("decimal(10,2)");
+    expect(named(11, 0)).toBe("decimal(10,0)");
+    expect(named(11, 2, 0x20)).toBe("decimal(10,2) unsigned");
+    expect(named(65, 0, 0x20)).toBe("decimal(65,0) unsigned");
+    expect(named(67, 30)).toBe("decimal(65,30)");
+    // Without its length the digits are not known.
+    expect(mysqlFieldType({ columnType: 0xf6 }).name).toBe("decimal");
+  });
+
   it("knows a TIMESTAMP is an instant and a DATETIME is not, by their names too", () => {
     expect(mysqlFieldType({ columnType: 0x07 })).toEqual({
       baseType: "datetime",

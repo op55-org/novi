@@ -1,8 +1,7 @@
 import { formatLocal, NoviError, type TimeUnit } from "@novi/core";
 import {
   binWriter,
-  doubleAverage,
-  doubleSum,
+  quantileOf,
   roundDigits,
   STANDARD_FUNCTIONS,
   widenedArithmetic,
@@ -20,6 +19,7 @@ import type {
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  divisionOperands,
   engineError,
   errorField,
   FOLD_FROM,
@@ -29,11 +29,13 @@ import {
   ISO_ZONED,
   limitClause,
   NUMBER_GRAMMAR,
+  noList,
   nullsLast,
   numberOverflow,
   PAST_MILLISECONDS,
   quoted,
   quoteWith,
+  quotientOf,
   scaleOf,
 } from "./common.ts";
 
@@ -57,9 +59,11 @@ import {
  *   numbers are computed as `DECIMAL(38, 0)`, whose arithmetic fails past
  *   38 digits, and summed as `DECIMAL(76, 0)`.
  * - Doubles compare, group, and sort by IEEE 754's total order: `-0` is
- *   not `0`, and not a number equals itself and sorts above infinity. A
- *   stored double, and every double that can overflow, is read with zero's
- *   sign dropped and with infinities and not a number as missing.
+ *   not `0`, and not a number equals itself and sorts above infinity.
+ *   Double arithmetic gives infinity past the largest double. Where the
+ *   compiler makes a double missing that may not be finite (`finite`),
+ *   zero's sign is dropped too, and a stored double is compared with a
+ *   constant by its value, never as a key or in a list as stored.
  * - `UPPER` and `LOWER` apply Unicode's full mappings (`ß` is `SS`), and
  *   `TRANSLATE` replaces grapheme clusters rather than characters; case is
  *   mapped one character to one around them.
@@ -353,13 +357,25 @@ function decimalScale(value: Compiled): number | undefined {
 }
 
 /**
- * Sums of exact numbers in `DECIMAL(76, s)`: DataFusion's sum wraps past
- * what its type holds without an error, and 76 digits hold more than any
- * table's rows can add up to.
+ * An aggregate of doubles as DataFusion computes it, for a number the
+ * statement holds as a double whatever Novi calls it: a double result, which
+ * may be past the range (made missing where it is used).
+ */
+const doubleAggregate = (name: string, context: CallContext): Compiled => ({
+  sql: sql`${raw(name)}(${first(context).sql})`,
+  type: context.call.type,
+  databaseType: "Float64",
+  nonFinite: true,
+});
+
+/**
+ * Sums of doubles as DataFusion's own; of exact numbers in
+ * `DECIMAL(76, s)`: DataFusion's sum wraps past what its type holds without
+ * an error, and 76 digits hold more than any table's rows can add up to.
  */
 const sum: FunctionWriter = (context) => {
   const value = first(context);
-  if (isDouble(value)) return doubleSum(context);
+  if (isDouble(value)) return doubleAggregate("SUM", context);
   const scale = value.type === "integer" ? 0 : decimalScale(value);
   if (scale === undefined) {
     return context.unsupported(
@@ -503,7 +519,7 @@ const writers: Record<string, FunctionWriter> = {
   sum,
   avg: (context) =>
     isDouble(first(context))
-      ? doubleAverage(context)
+      ? doubleAggregate("AVG", context)
       : (STANDARD_FUNCTIONS.avg as FunctionWriter)(context),
   lower: (context) => ({ sql: lower(first(context).sql), type: "string" }),
   upper: (context) => ({ sql: upper(first(context).sql), type: "string" }),
@@ -525,14 +541,19 @@ const writers: Record<string, FunctionWriter> = {
       type: "float",
     };
   },
-  median: (context) => ({
-    sql: sql`median(CAST(${first(context).sql} AS DOUBLE))`,
-    type: "float",
-  }),
-  percentile: (context) => ({
-    sql: sql`percentile_cont(${param(Number(context.call.options.p), "number")}) WITHIN GROUP (ORDER BY CAST(${first(context).sql} AS DOUBLE))`,
-    type: "float",
-  }),
+  median: (context) =>
+    quantileOf(
+      context,
+      (value) => sql`median(${value})`,
+      (value) => sql`CAST(${value} AS DOUBLE)`,
+    ),
+  percentile: (context) =>
+    quantileOf(
+      context,
+      (value) =>
+        sql`percentile_cont(${param(Number(context.call.options.p), "number")}) WITHIN GROUP (ORDER BY ${value})`,
+      (value) => sql`CAST(${value} AS DOUBLE)`,
+    ),
   "approx-distinct": approxDistinct,
   "to-number": (context) => {
     const value = first(context);
@@ -567,15 +588,19 @@ const functions: Record<string, FunctionWriter> = Object.fromEntries(
 );
 
 /**
- * A stored double read with its infinities and not a number as missing and
- * `-0` as `0` (`finite`), and compared with a constant as stored, by the
- * total order DataFusion compares doubles in: not a number is above every
- * number, so `< +∞` leaves it out, and zero's two signs are compared as one.
+ * A stored double, read as it is stored (made missing where it is not
+ * finite, and `-0` made `0`, where it is used: `finite`), and compared with
+ * a constant as stored, by the total order DataFusion compares doubles in:
+ * not a number is above every number, so `< +∞` leaves it out, and zero's
+ * two signs are compared as one. Two stored doubles are not compared as
+ * stored, nor one with a list: in that order `-0` is not `0`.
  */
 function finiteDouble(column: Sql): StoredRead {
   return {
-    sql: finite(column),
+    sql: column,
     column,
+    nonFinite: true,
+    present: sql`(${column} > CAST('-inf' AS DOUBLE) AND ${column} < CAST('inf' AS DOUBLE))`,
     compare: (operator, constant) => {
       const value = constant.literal?.value;
       const zero = (typeof value === "number" || typeof value === "string") && Number(value) === 0;
@@ -648,8 +673,9 @@ export const influxdb: Dialect = {
   namesParams: true,
   bind(index, value, type) {
     const placeholder = `$${index}`;
+    if (type === "list") return noList("InfluxDB");
     if (value === null) {
-      const types: Record<typeof type, string> = {
+      const types: Record<Exclude<typeof type, "list">, string> = {
         text: "VARCHAR",
         zone: "VARCHAR",
         integer: "BIGINT",
@@ -793,8 +819,22 @@ export const influxdb: Dialect = {
     return undefined;
   },
   finite,
-  divide: (a, b) =>
-    sql`(CAST(${a} AS DOUBLE) / (CASE WHEN abs(CAST(${b} AS DOUBLE)) > 0 THEN CAST(${b} AS DOUBLE) END))`,
+  overflow: "infinity",
+  divide: (a, b) => {
+    const [dividend, divisor] = divisionOperands(
+      influxdb,
+      (value) => sql`CAST(${value} AS DOUBLE)`,
+      a,
+      b,
+    );
+    // `abs`, so `-0` is zero too: in DataFusion's order it is below 0.
+    return quotientOf(
+      dividend,
+      divisor,
+      b,
+      (value) => sql`(CASE WHEN abs(${value}) > 0 THEN ${value} END)`,
+    );
+  },
   quotient: (a, b) => sql`(CAST(${a} AS DOUBLE) / CAST(${b} AS DOUBLE))`,
   intDivide: (a, b) => sql`(${a} / ${b})`,
   truncate: (value) => sql`CAST(trunc(${value}) AS BIGINT)`,

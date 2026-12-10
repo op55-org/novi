@@ -14,11 +14,9 @@ import { createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
-import {
-  createSignInRegistry,
-  passwordProvider,
-  type SignInRegistry,
-} from "./identity/providers.ts";
+import { builtinSignInProviders } from "./identity/builtin.ts";
+import { createSignInRegistry, type SignInRegistry } from "./identity/providers.ts";
+import { mountSignInCallback } from "./identity/redirect.ts";
 import { registerIdentityRoutes } from "./identity/routes.ts";
 import { createJobQueue } from "./jobs/queue.ts";
 import { type ClusterTiming, createMembership } from "./jobs/servers.ts";
@@ -103,7 +101,16 @@ export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
   const signIn = deps.signIn ?? createSignInRegistry();
   const engines = createEngineRegistry(deps.engines);
-  if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
+  // The built-in providers, where a registry given does not have its own of that kind.
+  for (const provider of builtinSignInProviders()) {
+    const present =
+      provider.shape === "credentials"
+        ? signIn.credentials(provider.id)
+        : provider.shape === "redirect"
+          ? signIn.redirect(provider.type)
+          : undefined;
+    if (!present) signIn.register(provider);
+  }
   const cluster = deps.cluster ?? null;
   const membership =
     cluster === null
@@ -206,6 +213,8 @@ export function createApp(deps: AppDependencies): NoviApp {
   app.all("/api/*", () => {
     throw new NoviError("not-found", "There is no such API route.");
   });
+  // Before the web app, whose pages answer every other path.
+  mountSignInCallback(app, services);
   mountWebApp(app, deps.webDist ?? null);
 
   app.notFound((c) => c.text("Not found", 404));

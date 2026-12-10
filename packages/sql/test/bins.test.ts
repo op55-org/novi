@@ -195,11 +195,29 @@ const DOUBLE_BINNINGS: Binning[] = [
   { width: 1 / 3, origin: 0.1 },
 ];
 
-/** Whole widths and origins for exact numbers, of many sizes. */
-const EXACT_BINNINGS: Binning[] = Array.from({ length: 5 }, () => ({
-  width: between(random, 1, 10 ** between(random, 0, 9)),
-  origin: (random() < 0.5 ? -1 : 1) * between(random, 0, 10 ** between(random, 0, 9)),
-}));
+const SAFE = Number.MAX_SAFE_INTEGER;
+
+/** A whole number from 1 to `SAFE`, of any size. */
+const anyWhole = () => Math.max(1, Math.floor(random() * 2 ** between(random, 0, 53)) % SAFE);
+
+/**
+ * Whole widths and origins for exact numbers, of many sizes, up to the
+ * largest whole number a JavaScript number holds exactly: there twice the
+ * width, which the compiler binds, is past it, and is bound as its digits.
+ */
+const EXACT_BINNINGS: Binning[] = [
+  ...Array.from({ length: 5 }, () => ({
+    width: between(random, 1, 10 ** between(random, 0, 9)),
+    origin: (random() < 0.5 ? -1 : 1) * between(random, 0, 10 ** between(random, 0, 9)),
+  })),
+  { width: SAFE, origin: 1 },
+  { width: SAFE, origin: -SAFE },
+  { width: SAFE - 1, origin: SAFE },
+  ...Array.from({ length: 3 }, () => ({
+    width: anyWhole(),
+    origin: (random() < 0.5 ? -1 : 1) * anyWhole(),
+  })),
+];
 
 const nextUp = (value: number, direction: 1 | -1): number => {
   if (value === 0) return direction * Number.MIN_VALUE;

@@ -224,23 +224,6 @@ export function rowsOf(
   return table(columnsOf(source, rows, fields), { origin: source });
 }
 
-/**
- * Every row of a table, as a table of `fields` derived from it with one
- * more category column, `name`, holding `value` in each row: a series of
- * one, for a mark that takes a color and a name by its series only.
- * `name` must not be one of `fields`.
- */
-export function asOneSeries(
-  source: HercegTable,
-  fields: readonly string[],
-  name: string,
-  value: string,
-): HercegTable {
-  const rows = Array.from({ length: source.length }, (_, row) => row);
-  const series = encodedCategory(new Int32Array(source.length), [value]);
-  return table({ ...columnsOf(source, rows, fields), [name]: series }, { origin: source });
-}
-
 /** The columns `fields` of some rows of a table, in the order given (see `rowsOf`). */
 function columnsOf(
   source: HercegTable,
