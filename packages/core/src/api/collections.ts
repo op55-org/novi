@@ -83,12 +83,13 @@ export type CollectionAudience = z.infer<typeof collectionAudienceSchema>;
 /**
  * Of the people who can open a thing in a collection, which groups can
  * also see the data it reads (its tables, or its data source for SQL; a
- * dashboard's, over its cards); null where it is said where everyone who
- * can open it can see it all. A row policy that narrows what a group sees
- * is not counted here: they see an answer. A group is named only where the
- * person may otherwise know it by name (their own groups, and those named
- * as who can open the collection; any, for an administrator); `others`
- * says that more groups can.
+ * dashboard's, over its cards), said only of data the person asking may
+ * see; where everyone who can open it can see it all, there is none
+ * (`MovePreview.data` is null). A row policy that narrows what a group
+ * sees is not counted here: they see an answer. A group is named only
+ * where the person may otherwise know it by name (their own groups, and
+ * those named as who can open the collection; any, for an administrator);
+ * `others` says that more groups can.
  */
 export const dataAudienceSchema = z.strictObject({
   /** The first such groups by name, at most `AUDIENCE_NAMES`. */
