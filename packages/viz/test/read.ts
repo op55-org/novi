@@ -303,10 +303,11 @@ export function drawingFaults(
   result: ResultSet,
   stored: StoredSettings = {},
   resolved?: unknown,
+  drawn?: ReturnType<typeof reported>,
 ): string[] {
   switch (drawing.kind) {
     case "chart":
-      return chartFaults(drawing, result, stored, orderOf(resolved));
+      return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
     case "tile":
       return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
     case "grid":
@@ -359,12 +360,13 @@ function chartFaults(
   result: ResultSet,
   stored: StoredSettings,
   order: "data" | "descending" | "ascending" | undefined,
+  drawn?: ReturnType<typeof reported>,
 ): string[] {
   const { marks, faults } = declaredMarks(drawing);
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
   // Drawn once, with Herceg's own account of what each mark left out.
-  const { svg, report, titles } = reported(drawing, SIZE);
+  const { svg, report, titles } = drawn ?? reported(drawing, SIZE);
   faults.push(...omissionFaults(drawing, report, result));
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);

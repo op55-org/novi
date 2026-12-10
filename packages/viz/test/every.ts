@@ -30,8 +30,8 @@ import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
-import { decoded } from "./omissions.ts";
-import { drawingFaults, MARKS_READ } from "./read.ts";
+import { decoded, reported } from "./omissions.ts";
+import { drawingFaults, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
 
 /** Said where a column a picker chose is gone, or cannot be used there. */
@@ -74,6 +74,12 @@ const said = new Set<string>();
 export interface SuiteOptions {
   /** Hold only these of the registry's visualizations to the suite. */
   only?: readonly string[];
+  /**
+   * Hold these of the built-in visualizations in this run, as one part of
+   * the whole suite run in several files (`PARTS`), so test workers share
+   * it; the built-in lists of unread and known faults apply.
+   */
+  part?: readonly string[];
   /**
    * The visualizations whose marks the suite cannot read from their
    * drawing, each with why; the built-in ones' are `UNREAD`.
@@ -691,9 +697,12 @@ export function examine(
   const failures: string[] = [];
   let drawn: Drawn;
   let markup: string;
+  let drawnChart: ReturnType<typeof reported> | undefined;
   try {
     drawn = drawWith(implementation, id, result, settings, staticContext(), stats);
-    markup = render(drawn.drawing, result, drawn.settings);
+    // A chart is drawn once, as `render` draws it, with Herceg's report.
+    drawnChart = drawn.drawing.kind === "chart" ? reported(drawn.drawing, SIZE) : undefined;
+    markup = drawnChart?.svg ?? render(drawn.drawing, result, drawn.settings);
     if (PRIVATE_KEY.test(readText(markup))) failures.push("a key is written as text");
   } catch (error) {
     for (const entry of staleSettings(error) ?? [])
@@ -705,14 +714,18 @@ export function examine(
   }
   for (const issue of drawn.issues) said.add(issue.source ?? issue.message);
   // What changes the reading is said in the export, in the notices' words.
-  if (drawsAsImage(drawn.drawing)) {
+  const notices = noticeTexts(drawn.notices);
+  if (notices.length > 0 && drawsAsImage(drawn.drawing)) {
     const exported = readText(drawingToSVG(drawn, result, staticContext()));
     for (const text of noticeTexts(drawn.notices)) {
       if (!exported.includes(text)) failures.push(`its export does not say "${text}"`);
     }
   }
   // A picture says what its drawing says, every row left out among it.
-  if (drawsAsPicture(drawn.drawing))
+  // Drawn whenever it says something, and with no settings, where a
+  // picture could say what its drawing does not.
+  const pictured = notices.length > 0 || Object.keys(settings).length === 0;
+  if (pictured && drawsAsPicture(drawn.drawing))
     failures.push(...pictureFaults(implementation, id, result, settings, drawn, stats));
   const { drawing } = drawn;
   if (drawing.truncated !== result.truncated) failures.push("cut short unsaid");
@@ -734,7 +747,7 @@ export function examine(
       }
     }),
   );
-  failures.push(...drawingFaults(drawing, result, settings, drawn.settings));
+  failures.push(...drawingFaults(drawing, result, settings, drawn.settings, drawnChart));
   return { faults: failures, drawn, shown: shownOf(drawing, markup), text: readText(markup) };
 }
 
@@ -922,6 +935,31 @@ const EXAMPLES = new WeakMap<
   Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]>
 >();
 
+/**
+ * The built-in visualizations in parts of about equal time, each held to
+ * the suite in a file of its own (`accounting*.test.ts`) so test workers
+ * share the run; `accounting.test.ts` holds that they are every one.
+ */
+export const PARTS: readonly (readonly string[])[] = [
+  ["area"],
+  ["bar"],
+  ["line", "combo"],
+  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map"],
+  [
+    "scatter",
+    "table",
+    "pivot",
+    "number",
+    "trend",
+    "gauge",
+    "progress",
+    "pie",
+    "funnel",
+    "treemap",
+    "sunburst",
+  ],
+];
+
 /** Describes the suite every visualization of a registry is held to (`SuiteOptions`). */
 export function describeEveryVisualization(
   registry: VisualizationRegistry,
@@ -930,9 +968,14 @@ export function describeEveryVisualization(
   const { only } = options;
   const unread = options.unread ?? UNREAD;
   const known = options.known ?? (only === undefined ? KNOWN : []);
+  const { part } = options;
   const definitions = registry
     .list()
-    .filter((definition) => only === undefined || only.includes(definition.id));
+    .filter(
+      (definition) =>
+        (only === undefined || only.includes(definition.id)) &&
+        (part === undefined || part.includes(definition.id)),
+    );
   const results = [...fixtureResults(), ...crossResults()];
 
   describe("every visualization, over every result it fits, with every setting worth trying", () => {
@@ -1002,7 +1045,7 @@ export function describeEveryVisualization(
         // Each is read in `notices.ts` before it ships.
         const known = new Set(NOTICES.map((entry) => entry.source));
         expect([...said].filter((source) => !known.has(source))).toEqual([]);
-        expect(said.size).toBeGreaterThan(20);
+        expect(said.size).toBeGreaterThan(part === undefined ? 20 : 0);
       });
 
       it("draws every result as its automatic choice", async () => {

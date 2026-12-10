@@ -35,17 +35,22 @@ export function reported(
   size: { width: number; height: number },
 ): { svg: string; report: OmissionReport | undefined; titles: string[] | undefined } {
   const options = { ...drawing.options, width: size.width, height: size.height };
-  try {
-    const { output, reports } = renderToSVG(options, { report: true, tooltip: "title" });
-    const titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
-      decoded(match[1] ?? ""),
-    );
-    const svg = output.replace(HIT_TARGET, "");
-    if (!svg.includes("<title>")) return { svg, report: reports[0], titles };
-  } catch {
-    // Herceg writes tooltips as titles for charts of bars, lines, and
-    // points only; any other chart is drawn without them.
-  }
+  // Herceg writes tooltips as titles for charts of bars, lines, points, and rules only.
+  const titled = drawing.options.marks.every((mark) =>
+    ["bar", "line", "point", "rule"].includes(String(specOf(mark)?.type)),
+  );
+  if (titled)
+    try {
+      const { output, reports } = renderToSVG(options, { report: true, tooltip: "title" });
+      const titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+        decoded(match[1] ?? ""),
+      );
+      const svg = output.replace(HIT_TARGET, "");
+      if (!svg.includes("<title>")) return { svg, report: reports[0], titles };
+    } catch {
+      // Herceg writes tooltips as titles for charts of bars, lines, and
+      // points only; any other chart is drawn without them.
+    }
   const { output, reports } = renderToSVG(options, { report: true });
   return { svg: output, report: reports[0], titles: undefined };
 }
