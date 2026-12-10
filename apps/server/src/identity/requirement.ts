@@ -2,6 +2,7 @@ import { NoviError, type SignInSettings } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { byBytes, sessions, signInProviders, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import {
   readCounter,
@@ -112,7 +113,7 @@ export async function updateSignInSettings(
   actor: Actor & { subject: UserSubject },
   input: { revision: number; required: boolean },
 ): Promise<SignInSettings> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // The same lock as turning providers off, so the last one cannot go as this is turned on.
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const current = await readSignInRequired(tx);

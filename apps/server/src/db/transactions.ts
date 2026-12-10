@@ -13,6 +13,12 @@ import { BUSY_MESSAGE, isTransientConflict } from "./errors.ts";
  * by the database, which gives one of them up; that one is run again from
  * the start, a bounded number of times, and then answered as a busy
  * moment, never as a failure of the server.
+ *
+ * Every transaction the server writes in is made here (a test holds the
+ * few made elsewhere to their reasons), so its work must be safe to run
+ * again: it changes nothing but through `tx`, which the database undid
+ * with the try it gave up (the release check of `database.ts`'s fence,
+ * and the audit event and snapshot of the change, among it).
  */
 
 /** How many times a transaction runs before its change is answered "try again". */

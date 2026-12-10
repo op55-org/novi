@@ -77,7 +77,7 @@ export async function createGroup(
   actor: Actor,
   input: { name: string; description?: string | null },
 ): Promise<GroupDetail> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const now = services.clock.now();
     const id = newId(now.getTime());
     try {
@@ -108,7 +108,7 @@ export async function updateGroup(
   id: string,
   changes: { name?: string; description?: string | null },
 ): Promise<GroupDetail> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await getGroup(tx, id);
     if (isBuiltIn(id) && changes.name !== undefined) {
       throw new NoviError("forbidden", "Built-in groups keep their names.");

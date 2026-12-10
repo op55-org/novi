@@ -249,7 +249,7 @@ export async function createDatasource(
   const { settings, secrets } = splitSecrets(driver.form, input.settings);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     try {
       await tx.insert(dataSources).values({
         id,
@@ -449,7 +449,7 @@ export async function deleteDatasource(
   id: string,
 ): Promise<void> {
   const current = await loadSource(services, id);
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await tx.delete(dataSources).where(eq(dataSources.id, id));
     await audit(services, tx, actor, {
       action: "datasource.delete",
@@ -593,7 +593,7 @@ export async function requestSync(
   id: string,
 ): Promise<SyncRequest> {
   await loadSource(services, id);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // The job already waiting can finish between the enqueue and the look: then enqueue again.
     for (let tries = 0; tries < 3; tries++) {
       const queued = await queueSync(services, tx, id);

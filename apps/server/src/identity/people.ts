@@ -289,7 +289,7 @@ export async function inviteUser(
   actor: Actor & { subject: { type: "user"; userId: string } },
   input: { email: string; name: string; groupIds?: string[]; attributes?: UserAttributes },
 ): Promise<{ user: UserDetail; invitation: OneTimeLink | null }> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // While single sign-on is required they need no link: a provider that joins their address does.
     const required = await readSignInRequired(tx);
     const { userId } = await insertUser(services, tx, {
@@ -545,7 +545,7 @@ export async function reinviteUser(
   actor: Actor & { subject: { type: "user"; userId: string } },
   id: string,
 ): Promise<OneTimeLink> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [user] = await tx.select().from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     if (user.passwordHash !== null) {
@@ -574,7 +574,7 @@ export async function passwordResetLink(
   actor: Actor & { subject: { type: "user"; userId: string } },
   id: string,
 ): Promise<OneTimeLink> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [user] = await tx.select().from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     if (!user.active) {
@@ -601,7 +601,7 @@ export async function signOutUserEverywhere(
   actor: Actor,
   id: string,
 ): Promise<void> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     await endUserSessions(tx, id);

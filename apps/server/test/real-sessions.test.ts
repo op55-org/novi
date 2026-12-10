@@ -18,7 +18,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { rowsOf } from "../src/db/database.ts";
-import { fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
+import { auditEvents, fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
 import {
   type FreshDatabase,
@@ -636,3 +636,108 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
     expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).name).toBe("Shop");
   });
 });
+
+describe.skipIf(!hasPostgres)(
+  `an administrator's write the database gives up ${ON_REAL_SESSIONS}`,
+  () => {
+    /**
+     * A server whose administrator renames a data source while the test's
+     * session holds what the rename needs; `before` prepares the database
+     * before the server opens its connections.
+     */
+    async function renaming(before: (session: TestSession, name: string) => Promise<void>) {
+      const database = await freshDatabase();
+      const session = await testSession(database.url);
+      await before(session, new URL(database.url).pathname.slice(1));
+      const server = await createTestServer({ database: await database.open({ poolSize: 4 }) });
+      const admin = await server.setupAdmin();
+      server.fake.password = "pw";
+      const source = await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Shop",
+          engine: "fake",
+          settings: { host: "h", database: "d", password: "pw" },
+          access: "query",
+        },
+      });
+      const rename = () =>
+        watch(
+          admin.call(datasourceRoutes.update, {
+            params: { id: source.id },
+            body: { name: "Shop orders", revision: source.revision },
+          }),
+        );
+      /** The audit events of the rename: one, whatever its tries. */
+      const renames = async () =>
+        (
+          await server.services.db
+            .select({ details: auditEvents.details })
+            .from(auditEvents)
+            .where(
+              and(eq(auditEvents.action, "datasource.update"), eq(auditEvents.entityId, source.id)),
+            )
+        ).length;
+      const read = () => admin.ok(datasourceRoutes.get, { params: { id: source.id } });
+      const end = async () => {
+        await session.end();
+        await server.stop();
+        await database.drop();
+      };
+      return { session, source, rename, renames, read, end };
+    }
+
+    it("runs a write given up in a deadlock again, and keeps one audit event of it", async () => {
+      const { session, source, rename, renames, read, end } = await renaming(async () => {});
+      try {
+        const before = await deadlocks(session);
+        // The test's session waits longest to look for a deadlock, so the rename is the one given up.
+        await session.query("set deadlock_timeout = '30s'");
+        await session.query("begin");
+        await session.query("select 1 from data_sources where id = $1 for update", [source.id]);
+        const renamed = rename();
+        // The rename holds the record of the schema's release (its fence) and waits for the source.
+        expect(await session.settledOrWaiting(renamed.settled, 1)).toBe(false);
+        // The session now waits for the rename: the database gives the rename up.
+        await session.query("select 1 from settings where key = 'schema-release' for update");
+        await session.query("commit");
+        const answer = await renamed.promise;
+        expect(answer.status).toBe(200);
+        expect((await read()).name).toBe("Shop orders");
+        expect(await renames()).toBe(1);
+        for (let look = 0; (await deadlocks(session)) === before && look < 50; look++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect(await deadlocks(session)).toBe(before + 1);
+      } finally {
+        await end();
+      }
+    });
+
+    it("runs a write given up for a serialization failure again, and keeps one audit event of it", async () => {
+      // Where transactions read at repeatable read by the database's default, a row changed
+      // after a transaction's first statement cannot be locked by it (`40001`).
+      const { session, source, rename, renames, read, end } = await renaming(
+        async (session, name) => {
+          await session.query(
+            `alter database "${name}" set default_transaction_isolation = 'repeatable read'`,
+          );
+        },
+      );
+      try {
+        await session.query("begin");
+        await session.query("update data_sources set description = 'Kept' where id = $1", [
+          source.id,
+        ]);
+        const renamed = rename();
+        expect(await session.settledOrWaiting(renamed.settled, 1)).toBe(false);
+        await session.query("commit");
+        const answer = await renamed.promise;
+        expect(answer.status).toBe(200);
+        expect(await read()).toMatchObject({ name: "Shop orders", description: "Kept" });
+        expect(await renames()).toBe(1);
+      } finally {
+        await end();
+      }
+    });
+  },
+);
