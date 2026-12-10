@@ -104,6 +104,7 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     needs: ["sql"],
   },
+  { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
     name: "content",
     script: "content.steps",

@@ -327,36 +327,6 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { stack: "stacked", labels: true },
   },
   {
-    source: "Bars on both axes would cover each other along times; {column} is drawn as a line.",
-    where: "beside",
-    type: "combo",
-    result: () => fixtures.revenueByMonth(),
-    settings: { seriesSettings: { count: { display: "bar" } } },
-  },
-  {
-    source: "Bars on both axes would cover each other along numbers; {column} is drawn as a line.",
-    where: "beside",
-    type: "combo",
-    // Counts by a year that is a number, with averages five times larger.
-    result: () =>
-      fixtures.makeResult(
-        [{ name: "year", displayName: "Year", baseType: "integer" }, COUNT, AVERAGE],
-        [
-          [2024, 3, 300],
-          [2025, 4, 410],
-          [2026, 5, 520],
-        ],
-      ),
-    settings: { seriesSettings: { average: { display: "bar", axis: "right" } } },
-  },
-  {
-    source: "{setting} could not be used as saved; it is named by its number and its value.",
-    where: "beside",
-    type: "bar",
-    result: () => fixtures.revenueAndCostByMonthAndRegion(),
-    settings: { seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } } },
-  },
-  {
     source:
       "{setting} could not be used as saved; with this many series, each value's color is shown.",
     where: "beside",

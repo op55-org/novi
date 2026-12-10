@@ -1,11 +1,24 @@
 import type { ResultSet } from "@novi/core";
-import { bar, heatmap, line, point, radar, renderToSVG, rule, table } from "herceg";
+import {
+  bar,
+  type ColumnInput,
+  encodedCategory,
+  heatmap,
+  line,
+  point,
+  radar,
+  renderToSVG,
+  rule,
+  table,
+  waterfall,
+} from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
   type BuildInput,
   type ChartDrawing,
+  type ColumnFilter,
   chartTable,
   type Drawing,
   drawWith,
@@ -171,6 +184,25 @@ describe("charts made to be wrong", () => {
     });
     expect(faultsOf(mutant, "bar", byMonth(), {})).toContain(
       "two bars of one place are drawn over each other",
+    );
+  });
+
+  it("one whose crowded bars cover their neighbours fails: only stacks may", async () => {
+    const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
+    const result = fixtures.ordersByWeekdayAndHour();
+    const mutant = await changed("row", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      if (spec === undefined) throw new Error("no bar mark");
+      // Bars wider than their places' gaps, which Herceg draws as asked.
+      const wide = bar(drawing.marks.bar?.table ?? input.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        width: { px: 8 },
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [wide] } };
+    });
+    expect(faultsOf(mutant, "row", result, settings)).toContain(
+      "two bars are drawn over each other",
     );
   });
 
@@ -723,6 +755,167 @@ describe("controls made to change nothing", () => {
     ).toContain("“order” is moved by no setting");
   });
 
+  it("a table that offers a title it draws nowhere fails: its title is moved by no setting", async () => {
+    const result = fixtures.ordersByStatus();
+    const own = await registry.load("table");
+    const faults = (implementation: VisualizationImplementation) =>
+      unmoved(
+        heldToSuite(implementation, "table", [{ name: "orders", result }], () => true).faults,
+      );
+    expect(faults(own)).not.toContain("“title” is moved by no setting");
+    const mutant: VisualizationImplementation = {
+      ...own,
+      panel: {
+        sections: [
+          ...own.panel.sections,
+          { title: "Title", controls: [{ kind: "text", key: "title", label: "Title" }] },
+        ],
+      },
+    };
+    expect(faults(mutant)).toContain("“title” is moved by no setting");
+  });
+
+  // A picker that offers a column its chart refuses there: each of the
+  // declarations taken off its picker, the suite chooses the column and
+  // the chart refuses it.
+  const offering = (panel: SettingsPanel, key: string, filter: ColumnFilter): SettingsPanel => ({
+    sections: panel.sections.map((section) => ({
+      ...section,
+      controls: section.controls.map((control) =>
+        control.kind === "column" && control.key === key
+          ? { ...control, accepts: filter }
+          : control,
+      ),
+    })),
+  });
+  const refusals = (implementation: VisualizationImplementation, id: string, result: ResultSet) =>
+    heldToSuite(implementation, id, [{ name: "result", result }], () => true).faults.map(
+      ({ fault }) => fault,
+    );
+  const stepsAndVisitors = () =>
+    fixtures.makeResult(
+      [
+        { name: "step", displayName: "Step", baseType: "string" },
+        {
+          name: "count",
+          displayName: "Count",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+        },
+        {
+          name: "visitors",
+          displayName: "Distinct values of Visitor",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: false,
+        },
+      ],
+      [
+        ["Visited", 120, 80],
+        ["Visited", 60, 50],
+        ["Added to cart", 40, 30],
+        ["Paid", 20, 15],
+      ],
+    );
+  it.each([
+    {
+      name: "bars along single times",
+      id: "bar",
+      key: "x",
+      filter: { role: "dimension" } satisfies ColumnFilter,
+      result: () => fixtures.rawOrders(40),
+      refused: /^Needs times grouped by a unit/,
+    },
+    {
+      name: "a grouping along which rows share places",
+      id: "row",
+      key: "x",
+      filter: { role: "dimension", grouped: true } satisfies ColumnFilter,
+      result: () => fixtures.rawOrders(40),
+      // Split by each row's own key, its bars are drawn over one another.
+      refused: /bars are drawn/,
+    },
+    {
+      name: "a radar of two spokes",
+      id: "radar",
+      key: "spokes",
+      filter: { role: "dimension", families: ["string", "boolean"] } satisfies ColumnFilter,
+      result: () =>
+        fixtures.makeResult(
+          [
+            { name: "team", displayName: "Team", baseType: "string" },
+            { name: "side", displayName: "Side", baseType: "string" },
+            {
+              name: "count",
+              displayName: "Count",
+              baseType: "integer",
+              kind: "aggregation",
+              additive: true,
+            },
+          ],
+          [
+            ["A", "Home", 3],
+            ["B", "Away", 5],
+            ["C", "Home", 4],
+            ["D", "Away", 6],
+          ],
+        ),
+      refused: /^A radar needs at least three spokes/,
+    },
+    {
+      name: "a funnel summing steps of a number that does not add up",
+      id: "funnel",
+      key: "value",
+      filter: { role: "measure", families: ["number"] } satisfies ColumnFilter,
+      result: stepsAndVisitors,
+      refused: /^Needs one row for each step/,
+    },
+  ])(
+    "a picker offering $name fails: the chart refuses or misdraws what it offered",
+    async (each) => {
+      const own = await registry.load(each.id);
+      const result = each.result();
+      expect(refusals(own, each.id, result).filter((fault) => each.refused.test(fault))).toEqual(
+        [],
+      );
+      const mutant: VisualizationImplementation = {
+        ...own,
+        panel: offering(own.panel, each.key, each.filter),
+      };
+      expect(refusals(mutant, each.id, result).some((fault) => each.refused.test(fault))).toBe(
+        true,
+      );
+    },
+  );
+
+  it("a combined chart that offers Show values it does not write fails: it is moved by no setting", async () => {
+    const result = fixtures.revenueByMonth();
+    const own = await registry.load("combo");
+    const faults = (implementation: VisualizationImplementation) =>
+      unmoved(
+        heldToSuite(implementation, "combo", [{ name: "months", result }], () => true).faults,
+      );
+    expect(faults(own)).not.toContain("“labels” is moved by no setting");
+    const mutant: VisualizationImplementation = {
+      ...own,
+      panel: {
+        sections: own.panel.sections.map((section) =>
+          section.title === "Display"
+            ? {
+                ...section,
+                controls: [
+                  ...section.controls,
+                  { kind: "toggle", key: "labels", label: "Show values" },
+                ],
+              }
+            : section,
+        ),
+      },
+    };
+    expect(faults(mutant)).toContain("“labels” is moved by no setting");
+  });
+
   it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
     const result = byTeam();
     const own = await registry.load("bar");
@@ -769,6 +962,33 @@ describe("drawings the reader once misread", () => {
   });
 });
 
+describe("a gap made to be counted", () => {
+  it("a line that hands Herceg its missing value as a row to count fails: Herceg says what Novi does not", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), summed("count")],
+      [
+        ["A", 3],
+        ["B", null],
+        ["C", 6],
+      ],
+    );
+    const own = await registry.load("line");
+    expect(faultsOf(own, "line", result, {})).toEqual([]);
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      const marks = drawing.options.marks.map((mark) =>
+        specOf(mark)?.id === "line"
+          ? line(input.table, { id: "line", x: "team", y: "count" })
+          : mark,
+      );
+      return { ...drawing, options: { ...drawing.options, marks } };
+    });
+    expect(faultsOf(mutant, "line", result, {})).toContainEqual(
+      expect.stringMatching(/^Herceg says 1 rows of line with no count are not drawn/),
+    );
+  });
+});
+
 describe("clicks made to be wrong", () => {
   it("bars whose clicks stand for nothing fail: a drawn mark's click must stand for its rows", async () => {
     const mutant = await changed("bar", (input, build) => {
@@ -796,6 +1016,27 @@ describe("clicks made to be wrong", () => {
     // A's names no count; B's and C's name another team.
     expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual([
       expect.stringMatching(/^3 clicks on bar stand for other rows than they are drawn from/),
+    ]);
+  });
+
+  it("points that stand for their groupings of names alone fail: a point stands for its row", async () => {
+    const result = fixtures.ordersByTotalBins();
+    const own = await registry.load("scatter");
+    const clicks = (faults: readonly string[]) =>
+      faults.filter((fault) => /clicks on points/.test(fault));
+    expect(clicks(faultsOf(own, "scatter", result, {}))).toEqual([]);
+    // Its points named by the groupings of names the result has: none here.
+    const mutant = await changed("scatter", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.points;
+      if (info === undefined) throw new Error("no points");
+      const names = input.result.columns
+        .filter((column) => column.kind === "breakout" && column.baseType === "string")
+        .map((column) => column.name);
+      return { ...drawing, marks: { points: { ...info, dimensions: names } } };
+    });
+    expect(clicks(faultsOf(mutant, "scatter", result, {}))).toEqual([
+      expect.stringMatching(/^\d+ clicks on points stand for nothing$/),
     ]);
   });
 });
@@ -928,9 +1169,114 @@ describe("the new kinds of drawing made to be wrong", () => {
   });
 });
 
-describe("pairs Herceg names alike", () => {
-  it("fail: Sum by “Total, North” and Sum, Total by North are colored by one name", async () => {
-    const result = fixtures.makeResult(
+describe("a tooltip made to be wrong", () => {
+  it("one that writes a value as its axis shortens it fails: the tooltip names no row's value", async () => {
+    const result = fixtures.checkoutFunnel();
+    expect(faultsOf(await registry.load("bar"), "bar", result, {})).toEqual([]);
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      // The measure's own format left out: its tooltips take the axis' "48.2K".
+      const fields = ((drawing.options.fields ?? []) as FieldRule[]).filter(
+        (rule) => !(rule.format !== undefined && "roundingPriority" in Object(rule.format)),
+      );
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(faultsOf(mutant, "bar", result, {})).toContainEqual(
+      expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),
+    );
+  });
+
+  it.each(["pie", "funnel", "heatmap"])(
+    "a %s whose tooltips round its values fails: they name no part's value",
+    async (type) => {
+      const result =
+        type === "heatmap"
+          ? fixtures.revenueAndCostByMonthAndRegion()
+          : fixtures.revenueByCategory();
+      expect(faultsOf(await registry.load(type), type, result, {})).toEqual([]);
+      const mutant = await changed(type, (input, build) => {
+        const drawing = chart(build(input));
+        const fields = [
+          ...((drawing.options.fields ?? []) as FieldRule[]),
+          { match: "sum_total", format: { maximumFractionDigits: 0 } },
+        ];
+        return { ...drawing, options: { ...drawing.options, fields } };
+      });
+      expect(faultsOf(mutant, type, result, {})).toContainEqual(
+        expect.stringMatching(/^\d+ tooltips say what no row is/),
+      );
+    },
+  );
+});
+
+describe("a waterfall made to be wrong", () => {
+  it("one that walks its steps in another order than the result's fails: its totals are no row's", async () => {
+    const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");
+    const result = profitBridge();
+    const settings = { labels: "total" };
+    expect(faultsOf(await registry.load("waterfall"), "waterfall", result, settings)).toEqual([]);
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const x = drawing.options.x;
+      if (x === undefined || !("domain" in x) || !Array.isArray(x.domain)) {
+        throw new Error("no steps in order");
+      }
+      const steps = x.domain.map(String);
+      // The last step first, the added total kept last.
+      const reordered = [steps.at(-2) ?? "", ...steps.slice(0, -2), steps.at(-1) ?? ""];
+      return { ...drawing, options: { ...drawing.options, x: { ...x, domain: reordered } } };
+    });
+    expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
+      expect.stringMatching(/^it writes .* on its marks, which is no value of its rows$/),
+    );
+  });
+});
+
+describe("a waterfall whose steps start at zero", () => {
+  it("fails: its steps do not reach from the total before them", async () => {
+    const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");
+    const result = profitBridge();
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.waterfall;
+      if (spec === undefined || info === undefined) throw new Error("no waterfall mark");
+      const measure = String(spec.measure);
+      // Every step a reset: each drawn from zero to its own amount.
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of [String(spec.x), String(spec.y)]) {
+        columns[name] =
+          info.table.kind(name) === "category"
+            ? encodedCategory(Int32Array.from(info.table.categories(name).codes), [
+                ...info.table.categories(name).dictionary,
+              ])
+            : Float64Array.from(info.table.numbers(name));
+      }
+      const { codes } = info.table.categories(measure);
+      columns[measure] = encodedCategory(
+        Int32Array.from(codes, () => 0),
+        ["absolute"],
+      );
+      const rows = table(columns);
+      const mark = waterfall(rows, {
+        ...(spec as unknown as Parameters<typeof waterfall>[1]),
+      });
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [mark] },
+        marks: { waterfall: { ...info, table: rows } },
+      };
+    });
+    expect(faultsOf(mutant, "waterfall", result, { closing: "none" })).toContainEqual(
+      expect.stringMatching(/steps do not reach from the total before them/),
+    );
+  });
+});
+
+describe("pairs whose written names are one", () => {
+  // Sum by “total, North” and “Sum, total” by North are both written “sum, total, North”.
+  const result = () =>
+    fixtures.makeResult(
       [named("team"), named("region"), summed("sum"), summed("sum, total")],
       [
         ["A", "total, North", 1, 2],
@@ -939,14 +1285,81 @@ describe("pairs Herceg names alike", () => {
         ["B", "North", 7, 8],
       ],
     );
-    const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
-    expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toContain(
-      "two pairs of bar are both named “sum, total, North” where Herceg colors them",
+  const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
+
+  it("pass: the color scale names each pair by its parts", async () => {
+    expect(faultsOf(await registry.load("bar"), "bar", result(), settings)).toEqual([]);
+  });
+
+  it("fail where the scale names them by their written names, which color no pair", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const scale = drawing.options.scales?.color;
+      if (scale === undefined || !("map" in scale) || !Array.isArray(scale.map)) {
+        throw new Error("no scale of pairs");
+      }
+      const written = (value: unknown) =>
+        typeof value === "object" && value !== null && "field" in value && "value" in value
+          ? `${String(value.field)}, ${String(value.value)}`
+          : String(value);
+      const map: Record<string, string> = {};
+      for (const [value, color] of scale.map) map[written(value)] = String(color);
+      const color = { type: "ordinal" as const, domain: Object.keys(map), map };
+      return { ...drawing, options: { ...drawing.options, scales: { color } } };
+    });
+    expect(faultsOf(mutant, "bar", result(), settings)).toContain(
+      "4 pairs of bar are not in its color scale by their parts",
     );
   });
 });
 
 describe("charts made to be wrong when small", () => {
+  it("a scatter that asks for a tick at every whole number fails in the smallest card: its numbers meet", async () => {
+    // Quantities from 101 to 113 against their totals: at a tick each, the
+    // axis writes thirteen numbers of three digits across 200 pixels.
+    const result = fixtures.makeResult(
+      [
+        { name: "quantity", displayName: "Quantity", baseType: "integer", kind: "aggregation" },
+        { name: "total", displayName: "Total", baseType: "integer", kind: "aggregation" },
+      ],
+      Array.from({ length: 13 }, (_, index) => [101 + index, (index * 7) % 13]),
+    );
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("scatter");
+    const drawing = chart(drawWith(own, "scatter", result, {}, context).drawing);
+    expect(smallFaults("scatter", drawing, result, {}, size)).toEqual([]);
+    const x = drawing.options.x ?? {};
+    const crowded: ChartDrawing = {
+      ...drawing,
+      options: { ...drawing.options, x: { ...x, ticks: { every: 1 } } },
+    };
+    expect(smallFaults("scatter", crowded, result, {}, size)).toContainEqual(
+      expect.stringMatching(/^“\d+” is written over “\d+”$/),
+    );
+  });
+
+  it("a scatter's axis of whole numbers ticks at whole numbers only", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "quantity", displayName: "Quantity", baseType: "integer", kind: "aggregation" },
+        { name: "total", displayName: "Total", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [1, 3],
+        [2, 5],
+        [5, 4],
+      ],
+    );
+    const drawing = chart(
+      drawWith(await registry.load("scatter"), "scatter", result, {}, staticContext()).drawing,
+    );
+    const svg = renderToSVG({ ...drawing.options, width: 640, height: 360 });
+    const numbers = readDrawing(svg).labels.map((label) => label.text);
+    expect(numbers.filter((text) => /^\d+$/.test(text)).length).toBeGreaterThan(2);
+    expect(numbers.filter((text) => /\.\d/.test(text))).toEqual([]);
+  });
+
   it("a line that drops its legend on a phone fails: its series are named nowhere", async () => {
     const result = byTeamAndRegion();
     const size = SMALL[0];
@@ -957,7 +1370,52 @@ describe("charts made to be wrong when small", () => {
     expect(smallFaults("line", drawing, result, settings, size)).toEqual([]);
     const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
     expect(smallFaults("line", dropped, result, settings, size)).toEqual([
-      "2 of 2 series are named nowhere (East)",
+      expect.stringMatching(
+        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of 260 pixels$/,
+      ),
     ]);
+  });
+
+  it("a row chart that names its goal among its values in the smallest card fails: the words meet", async () => {
+    const result = fixtures.revenueByCategory();
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const settings = { goal: 265537.5 };
+    const drawing = chart(
+      drawWith(await registry.load("row"), "row", result, settings, context).drawing,
+    );
+    expect(smallFaults("row", drawing, result, settings, size)).toEqual([]);
+    const marks = drawing.options.marks.map((mark) =>
+      specOf(mark)?.id === "goal"
+        ? rule({
+            id: "goal",
+            x: settings.goal,
+            dash: "--",
+            pick: false,
+            label: { text: "Goal", place: { attachment: "start" } },
+          })
+        : mark,
+    );
+    const named: ChartDrawing = { ...drawing, options: { ...drawing.options, marks } };
+    expect(smallFaults("row", named, result, settings, size)).toContainEqual(
+      expect.stringMatching(/is written over “Goal”$/),
+    );
+  });
+
+  it("a row chart that keeps a legend of eight pairs in the smallest card fails: it takes the plot's room", async () => {
+    const result = fixtures.revenueByCategoryAndStatus();
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("row");
+    const drawing = chart(drawWith(own, "row", result, {}, context).drawing);
+    expect(drawing.series.length).toBe(8);
+    expect(smallFaults("row", drawing, result, {}, size)).toEqual([]);
+    const kept: ChartDrawing = {
+      ...drawing,
+      options: { ...drawing.options, legend: { place: { side: "top" } } },
+    };
+    expect(smallFaults("row", kept, result, {}, size)).toContainEqual(
+      expect.stringMatching(/^its legend takes \d+ of 160 pixels$/),
+    );
   });
 });

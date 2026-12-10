@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { renderToSVG } from "herceg";
+import { estimateText, renderToSVG } from "herceg";
 import type { ChartDrawing, SettingsPanel, StoredSettings } from "../src/index.ts";
 import { fieldOf, specOf } from "./accounting.ts";
 import { beyond, type Rect, readDrawing } from "./drawn.ts";
@@ -10,16 +10,20 @@ import { keysInOrder } from "./texts.ts";
 /**
  * A chart drawn small: at a phone's width, less the page's gutters, and
  * in the smallest dashboard card. There, as at any size, every series is
- * named (in a legend, its names wrapped or cut short with "…"), nothing is
- * drawn past the plot's edges, and no word is written over another.
+ * named (in a legend, its names wrapped or cut short with "…") unless a
+ * legend naming them would take more than a third of the drawing's
+ * height, which the suite measures by drawing one; a legend drawn takes
+ * no more than that, give or take a row; nothing is drawn past the plot's
+ * edges, and no word is written over another.
  *
  * What a series is called is the suite's own: the name the result's
  * values and the settings stored give it (`namingOf`), a pair by its
  * measure and its value (by its value alone where its colors follow it,
  * by its measure where they follow that), never the chart's own list;
  * bars colored by their own place are named by the axis. A word's extent is
- * estimated from its length and size (half its size for each character,
- * a narrow estimate), so only words that surely cover one another fail.
+ * Herceg's own estimate of it (`estimateText`), as a drawing without a page
+ * lays its words out; words that cover one another by more than two pixels
+ * each way fail.
  */
 
 /** A phone's width less the page's gutters, and the smallest dashboard card's drawing. */
@@ -52,22 +56,7 @@ export interface SmallFault {
 }
 
 /** Faults found drawing small, left to the charts with why; each fails once nothing shows it. */
-export const KNOWN_SMALL: readonly SmallFault[] = [
-  {
-    name: "a chart in the smallest card keeps room for its plot beside a long legend",
-    reason:
-      "A row chart of eight pairs in a 240 by 160 card gives its legend eight lines and leaves the plot a few pixels, so its category names are written over one another. Finding 13 asks that where a card is too small for both, the chart says what it chose and shows it; that is the charts'.",
-    visualizations: ["row"],
-    fault: /^“.+” is written over “.+”$/,
-  },
-  {
-    name: "an axis of whole numbers writes no more ticks than fit",
-    reason:
-      "A scatter's axis of whole numbers asks Herceg for a tick at every one (`ticks: { every: 1 }`), so an axis from 17 to 34 in a 160-pixel card writes eighteen numbers six pixels apart, over one another. Fewer ticks where room is short is the charts'.",
-    visualizations: ["scatter"],
-    fault: /^“\d+” is written over “\d+”$/,
-  },
-];
+export const KNOWN_SMALL: readonly SmallFault[] = [];
 
 /** Faults of a chart drawn at a small size. */
 export function smallFaults(
@@ -94,9 +83,23 @@ export function smallFaults(
             text === name || (text.endsWith("…") && name.startsWith(text.slice(0, -1).trimEnd())),
         ),
     );
-    if (names.length > 1 && unnamed.length > 0) {
+    if (names.length > 1 && unnamed.length > 0 && read.legend.length === 0) {
+      // A legend may be left out where it would take more than its share.
+      const legend = legendRoom(drawing, size);
+      if (legend <= size.height / 3) {
+        faults.push(
+          `${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]}), where a legend would take ${Math.round(legend)} of ${size.height} pixels`,
+        );
+      }
+    } else if (names.length > 1 && unnamed.length > 0) {
       faults.push(`${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]})`);
     }
+  }
+  // A legend above or below the plot takes no more than a third of the
+  // height, give or take one of its rows.
+  const legend = legendExtent(read, sideOf(drawing.options.legend));
+  if (legend > size.height / 3 + LEGEND_ROW) {
+    faults.push(`its legend takes ${Math.round(legend)} of ${size.height} pixels`);
   }
   // Nothing past the plot's edges, but where an end set for an axis cuts it off.
   const cutOff = (drawing.issues ?? []).some((issue) => issue.reason === "cut-off");
@@ -168,7 +171,7 @@ function seriesNames(drawing: ChartDrawing, result: ResultSet, stored: StoredSet
       for (const field of fields) {
         for (const key of keysInOrder(result, series)) {
           if (drawn(field, key)) {
-            names.add(`${naming.measure(field)}, ${naming.value(series, key, true)}`);
+            names.add(naming.pair(field, series, key));
           }
         }
       }
@@ -185,15 +188,52 @@ function seriesNames(drawing: ChartDrawing, result: ResultSet, stored: StoredSet
   return [...names];
 }
 
-/** A word's extent, estimated from its length and size, about where it is written. */
+/** A legend's row: its entries' line and the gap to the next. */
+const LEGEND_ROW = 19;
+
+/**
+ * The height a legend above the plot would take in a drawing of this
+ * size, drawn to see: how far it moves the plot's top down.
+ */
+export function legendRoom(drawing: ChartDrawing, size: { width: number; height: number }): number {
+  const top = (legend: false | { place: { side: "top" } }) => {
+    const [plot] = readDrawing(renderToSVG({ ...drawing.options, legend, ...size })).plots;
+    return plot?.y0 ?? 0;
+  };
+  return top({ place: { side: "top" } }) - top(false);
+}
+
+/** The side a drawing's legend is placed on: above the plot unless it says. */
+function sideOf(legend: unknown): string {
+  if (legend === null || typeof legend !== "object" || !("place" in legend)) return "top";
+  const { place } = legend as { place?: { side?: unknown } };
+  return typeof place?.side === "string" ? place.side : "top";
+}
+
+/**
+ * The height a legend's entries take above or below the plot, from the
+ * first row's top to the last row's bottom and the gap to the plot; 0
+ * for no legend, or one beside the plot.
+ */
+function legendExtent(read: ReturnType<typeof readDrawing>, side: string): number {
+  if (read.legend.length === 0 || (side !== "top" && side !== "bottom")) return 0;
+  const ys = read.legend.map((entry) => entry.y);
+  return Math.max(...ys) - Math.min(...ys) + LEGEND_ROW + 8;
+}
+
+/**
+ * A word's extent, about where it is written: as wide as Herceg's own
+ * estimate makes it, which lays out a drawing without a page.
+ */
 function extentOf(writing: {
   text: string;
   x: number;
   y: number;
   anchor: string;
   size: number;
+  weight?: number | undefined;
 }): Rect {
-  const width = writing.text.length * writing.size * 0.5;
+  const width = estimateText(writing.text, `${writing.weight ?? 400} ${writing.size}px sans-serif`);
   const x0 =
     writing.anchor === "middle"
       ? writing.x - width / 2

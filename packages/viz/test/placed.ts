@@ -12,6 +12,7 @@ import {
   fieldRules,
   type HercegTable,
   type MarkInfo,
+  pairKey,
   pairOf,
   type StoredSettings,
 } from "../src/index.ts";
@@ -103,6 +104,12 @@ export interface Naming {
   measure(name: string, series?: boolean): string;
   /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
   written(field: string, value: number): string;
+  /**
+   * A pair of a measure and a value of the grouping `series`: its own
+   * title, else its measure's name and its value's, joined as Novi joins
+   * them ("Revenue, North").
+   */
+  pair(measure: string, series: string, key: string): string;
 }
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
@@ -132,6 +139,12 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
         name
       );
     },
+    pair(measure, series, key) {
+      return (
+        seriesTitle(stored, pairKey(measure, key)) ??
+        `${this.measure(measure)}, ${this.value(series, key, true)}`
+      );
+    },
     written(field, value) {
       const column = columnNamed(result.columns, field);
       const kind = column === undefined ? "number" : fieldKind(column);
@@ -158,16 +171,144 @@ export function valueFields(spec: Spec): string[] {
   return fieldsOf(spec, spec.orient === "y" ? "x" : "y");
 }
 
-/** A chart's color scale: its colors by key, and the keys in its order (the legend's). */
-function colorScaleOf(options: ChartConfig): { map: Record<string, string>; order: string[] } {
-  const scale = options.scales?.color;
-  const map: Record<string, string> = {};
-  const own = scale && "map" in scale && scale.map ? scale.map : {};
-  for (const [key, color] of Object.entries(own)) {
-    if (typeof color === "string") map[key] = color.toLowerCase();
+/** Whether a mark stacks its values. */
+export function stacks(spec: Spec): boolean {
+  return spec.stack !== undefined && spec.stack !== false && spec.stack !== null;
+}
+
+/**
+ * The bars a mark stands side by side at each place: one for each value
+ * field of each series, one where a series only colors whole bars.
+ */
+export function slotsOf({ spec, table }: DataMark): number {
+  if (stacks(spec)) return 1;
+  const series = spec.series === false ? undefined : seriesField(spec);
+  let values = 1;
+  if (series !== undefined) {
+    try {
+      values = Math.max(1, new Set(table.categories(series).codes).size);
+    } catch {
+      values = 1;
+    }
   }
-  const domain = scale && "domain" in scale && Array.isArray(scale.domain) ? scale.domain : [];
-  return { map, order: domain.map(String) };
+  return values * Math.max(1, valueFields(spec).length);
+}
+
+/**
+ * Where unstacked bars along a number or time axis stand where their
+ * places crowd, by Herceg's guide ("Marks", Bars: crowded positions) at
+ * one device pixel to a CSS pixel, as static exports draw. Places are cut
+ * into runs where neighbours stand more than two columns apart; a run is
+ * crowded where its group of `slots` bars (80% of the smallest gap beside
+ * it, from 2 to 64 pixels) would reach past the midpoint to a neighbour or
+ * give a bar under a pixel. A crowded run is drawn in columns a pixel a
+ * slot wide, from the first whole pixel at or past `start` to `end`, the
+ * plot's edges along the axis; each place stands in the column holding
+ * its pixel (one past the last column in the last), read to the tenth of
+ * a pixel SVG writes: either column where it reads at their edge.
+ * Undefined for a place standing apart.
+ */
+export function crowdedColumn(
+  pixels: readonly number[],
+  slots: number,
+  start: number,
+  end: number,
+): (pixel: number) => { column: number; from: number; to: number } | undefined {
+  const width = Math.max(1, slots);
+  const origin = Math.ceil(start - 1e-6);
+  const count = Math.max(1, Math.floor((end - origin) / width + 1e-6));
+  const sorted = [...pixels].sort((a, b) => a - b);
+  const runs: { low: number; high: number; group: number; crowded: boolean }[] = [];
+  let low = Number.NaN;
+  let smallest = Number.POSITIVE_INFINITY;
+  const close = (high: number, after: number) => {
+    const gap = Math.min(smallest, after);
+    const group = Math.max(2, Math.min(64, gap * 0.8));
+    const bar = slots > 1 ? (group / slots) * 0.9 : group;
+    runs.push({ low, high, group, crowded: !(group <= gap + 1e-9 && bar >= 1 - 1e-9) });
+  };
+  sorted.forEach((pixel, index) => {
+    const previous = sorted[index - 1];
+    if (previous === undefined) {
+      low = pixel;
+      return;
+    }
+    const between = pixel - previous;
+    if (between > 2 * width) {
+      close(previous, between);
+      low = pixel;
+      smallest = between;
+    } else smallest = Math.min(smallest, between);
+  });
+  const last = sorted[sorted.length - 1];
+  if (last !== undefined) close(last, Number.POSITIVE_INFINITY);
+  // A run standing apart whose groups would reach the columns of a
+  // crowded neighbour is drawn in columns too, as long as any does.
+  const columnAt = (pixel: number) =>
+    Math.min(count - 1, Math.max(0, Math.floor((pixel - origin) / width)));
+  const reaches = (own: (typeof runs)[number], other: (typeof runs)[number]) => {
+    const half = own.group / 2 + 0.1;
+    const left = origin + columnAt(other.low) * width;
+    const right = origin + (columnAt(other.high) + 1) * width;
+    return own.low - half < right - 1e-9 && own.high + half > left + 1e-9;
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    runs.forEach((run, index) => {
+      if (run.crowded) return;
+      const before = runs[index - 1];
+      const after = runs[index + 1];
+      if ((before?.crowded && reaches(run, before)) || (after?.crowded && reaches(run, after))) {
+        run.crowded = true;
+        changed = true;
+      }
+    });
+  }
+  return (pixel) => {
+    const run = runs.find((one) => one.low - 1e-6 <= pixel && pixel <= one.high + 1e-6);
+    if (run === undefined || !run.crowded) return undefined;
+    const column = columnAt(pixel);
+    const first = columnAt(pixel - 0.05);
+    const last = columnAt(pixel + 0.05);
+    return { column, from: origin + first * width, to: origin + (last + 1) * width };
+  };
+}
+
+/**
+ * A scale's value as the suite keys it: a category by its text, a pair by
+ * its parts as Novi stores them (`pairKey`), as Herceg tells them apart:
+ * the category "a, b" is no pair's.
+ */
+function scaleKey(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (value === null) return EMPTY;
+  if (typeof value === "object" && "field" in value && "value" in value) {
+    const { field, value: part } = value;
+    return typeof field === "string"
+      ? pairKey(field, part === null ? EMPTY : String(part))
+      : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * A chart's color scale: its colors by key (`scaleKey`), from a map of
+ * categories or a list of entries, and the keys in its order (the legend's).
+ */
+export function colorScaleOf(options: ChartConfig): { map: Map<string, string>; order: string[] } {
+  const scale = options.scales?.color;
+  const map = new Map<string, string>();
+  const own = scale && "map" in scale && scale.map ? scale.map : {};
+  const entries: readonly (readonly [unknown, unknown])[] = Array.isArray(own)
+    ? own
+    : Object.entries(own);
+  for (const [value, color] of entries) {
+    const key = scaleKey(value);
+    if (key !== undefined && typeof color === "string") map.set(key, color.toLowerCase());
+  }
+  const domain: readonly unknown[] =
+    scale && "domain" in scale && Array.isArray(scale.domain) ? scale.domain : [];
+  return { map, order: domain.flatMap((value) => scaleKey(value) ?? []) };
 }
 
 /**
@@ -187,11 +328,11 @@ export function colorOf(
   const { map } = colorScaleOf(options);
   const series = seriesField(spec);
   if (series !== undefined && !hasColumn(result, series)) return undefined;
-  if (series === undefined) return map[field];
+  if (series === undefined) return map.get(field);
   const key = keyOf(rowValue(result, series, row));
   // A pair of a value field and a series value is looked up by both
-  // ("revenue, North"), unless its colors follow its series value.
-  return map[pairedBy(spec) === "pair" ? `${field}, ${key}` : key];
+  // parts, unless its colors follow its series value.
+  return map.get(pairedBy(spec) === "pair" ? pairKey(field, key) : key);
 }
 
 /**
@@ -271,7 +412,7 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
           ? keyOf(rowValue(result, series, row))
           : undefined;
       const layer =
-        key === undefined ? index : order.indexOf(paired === "pair" ? `${field}, ${key}` : key);
+        key === undefined ? index : order.indexOf(paired === "pair" ? pairKey(field, key) : key);
       out.push({
         row,
         field,
@@ -328,6 +469,7 @@ export function barsByPlace<B extends Rect>(
   keys: ReadonlySet<string>,
   naming: Naming,
   pixels?: ReadonlyMap<string, number>,
+  slots = 1,
 ): Map<string, B[]> | undefined {
   const horizontal = mark.spec.orient === "y";
   const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
@@ -353,6 +495,37 @@ export function barsByPlace<B extends Rect>(
     // nearest. Closer places share pixels, and are split by gaps.
     const at = [...keys].map((key) => ({ key, at: pixels?.get(key) }));
     const spots = at.flatMap((one) => (one.at === undefined ? [] : [one.at])).sort((a, b) => a - b);
+    // Crowded places stand in the columns holding them: each bar at the
+    // place whose column it is in, while no column holds two places.
+    const plot = read.plots[0];
+    const columnOf =
+      plot !== undefined && spots.length === keys.size && !stacks(mark.spec)
+        ? crowdedColumn(
+            spots,
+            slots,
+            horizontal ? plot.y0 : plot.x0,
+            horizontal ? plot.y1 : plot.x1,
+          )
+        : undefined;
+    const columns = at.flatMap(({ key, at: pixel }) => {
+      const own = pixel === undefined ? undefined : columnOf?.(pixel);
+      return own === undefined || pixel === undefined ? [] : [{ key, pixel, ...own }];
+    });
+    if (columns.length > 0) {
+      if (new Set(columns.map((one) => one.column)).size < columns.length) return undefined;
+      const centers = at.flatMap(({ key, at: pixel }) =>
+        pixel === undefined || columns.some((one) => one.key === key) ? [] : [{ key, at: pixel }],
+      );
+      for (const box of boxes) {
+        const middle = horizontal ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2;
+        const held = columns
+          .filter((one) => one.from - 0.05 <= middle && middle <= one.to + 0.05)
+          .sort((a, b) => Math.abs(a.pixel - middle) - Math.abs(b.pixel - middle))[0];
+        if (held !== undefined) add(held.key, box);
+        else if (centers.length > 0) add(nearest(centers, box), box);
+      }
+      return out;
+    }
     const apart = spots.slice(1).every((spot, index) => spot - (spots[index] ?? 0) >= 4);
     if (at.every((one) => one.at !== undefined) && at.length > 0 && apart) {
       const centers = at.map(({ key, at: pixel }) => ({ key, at: pixel ?? 0 }));
@@ -503,7 +676,7 @@ export function legendFaults(
     const pair = pairOf(key);
     const expected =
       pair !== undefined && field !== undefined && hasColumn(result, field)
-        ? `${naming.measure(pair.measure)}, ${naming.value(field, pair.value, true)}`
+        ? naming.pair(pair.measure, field, pair.value)
         : measures.has(key) && hasColumn(result, key)
           ? naming.measure(key)
           : field !== undefined && hasColumn(result, field)
@@ -621,4 +794,43 @@ export function withHiddenAxesRead(
             );
     },
   };
+}
+
+/**
+ * The roles of a waterfall's steps, along the result's rows in their
+ * order, by the suite's own reading: of a column of the result where the
+ * mark reads one, else as Novi's settings stored say (the first step a
+ * starting balance with `opening`, the last the total with `closing:
+ * "last"`, every other step relative), with a total the mark adds at the
+ * end unless `closing` is "last" or "none". A row with no time or number
+ * for its step has no step, and no role.
+ */
+export function waterfallRoles(
+  spec: Spec,
+  result: ResultSet,
+  stored: StoredSettings,
+): { roles: (string | undefined)[]; added: boolean } {
+  const x = fieldOf(spec, "x");
+  const measure = fieldOf(spec, "measure");
+  const closing = typeof stored.closing === "string" ? stored.closing : "added";
+  const column = x === undefined ? undefined : columnNamed(result.columns, x);
+  const named = column === undefined || fieldKind(column) === "category";
+  const steps: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    if (named || (x !== undefined && rowValue(result, x, row) !== null)) steps.push(row);
+  }
+  const first = steps[0];
+  const last = steps.at(-1);
+  const roles: (string | undefined)[] = Array.from({ length: result.rowCount }, () => undefined);
+  for (const row of steps) {
+    if (measure !== undefined && hasColumn(result, measure)) {
+      const value = rowValue(result, measure, row);
+      roles[row] = value === null ? undefined : String(value);
+    } else if (measure === undefined) roles[row] = "relative";
+    else if (closing === "last" && row === last) roles[row] = "total";
+    else if (stored.opening === true && row === first) roles[row] = "absolute";
+    else roles[row] = "relative";
+  }
+  const added = measure !== undefined && !hasColumn(result, measure) && closing === "added";
+  return { roles, added };
 }

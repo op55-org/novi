@@ -1,6 +1,12 @@
 import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
-import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
+import {
+  axisFormats,
+  axisTitle,
+  baseOptions,
+  requireColumn,
+  valueAxisFormat,
+} from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
@@ -182,14 +188,15 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         fillOpacity: 0.9,
       });
     }
-    const xFormat = valueAxisFormat([x], settings.columns, stats);
+    const xFormats = axisFormats(valueAxisFormat([x], settings.columns, stats), [x], input.fields);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
+      fields: [...input.fields, ...xFormats.fields],
       marks: [mark],
       legend: false,
       x: {
         ...axisTitle(settings.xTitle, context),
-        ...(xFormat ? { format: xFormat } : {}),
+        ...xFormats.axis,
       },
       y: axisTitle(settings.yTitle, context),
     };

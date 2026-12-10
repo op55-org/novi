@@ -148,7 +148,7 @@ describe("a stack's period alone between periods with no rows", () => {
     const read = readDrawing(render(drawing, shown));
     const plot = read.plots[0];
     if (!plot) throw new Error("no plot");
-    const march = read.labels.find((label) => label.text === "Mar 2026")?.x ?? Number.NaN;
+    const march = read.labels.find((label) => label.text === "Mar")?.x ?? Number.NaN;
     const marks = read.runs.filter((run) => run.points.every(([x]) => Math.abs(x - march) < 1));
     // One for each layer: A's top at 30, B's at 70.
     expect(marks).toHaveLength(2);
@@ -270,8 +270,7 @@ describe("an area's period alone between periods with no rows", () => {
     const drawn = await draw("area", shown);
     expect(drawn.settings).toMatchObject({ markers: true });
     const svg = render(drawn.drawing, shown);
-    const march =
-      readDrawing(svg).labels.find((label) => label.text === "Mar 2026")?.x ?? Number.NaN;
+    const march = readDrawing(svg).labels.find((label) => label.text === "Mar")?.x ?? Number.NaN;
     const dots = markers(svg);
     expect(dots).toHaveLength(3);
     expect(dots.filter((dot) => Math.abs(dot.x - march) < 1 && dot.r >= 3)).toHaveLength(1);

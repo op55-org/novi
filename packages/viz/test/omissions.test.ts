@@ -12,14 +12,6 @@ import { SIZE } from "./read.ts";
  * to Herceg's report (`omissions.ts`).
  */
 export const UNREPORTED: Readonly<Record<string, string>> = {
-  histogram:
-    "A histogram's bins summarize rows: the suite's rule (a row with a number, and a weight of zero or more, is in a bin) counts them, and each row it is handed is the result's.",
-  boxplot:
-    "A box summarizes its rows: the suite's rule (a row with a group and a number is in its box) counts them, and each row it is handed is the result's.",
-  treemap:
-    "A tree's layout counts nothing: the suite's rule (a row with an amount of zero or more is a leaf, ending at its first missing level) counts them.",
-  sunburst:
-    "A tree's layout counts nothing: the suite's rule (a row with an amount of zero or more is a leaf, ending at its first missing level) counts them.",
   gauge:
     "A dial shows its one value: the suite counts the first row as shown and the rest as said.",
 };

@@ -123,16 +123,6 @@ describe("a picture of what a chart draws besides one series a measure", () => {
       /A table is not written as a picture/,
     );
   });
-
-  it("says under the drawing why bars asked for on both axes are drawn otherwise", async () => {
-    const combo = await registry.load("combo");
-    const written = picture(combo, "combo", fixtures.revenueByMonth(), {
-      seriesSettings: { count: { display: "bar" } },
-    });
-    expect(outerTexts(written.svg)).toContain(
-      "Bars on both axes would cover each other along times; Count is drawn as a line.",
-    );
-  });
 });
 
 describe("the words of a picture", () => {

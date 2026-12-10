@@ -193,13 +193,17 @@ const panel: SettingsPanel = {
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up); it offers only what `resolve` takes. `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
-Any control can say `visibleWhen` (shown while another setting has one of
+Whether a control shows is one rule, `shownWhen`: its `visibleWhen`, and
+for a column picker a choice to make over the result (it takes more than
+one column, may be left empty, or holds a column stored that is gone); a
+picker that can only ever hold the column it holds is not shown. Any
+control can say `visibleWhen` (shown while another setting has one of
 some values, `{ key, in }`, or has any value, `{ key, set: true }`: a
 goal's label once there is a goal), `advanced` (under "More options"),
 and `help`: a few words,
@@ -465,12 +469,11 @@ over each variation; one still left fails, naming it.
   what each mark hands Herceg and Herceg's documented rules);
 - leaves out nothing Herceg reports leaving out unless its issues count
   it (`test/omissions.ts`, from `renderToSVG(options, { report: true })`).
-  Marks Herceg reports as `unreported` (histograms, box plots, treemaps,
-  sunbursts, gauges) are listed in `test/omissions.test.ts` with what
-  holds them instead;
+  Marks Herceg reports as `unreported` (gauges) are listed in
+  `test/omissions.test.ts` with what holds them instead;
 - hands Herceg the result's values exactly (`test/prepared.ts`), read
-  from what Herceg was given: `test/setup.ts` records each mark's table
-  and channels as Herceg's mark functions receive them (`test/handed.ts`).
+  from what Herceg was given: each mark's own table and channels, which a
+  built mark gives (`mark.table`, `mark.spec`; `test/handed.ts`).
   Every row of every data mark's table is a row of the result, each field
   holding its value digit for digit; a row filled in holds no amount; a
   pie's "Other" holds the sum of what it gathers; a bin the query made
@@ -486,20 +489,25 @@ over each variation; one still left fails, naming it.
   its mark (a bar's length, a point's place in any of Herceg's symbols,
   an area's thickness, a slice's share, a heatmap cell's place, size, and
   color on its scale, a cell's text); nothing stands for no value; along
-  a number or time axis, bars of one place never cover each other and
-  only places closer than a bar's least width (2 pixels) share pixels;
+  a number or time axis, no bar covers another, crowded places are read
+  in the pixel columns Herceg draws them in (each series' lane from zero
+  to the nearest end of its rows there, then on to the farthest), and only
+  stacks of places closer than a stack's least width (2 pixels) share
+  pixels;
   no bar passes the plot's edge; a line follows its axis' order; every
   mark is declared; each issue is in the chart's description;
 - draws each row where it belongs (`test/placed.ts`): a bar in the band
   the axis names for its place, from its bottom to its top in a stack
   (pairs that stack, each measure apart); each series' marks in that
   series' color; each legend entry naming the series drawn in its
-  swatch's color; no two pairs Herceg would name alike;
+  swatch's color; every pair in its mark's color scale by its parts;
 - writes what its rows are (`test/texts.ts`): value labels, the names
   along a category axis and their order (the result's, rising, or
   falling, as set), legend entries, a pie's and a funnel's labels, a
-  tile's number, and every tooltip Herceg writes for bars, lines, and
-  points, each held to the result through the column's display;
+  tile's number, and every tooltip Herceg writes for bars, lines,
+  points, areas, heatmap cells, sectors, and funnel stages (up to the
+  5,000 Herceg writes in one SVG), each held to the result through the
+  column's display;
 - stands for its rows when clicked (`test/clicks.ts`): every item each
   data mark draws is clicked as Herceg's guide says a clicked item is
   made (its groups, its row, its rows), and read as the page reads it;

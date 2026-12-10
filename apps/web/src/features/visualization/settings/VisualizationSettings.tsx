@@ -26,7 +26,7 @@ import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry } from "../registry.tsx";
 import { isChanged, removeAt, type SettingPath, setAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
-import { type PanelContext, resolvedAt } from "./context.ts";
+import { type PanelContext, panelState, resolvedAt } from "./context.ts";
 import {
   BandsSetting,
   ChoiceSetting,
@@ -149,6 +149,7 @@ export function VisualizationSettings({
 
   const context: PanelContext = {
     result,
+    stats: statsOf(result),
     panel: ready.panel,
     stored: settings,
     resolved: resolved.settings,
@@ -224,14 +225,9 @@ function Sections({
   );
 }
 
-/**
- * Whether a control shows: always, while the setting it depends on has
- * one of some values, or while that setting has any value.
- */
+/** Whether a control shows, by the one rule every panel follows (`shownWhen`). */
 function visible(control: PanelControl, context: PanelContext): boolean {
-  if (!("visibleWhen" in control) || control.visibleWhen === undefined) return true;
-  const when = control.visibleWhen;
-  return shownWhen(when, resolvedAt(context.resolved, [when.key]));
+  return shownWhen(control, panelState(context));
 }
 
 /** Whether a control has anything to show for this result. */

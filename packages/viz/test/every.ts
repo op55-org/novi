@@ -2,7 +2,6 @@ import type { Json, ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import {
-  accepts,
   type ColumnControl,
   type Drawing,
   type Drawn,
@@ -11,16 +10,16 @@ import {
   drawsAsImage,
   drawsAsPicture,
   drawWith,
-  family,
   fieldKind,
-  isAdditive,
-  isBinned,
   noticeTexts,
+  offeredColumns,
   type PanelControl,
   type ResultStats,
+  resolveSettings,
   resultStats,
   type SettingsPanel,
   type StoredSettings,
+  shownWhen,
   staleSettings,
   type VisualizationImplementation,
   type VisualizationRegistry,
@@ -31,6 +30,7 @@ import { fixtureResults, render, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
+import { colorScaleOf } from "./placed.ts";
 import { drawingFaults, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
 
@@ -174,7 +174,7 @@ function madeSettings(
     );
     for (const picker of pickers) {
       const value = drawnSettings[picker.key];
-      const offered = offeredBy(picker, result);
+      const offered = offeredBy(panel, picker, result, first.settings);
       // A picker that chose for itself is moved: to another column it
       // offers, and a list reversed and grown by one.
       if (typeof value === "string") {
@@ -220,8 +220,8 @@ function madeSettings(
         const mine = String(drawnSettings[one.key]);
         const theirs = String(drawnSettings[other.key]);
         if (
-          offeredBy(one, result).some((column) => column.name === theirs) &&
-          offeredBy(other, result).some((column) => column.name === mine)
+          offeredBy(panel, one, result, first.settings).some((column) => column.name === theirs) &&
+          offeredBy(panel, other, result, first.settings).some((column) => column.name === mine)
         ) {
           made.push({ [one.key]: theirs, [other.key]: mine });
         }
@@ -285,17 +285,27 @@ function madeSettings(
   return made;
 }
 
-/** The columns of a result a picker offers, by the panel's filter. */
-function offeredBy(picker: ColumnControl, result: ResultSet): ResultSet["columns"] {
-  return result.columns.filter((one) =>
-    accepts(picker.accepts, {
-      role: one.role,
-      family: family(one),
-      semanticType: one.semanticType,
-      additive: isAdditive(one),
-      binned: isBinned(one),
-    }),
-  );
+/**
+ * The columns of a result a picker offers, as the panel offers them
+ * (`offeredColumns`) over settings `resolved` and none stored: a column
+ * another picker holds is offered, as choosing it moves that one.
+ */
+function offeredBy(
+  panel: SettingsPanel,
+  picker: ColumnControl,
+  result: ResultSet,
+  resolved: unknown,
+): ResultSet["columns"] {
+  return offeredColumns(picker, {
+    panel,
+    columns: result.columns,
+    stats: resultStats(result),
+    stored: {},
+    resolved: (key) =>
+      resolved !== null && typeof resolved === "object"
+        ? (resolved as Record<string, unknown>)[key]
+        : undefined,
+  });
 }
 
 /** A display a column of a kind takes: a format and a missing text, or a missing text alone. */
@@ -563,7 +573,14 @@ function moveTheRest(
         // A picker chooses among the run's own columns.
         const own =
           control.kind === "column"
-            ? new Set(offeredBy(control, run.result).map((column) => column.name))
+            ? new Set(
+                offeredBy(
+                  implementation.panel,
+                  control,
+                  run.result,
+                  resolveSettings(implementation, run.result.columns, run.stats, {}).settings,
+                ).map((column) => column.name),
+              )
             : undefined;
         const fit = values.filter(
           (value) =>
@@ -811,8 +828,7 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
   const saved = stored.seriesSettings;
   if (drawing.kind !== "chart" || saved === null || typeof saved !== "object") return [];
   if (Array.isArray(saved)) return [];
-  const scale = drawing.options.scales?.color;
-  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const { map } = colorScaleOf(drawing.options);
   const said = noticeTexts(drawn.notices).join(" ");
   const faults: string[] = [];
   for (const series of drawing.series) {
@@ -820,7 +836,7 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
     const color =
       own !== null && typeof own === "object" && !Array.isArray(own) ? own.color : undefined;
     if (typeof color !== "string") continue;
-    const shown = String(map[series.key] ?? series.color).toLowerCase();
+    const shown = (map.get(series.key) ?? series.color).toLowerCase();
     if (shown !== color.toLowerCase() && !said.includes(`Color of ${series.label}`)) {
       faults.push(`${series.label} is drawn in ${shown}, not the ${color} saved for it`);
     }
@@ -865,6 +881,12 @@ export function heldToSuite(
 ): Held {
   const held: Held = { faults: [], tried: [], declared: [], read: true };
   const moved = new Set<string>();
+  // The column pickers a person sees over some result: one with no choice
+  // to make there (`shownWhen`) cannot be moved, and is not held to.
+  const pickers = controlsOf(implementation.panel).filter(
+    ({ control }) => control.kind === "column",
+  );
+  const seenPickers = new Set<string>();
   const runs: Run[] = [];
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
@@ -878,6 +900,17 @@ export function heldToSuite(
       held.read &&= marksRead(first);
     } catch {
       // Its failure is reported where it is tried.
+    }
+    const resolved = first?.settings as Record<string, unknown> | undefined;
+    for (const { path, control } of pickers) {
+      const context = {
+        panel: implementation.panel,
+        columns: result.columns,
+        stats,
+        stored: {},
+        resolved: (key: string) => resolved?.[key],
+      };
+      if (resolved === undefined || shownWhen(control, context)) seenPickers.add(path);
     }
     const variations = implementation.variations?.(result.columns, stats) ?? [];
     held.declared.push(...variations);
@@ -899,9 +932,10 @@ export function heldToSuite(
   }
   // Controls left where they were are moved apart from the rest.
   for (const path of moveTheRest(implementation, id, runs, moved, hold)) moved.add(path);
+  const unseen = pickers.map(({ path }) => path).filter((path) => !seenPickers.has(path));
   hold(
     id,
-    unmovedControls(implementation.panel, moved).map((path) => unmovedFault(path)),
+    unmovedControls(implementation.panel, [...moved, ...unseen]).map((path) => unmovedFault(path)),
   );
   return held;
 }
@@ -948,7 +982,7 @@ export const PARTS: readonly (readonly string[])[] = [
   ["area"],
   ["bar"],
   ["line", "combo"],
-  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map"],
+  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map", "waterfall"],
   [
     "scatter",
     "table",

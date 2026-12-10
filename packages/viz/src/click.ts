@@ -6,7 +6,7 @@ import {
   type ResultSet,
   valueAt,
 } from "@novi/core";
-import type { ItemTarget, ProvenanceGroup } from "herceg";
+import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
 import { FALSE_LABEL, type HercegTable, isEmptyKey, TRUE_LABEL } from "./table.ts";
@@ -129,13 +129,14 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
     const own = mark.click(target);
     if (own !== undefined) return own;
   }
-  return itemValues(target, mark, context.result);
+  return itemValues(target, mark, context.result, context.drawing.options.marks);
 }
 
 function itemValues(
   target: ItemTarget,
   mark: MarkInfo,
   result: DrawingContext["result"],
+  marks: readonly ChartMark[],
 ): ClickedValue[] {
   const out: ClickedValue[] = [];
   const seen = new Set<string>();
@@ -160,7 +161,7 @@ function itemValues(
       if (column) add(fromValue(column, readField(mark.table, name, row), result.timeZone));
     }
     if (mark.filled?.[row]) return out;
-    const measure = clickedMeasure(target, mark);
+    const measure = clickedMeasure(target, mark, marks);
     const column = columnNamed(result.columns, measure);
     if (column && measure !== undefined)
       add(fromValue(column, readField(mark.table, measure, row), result.timeZone));
@@ -180,7 +181,11 @@ function singleRow(target: ItemTarget): number | undefined {
  * value fields, the one its series key names: the field itself, or a
  * pair's (`{ field, value }`, split by a series field).
  */
-function clickedMeasure(target: ItemTarget, mark: MarkInfo): string | undefined {
+function clickedMeasure(
+  target: ItemTarget,
+  mark: MarkInfo,
+  marks: readonly ChartMark[],
+): string | undefined {
   if (mark.measures.length <= 1) return mark.measures[0];
   const named = (part: unknown): string | undefined => {
     if (typeof part === "string") return mark.measures.includes(part) ? part : undefined;
@@ -190,18 +195,15 @@ function clickedMeasure(target: ItemTarget, mark: MarkInfo): string | undefined 
     }
     return undefined;
   };
-  for (const key of [target.series, target.item]) {
-    if (key === undefined) continue;
-    try {
-      const parts: unknown = JSON.parse(key);
-      if (Array.isArray(parts)) {
-        for (const part of parts) {
-          const measure = named(part);
-          if (measure !== undefined) return measure;
-        }
-      }
-    } catch {
-      // Not JSON: keys are opaque; fall through.
+  // Herceg's keys read as references: a series' value field or pair, an item's parts.
+  if (target.series !== undefined) {
+    const measure = named(referenceOf("series", target.series, marks)?.series);
+    if (measure !== undefined) return measure;
+  }
+  if (target.item !== undefined) {
+    for (const part of referenceOf("item", target.item, marks)?.item ?? []) {
+      const measure = named(part);
+      if (measure !== undefined) return measure;
     }
   }
   return undefined;
