@@ -27,6 +27,8 @@ import {
 import { type RedirectProvider, SignInError } from "./providers.ts";
 import {
   type Attempt,
+  addressKey,
+  giveBackAttempt,
   PROVIDER_CALLBACK_PER_ADDRESS,
   PROVIDER_START_PER_ADDRESS,
   takeAttempt,
@@ -100,7 +102,8 @@ export async function beginAttempt(
     request: RequestInfo;
   },
 ): Promise<Begun> {
-  await takeAttempt(services, PROVIDER_START_PER_ADDRESS, input.request.ipAddress ?? "unknown");
+  // Counted here and given back when the attempt ends in a sign-in: what is limited is what failed.
+  await takeAttempt(services, PROVIDER_START_PER_ADDRESS, addressKey(input.request.ipAddress));
   const row = await findProvider(services.db, input.providerId);
   const implementation = row ? implementationOf(services, row) : null;
   if (!row || !implementation || (input.purpose === "sign-in" && !row.enabled)) {
@@ -215,6 +218,26 @@ function failedAt(failure: SignInFailure, providerId: string | null, next: strin
   return `/auth/sign-in?${query}`;
 }
 
+/**
+ * Refusals by a provider's rules of who gets in, which the person is told
+ * alike: whether an account has their address must not show in the words
+ * (an administrator's trial shows each as it is).
+ */
+const ADMISSION_REFUSALS: ReadonlySet<SignInFailure> = new Set([
+  "not-admitted",
+  "account-exists",
+  "already-connected",
+  "unverified-email",
+  "domain-not-named",
+]);
+
+/** What the person is told of a refused sign-in. */
+function toldAs(failure: SignInFailure, byAddress: boolean): SignInFailure {
+  return ADMISSION_REFUSALS.has(failure) || (failure === "deactivated" && byAddress)
+    ? "not-admitted"
+    : failure;
+}
+
 /** Where a trial's callback sends the administrator back to: the provider's page. */
 const trialPage = (providerId: string) => `/admin/sign-in/${providerId}`;
 
@@ -240,20 +263,8 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
     return c.redirect(to, 303);
   };
 
-  let counted: Attempt;
-  try {
-    counted = await takeAttempt(
-      services,
-      PROVIDER_CALLBACK_PER_ADDRESS,
-      request.ipAddress ?? "unknown",
-    );
-  } catch (error) {
-    if (isNoviError(error) && error.code === "rate-limited") {
-      return fail("rate-limited", null, failedAt("rate-limited", null, null));
-    }
-    throw error;
-  }
-
+  // Nothing is counted until this browser's cookie matches a live attempt: before that, a
+  // callback costs a lookup, and one a page elsewhere sends counts nowhere it could fill.
   const [provider] = await services.db
     .select()
     .from(signInProviders)
@@ -284,6 +295,20 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
     trial
       ? `${trialPage(provider.id)}?trial-failed=${failure}`
       : failedAt(failure, provider.id, consumed.returnTo);
+  // From here the work costs: the code's exchange and the checks. A failure stays counted.
+  let counted: Attempt;
+  try {
+    counted = await takeAttempt(
+      services,
+      PROVIDER_CALLBACK_PER_ADDRESS,
+      addressKey(request.ipAddress),
+    );
+  } catch (error) {
+    if (isNoviError(error) && error.code === "rate-limited") {
+      return fail("rate-limited", null, failTo("rate-limited"));
+    }
+    throw error;
+  }
   if (consumed.providerRevision !== provider.revision) {
     return fail("changed", null, failTo("changed"));
   }
@@ -300,7 +325,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
     );
   }
 
-  let signedIn: SignedIn | SignInFailure;
+  let signedIn: SignedIn | Refused;
   try {
     const identity = await implementation.complete(services, configOf(services, provider), {
       callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
@@ -318,12 +343,36 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
   } catch (error) {
     if (error instanceof SignInError)
       return fail(error.failure, error.problem, failTo(error.failure));
+    // A browser is never left on an error's JSON: the sign-in page says to start again.
+    if (isNoviError(error)) {
+      services.logger.warn("A sign-in through a provider could not be completed.", {
+        requestId: request.requestId,
+        providerId,
+        code: error.code,
+      });
+      return fail("interrupted", null, failTo("interrupted"));
+    }
     throw error;
   }
-  if (typeof signedIn === "string") return fail(signedIn, null, failTo(signedIn));
+  if ("failure" in signedIn) {
+    services.logger.info("A sign-in through a provider was refused by its rules.", {
+      requestId: request.requestId,
+      providerId,
+      failure: signedIn.failure,
+    });
+    const told = toldAs(signedIn.failure, signedIn.byAddress);
+    return fail(told, null, failTo(told));
+  }
   await counted.giveBack();
+  await giveBackAttempt(services, PROVIDER_START_PER_ADDRESS, addressKey(request.ipAddress));
   setSessionCookie(c, services, signedIn);
   return c.redirect(consumed.returnTo, 303);
+}
+
+/** A sign-in its provider's rules refused, and whether the refusal turned on an account found by address. */
+interface Refused {
+  failure: SignInFailure;
+  byAddress: boolean;
 }
 
 /**
@@ -338,7 +387,8 @@ async function signInThrough(
   revision: number,
   identity: Parameters<typeof planSignIn>[2],
   request: RequestInfo,
-): Promise<SignedIn | SignInFailure> {
+): Promise<SignedIn | Refused> {
+  const refused = (failure: SignInFailure, byAddress = false): Refused => ({ failure, byAddress });
   for (let round = 0; ; round++) {
     try {
       return await services.db.transaction(async (tx) => {
@@ -347,13 +397,20 @@ async function signInThrough(
           .from(signInProviders)
           .where(eq(signInProviders.id, providerId))
           .for("share");
-        if (!row?.enabled) return "unavailable" as const;
-        if (row.revision !== revision) return "changed" as const;
+        if (!row?.enabled) return refused("unavailable");
+        if (row.revision !== revision) return refused("changed");
         const rules = rulesOf(row);
         const plan = await planSignIn(tx, rules, identity, { lock: true });
-        if (!plan.admitted) return plan.failure;
+        if (!plan.admitted) return refused(plan.failure, plan.byAddress);
         const userId = await applyPlan(services, tx, rules, identity, plan, request);
-        const started = await createSession(services, tx, userId, row.id, request);
+        const started = await createSession(
+          services,
+          tx,
+          userId,
+          row.id,
+          request,
+          row.sessionHours * 60 * 60_000,
+        );
         await audit(
           services,
           tx,
@@ -368,6 +425,7 @@ async function signInThrough(
         return { userId, ...started };
       });
     } catch (error) {
+      // The other's account or identity, made meanwhile (also when wrapped in a `conflict`).
       if (round < 2 && isUniqueViolation(error)) continue;
       throw error;
     }

@@ -1,13 +1,17 @@
 import {
+  ADMIN_GROUP_ID,
   type Admission,
   type AttributeMapping,
   DEFAULT_ADMISSION,
+  DEFAULT_SESSION_HOURS,
   EVERYONE_GROUP_ID,
   type FormValue,
   type GroupMapping,
   NoviError,
   newId,
   type ProviderCheck,
+  type ProviderImpact,
+  type ProviderRefusal,
   type SignInProvider,
   type SignInProviderKind,
   type SignInProviderSummary,
@@ -17,11 +21,20 @@ import { checkFormValue, secretControlKeys, splitSecrets } from "../datasources/
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { groups, identities, providedAttributes, signInProviders, users } from "../db/schema.ts";
+import {
+  groups,
+  identities,
+  memberships,
+  providedAttributes,
+  signInProviders,
+  users,
+} from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
+import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
 import type { RedirectProvider, RedirectProviderConfig } from "./providers.ts";
+import { capProviderSessions, countProviderSessions, endProviderSessions } from "./sessions.ts";
 
 /**
  * Sign-in providers that redirect, for administrators: their rows, their
@@ -178,6 +191,7 @@ async function describe(
       groupName: named.get(mapping.groupId) ?? null,
     })),
     attributeMappings: row.attributeMappings.mappings,
+    sessionHours: row.sessionHours,
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -291,6 +305,7 @@ export async function createProvider(
     admission?: Admission | undefined;
     groupMappings?: GroupMapping[] | undefined;
     attributeMappings?: AttributeMapping[] | undefined;
+    sessionHours?: number | undefined;
   },
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
@@ -311,6 +326,7 @@ export async function createProvider(
         admission: { version: 1, rules: input.admission ?? DEFAULT_ADMISSION },
         groupMappings: { version: 1, mappings: input.groupMappings ?? [] },
         attributeMappings: { version: 1, mappings: input.attributeMappings ?? [] },
+        sessionHours: input.sessionHours ?? DEFAULT_SESSION_HOURS,
         revision: 1,
         createdAt: now,
         updatedAt: now,
@@ -340,6 +356,7 @@ export async function updateProvider(
     admission?: Admission | undefined;
     groupMappings?: GroupMapping[] | undefined;
     attributeMappings?: AttributeMapping[] | undefined;
+    sessionHours?: number | undefined;
   },
 ): Promise<SignInProvider> {
   const read = await loadProvider(services.db, id);
@@ -362,7 +379,19 @@ export async function updateProvider(
         `Someone changed ${current.name} while you were editing. Reload it and make your changes again.`,
       );
     }
-    if (changes.groupMappings !== undefined) await checkGroupMappings(tx, changes.groupMappings);
+    if (form !== null) await assertSubjectsKept(tx, implementation, current, form.settings);
+    if (changes.groupMappings !== undefined) {
+      await checkGroupMappings(tx, changes.groupMappings);
+      // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
+      const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
+      if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
+        await assertAdministratorRemains(
+          tx,
+          { providerId: id, signIn: false, memberships: true },
+          `Mapping nothing to Administrators from ${current.name}`,
+        );
+      }
+    }
     const now = services.clock.now();
     await tx
       .update(signInProviders)
@@ -380,10 +409,15 @@ export async function updateProvider(
         ...(changes.attributeMappings !== undefined
           ? { attributeMappings: { version: 1 as const, mappings: changes.attributeMappings } }
           : {}),
+        ...(changes.sessionHours !== undefined ? { sessionHours: changes.sessionHours } : {}),
         revision: current.revision + 1,
         updatedAt: now,
       })
       .where(eq(signInProviders.id, id));
+    // A shorter lifetime holds for the sessions already begun through it too.
+    if (changes.sessionHours !== undefined && changes.sessionHours < current.sessionHours) {
+      await capProviderSessions(tx, id, changes.sessionHours * 60 * 60_000);
+    }
     await audit(services, tx, actor, {
       action: "sign-in-provider.update",
       entityType: "sign-in-provider",
@@ -394,17 +428,59 @@ export async function updateProvider(
   });
 }
 
+/**
+ * Refuses a change of the settings that say whose subjects the provider's
+ * identities are, while anyone has one: the same subject at another
+ * issuer is another person.
+ */
+async function assertSubjectsKept(
+  executor: Executor,
+  implementation: RedirectProvider,
+  current: ProviderRow,
+  settings: FormValue,
+): Promise<void> {
+  const changed = implementation.identifies.filter(
+    (key) =>
+      JSON.stringify(current.settings[key] ?? null) !== JSON.stringify(settings[key] ?? null),
+  );
+  if (changed.length === 0) return;
+  const people = (await peopleCounts(executor, [current.id])).get(current.id) ?? 0;
+  if (people === 0) return;
+  const labels = changed.map((key) => labelOf(implementation, key));
+  throw new NoviError(
+    "conflict",
+    `${people === 1 ? "One person signs" : `${people} people sign`} in through ${current.name} as who its ${labels.join(" and ")} say${labels.length === 1 ? "s" : ""}, so ${labels.length === 1 ? "it does" : "they do"} not change. To use another, add a new provider; people move to it by being connected there.`,
+    { details: { field: changed[0] ?? "settings" } },
+  );
+}
+
+/** A form control's label in lower case, for a sentence: "issuer", "client ID". */
+function labelOf(implementation: RedirectProvider, key: string): string {
+  for (const section of implementation.form.sections) {
+    for (const control of section.controls) {
+      if (control.key === key)
+        return control.label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+    }
+  }
+  return key;
+}
+
 /** Serializes changes to which providers are enabled and whether one is required; an arbitrary constant. */
 export const SIGN_IN_LOCK = 7_366_840_114;
 
-/** Refuses when `id` is the last enabled provider while single sign-on is required. */
-async function assertNotLastRequired(executor: Executor, id: string, verb: string): Promise<void> {
-  if (!(await readSignInRequired(executor))) return;
+/** Whether `id` is the last enabled provider while single sign-on is required. */
+async function isLastRequired(executor: Executor, id: string): Promise<boolean> {
+  if (!(await readSignInRequired(executor))) return false;
   const [row] = await executor
     .select({ count: sql<number>`count(*)::int` })
     .from(signInProviders)
     .where(and(eq(signInProviders.enabled, true), sql`${signInProviders.id} <> ${id}`));
-  if ((row?.count ?? 0) === 0) {
+  return (row?.count ?? 0) === 0;
+}
+
+/** Refuses when `id` is the last enabled provider while single sign-on is required. */
+async function assertNotLastRequired(executor: Executor, id: string, verb: string): Promise<void> {
+  if (await isLastRequired(executor, id)) {
     throw new NoviError(
       "conflict",
       `Single sign-on is required and this is the only provider enabled, so it cannot be ${verb}. Stop requiring single sign-on first.`,
@@ -412,6 +488,23 @@ async function assertNotLastRequired(executor: Executor, id: string, verb: strin
   }
 }
 
+/** A provider's row, locked for a change that turns it off or removes it. */
+async function lockProvider(executor: Executor, id: string): Promise<ProviderRow> {
+  const [row] = await executor
+    .select()
+    .from(signInProviders)
+    .where(eq(signInProviders.id, id))
+    .for("update");
+  if (!row) throw new NoviError("not-found", "There is no such sign-in provider.");
+  return row;
+}
+
+/**
+ * Turns a provider on or off. Turning it off ends the sessions begun
+ * through it, and is refused when it is the last one on while single
+ * sign-on is required, or when no administrator who can sign in would be
+ * left.
+ */
 export async function setProviderEnabled(
   services: Services,
   actor: Actor,
@@ -420,9 +513,19 @@ export async function setProviderEnabled(
 ): Promise<SignInProvider> {
   return services.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
-    const current = await loadProvider(tx, id);
+    // Held before the administrators' lock, as a sign-in through it holds it first.
+    const current = await lockProvider(tx, id);
     if (enabled) implementationOf(services, current.type);
-    if (!enabled && current.enabled) await assertNotLastRequired(tx, id, "turned off");
+    let signedOut = 0;
+    if (!enabled && current.enabled) {
+      await assertNotLastRequired(tx, id, "turned off");
+      await assertAdministratorRemains(
+        tx,
+        { providerId: id, signIn: true, memberships: false },
+        `Turning ${current.name} off`,
+      );
+      signedOut = await endProviderSessions(tx, id);
+    }
     if (current.enabled !== enabled) {
       await tx
         .update(signInProviders)
@@ -432,6 +535,7 @@ export async function setProviderEnabled(
         action: enabled ? "sign-in-provider.enable" : "sign-in-provider.disable",
         entityType: "sign-in-provider",
         entityId: id,
+        ...(enabled ? {} : { details: { signedOut } }),
       });
     }
     return describe(services, tx, await loadProvider(tx, id));
@@ -439,21 +543,51 @@ export async function setProviderEnabled(
 }
 
 /**
- * Deletes a provider. Its identities, attempts, and the memberships it gave
- * go with it; the attributes it gave are removed from their people, whose
- * revisions are raised.
+ * Deletes a provider. Its identities, attempts, the sessions begun through
+ * it, and the memberships it gave go with it (each membership audited as
+ * one removed by hand is); the attributes it gave are removed from their
+ * people, whose revisions are raised. Refused when it is the last one on
+ * while single sign-on is required, or when no administrator who can sign
+ * in would be left.
  */
 export async function deleteProvider(services: Services, actor: Actor, id: string): Promise<void> {
   await services.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
-    const current = await loadProvider(tx, id);
+    // Locked in the order a sign-in and a change of a person lock them: the provider, the
+    // people it changes, their memberships, and then the administrators' lock.
+    const current = await lockProvider(tx, id);
     if (current.enabled) await assertNotLastRequired(tx, id, "deleted");
+    await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        sql`${users.id} in (
+          select user_id from memberships where provider_id = ${id}
+          union select user_id from provided_attributes where provider_id = ${id}
+          union select user_id from identities where provider_id = ${id})`,
+      )
+      .orderBy(asc(users.id))
+      .for("update");
     const given = await tx
+      .select({ groupId: memberships.groupId, userId: memberships.userId })
+      .from(memberships)
+      .where(eq(memberships.providerId, id))
+      .orderBy(asc(memberships.userId), asc(memberships.groupId))
+      .for("update");
+    await assertAdministratorRemains(
+      tx,
+      { providerId: id, signIn: true, memberships: true },
+      `Deleting ${current.name}`,
+    );
+    const signedOut = await endProviderSessions(tx, id);
+    const attributesGiven = await tx
       .select({ userId: providedAttributes.userId, name: providedAttributes.name })
       .from(providedAttributes)
       .where(eq(providedAttributes.providerId, id));
     const byUser = new Map<string, string[]>();
-    for (const row of given) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.name]);
+    for (const row of attributesGiven) {
+      byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.name]);
+    }
     for (const [userId, names] of byUser) {
       const [user] = await tx
         .select({ attributes: users.attributes })
@@ -476,13 +610,81 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
         union select user_id from provided_attributes where provider_id = ${id}
       )`);
     await tx.delete(signInProviders).where(eq(signInProviders.id, id));
+    for (const membership of given) {
+      await audit(services, tx, actor, {
+        action: "group.remove-member",
+        entityType: "group",
+        entityId: membership.groupId,
+        details: { userId: membership.userId, providerId: id },
+      });
+    }
     await audit(services, tx, actor, {
       action: "sign-in-provider.delete",
       entityType: "sign-in-provider",
       entityId: id,
-      details: { name: current.name },
+      details: {
+        name: current.name,
+        signedOut,
+        memberships: given.length,
+        attributes: attributesGiven.length,
+      },
     });
   });
+}
+
+/** What turning a provider off or deleting it would do now, for its confirmation. */
+export async function providerImpact(services: Services, id: string): Promise<ProviderImpact> {
+  return services.db.transaction(
+    async (tx) => {
+      const current = await loadProvider(tx, id);
+      const required = await readSignInRequired(tx);
+      const [lose] = await tx
+        .select({ count: sql<number>`count(distinct ${identities.userId})::int` })
+        .from(identities)
+        .innerJoin(users, eq(users.id, identities.userId))
+        .where(
+          and(
+            eq(identities.providerId, id),
+            eq(users.active, true),
+            required ? undefined : sql`${users.passwordHash} is null`,
+            sql`not exists (
+              select 1 from identities o join sign_in_providers p on p.id = o.provider_id
+              where o.user_id = ${identities.userId} and p.enabled and o.provider_id <> ${id})`,
+          ),
+        );
+      const given = await tx
+        .select({ id: groups.id, name: groups.name, count: sql<number>`count(*)::int` })
+        .from(memberships)
+        .innerJoin(groups, eq(groups.id, memberships.groupId))
+        .where(eq(memberships.providerId, id))
+        .groupBy(groups.id, groups.name)
+        .orderBy(asc(groups.name));
+      const [attributes] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(providedAttributes)
+        .where(eq(providedAttributes.providerId, id));
+      // Counted without the administrators' lock: the change itself counts again under it.
+      const now = await administratorsWhoCanSignIn(tx, null);
+      const strands = async (memberships: boolean) =>
+        now > 0 &&
+        (await administratorsWhoCanSignIn(tx, { providerId: id, signIn: true, memberships })) === 0;
+      const last = current.enabled && (await isLastRequired(tx, id));
+      const refusal = async (memberships: boolean): Promise<ProviderRefusal | null> =>
+        last ? "required" : (await strands(memberships)) ? "last-administrator" : null;
+      return {
+        signedOut: await countProviderSessions(tx, id),
+        loseWayIn: lose?.count ?? 0,
+        memberships: given.reduce((sum, group) => sum + group.count, 0),
+        groups: given.map((group) => ({ id: group.id, name: group.name })),
+        attributes: attributes?.count ?? 0,
+        refused: {
+          turnOff: current.enabled ? await refusal(false) : null,
+          delete: await refusal(true),
+        },
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
 }
 
 /** Checks unsaved settings of a kind against what the provider publishes. */

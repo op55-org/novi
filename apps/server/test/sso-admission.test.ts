@@ -63,6 +63,21 @@ async function count(table: "users" | "identities"): Promise<number> {
   return Number((result as unknown as { rows: { n: number }[] }).rows[0]?.n ?? 0);
 }
 
+/**
+ * What a refusal was, as the server logged it. The person who tried is
+ * told `not-admitted` for every refusal by the provider's rules, so the
+ * words never say whether an account has their address.
+ */
+function refusedAs(result: { failed: string | null }): string | null {
+  if (result.failed === null) return null;
+  expect(result.failed).not.toBe("account-exists");
+  const logged = world.server.logs.lines.filter(
+    (line) => line.msg === "A sign-in through a provider was refused by its rules.",
+  );
+  const told = ["not-admitted"].includes(result.failed) ? logged.at(-1)?.failure : result.failed;
+  return typeof told === "string" ? told : null;
+}
+
 async function invite(email: string, groupIds: string[] = []) {
   const made = await world.admin.ok(userRoutes.create, {
     body: { email, name: `Invited ${email}`, groupIds },
@@ -84,21 +99,23 @@ describe("an address that belongs to an account", () => {
     const invited = await invite("taken@example.com");
     const before = await count("identities");
     const result = await world.signIn(verified("taken@example.com"));
-    expect(result.failed).toBe("account-exists");
+    expect(result.failed).toBe("not-admitted");
+    expect(refusedAs(result)).toBe("account-exists");
     expect(await count("identities")).toBe(before);
     expect(await revisionOf(invited.id)).toBe(invited.revision);
   });
 
+  // An address that is not verified is proof of nothing: it finds no account to join.
   const refusals: [string, () => TestPerson, SignInFailure][] = [
     [
       "an address the provider does not say is verified",
       () => person(`sub-${++n}`, { email: "unverified@example.com", email_verified: false }),
-      "unverified-email",
+      "not-admitted",
     ],
     [
       "an address whose verification is not said at all",
       () => person(`sub-${++n}`, { email: "silent@example.com" }),
-      "unverified-email",
+      "not-admitted",
     ],
     [
       "a domain the provider does not name",
@@ -112,7 +129,8 @@ describe("an address that belongs to an account", () => {
     await invite(String(subject.claims.email));
     const before = await count("identities");
     const result = await world.signIn(subject);
-    expect(result.failed).toBe(failure);
+    expect(result.failed).toBe("not-admitted");
+    expect(refusedAs(result)).toBe(failure);
     expect(await count("identities")).toBe(before);
   });
 
@@ -140,7 +158,8 @@ describe("an address that belongs to an account", () => {
     expect((await world.signIn(verified("twice@example.com"))).failed).toBeNull();
     // Someone else at the provider with the same address.
     const result = await world.signIn(verified("twice@example.com"));
-    expect(result.failed).toBe("already-connected");
+    expect(result.failed).toBe("not-admitted");
+    expect(refusedAs(result)).toBe("already-connected");
   });
 
   it("does not join a deactivated account", async () => {
@@ -151,7 +170,10 @@ describe("an address that belongs to an account", () => {
       body: { revision: invited.revision, active: false },
     });
     const before = await count("identities");
-    expect((await world.signIn(verified("asleep@example.com"))).failed).toBe("deactivated");
+    const result = await world.signIn(verified("asleep@example.com"));
+    // Not "deactivated": that would say an account has the address.
+    expect(result.failed).toBe("not-admitted");
+    expect(refusedAs(result)).toBe("deactivated");
     expect(await count("identities")).toBe(before);
   });
 });
@@ -241,7 +263,7 @@ describe("new people", () => {
     if (admission) await world.change({ admission });
     const before = await count("users");
     const result = await world.signIn(who);
-    expect(result.failed).toBe(failure);
+    expect(refusedAs(result)).toBe(failure);
     expect(await count("users")).toBe(before + (failure === null ? 1 : 0));
   });
 

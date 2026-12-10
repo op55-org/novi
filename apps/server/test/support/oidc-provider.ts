@@ -24,8 +24,14 @@ import type { AddressInfo } from "node:net";
 
 export interface TestPerson {
   sub: string;
-  /** Every other claim it gives: email, email_verified, name, groups, ... */
+  /**
+   * Every other claim it gives: email, email_verified, name, groups, ... A
+   * value made with `JSON.rawJSON` is written as it is, such as a number no
+   * double holds.
+   */
   claims: Record<string, unknown>;
+  /** Claims only user information gives, not the ID token. */
+  userinfo?: Record<string, unknown>;
 }
 
 export interface TestClientRegistration {
@@ -65,6 +71,8 @@ export interface Misbehaviour {
   expiresIn?: number;
   /** How the ID token is signed: not at all, with the client's secret, or with a key it does not publish. */
   signing?: "none" | "hs256" | "unpublished";
+  /** The ID token signing algorithms discovery says it uses, instead of RS256 alone. */
+  signingAlgs?: string[];
   /** User information about another subject. */
   userinfoSubject?: string;
   /** Leave the ID token out of the token response. */
@@ -178,7 +186,7 @@ export async function startTestProvider(options: {
     ...(provider.misbehave.noJwksUri ? {} : { jwks_uri: `${provider.issuer}/jwks` }),
     response_types_supported: ["code"],
     subject_types_supported: ["public"],
-    id_token_signing_alg_values_supported: ["RS256"],
+    id_token_signing_alg_values_supported: provider.misbehave.signingAlgs ?? ["RS256"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
     scopes_supported: ["openid", "email", "profile", "groups"],
@@ -348,6 +356,7 @@ export async function startTestProvider(options: {
       // Claims only user information gives.
       locale: "en-GB",
       ...person.claims,
+      ...person.userinfo,
     });
   };
 

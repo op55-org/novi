@@ -1,5 +1,5 @@
 import {
-  type Admission,
+  type AdmissionInput,
   type AttributeMapping,
   authRoutes,
   DEFAULT_ADMISSION,
@@ -40,23 +40,26 @@ export interface SsoWorld {
   ): Promise<{ browser: Browser; url: URL; failed: string | null; status: number }>;
   /** Changes the provider through the admin routes, as its page does. */
   change(changes: {
-    admission?: Admission;
+    admission?: AdmissionInput;
     groupMappings?: GroupMapping[];
     attributeMappings?: AttributeMapping[];
     settings?: Record<string, string | null>;
+    sessionHours?: number;
   }): Promise<SignInProvider>;
   stop(): Promise<void>;
 }
 
 export async function ssoWorld(
   options: {
-    admission?: Partial<Admission>;
+    admission?: Partial<AdmissionInput>;
     groupMappings?: GroupMapping[];
     attributeMappings?: AttributeMapping[];
     /** Null for a public client. */
     clientSecret?: string | null;
     oidc?: OidcOptions;
     env?: Record<string, string>;
+    /** The callback addresses the test provider takes; Novi's at the test origin when absent. */
+    redirectUris?: string[];
     engines?: readonly EngineDefinition[];
   } = {},
 ): Promise<SsoWorld> {
@@ -79,7 +82,11 @@ export async function ssoWorld(
   const secret = options.clientSecret === undefined ? CLIENT_SECRET : options.clientSecret;
   const idp = await startTestProvider({
     clients: [
-      { clientId: CLIENT_ID, clientSecret: secret, redirectUris: [`${ORIGIN}/auth/oidc/callback`] },
+      {
+        clientId: CLIENT_ID,
+        clientSecret: secret,
+        redirectUris: options.redirectUris ?? [`${ORIGIN}/auth/oidc/callback`],
+      },
     ],
   });
   const { kinds } = await admin.ok(signInProviderRoutes.kinds, {});

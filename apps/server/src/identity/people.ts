@@ -36,7 +36,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { insertUser } from "./accounts.ts";
-import { issueLink } from "./links.ts";
+import { issueLink, revokePersonLinks } from "./links.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { endUserSessions } from "./sessions.ts";
 import type { Subject } from "./subject.ts";
@@ -47,7 +47,7 @@ import type { Subject } from "./subject.ts";
  */
 
 /** Serializes changes that could leave no administrator; an arbitrary constant. */
-const ADMIN_LOCK = 7_366_840_113;
+export const ADMIN_LOCK = 7_366_840_113;
 
 /**
  * Refuses when, after `userId` stops being an active administrator, none
@@ -95,6 +95,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
     .select({
       id: users.id,
       email: users.email,
+      emailVerified: users.emailVerified,
       name: users.name,
       active: users.active,
       hasPassword: sql<boolean>`${users.passwordHash} is not null`,
@@ -169,6 +170,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
     return {
       id: row.id,
       email: row.email,
+      emailVerified: row.emailVerified,
       name: row.name,
       active: row.active,
       hasPassword: row.hasPassword,
@@ -275,6 +277,13 @@ const linksOff = () =>
   new NoviError(
     "conflict",
     "Single sign-on is required, so Novi makes no invitation or reset links: people sign in through the provider. The recovery command on the server still makes one.",
+  );
+
+/** Why no link is made for an address a provider gave unverified: it is no one's to sign in with. */
+const unverifiedLink = (name: string) =>
+  new NoviError(
+    "conflict",
+    `${name}'s address was not verified by the provider that gave it, so it is no one's to sign in with. Set their address first.`,
   );
 
 const linkOf = (link: { url: string; expiresAt: Date }): OneTimeLink => ({
@@ -446,7 +455,8 @@ export async function updateUser(
       await tx
         .update(users)
         .set({
-          ...(changes.email !== undefined ? { email: changes.email } : {}),
+          // An address an administrator sets is theirs to vouch for.
+          ...(changes.email !== undefined ? { email: changes.email, emailVerified: true } : {}),
           ...(changes.name !== undefined
             ? { name: changes.name, sortKey: nameSortKey(changes.name) }
             : {}),
@@ -470,7 +480,11 @@ export async function updateUser(
     if (changes.name !== undefined && changes.name !== current.name) {
       await renamePersonalCollection(tx, now, { id, name: changes.name });
     }
-    if (deactivating) await endUserSessions(tx, id);
+    if (deactivating) {
+      await endUserSessions(tx, id);
+      // A link made before stays dead once they are reactivated.
+      await revokePersonLinks(tx, id);
+    }
     const changed = Object.keys(changes).filter(
       (key) => key !== "attributes" && key !== "revision",
     );
@@ -533,6 +547,7 @@ export async function reinviteUser(
     if (!user.active) {
       throw new NoviError("conflict", `${user.name} is deactivated. Reactivate them first.`);
     }
+    if (!user.emailVerified) throw unverifiedLink(user.name);
     if (await readSignInRequired(tx)) throw linksOff();
     const link = await issueLink(services, tx, {
       kind: "invitation",
@@ -556,6 +571,7 @@ export async function passwordResetLink(
     if (!user.active) {
       throw new NoviError("conflict", `${user.name} is deactivated. Reactivate them first.`);
     }
+    if (!user.emailVerified) throw unverifiedLink(user.name);
     if (await readSignInRequired(tx)) throw linksOff();
     const link = await issueLink(services, tx, {
       kind: "password-reset",

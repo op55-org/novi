@@ -21,17 +21,23 @@ export interface SessionInfo {
   expiresAt: Date;
 }
 
-/** Starts a session and returns its token, which only the cookie holds. */
+/**
+ * Starts a session and returns its token, which only the cookie holds. It
+ * ends at the absolute lifetime, or at `lifetimeMs` when that is shorter
+ * (a provider's own, after which the person signs in through it again).
+ */
 export async function createSession(
   services: Pick<Services, "clock" | "config">,
   executor: Executor,
   userId: string,
   method: string,
   request: RequestInfo | null,
+  lifetimeMs?: number,
 ): Promise<{ token: string; session: SessionInfo }> {
   const now = services.clock.now();
   const token = newToken();
-  const expiresAt = new Date(now.getTime() + services.config.sessions.absoluteMs);
+  const lifetime = Math.min(services.config.sessions.absoluteMs, lifetimeMs ?? Infinity);
+  const expiresAt = new Date(now.getTime() + lifetime);
   const id = newId(now.getTime());
   await executor.insert(sessions).values({
     id,
@@ -99,6 +105,56 @@ export async function endUserSessions(
         ? eq(sessions.userId, userId)
         : and(eq(sessions.userId, userId), ne(sessions.id, keep)),
     );
+}
+
+/**
+ * Ends the sessions begun through a provider (`method` is its id), or
+ * only `userId`'s; returns how many people were signed out.
+ */
+export async function endProviderSessions(
+  executor: Executor,
+  providerId: string,
+  userId?: string,
+): Promise<number> {
+  const ended = await executor
+    .delete(sessions)
+    .where(
+      userId === undefined
+        ? eq(sessions.method, providerId)
+        : and(eq(sessions.method, providerId), eq(sessions.userId, userId)),
+    )
+    .returning({ userId: sessions.userId });
+  return new Set(ended.map((row) => row.userId)).size;
+}
+
+/** How many people have a session begun through a provider. */
+export async function countProviderSessions(
+  executor: Executor,
+  providerId: string,
+): Promise<number> {
+  const [row] = await executor
+    .select({ count: sql<number>`count(distinct ${sessions.userId})::int` })
+    .from(sessions)
+    .where(eq(sessions.method, providerId));
+  return row?.count ?? 0;
+}
+
+/**
+ * Shortens the sessions begun through a provider to end at most
+ * `lifetimeMs` after they began: a provider's lifetime lowered applies to
+ * the sessions already open.
+ */
+export async function capProviderSessions(
+  executor: Executor,
+  providerId: string,
+  lifetimeMs: number,
+): Promise<void> {
+  await executor
+    .update(sessions)
+    .set({
+      expiresAt: sql`least(${sessions.expiresAt}, ${sessions.createdAt} + ${`${Math.round(lifetimeMs / 1000)} seconds`}::interval)`,
+    })
+    .where(eq(sessions.method, providerId));
 }
 
 /** Deletes sessions past their absolute or idle lifetime. Run by the pruning job. */

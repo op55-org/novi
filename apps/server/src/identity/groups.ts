@@ -175,6 +175,7 @@ export async function listMembers(
       userId: users.id,
       name: users.name,
       email: users.email,
+      emailVerified: users.emailVerified,
       active: users.active,
       ...originColumns,
       addedById: addedBy.id,
@@ -196,7 +197,13 @@ export async function listMembers(
     // Removing takes away only an administrator's membership; another origin keeps them in.
     const removesAdmin = id === ADMIN_GROUP_ID && first.active && own.length === 1;
     return {
-      user: { id: first.userId, name: first.name, email: first.email, active: first.active },
+      user: {
+        id: first.userId,
+        name: first.name,
+        email: first.email,
+        emailVerified: first.emailVerified,
+        active: first.active,
+      },
       origins: sortOrigins(own.map(originOf)),
       addedBy:
         manual?.addedById == null || manual.addedByName == null
