@@ -3,6 +3,7 @@ import { call, col, custom, exprSchema, isNoviError, lit, metadataFrom } from "@
 import { type ResolvedQuery, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  clickhouse,
   compile,
   MAX_QUESTION_READS,
   MAX_STATEMENT_SIZE,
@@ -12,7 +13,7 @@ import {
 } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
-import { compileFor, everywhere } from "./harness.ts";
+import { compileFor, everywhere, runOn } from "./harness.ts";
 
 /**
  * R7: nothing a question holds makes the compiler do unbounded work. Custom
@@ -34,6 +35,13 @@ const doubling = (steps: number) =>
     name: `c${step}`,
     expr: step === 0 ? col("total") : call("+", [custom(`c${step - 1}`), custom(`c${step - 1}`)]),
   }));
+
+/** A question's SQL on PostgreSQL. */
+const onPostgres = (query: StructuredQuery): string =>
+  compile(resolve(query, metadataFrom(relations("postgres"))), postgres, {
+    reportTimeZone: "UTC",
+    weekStart: 1,
+  }).request.text;
 
 /** Milliseconds `work` takes, and the heap it leaves grown, in megabytes. */
 function measure<T>(work: () => T): { result: T; ms: number; heapMb: number } {
@@ -95,6 +103,56 @@ describe("custom columns built on each other", () => {
     // Totals over 500 / 32 = 15.625: 20, 100, and 42.
     expect(rows).toEqual([["big", (20 + 100 + 42) * 32]]);
   });
+
+  it("compute a limited question's chain for the rows its limit keeps, and the same rows", async () => {
+    const chained = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: doubling(4),
+        filters: [call("not-null", [col("total")])],
+        fields: [col("id"), custom("c3")],
+        limit: 3,
+      });
+    const plain = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: [{ name: "eight", expr: call("*", [col("total"), lit(8)]) }],
+        filters: [call("not-null", [col("total")])],
+        fields: [col("id"), custom("eight")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+        limit: 3,
+      });
+    // The first select keeps the three rows, in the table's key order;
+    // the selects after it compute their levels for those rows.
+    const text = onPostgres(chained("postgres"));
+    expect(text.slice(text.indexOf('FROM "public"."orders"'))).toMatch(
+      /^FROM "public"\."orders" AS t0\nWHERE [^\n]*\nORDER BY t0\."id" ASC NULLS LAST\nLIMIT 3\)/,
+    );
+    // The stage lists its other custom columns after its fields.
+    const fields = (rows: unknown[][]) => rows.map((row) => row.slice(0, 2));
+    const rows = fields(await everywhere(engines, chained));
+    expect(rows).toEqual(await everywhere(engines, plain));
+    expect(rows).toHaveLength(3);
+    // A filter on a custom column keeps the limit for the stage's own select.
+    const filtered = (engine: Parameters<typeof tableQuery>[0]) =>
+      tableQuery(engine, "orders", {
+        custom: doubling(4),
+        filters: [call(">", [custom("c3"), lit(100)])],
+        fields: [col("id"), custom("c3")],
+        limit: 2,
+      });
+    expect(onPostgres(filtered("postgres"))).not.toMatch(/LIMIT 2\)/);
+    const kept = fields(await everywhere(engines, filtered));
+    expect(kept).toEqual(
+      await everywhere(engines, (engine) =>
+        tableQuery(engine, "orders", {
+          custom: [{ name: "eight", expr: call("*", [col("total"), lit(8)]) }],
+          filters: [call(">", [custom("eight"), lit(100)])],
+          fields: [col("id"), custom("eight")],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+          limit: 2,
+        }),
+      ),
+    );
+  });
 });
 
 describe("the statement budget", () => {
@@ -119,12 +177,35 @@ describe("the statement budget", () => {
     if (result.ok) expect(result.request.text.length).toBeLessThan(100_000);
   });
 
-  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
-    // Over an aggregate, nothing can be computed before the step: each level doubles.
+  it("computes an aggregate once, and what is built on it once for each group, linearly", () => {
+    // Each square root tests its argument before computing it: over the
+    // groups, each level is computed once in a select of its own.
     let expr: Expr = call("sum", [col("total")]);
     for (let level = 0; level < 60; level++) expr = call("sqrt", [expr]);
     const resolved = resolve(
       tableQuery("postgres", "orders", { aggregations: [{ name: "root", expr }] }),
+      metadataFrom(relations("postgres")),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const { result, ms, heapMb } = measure(() =>
+      tryCompile(resolved, postgres, { reportTimeZone: "UTC", weekStart: 1 }),
+    );
+    expect(ms).toBeLessThan(1000);
+    expect(heapMb).toBeLessThan(8);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.request.text.length).toBeLessThan(100_000);
+      expect(result.request.text.match(/SUM\(/g)?.length).toBe(1);
+    }
+  });
+
+  it("refuses an expression whose SQL would double at every level, in milliseconds", () => {
+    // A condition is never computed before the step; a list holding the
+    // missing value repeats its subject, so each level doubles.
+    let expr: Expr = call("=", [col("total"), lit(1)]);
+    for (let level = 0; level < 60; level++) expr = call("in", [expr, lit(true), lit(null)]);
+    const resolved = resolve(
+      tableQuery("postgres", "orders", { fields: [col("id")], filters: [expr] }),
       metadataFrom(relations("postgres")),
     );
     expect(resolved.diagnostics).toEqual([]);
@@ -222,12 +303,21 @@ describe("bound values and moved times", () => {
       fields: [custom("moved")],
     });
 
+  /**
+   * The most moves of a chain an engine computes: each move reads the one
+   * before several times, so where the planner merges the subqueries the
+   * moves are computed in (`Dialect.mergesSubqueries`), each level copies
+   * the one before into each use, and past three the statement is refused.
+   */
+  const most = (engine: Engine) => (engine.dialect.mergesSubqueries === true ? 3 : 10);
+
   it("grows a chain of moved times by a step each, in text and in values, on every engine", async () => {
     for (const engine of engines) {
       const size = (steps: number) => {
         const { request } = compileFor(engine, chain(steps)(engine.id), NY);
         return { text: request.text.length, values: request.params.length };
       };
+      if (most(engine) < 10) continue;
       const [one, five, ten] = [size(1), size(5), size(10)];
       // Linear: the last five steps add about what the four before them did.
       for (const measure of ["text", "values"] as const) {
@@ -240,24 +330,44 @@ describe("bound values and moved times", () => {
         });
       }
     }
-    // Ten moves answer on every engine but Redshift's stand-in, whose planner
-    // merges the subqueries the moves are computed in (no fence), and copies
-    // each into its uses: it answers two.
-    const late = (await everywhere(
-      engines.filter((engine) => engine.dialect.fence !== undefined || engine.id !== "redshift"),
-      chain(10),
-      NY,
-    )) as unknown[][];
     const early = await everywhere(engines, chain(2), NY);
-    // Order 1 was made at 2026-01-05 09:00 New York: five days and five hours on.
-    expect(late.map((row) => Number(row[0]) - Number(early[0]?.[0]))).toEqual([
-      (4 * 24 + 4) * 3_600_000,
-    ]);
+    for (const engine of engines) {
+      const steps = most(engine);
+      const late = (await runOn([engine], chain(steps), NY)).get(engine.id);
+      // Order 1 was made at 2026-01-05 09:00 New York: past the first two
+      // moves, a day for each odd move and an hour for each even one.
+      const days = Math.ceil((steps - 2) / 2);
+      const hours = Math.floor((steps - 2) / 2);
+      expect({ engine: engine.id, moved: Number(late?.[0]?.[0]) - Number(early[0]?.[0]) }).toEqual({
+        engine: engine.id,
+        moved: (days * 24 + hours) * 3_600_000,
+      });
+    }
+  });
+
+  it("refuses a chain of moved times past what the engine's planner computes, in the person's words", () => {
+    for (const engine of engines) {
+      const steps = most(engine) + 1;
+      const resolved = resolve(chain(steps)(engine.id), metadataFrom(relations(engine.id)));
+      const result = tryCompile(resolved, engine.dialect, { weekStart: 1, ...NY });
+      expect({
+        engine: engine.id,
+        refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
+      }).toEqual({
+        engine: engine.id,
+        refused:
+          steps > 10
+            ? []
+            : [
+                `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+              ],
+      });
+    }
   });
 
   it("sends a value bound more than once as one, where the engine numbers its parameters", () => {
     for (const engine of engines) {
-      const { request } = compileFor(engine, chain(10)(engine.id), NY);
+      const { request } = compileFor(engine, chain(most(engine))(engine.id), NY);
       const sent = request.params.map((value, index) => `${request.kinds[index]}:${String(value)}`);
       // The zone, the amounts, and the order's id: each sent once.
       expect({ engine: engine.id, repeated: sent.length - new Set(sent).size }).toEqual({
@@ -267,33 +377,78 @@ describe("bound values and moved times", () => {
     }
   });
 
-  it("answers a list of 1,000 values on every engine, and refuses 1,001 on ClickHouse before sending", async () => {
-    const list = (count: number) => (engine: Parameters<typeof tableQuery>[0]) =>
-      tableQuery(engine, "orders", {
-        filters: [
-          call("in", [col("id"), ...Array.from({ length: count }, (_, index) => lit(index + 1))]),
-        ],
-        aggregations: [{ name: "count", expr: call("count", []) }],
-      });
-    const [all] = await everywhere(engines, list(1000));
-    for (const engine of engines) {
-      const resolved = resolve(list(1001)(engine.id), metadataFrom(relations(engine.id)));
-      const result = tryCompile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
-      expect({
-        engine: engine.id,
-        refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
-      }).toEqual({
-        engine: engine.id,
-        refused:
-          engine.id === "clickhouse"
-            ? [
-                "This question uses 1001 values, more than ClickHouse accepts in one query (1000). Use fewer values in its lists.",
-              ]
-            : [],
-      });
+  it("answers a list of 1,001 values and a missing one on every engine, ClickHouse's bound as one list", async () => {
+    // Orders 1 to 8 against the choices 3 to 1003.
+    const list =
+      (fn: "in" | "not-in", missing: boolean) => (engine: Parameters<typeof tableQuery>[0]) =>
+        tableQuery(engine, "orders", {
+          filters: [
+            call(fn, [
+              col("id"),
+              ...Array.from({ length: 1001 }, (_, index) => lit(index + 3)),
+              ...(missing ? [lit(null)] : []),
+            ]),
+          ],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        });
+    expect(await everywhere(engines, list("in", false))).toEqual([[6]]);
+    expect(await everywhere(engines, list("not-in", false))).toEqual([[2]]);
+    // `id` is never missing, so a missing choice changes nothing: Novi's rule
+    // (R5), not SQL's `IN`, under which `not-in` would then match no row.
+    expect(await everywhere(engines, list("in", true))).toEqual([[6]]);
+    expect(await everywhere(engines, list("not-in", true))).toEqual([[2]]);
+    const engine = engines.find((each) => each.id === "clickhouse");
+    if (engine !== undefined) {
+      const { request } = compileFor(engine, list("in", true)("clickhouse"));
+      expect(request.kinds.filter((kind) => kind === "list")).toHaveLength(1);
+      expect(request.params.length).toBeLessThan(5);
     }
-    const rest = engines.filter((engine) => engine.id !== "clickhouse");
-    expect(await everywhere(rest, list(1001))).toEqual([all]);
+  });
+
+  it("keeps quotes, backslashes, and line breaks of text choices bound as one list", async () => {
+    const choices = ["it's", "back\\slash", "two\nlines", "tab\there", "plain"];
+    const rows = await everywhere(engines, (engine) =>
+      tableQuery(engine, "orders", {
+        custom: [
+          {
+            name: "label",
+            expr: call("case", [
+              call("=", [col("id"), lit(1)]),
+              lit(choices[0] as string),
+              call("=", [col("id"), lit(2)]),
+              lit(choices[1] as string),
+              call("=", [col("id"), lit(3)]),
+              lit(choices[2] as string),
+              call("=", [col("id"), lit(4)]),
+              lit(choices[3] as string),
+              lit("other"),
+            ]),
+          },
+        ],
+        filters: [call("in", [custom("label"), ...choices.map((choice) => lit(choice))])],
+        fields: [col("id")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      }),
+    );
+    expect(rows).toEqual(choices.slice(0, 4).map((choice, index) => [index + 1, choice]));
+  });
+
+  it("refuses a list longer than ClickHouse takes in one value, before sending, in the person's words", () => {
+    const long = "x".repeat(200);
+    const query = tableQuery("clickhouse", "orders", {
+      filters: [
+        call("in", [
+          col("status"),
+          ...Array.from({ length: 1000 }, (_, index) => lit(`${long}${index}`)),
+        ]),
+      ],
+      fields: [col("id")],
+    });
+    const resolved = resolve(query, metadataFrom(relations("clickhouse")));
+    const result = tryCompile(resolved, clickhouse, { reportTimeZone: "UTC", weekStart: 1 });
+    expect(result.ok ? [] : result.diagnostics.map((d) => d.message)).toEqual([
+      "This question compares a value with 1000 choices, more than ClickHouse takes in one list (128 KiB of text). Use fewer choices, or shorter ones.",
+    ]);
   });
 });
 

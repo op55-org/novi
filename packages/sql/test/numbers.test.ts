@@ -2,10 +2,10 @@ import type { BaseType, ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery }
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
+import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
 import { compile, type Dialect, type SqlParam, tryCompile } from "../src/index.ts";
 import { DIALECTS } from "./dialects.ts";
-import { type Engine, keepingRange, openEngines, run, type Value } from "./engines.ts";
+import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 import { mulberry32 } from "./random.ts";
 
@@ -13,7 +13,9 @@ import { mulberry32 } from "./random.ts";
  * Numbers at the edges of what engines hold: an exact number is bound as
  * written or the question is refused (nothing is rounded, saturated, or
  * wrapped on the way in); a double past a double's range is missing inside
- * the statement, not infinite; whole-number arithmetic fails past the
+ * the statement, not infinite, or for arithmetic on each row on an engine
+ * that fails past the range, the question fails with one message; whole-
+ * number arithmetic fails past the
  * widest whole number the engine holds, with one message; and rounding
  * looks at the value once. Answers are checked as the engine holds them
  * (whether a value is missing, how it compares), not only as decoded.
@@ -113,9 +115,10 @@ afterAll(async () => {
 type Outcome = { rows: Value[][] } | { refused: string } | { failed: unknown };
 
 /** One engine's answer to a stage on the table: its rows, or its refusal, or the engine's error. */
-async function answer(engine: Engine, stage: Stage): Promise<Outcome> {
+async function answer(engine: Engine, stage: Stage | Stage[]): Promise<Outcome> {
   const metadata = metadataFrom([relation(engine.id)]);
-  const resolved = resolve(query(engine.id, stage), metadata);
+  const stages = Array.isArray(stage) ? stage : [stage];
+  const resolved = resolve({ ...query(engine.id, stages[0] as Stage), stages }, metadata);
   expect(resolved.diagnostics).toEqual([]);
   let compiled: ReturnType<typeof compile>;
   try {
@@ -145,6 +148,32 @@ const held = (expr: Expr): Stage => ({
     { type: "custom", name: "positive" },
   ],
 });
+
+/** Each column of `expr` read as its largest value (`max`). */
+function overGroup(expr: Expr): Expr {
+  if (expr.type === "column") return call("max", [expr]);
+  if (expr.type === "call") return { ...expr, args: expr.args.map(overGroup) };
+  return expr;
+}
+
+/**
+ * `held` of `expr` computed once for the table's one group: its columns
+ * read as their largest values, combined in the select around the one that
+ * computes those, and held in a step after.
+ */
+const heldOnce = (expr: Expr): Stage[] => {
+  const value = col("value");
+  return [
+    { aggregations: [{ name: "value", expr: overGroup(expr) }] },
+    {
+      custom: [
+        { name: "missing", expr: call("is-null", [value]) },
+        { name: "positive", expr: call(">", [value, lit(0)]) },
+      ],
+      fields: [value, { type: "custom", name: "missing" }, { type: "custom", name: "positive" }],
+    },
+  ];
+};
 
 describe("exact numbers are bound as written, or refused", () => {
   it("compare a 64-bit column with 2^63 and past it without saturating", async () => {
@@ -252,15 +281,14 @@ describe("exact numbers are bound as written, or refused", () => {
   });
 });
 
-describe("a double past a double's range is missing inside the statement", () => {
+describe("a double past a double's range", () => {
   const MISSING = [null, true, false];
   const ZERO = [0, false, false];
-  const cases: [string, Expr, Value[]][] = [
+  // Written so that no step can fail: missing past the range, zero below it, for each row.
+  const guarded: [string, Expr, Value[]][] = [
     ["text past the largest double", call("to-number", [col("huge_text")]), MISSING],
     ["text below the smallest", call("to-number", [col("tiny_text")]), ZERO],
     ["text constant past the largest", call("to-number", [lit("1e999")]), MISSING],
-    ["a quotient past the largest", call("/", [col("big"), col("tiny")]), MISSING],
-    ["a quotient below the smallest", call("/", [col("tiny"), col("big")]), ZERO],
     ["a power past the largest", call("power", [col("ten"), lit(400)]), MISSING],
     ["a power below the smallest", call("power", [col("ten"), lit(-400)]), ZERO],
     [
@@ -274,7 +302,7 @@ describe("a double past a double's range is missing inside the statement", () =>
     ["a root of a negative", call("sqrt", [call("-", [col("ten")])]), MISSING],
   ];
 
-  it.each(cases)("%s", async (_, expr, expected) => {
+  it.each(guarded)("%s is missing or zero inside the statement", async (_, expr, expected) => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(expr));
       expect({ engine: engine.id, outcome }).toEqual({
@@ -284,24 +312,66 @@ describe("a double past a double's range is missing inside the statement", () =>
     }
   });
 
-  it("makes a sum, difference, or product past the range missing, and one too small zero", async () => {
-    for (const [expr, expected] of [
-      [call("*", [col("big"), col("ten")]), MISSING],
-      [call("+", [col("big"), col("big")]), MISSING],
-      [call("-", [call("-", [col("big")]), col("big")]), MISSING],
-      [call("+", [col("big"), col("big"), call("-", [col("big")])]), MISSING],
-      [call("*", [col("tiny"), col("tiny")]), ZERO],
-      [call("*", [call("/", [col("ten"), col("big")]), col("tiny")]), ZERO],
-    ] as const) {
-      for (const engine of keepingRange(engines)) {
-        const outcome = await answer(engine, held(expr));
+  // The engine's own operators, for each row: past the range, an engine
+  // whose arithmetic holds infinity gives missing, and one that fails fails
+  // the question with the message for a number too large; below it, zero,
+  // or (PostgreSQL) the message for a number too near zero.
+  const arithmetic: [string, Expr, "past" | "below"][] = [
+    ["a quotient past the largest", call("/", [col("big"), col("tiny")]), "past"],
+    ["a quotient below the smallest", call("/", [col("tiny"), col("big")]), "below"],
+    ["a product past the largest", call("*", [col("big"), col("ten")]), "past"],
+    ["a sum past the largest", call("+", [col("big"), col("big")]), "past"],
+    ["a difference past the largest", call("-", [call("-", [col("big")]), col("big")]), "past"],
+    [
+      "a sum past the largest on the way",
+      call("+", [col("big"), col("big"), call("-", [col("big")])]),
+      "past",
+    ],
+    ["a product below the smallest", call("*", [col("tiny"), col("tiny")]), "below"],
+    [
+      "a product below the smallest on the way",
+      call("*", [call("/", [col("ten"), col("big")]), col("tiny")]),
+      "below",
+    ],
+  ];
+
+  it.each(arithmetic)("%s, for each row, is the engine's", async (_, expr, edge) => {
+    for (const engine of engines) {
+      const outcome = await answer(engine, held(expr));
+      if (engine.dialect.overflow === "infinity") {
         expect({ engine: engine.id, outcome }).toEqual({
           engine: engine.id,
-          outcome: { rows: [expected] },
+          outcome: { rows: [edge === "past" ? MISSING : ZERO] },
         });
+        continue;
       }
+      const message =
+        "failed" in outcome ? engine.dialect.mapError(outcome.failed).message : undefined;
+      const allowed =
+        edge === "past"
+          ? message === NUMBER_OVERFLOW
+          : message === NUMBER_UNDERFLOW ||
+            JSON.stringify(outcome) === JSON.stringify({ rows: [ZERO] });
+      expect({ engine: engine.id, outcome: message ?? outcome, allowed }).toEqual({
+        engine: engine.id,
+        outcome: message ?? outcome,
+        allowed: true,
+      });
     }
   });
+
+  it.each(arithmetic)(
+    "%s, computed once for each group, is missing or zero on every engine",
+    async (_, expr, edge) => {
+      for (const engine of engines) {
+        const outcome = await answer(engine, heldOnce(expr));
+        expect({ engine: engine.id, outcome }).toEqual({
+          engine: engine.id,
+          outcome: { rows: [edge === "past" ? MISSING : ZERO] },
+        });
+      }
+    },
+  );
 });
 
 describe("whole-number arithmetic", () => {

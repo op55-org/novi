@@ -724,7 +724,10 @@ covers. What most often needs care:
   placeholder names its parameter by number, so a value bound more than
   once is sent once. State the transport's real limits (`maxParams`,
   `maxInList`, `maxStatementBytes`), so a question past them is refused
-  before it is sent; the driver refuses the same before sending.
+  before it is sent; the driver refuses the same before sending. Where
+  the engine takes a list as one parameter, `bindList` binds the choices
+  of `in` and `not-in` as one value (`listParam`), so a list of any length
+  counts once against `maxParams`.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -738,16 +741,29 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
-- **No infinity inside a statement** (`finite`): an engine whose double
-  arithmetic gives infinity past the largest double names how a value is
-  made missing instead, and the compiler passes every double result that
-  can overflow through it. An engine that fails such arithmetic leaves it
-  out, and writes `+`, `-`, `*`, and `/` of doubles through the guards in
-  `dialects/common.ts` (`guardedArithmetic`, `exactDivide`), declares a
-  `quotient` for divisions the compiler knows need none, and gets powers,
-  exponentials, sums, and averages guarded by the standard writers. Bind an exact number as written or refuse it with
-  `numberOutOfRange`, never saturate or round it, and map the engine's
-  error for a number past its range to `numberOverflow`.
+- **No infinity inside a statement** (`finite`, `overflow`, `divide`):
+  name how a double is made missing where it is not finite, and whether
+  the engine's arithmetic gives infinity past the largest double
+  (`overflow: "infinity"`) or fails (`"error"`). The compiler marks each
+  value that may not be finite and passes it through `finite` only where a
+  later use would tell it apart; it leaves arithmetic for each row to the
+  engine. `divide` makes a quotient missing for a divisor of zero or one
+  that is not finite (`Compiled.nonFinite` says which may be). An engine
+  that fails names `double`, the cast to its double type, and writes `+`,
+  `-`, `*`, and `/` through `groupArithmetic` in `dialects/doubles.ts`, so
+  arithmetic computed once for each group is guarded and never fails;
+  where one of its aggregates of doubles fails on values in range, write it
+  as a formula of others (`expansions`: PostgreSQL's `avg` is `sum` over
+  `count`). Median and percentile go through `quantileOf`, and a variance
+  that squares its values through `varianceOf`. Bind an exact number as
+  written or refuse it with `numberOutOfRange`, never saturate or round
+  it, and map the engine's error for a number past its range to
+  `numberOverflow`. `packages/sql/test/cost.test.ts` holds the result to
+  the cost budget, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
+- **Subqueries merged back** (`mergesSubqueries`): set it where the
+  planner merges a subquery into the query around it and no `fence` stops
+  it, so a statement that would grow past what the planner can hold is
+  refused before it runs.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
   R2 says for a change of any size, checking a candidate instant by the
   reading it shows rather than assuming an hour; where the engine does not
@@ -756,6 +772,11 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **A conversion range** (`zoneRange`): where the engine converts with a
+  zone only within a range of instants and reads a time outside it as
+  missing, name the range, so a filter on a bucket or a day rewritten to a
+  range of the stored column keeps it as bounds. Leave it out where every
+  instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,
