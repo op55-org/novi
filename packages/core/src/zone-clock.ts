@@ -105,7 +105,8 @@ export function zoneClock(): ZoneClock {
     if (timeZone === "UTC" || Number.isNaN(new Date(epochMs).getTime())) return utcParts(epochMs);
     // The clock reads the instant moved by its offset, which is whole seconds.
     const offset = zoneOffset(epochMs, timeZone);
-    return Number.isFinite(offset) ? utcParts(epochMs + offset) : formattedParts(epochMs, timeZone);
+    const wall = epochMs + offset;
+    return Math.abs(wall) <= LAST_INSTANT ? utcParts(wall) : formattedParts(epochMs, timeZone);
   };
 
   /** What `timeZone`'s clock reads at `epochMs`, as `Intl` formats it. */
@@ -156,6 +157,8 @@ export function zoneClock(): ZoneClock {
   // each other are not seen, and the zone database has none.
   const HOUR = 3_600_000;
   const CACHE_LIMIT = 1_000_000;
+  /** The farthest instant from 1970 a `Date` holds, either way. */
+  const LAST_INSTANT = 8.64e15;
   interface Hours {
     /** Hours asked about once. */
     asked: Set<number>;
@@ -197,8 +200,13 @@ export function zoneClock(): ZoneClock {
 
   const zoneOffset = (epochMs: number, timeZone: string): number => {
     if (timeZone === "UTC") return 0;
+    // Past the calendar a Date holds there is no offset, and arithmetic on it gives NaN.
+    if (!(Math.abs(epochMs) <= LAST_INSTANT)) return Number.NaN;
     const hour = Math.floor(epochMs / HOUR);
-    if (!Number.isFinite(hour)) return formattedOffset(epochMs, timeZone);
+    // An hour whose end is past that calendar is read from the instant itself.
+    if ((hour + 1) * HOUR > LAST_INSTANT || hour * HOUR < -LAST_INSTANT) {
+      return formattedOffset(epochMs, timeZone);
+    }
     const hours = hoursOf(timeZone);
     if (!hours.asked.has(hour)) {
       hours.asked.add(hour);

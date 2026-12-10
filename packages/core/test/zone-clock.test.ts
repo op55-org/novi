@@ -73,6 +73,29 @@ describe("the zone clock", () => {
     );
   });
 
+  it("reads the ends of the calendar a Date holds as Intl does, and past them gives no time", () => {
+    const clock = clockFromSource();
+    const end = 8.64e15;
+    expect(clock.zonedParts(end, "Asia/Tokyo")).toMatchObject({
+      year: 275760,
+      month: 9,
+      day: 13,
+      hour: 9,
+    });
+    expect(clock.zonedParts(end, "America/New_York")).toMatchObject({ day: 12, hour: 20 });
+    // 271822 BC is the year -271821; New York's clock then is its mean solar time.
+    expect(clock.zonedParts(-end, "America/New_York")).toMatchObject({
+      year: -271821,
+      month: 4,
+      day: 19,
+      hour: 19,
+      minute: 3,
+      second: 58,
+    });
+    expect(clock.zoneOffset(end + 1, "Asia/Tokyo")).toBeNaN();
+    expect(clock.parseTime("275760-09-13", "America/New_York")).toBeNull();
+  });
+
   it("moves an instant by days and months on a zone's clock as core does, in SQLite's years", () => {
     const move = functionsFromSource().scalar.novi_move_local as (
       ...args: unknown[]
