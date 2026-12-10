@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { nameSortKey, ROOT_COLLECTION_ID } from "@novi/core";
+import { nameSortKey, ROOT_COLLECTION_ID, SORT_KEY_VERSION } from "@novi/core";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
 import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
@@ -43,9 +43,9 @@ async function migrationsBefore(tag: string): Promise<string> {
   return folder;
 }
 
-/** A database migrated up to, but not including, migration `tag`. */
-async function databaseBefore(tag: string) {
-  const folder = await migrationsBefore(tag);
+/** A database migrated up to, but not including, migration `tag`; with every migration, given null. */
+async function databaseBefore(tag: string | null) {
+  const folder = tag === null ? FOLDER : await migrationsBefore(tag);
   const client = new PGlite();
   cleanup.push(() => client.close());
   const db = drizzle({ client });
@@ -57,9 +57,10 @@ type Query = (text: string, params?: unknown[]) => Promise<{ rows: Record<string
 
 /**
  * A database made on the PostgreSQL server at `POSTGRES_URL`, migrated up
- * to, but not including, migration `tag`; dropped after the test.
+ * to, but not including, migration `tag` (with every migration, given
+ * null); dropped after the test.
  */
-async function postgresBefore(url: string, tag: string) {
+async function postgresBefore(url: string, tag: string | null) {
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
@@ -74,7 +75,9 @@ async function postgresBefore(url: string, tag: string) {
     await admin.query(`drop database "${name}" with (force)`);
     await admin.end();
   });
-  await migrateNodePg(drizzleNodePg({ client }), { migrationsFolder: await migrationsBefore(tag) });
+  await migrateNodePg(drizzleNodePg({ client }), {
+    migrationsFolder: tag === null ? FOLDER : await migrationsBefore(tag),
+  });
   const query: Query = (text, params) => client.query(text, params);
   return { url: target.toString(), query };
 }
@@ -151,6 +154,73 @@ describe("names before they had sort keys", () => {
     );
     expect(people.rows).toEqual([{ name: "Zoë Zander", sort_key: nameSortKey("Zoë Zander") }]);
   });
+});
+
+describe("names keyed by other rules than this release's", () => {
+  /** More than two batches of collections, so a batch starts where the one before ended. */
+  const MANY = 2345;
+
+  /**
+   * Gives the database names whose keys other rules wrote, and no record
+   * of the rules' version, upgrades it with `upgrade` (the way servers do
+   * at start), and checks every key is this release's and its version
+   * recorded, so keys are not read again at the next start.
+   */
+  async function rekeys(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ('0193a000-0000-7000-8000-0000000000e1', 'kamal@example.com', 'कमल', 'कमल', '{}', now(), now())`,
+    );
+    await query(
+      `INSERT INTO collections (id, parent_id, name, sort_key, created_at, updated_at)
+       SELECT gen_random_uuid(), $1, (ARRAY['कू', 'कब', 'काम', 'कमल', 'ধান', 'ก่า'])[1 + n % 6] || ' ' || n, 'other rules', now(), now()
+       FROM generate_series(1, ${MANY}) AS n`,
+      [ROOT_COLLECTION_ID],
+    );
+    await upgrade();
+    const named = async () =>
+      (
+        await query(
+          "SELECT name, sort_key FROM collections UNION ALL SELECT name, sort_key FROM users",
+        )
+      ).rows as { name: string; sort_key: string }[];
+    const rows = await named();
+    expect(rows.length).toBeGreaterThan(MANY);
+    expect(rows.filter((row) => row.sort_key !== nameSortKey(row.name))).toEqual([]);
+    const version = await query("SELECT value FROM settings WHERE key = 'sort-keys'");
+    expect(version.rows).toEqual([{ value: { version: SORT_KEY_VERSION } }]);
+    // Keys of this release's version are not read again.
+    await query("UPDATE users SET sort_key = 'left as it is'");
+    await upgrade();
+    expect((await query("SELECT sort_key FROM users")).rows).toEqual([
+      { sort_key: "left as it is" },
+    ]);
+  }
+
+  it("writes them again on an embedded database", async () => {
+    const { client } = await databaseBefore(null);
+    const database = embeddedDatabase(client);
+    await rekeys(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)(
+    "writes them again on a PostgreSQL database, two servers starting at once",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, null);
+      const servers = await Promise.all(
+        [1, 2].map((n) => openPostgresDatabase(url, { poolSize: 2, name: `novi-rekey-${n}` })),
+      );
+      cleanup.unshift(async () => {
+        for (const server of servers) await server.close();
+      });
+      await rekeys(query, async () => {
+        await Promise.all(servers.map((server) => server.migrate()));
+      });
+    },
+  );
 });
 
 describe("a dashboard's own questions on no card", () => {

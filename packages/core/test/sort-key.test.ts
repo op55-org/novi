@@ -72,6 +72,215 @@ describe("a name's sort key", () => {
   });
 });
 
+/**
+ * Lists in a dozen scripts, each in the order `Intl.Collator` gives for a
+ * locale that writes it: a dictionary's order, which the key must give.
+ */
+const DICTIONARY: { script: string; locale: string; order: string[] }[] = [
+  {
+    script: "Devanagari",
+    locale: "hi",
+    order: [
+      "कं",
+      "कब",
+      "कमल",
+      "कलम",
+      "क़लम",
+      "काम",
+      "किताब",
+      "कू",
+      "केला",
+      "कौन",
+      "क्षमा",
+      "खाना",
+      "गाय",
+      "घर",
+      "चाय",
+    ],
+  },
+  {
+    script: "Bengali",
+    locale: "bn",
+    order: ["কলম", "কাজ", "কিছু", "কুকুর", "কে", "কৈ", "কো", "কৌ", "ক্ষমা", "খাতা", "গান", "ঘর"],
+  },
+  {
+    script: "Tamil",
+    locale: "ta",
+    order: [
+      "கடல்",
+      "கல்",
+      "காடு",
+      "கிளி",
+      "கூடு",
+      "கை",
+      "கொடி",
+      "கோழி",
+      "சட்டை",
+      "தமிழ்",
+      "நாடு",
+      "பால்",
+      "மரம்",
+      "யானை",
+      "ரயில்",
+    ],
+  },
+  {
+    script: "Thai",
+    locale: "th",
+    order: ["กา", "ก่า", "กาง", "กิน", "ขา", "ข้าว", "คน", "งู", "จาน", "ช้าง", "นก", "ปลา", "ม้า"],
+  },
+  {
+    script: "Arabic",
+    locale: "ar",
+    order: ["باب", "بيت", "تمر", "ثلج", "جمل", "حب", "خبز", "دار", "كِتاب", "كلب", "مدرسة", "يوم"],
+  },
+  {
+    script: "Hebrew",
+    locale: "he",
+    order: ["אבא", "אמא", "בית", "גן", "דָּג", "הר", "ילד", "ספר", "שָׁלוֹם", "תורה"],
+  },
+  {
+    script: "Hangul",
+    locale: "ko",
+    order: ["가", "가나", "각", "간", "개", "나", "다", "라면", "사람", "한국"],
+  },
+  {
+    script: "kana",
+    locale: "ja",
+    order: [
+      "アイ",
+      "あお",
+      "かき",
+      "かく",
+      "がく",
+      "カケ",
+      "さし",
+      "ざし",
+      "はは",
+      "ばば",
+      "ぱぱ",
+      "ヒト",
+    ],
+  },
+  {
+    script: "Han, by radical and strokes",
+    locale: "zh-u-co-unihan",
+    order: ["一", "中", "二", "人", "大", "山", "日", "木", "水", "王"],
+  },
+  {
+    script: "Greek",
+    locale: "el",
+    order: ["Άλφα", "βήτα", "Γάμμα", "δέλτα", "Έψιλον", "ζήτα", "Ήτα", "θήτα", "ωμέγα"],
+  },
+  {
+    script: "Cyrillic",
+    locale: "ru",
+    order: [
+      "Анна",
+      "борис",
+      "Вера",
+      "ёлка",
+      "ель",
+      "Жанна",
+      "иван",
+      "июль",
+      "йод",
+      "кот",
+      "юла",
+      "яблоко",
+    ],
+  },
+  {
+    script: "Latin with accents",
+    locale: "fr",
+    order: [
+      "Adam",
+      "Åsa",
+      "Çava",
+      "Émile",
+      "Eve",
+      "Łódź",
+      "Lyon",
+      "Ñandú",
+      "Nube",
+      "Øre",
+      "Oslo",
+      "Straße",
+      "Strasse 2",
+      "Zoë",
+      "Zürich",
+    ],
+  },
+];
+
+/**
+ * Where Unicode's order is not the alphabet's, names come in Unicode's
+ * order; docs/architecture.md ("Names in order") says so. Each case holds
+ * the order the key gives and shows the dictionary's is another.
+ */
+const UNICODE_ORDER: { where: string; locale: string; key: string[] }[] = [
+  {
+    where: "Tamil: a consonant with a pulli after its vowels, and ற, ன, ழ, ள, வ in Unicode's order",
+    locale: "ta",
+    key: ["க", "கா", "க்", "னா", "றா", "லா", "ளா", "ழா", "வா"],
+  },
+  {
+    where: "Thai: a vowel written before its consonant after every consonant",
+    locale: "th",
+    key: ["กา", "ขา", "เก", "แก", "โกง", "ไก่"],
+  },
+  {
+    where: "Han in Chinese, by radical and strokes rather than reading",
+    locale: "zh",
+    key: ["一", "中", "二", "人", "大"],
+  },
+  {
+    where: "Han in Japanese, by radical and strokes rather than reading",
+    locale: "ja",
+    key: ["一", "愛"],
+  },
+  {
+    where: "Ukrainian: є, і, ї, ґ after я",
+    locale: "uk",
+    key: ["гора", "дім", "жук", "йод", "єнот", "ікра", "їжак", "ґанок"],
+  },
+  {
+    where: "Swedish: å, ä, ö with a and o",
+    locale: "sv",
+    key: ["Adam", "Ärla", "Åsa", "Örn", "Zeta"],
+  },
+  {
+    where: "Spanish: ñ with n",
+    locale: "es",
+    key: ["Ñandú", "Nube", "Oso"],
+  },
+  {
+    where: "Arabic: the letters with hamza in Unicode's order",
+    locale: "ar",
+    key: ["آخر", "أب", "ؤ", "إبل", "ئ", "ابن"],
+  },
+];
+
+describe("a name's sort key, in a dozen scripts", () => {
+  it.each(DICTIONARY)("orders $script as a dictionary does ($locale)", ({ locale, order }) => {
+    expect([...order].sort(new Intl.Collator(locale).compare)).toEqual(order);
+    expect(sorted([...order].reverse())).toEqual(order);
+    expect(sorted(order)).toEqual(order);
+  });
+
+  it("keeps vowel signs, which are letters, where accents are set aside", () => {
+    expect(sorted(["कू", "कब", "काम", "कमल"])).toEqual(["कब", "कमल", "काम", "कू"]);
+    expect(nameSortKey("काम")).not.toBe(nameSortKey("कम"));
+    expect(nameSortKey("ก่า").split("\u0001")[0]).toBe(nameSortKey("กา").split("\u0001")[0]);
+    expect(nameSortKey("йод").split("\u0001")[0]).not.toBe(nameSortKey("иод").split("\u0001")[0]);
+  });
+
+  it.each(UNICODE_ORDER)("orders $where", ({ locale, key }) => {
+    expect(sorted([...key].reverse())).toEqual(key);
+    expect([...key].sort(new Intl.Collator(locale).compare)).not.toEqual(key);
+  });
+});
+
 describe("a name", () => {
   it("holds no control characters", () => {
     expect(hasControlCharacters("Orders\nby month")).toBe(true);
