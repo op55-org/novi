@@ -7,6 +7,7 @@ import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import {
   type Cluster,
   type ClusterOptions,
+  ON_POSTGRES,
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
@@ -532,10 +533,7 @@ const ON = [
   { kind: "pglite" as const, title: "on PGlite", skip: false },
   {
     kind: "postgres" as const,
-    title:
-      POSTGRES_URL === null
-        ? "on a PostgreSQL server (skipped: set NOVI_TEST_POSTGRES_URL to run)"
-        : "on a PostgreSQL server",
+    title: ON_POSTGRES,
     skip: POSTGRES_URL === null,
   },
 ];

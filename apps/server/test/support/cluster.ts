@@ -16,6 +16,7 @@ import {
 import { type Dialect, postgres } from "@novi/sql";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
+import { inject } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import {
@@ -46,7 +47,7 @@ import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
  * | Database | Each server reaches it through | Signals |
  * | --- | --- | --- |
  * | `pglite` (the default) | A handle of its own on one PGlite, which `kill` cuts | A bus in the process (`bus`), or none (`none`) |
- * | `postgres` | Its own pools on a database made for the cluster on the PostgreSQL server at `NOVI_TEST_POSTGRES_URL` | `LISTEN` and `NOTIFY` |
+ * | `postgres` | Its own pools on a database made for the cluster on the PostgreSQL server of the run (`POSTGRES_URL`) | `LISTEN` and `NOTIFY` |
  *
  * PGlite runs one statement at a time, and a transaction excludes every
  * other statement of every server, a stricter order than PostgreSQL's;
@@ -67,8 +68,38 @@ import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
  * | emea, apac | `query` on `orders`, limited to their `region` |
  */
 
-/** The PostgreSQL server the cluster tests may also run on; null when none is named. */
-export const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
+declare module "vitest" {
+  export interface ProvidedContext {
+    /**
+     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
+     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
+     * or why there is none.
+     */
+    postgres: {
+      url: string | null;
+      ca: string | null;
+      version: string | null;
+      locale: string | null;
+      reason: string | null;
+    };
+  }
+}
+
+const provided = inject("postgres");
+
+/**
+ * The PostgreSQL server the cluster tests also run on, an administrator's
+ * address on it: the server started for the run, or the one
+ * `NOVI_TEST_POSTGRES_URL` names. Null without either; the reason is printed.
+ */
+export const POSTGRES_URL: string | null = provided.url;
+if (POSTGRES_URL === null) console.warn(provided.reason);
+
+/** The title of a block of tests on the PostgreSQL server, saying when it is skipped. */
+export const ON_POSTGRES =
+  POSTGRES_URL === null
+    ? "on a PostgreSQL server (skipped: none could be started; docs/running.md says how to get one)"
+    : "on a PostgreSQL server";
 
 /** The databases the cluster tests run on here: PGlite, and PostgreSQL when a server is named. */
 export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
@@ -407,7 +438,7 @@ export const FAST_TIMING: ClusterTiming = {
 export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   const kind = options.database ?? "pglite";
   if (kind === "postgres" && POSTGRES_URL === null) {
-    throw new Error("Name a PostgreSQL server in NOVI_TEST_POSTGRES_URL to run the cluster there.");
+    throw new Error(provided.reason ?? "No PostgreSQL server for the cluster.");
   }
   const shared =
     kind === "postgres"

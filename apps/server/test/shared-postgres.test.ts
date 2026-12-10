@@ -5,14 +5,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
-import { type Cluster, POSTGRES_URL, startCluster } from "./support/cluster.ts";
+import { type Cluster, ON_POSTGRES, POSTGRES_URL, startCluster } from "./support/cluster.ts";
 import { run, sleep, waitFor } from "./support/cluster-runs.ts";
 
 /**
  * What only a PostgreSQL server shows: each server with pools of its own,
  * `LISTEN` on a connection of its own, and sessions the database itself
- * ends. Skipped unless `NOVI_TEST_POSTGRES_URL` names a server the tests
- * may create databases on.
+ * ends. Run on the PostgreSQL server of the run (`support/cluster.ts`);
+ * skipped, saying how to get one, where there is none.
  */
 
 let cluster: Cluster | null = null;
@@ -20,11 +20,6 @@ afterEach(async () => {
   await cluster?.stop();
   cluster = null;
 });
-
-const TITLE =
-  POSTGRES_URL === null
-    ? "on a PostgreSQL server (skipped: set NOVI_TEST_POSTGRES_URL to run)"
-    : "on a PostgreSQL server";
 
 /** How many servers have a current row, by the database's clock. */
 async function live(on: Cluster): Promise<number> {
@@ -34,7 +29,7 @@ async function live(on: Cluster): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
-describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
+describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
   it("outlives the database ending a server's idle and listening connections", {
     timeout: 60_000,
   }, async () => {

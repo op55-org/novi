@@ -6,6 +6,7 @@ import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
   type ClusterOptions,
+  ON_POSTGRES,
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
@@ -22,8 +23,8 @@ import { open, opening, run, waitFor } from "./support/cluster-runs.ts";
  *
  * Every test runs on PGlite, where the servers learn of others' work by
  * polling unless a test gives them a signal bus in the process, and again
- * on a PostgreSQL server of their own, with `LISTEN`, when
- * `NOVI_TEST_POSTGRES_URL` names one.
+ * on the PostgreSQL server of the run, with `LISTEN`, where there is one
+ * (`support/cluster.ts`).
  */
 
 let cluster: Cluster | null = null;
@@ -41,10 +42,7 @@ const ON = [
   { kind: "pglite" as const, title: "on PGlite" },
   {
     kind: "postgres" as const,
-    title:
-      POSTGRES_URL === null
-        ? "on a PostgreSQL server (skipped: set NOVI_TEST_POSTGRES_URL to run)"
-        : "on a PostgreSQL server",
+    title: ON_POSTGRES,
   },
 ];
 
